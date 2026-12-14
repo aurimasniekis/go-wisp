@@ -241,7 +241,9 @@ func (s *Service) Purge(ctx context.Context, interval time.Duration) {
 func (s *Service) FollowAccounts(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
-	last, _ := s.accountsVersion(ctx)
+	// No version yet: the first tick reloads, catching accounts added after
+	// New loaded the grants but before this started.
+	last := ""
 	for {
 		select {
 		case <-ctx.Done():
