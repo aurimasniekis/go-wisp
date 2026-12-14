@@ -7,9 +7,11 @@ export type PgInfo = Schemas['PlaygroundInfo']
 export type PgSession = Schemas['BrainSessionView']
 export type PgPrompts = Schemas['PlaygroundPrompts']
 
-/** A source's name for people: its summary ("Telegram text chat"), or its id made readable ("Web chat"). */
-export function sourceLabel(id: string, summary?: string): string {
-  const s = summary?.trim() || id.replace(/[_-]+/g, ' ')
+const ACRONYMS: Record<string, string> = { api: 'API', sms: 'SMS', tv: 'TV', ui: 'UI' }
+
+/** A source's short name for people, from its id: "telegram_voice" is "Telegram voice", "api" is "API". */
+export function sourceLabel(id: string): string {
+  const s = id.split(/[_-]+/).filter(Boolean).map((w) => ACRONYMS[w.toLowerCase()] ?? w.toLowerCase()).join(' ')
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
 

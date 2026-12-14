@@ -14,9 +14,8 @@ import { installChunkReload } from './lib/chunkReload'
 import { queryClient, router } from './router'
 import { cssVariablesResolver, theme } from './theme/theme'
 
-const QueryDevtools = import.meta.env.DEV
-  ? lazy(() => import('@tanstack/react-query-devtools').then((m) => ({ default: m.ReactQueryDevtools })))
-  : () => null
+// One devtools panel (Query and Router), in development only.
+const Devtools = import.meta.env.DEV ? lazy(() => import('./components/Devtools')) : () => null
 
 // Before the app renders, so a chunk that fails on the first navigation already reloads once.
 installChunkReload()
@@ -28,7 +27,7 @@ createRoot(document.getElementById('root')!).render(
       <QueryClientProvider client={queryClient}>
         <RouterProvider router={router} />
         <Suspense fallback={null}>
-          <QueryDevtools buttonPosition="bottom-left" />
+          <Devtools />
         </Suspense>
       </QueryClientProvider>
     </MantineProvider>

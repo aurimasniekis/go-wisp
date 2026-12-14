@@ -1,13 +1,8 @@
 import { Anchor, Center, Stack, Text, Title } from '@mantine/core'
 import type { QueryClient } from '@tanstack/react-query'
 import { createRootRouteWithContext, Link, Outlet, useRouterState } from '@tanstack/react-router'
-import { lazy, Suspense } from 'react'
 import { isPublicPath } from '@/api/session'
 import { AppLayout } from '@/components/AppLayout'
-
-const RouterDevtools = import.meta.env.DEV
-  ? lazy(() => import('@tanstack/react-router-devtools').then((m) => ({ default: m.TanStackRouterDevtools })))
-  : () => null
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: Root,
@@ -20,19 +15,12 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
  */
 function Root() {
   const path = useRouterState({ select: (s) => s.location.pathname })
-  return (
-    <>
-      {isPublicPath(path) ? (
-        <Outlet />
-      ) : (
-        <AppLayout>
-          <Outlet />
-        </AppLayout>
-      )}
-      <Suspense fallback={null}>
-        <RouterDevtools position="bottom-right" />
-      </Suspense>
-    </>
+  return isPublicPath(path) ? (
+    <Outlet />
+  ) : (
+    <AppLayout>
+      <Outlet />
+    </AppLayout>
   )
 }
 

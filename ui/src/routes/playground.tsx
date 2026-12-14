@@ -108,10 +108,10 @@ function Playground() {
                 {srcs.map((s) => {
                   const unread = s === source ? 0 : count(s) - (read[s] ?? 0)
                   return (
-                    <Tabs.Tab key={s} value={s} title={s}
+                    <Tabs.Tab key={s} value={s} title={(docs.get(s)?.summary as string | undefined) ?? s}
                       rightSection={unread > 0 ? <Badge size="xs" circle color="urgent" aria-label={`${unread} unread`}>{unread}</Badge>
                         : live.includes(s) ? <Badge size="xs" color="location" variant="dot">call</Badge> : null}>
-                      {sourceLabel(s, docs.get(s)?.summary as string | undefined)}
+                      {sourceLabel(s)}
                     </Tabs.Tab>
                   )
                 })}

@@ -122,7 +122,7 @@ export function SourcePane({ operator, source, summary, style, lines, live, busy
     <Card p="sm" className={`${classes.pane} ${classes[style] ?? ''}`} aria-label={`Source ${source}`} component="section">
       <Group justify="space-between" mb={4} wrap="nowrap">
         <Group gap={6} wrap="nowrap">
-          <Text size="sm" fw={600}>{sourceLabel(source, summary)}</Text>
+          <Text size="sm" fw={600}>{sourceLabel(source)}</Text>
           <Badge variant="default">{STYLE_LABEL[style]}</Badge>
           {style === 'call' && (live ? <Badge color="location" variant="dot">on a call</Badge> : <Badge color="gray">no call</Badge>)}
         </Group>
@@ -133,7 +133,7 @@ export function SourcePane({ operator, source, summary, style, lines, live, busy
           </Button>
         )}
       </Group>
-      <Text size="xs" c="dimmed" mb={4}>{source}</Text>
+      <Text size="xs" c="dimmed" mb={4} lineClamp={2}>{summary ?? source}</Text>
       <Box className={classes.lines} role="log" aria-label={`${source} messages`}>
         {lines.length === 0 && <Text size="xs" c="dimmed" ta="center" mt="lg">Nothing here yet.</Text>}
         {lines.map((l) => <Line key={l.key} l={l} style={style} />)}
