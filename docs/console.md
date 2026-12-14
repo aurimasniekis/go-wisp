@@ -415,6 +415,39 @@ The UI uses go-spaceman's stack with go-orbit's colours.
 - `make ui` builds it, `make build` builds the UI and the binary, and `ui-check` runs `tsc`, the Vitest tests and
   the drift check of the generated types.
 
+## Health and metrics
+
+**Health.** `wisp serve` keeps go-x `health` checks of what it depends on, run every 15 s:
+
+| Check | Required | What |
+|---|---|---|
+| `db` | yes | the database answers |
+| `data.writable`, `data.disk` | yes | the data directory is writable, with 1 GiB and 5% free |
+| `voice.tts`, `voice.stt` | no | the provider's health from `speech.Resilient` (healthy, on the fallback, down), and `off` when voice is not configured |
+| `telegram` | no | libraries loaded, logged in, connected |
+| `front.<operator>`, `brain.<operator>` | no | the live assistant's session is up |
+
+`GET /healthz` and `GET /readyz` answer without sign-in (for a load balancer or container probe) and say only
+`ok` or not. `GET /api/v1/health` (area `health`) has the details, and the console's **Health** page shows them:
+each check's state, since when, its last error, and the recent changes.
+
+**Metrics.** go-x `metrics` on a private Prometheus registry with namespace `wisp`: build info, readiness, the
+HTTP, store, job and health families, and Wisp's own:
+
+| Family | Labels |
+|---|---|
+| `wisp_front_turns_total`, `wisp_front_first_words_seconds`, `wisp_front_turn_seconds` | `operator`, `result` |
+| `wisp_brain_turns_total`, `wisp_brain_sessions_active` | `operator` |
+| `wisp_speech_requests_total`, `wisp_speech_latency_seconds` | `side` (`tts`, `stt`), `provider`, `result` |
+| `wisp_speech_characters_total`, `wisp_speech_audio_seconds_total` | `provider` (what is billed) |
+| `wisp_voice_lines_total` | `result` (`hit`, `miss`) |
+| `wisp_telegram_messages_total` | `direction`, `kind` |
+| `wisp_telegram_calls_total`, `wisp_telegram_calls_active`, `wisp_telegram_call_seconds` | `direction`, `result` |
+
+`GET /metrics` serves them to an API token with `metrics:read` (Prometheus' `authorization` with a bearer
+token). `--metrics-addr` also serves them without authentication on a separate listener, for a scraper on the
+same host or network.
+
 ## Order of work
 
 1. **Data:**

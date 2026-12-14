@@ -39,6 +39,10 @@ voice:
     model: scribe_v2               # recordings
     language: ""                   # empty: detect
     fallback: {provider: deepgram, key: ${DEEPGRAM_API_KEY}}
+  down_hangup: 10s                 # on a call with a side down: hang up after the system line
+  system_lines:                    # what the persona says when a side is down
+    stt_down: "I can't hear you right now: my speech recognition isn't working. Send me a text instead."
+    tts_down: "My voice isn't working right now. I'll text you instead."
 ```
 
 Changing it rebuilds the voice service in place; a call in progress keeps the one it started with.
@@ -107,6 +111,27 @@ A live call runs a pipeline per call:
 First version: the reply's text goes to the synthesizer when the Front's turn ends. Next: the Front streams the
 reply's text as it is written, and the synthesizer starts on the first sentence, as the predecessor did (about
 0.3 s from first words to first audio).
+
+## When speech fails
+
+Each side runs behind `speech.Resilient`: a temporary failure is retried with backoff, then the fallback provider
+takes over, and the side's health (healthy, degraded on the fallback, down) goes to the health checker and the
+metrics ([console.md](console.md), "Health and metrics"). A side that is down is retried in the background, and
+comes back by itself.
+
+- **System lines.** Two voice lines are recorded once, while text to speech works, in the category `system`:
+  `stt_down` ("I can't hear you right now: my speech recognition isn't working. Send me a text instead.") and
+  `tts_down` ("My voice isn't working right now. I'll text you instead."). `wisp voice seed` and the Voice lines
+  page record them; the texts can be changed in the `voice` settings (`system_lines`). When a system line was
+  never recorded (text to speech never worked), a short built-in tone pattern stands in for it.
+- **On a call** with speech to text down, the persona plays `stt_down` and hangs up after `down_hangup` (10 s by
+  default) unless speech comes back first. With text to speech down, she plays `tts_down`, answers in the chat
+  instead and hangs up after `down_hangup`. Each case is a `speech.problem` item and a `telegram.call` item
+  with the reason.
+- **A call that starts while a side is down** is still answered, so the operator hears why, and then ends the
+  same way.
+- **Voice notes** with speech to text down get a short text reply saying so; with text to speech down the reply
+  is sent as text.
 
 ## Playground
 
