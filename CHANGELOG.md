@@ -8,6 +8,23 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Voice ([docs/voice.md](docs/voice.md)): the `voice` settings (text-to-speech and speech-to-text providers,
+  voice, models, fallback), a voice-line store that reuses every line said before (matched by its words and
+  audio tags, several takes, categories, plays), stored audio (content-addressed under `<data>/audio`, served at
+  `/api/v1/audio/{id}`), per-side health with a minute's back-off, system lines for when a side is down, and the
+  items `speech.heard`, `speech.spoken` and `speech.problem` in the turn's conversation. Only what she says is
+  stored. Providers plug in as go-x releases them (ElevenLabs, Deepgram, OpenAI-compatible are requested).
+- Playground voice: on speech sources the typed text stands for speech to text, and replies to spoken sources go
+  through text to speech, with the audio to play under each reply.
+- Console: the Voice page (both sides' state, system lines, a test line, every stored line with its audio) and
+  the Health page; conversations play the spoken audio in their turn.
+- Health and metrics: go-x `health` checks (database, data directory and disk, both speech sides) on
+  `/healthz`, `/readyz` and `/api/v1/health`; Prometheus metrics (go-x `metrics`, namespace `wisp`, with speech
+  requests, latency, billed characters and audio, and voice-line hits) on `/metrics` for a token with
+  `metrics:read`, or unauthenticated on `--metrics-addr`.
+- Telegram's native libraries: pinned, SHA-256-checked TDLib 1.8.61 and NTgCalls 3.0.7, and their bindings over
+  purego (`internal/telegram/{libs,td,ntg}`), with an ABI test against a C stand-in.
+
 - Sign-in: console accounts with passwords, TOTP and recovery codes, browser sessions with CSRF protection and
   step-up, and `wisp_at_…` API tokens per account (go-x `auth/webapi` and `auth/sqlstore`). Every API request needs
   a session or a token, `--dev` included; `wisp account add` makes the first account, `/api/v1/accounts` manages

@@ -39,9 +39,19 @@ platform into `<data>/lib` and checks them against SHA-256s compiled into the bi
 | TDLib | 1.8.61 | the prebuilt archives the tdlib-rs project publishes (macOS, Linux; x86_64, aarch64) |
 | NTgCalls | 3.0.7 | the project's shared-library releases (macOS arm64, Linux x86_64, aarch64) |
 
+NTgCalls has no macOS x86_64 build, so calls are off there (chat and voice notes still work).
+
 `--lib-dir` (or `WISP_LIB_DIR`) points at your own builds instead. On macOS the prebuilt TDLib needs Homebrew's
 `openssl@3`. The code that talks to the libraries is in `internal/telegram/td` and `internal/telegram/ntg`; it
 stays in go-wisp.
+
+- **Protocol layers** come from the library (`ntg.Protocol()`: layer 92 for 3.0.7), never a constant.
+- **purego on amd64** places `ntg_send_external_frame`'s 16-byte frame struct in registers where the System V ABI
+  puts it on the stack (five integer arguments come first). The binding passes it as two 8-byte integers instead;
+  `abi_test.go` checks every signature against a C stand-in with NTgCalls' ABI (it needs `cc`).
+- **Callbacks** copy what they receive and never call back into the instance: the work goes to a goroutine.
+- **Native tests** run against the real libraries with `WISP_NATIVE_TEST=1` (`WISP_NATIVE_DIR` reuses a library
+  folder); they never log in or connect a call.
 
 ### Account and login
 
