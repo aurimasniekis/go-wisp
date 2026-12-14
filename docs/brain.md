@@ -8,9 +8,9 @@ The brain runs as **sessions**: several at a time per operator, each one job wit
 woken by more than the Front: schedules, Pulse events and state changes, API calls and its own workers. Whatever
 belongs to a session, by thread, subscription or worker, goes back to that session.
 
-This document describes the first version: wakes, the router, sessions, their tools and questions, how the
-brain joins the Front, the items they emit, and the workers sessions hand code and commands to. Pulse over NATS
-and stored state follow (see [Later](#later)).
+This document describes it: wakes, the router, sessions, their tools and questions, how the brain joins the
+Front, the items they emit, the sessions kept across restarts, the Pulse feed, and the workers sessions hand code
+and commands to. Pulse over NATS follows (see [Later](#later)).
 
 ## Why this shape
 
