@@ -1,0 +1,349 @@
+# The console: API, web UI and Terraform
+
+Status: design, 2026-12-14. Nothing here is built yet; [Order of work](#order-of-work) says what comes first.
+
+The console is how people run Wisp:
+
+- They configure it: operators, personas, the Front, the brain, MCP servers, prompts and secrets.
+- They watch what it does: conversations, brain sessions and every item.
+- They review it and leave feedback.
+- They try it out in the playground.
+
+The same configuration is managed from the web UI, the HTTP API and Terraform (through Terralink). A setup YAML
+file still seeds an empty database, but after that the database is the only source of truth, the way go-spaceman
+keeps prompts.
+
+## Server
+
+`wisp serve` runs everything in one process:
+
+- the API, under `/api/v1`;
+- the web UI, embedded in the binary;
+- the Terralink endpoints;
+- one hub (Front and brain) per operator.
+
+`wisp chat` stays, as a terminal client.
+
+| Part | Built with |
+|---|---|
+| Listeners and graceful shutdown | go-x `httpserver` (a `Group`: public listener, optional management listener) |
+| Middleware | go-x `httpmw`: request ids, client address behind trusted proxies, security headers with a CSP nonce, no-store on `/api/`, access log, panic recovery, body limits |
+| API | huma v2 on `net/http` (`humago`, as go-spaceman), with go-x `humakit` for RFC 9457 problem+json errors, `If-Match` preconditions, cursor pages (`{items, next_cursor}`) and `Idempotency-Key` on creates |
+| Errors | go-x `apperr` codes everywhere: API, CLI and Terralink map them the same way |
+| Live updates | go-x `changefeed`: every write records a change in its transaction, `GET /api/v1/watch` streams them over SSE, the UI re-reads what changed |
+| Audit | go-x `audit` written in the same transaction; `auditchain` later for a tamper-evident log |
+| UI | go-x `spa`: embedded build, client-side routes, immutable assets, CSP nonce |
+
+The OpenAPI document is generated from the code (`api/openapi.json`, checked by `gen-check`). The UI's types come
+from it through openapi-typescript, and the UI calls the API with openapi-fetch.
+
+## Accounts and sign-in
+
+Accounts follow go-x `examples/authwebapp`:
+
+- **Password:** Argon2id, through `auth/password`.
+- **Second factor:** TOTP with recovery codes, through `auth/otp`.
+- **OIDC:** `auth/oidc`, with PKCE. An account is matched on issuer and subject, never by e-mail.
+- **Browser sessions:** `auth/session`, with a `__Host-` cookie, CSRF tokens and step-up for sensitive actions.
+- **API tokens:** `auth/token`, as `wisp_at_…` bearer tokens.
+- **Throttling and roles:** `ratelimit` backoff on sign-in, and roles through `auth/rbac`.
+
+The example renders HTML on the server. The UI needs the same flows as JSON endpoints, and every service needs
+the same SQLite stores, so both are requested from go-x:
+
+- `auth/webapi`: JSON sign-in, 2FA, OIDC, sessions and tokens for single-page apps.
+- `auth/sqlstore`: SQLite stores for sessions, tokens, OIDC state and backoff.
+
+Until they are released, the API works with tokens only, and `wisp serve --dev` serves the UI on loopback with a
+single built-in account.
+
+**Accounts are not operators.** An account signs in. An operator is someone the assistant talks to. An account
+can be linked to operators, and there are two roles:
+
+| Role | Can |
+|---|---|
+| `admin` | Everything: configuration, secrets, accounts, every operator's conversations. |
+| `operator` | Their own operators' conversations, brain sessions and feedback, and the playground for them. |
+
+Browser routes go through the session middleware (cookie, CSRF, same origin). `/api/v1` and Terralink also take
+bearer tokens, with no cookies and no CSRF. A token's rights are capped by its owner's (`rbac.Cap`).
+
+## Secrets
+
+Secrets are stored encrypted in the database, as in go-spaceman and go-hallpass, with go-x `keyring` and
+`sqlkeystore`:
+
+- **Encryption:** envelope encryption with AES-256-GCM. A key-encryption key (KEK) wraps a data key for each
+  purpose.
+- **Binding:** each value is sealed with the table, column and row as additional data, so a value moved to
+  another row fails to open.
+- **The KEK:** read from a file (`WISP_KEK_FILE`, mode 0400, kept outside the data directory) or from `WISP_KEK`.
+  Back it up separately from the database. `--dev` creates one in the data directory. Without a KEK, the server
+  refuses to start.
+- **Rotation:** `wisp keys rotate` makes a new data key, a background job re-seals the old values, and
+  `wisp keys retire` removes the old key afterwards.
+
+A secret is a name in environment-variable form (`ORBIT_TOKEN`), with a description, the sealed value, a version
+and when it was last rotated. The API is **write-only**:
+
+- Reads return the name, the version and the rotation time, never the value.
+- An update with a value rotates it. An update without one keeps it.
+
+Each value is opened only when it is handed over. What uses secrets:
+
+- MCP server definitions refer to them as `${NAME}` ([brain.md](brain.md#mcp-servers)). At a launch, the names are
+  looked up in the store first, then in the process environment, which still works for development. A secret
+  found in neither stops the launch.
+- The brain's credential is the secret `CLAUDE_CODE_OAUTH_TOKEN` (or `ANTHROPIC_API_KEY`).
+- The OIDC client secret.
+- Gateway tokens, once the gateways exist.
+
+## Configuration as resources
+
+Every part of the setup becomes a resource with an id, a JSON document and a `revision`. The `revision` is the
+ETag: updates need `If-Match`, and a stale one is a 412.
+
+| Resource | Id | Notes |
+|---|---|---|
+| `operator` | `me` | Who the assistant talks to: name, pronouns, languages, zone, persona. |
+| `persona` | `default` | Persona bundles. The base personality is the persona `base`. |
+| `source` | `telegram_chat` | Each source and its style rules. |
+| `status_field` | `activity` | Status fields, their values, hints and do-not-disturb flags. |
+| `ability` | `reminders` | What the brain can do, for the Front's prompt. |
+| `phrase_list` | `unsayable`, `register` | Patterns the Front checks. |
+| `mcp_server` | `orbit` | Claude Code server definition and deny list. |
+| `routine` | `morning` | Brain routines: cron, event or state trigger, and a description. |
+| `settings` | `front`, `brain`, `conversations` | One document each. |
+| `prompt` | `front`, `brain` | Versioned, see below. |
+| `secret` | `ORBIT_TOKEN` | Write-only, see above. |
+
+**Storage:**
+
+- Resources: a table keyed by (kind, id), holding the document, the revision, and when and by whom it was last
+  changed.
+- Prompts: their own tables, as go-spaceman's.
+- Writes: each one is checked against the whole setup in its transaction. A source can't be deleted while a
+  route names it, and a `brain.mcp` entry must name a server. Each write is audited and recorded in the change
+  feed.
+
+**Prompts** keep a draft and immutable numbered versions:
+
+- Saving a draft needs `If-Match`. Publishing makes the draft the next version.
+- Rolling back publishes an old body as a new version, and any two versions can be diffed.
+- Every Front and brain turn item records the prompt version it ran with, so feedback can be traced to the exact
+  text.
+
+**Seeding:**
+
+- `wisp seed --setup wisp.setup.yaml` fills an empty database.
+- `wisp import` replaces the stored setup.
+- `wisp export` writes the stored setup back as YAML.
+
+The current `setup`, `personas` and `operators` tables move into the resources in one migration.
+
+**Applying changes:** the runtime follows the change feed. When an operator's configuration changes, their hub is
+rebuilt as soon as it is idle (no turn running). The Front starts a fresh session, and brain sessions in flight
+finish with the configuration they started with. The UI shows when a change is waiting for an idle moment.
+
+## Conversations
+
+A **conversation** groups one interaction, so everything that happened in it can be found, read and reviewed
+together. Every item gets a `conversation` id next to its span and thread.
+
+**Where a conversation starts:**
+
+- **The operator speaks:** a message on a source with no open conversation for that operator starts one there.
+  Later messages on the same source join it while it is open.
+- **The brain starts:** a routine, a Pulse event or an API wake that starts a brain session starts a conversation
+  with origin `brain`, `event` or `api`. What that session tells the operator belongs to it.
+- **A call:** a live source (a call) is one conversation from the moment it goes live until it ends.
+
+**What belongs to it:**
+
+- The Front's turns, deliveries and tasks belong to the conversation of what they answer. A reply sent to another
+  source, such as a voice note while driving, stays in the same conversation.
+- A brain session started by a Front task inherits the conversation of the message that asked for it. So do its
+  tool calls, questions and notes.
+- A note that arrives after its conversation has ended starts a new one that `follows` the old one. A job that
+  takes a day reads as two linked conversations.
+
+**When it ends:**
+
+- **Text sources:** after a quiet gap. The default is 30 minutes, set per source in `settings/conversations`.
+- **Calls:** when the call ends.
+
+A conversation has an id (a ULID), the operator, its origin and first source, its start and last activity, its
+state (`open` or `ended`), what it follows, and a `playground` flag. Once it ends, a short summary for the list is
+made from its items: the first message or wake, how many turns and brain sessions, cost, and any problems. No
+model call is needed.
+
+**In the UI:**
+
+- **Conversations:** a list, filterable by operator, source, origin, date, feedback and problems.
+- **Conversation page:** a timeline of every item, nested by span: messages, Front turns with their envelope and
+  output, tasks, brain sessions with their thinking and tool calls, notes, and deliveries.
+
+## Feedback
+
+Operators review conversations and leave feedback, and that feedback drives changes to the prompts.
+
+- **Scope:** feedback is on a conversation, or on one item in it (a delivery, a note, a tool call).
+- **Content:**
+  - a rating: good or bad;
+  - labels from a fixed, editable list, such as `tone`, `too long`, `wrong source`, `wrong fact`,
+    `should not have asked`, `missed it`, `too slow`;
+  - a comment.
+- **Replies:** comments can be answered, so a thread can hold a question and its answer.
+- **State:** each piece of feedback is `open`, `acknowledged`, `resolved` or `won't fix`, with a resolution note.
+  A resolution can name the prompt version or commit that fixed it.
+
+The **Feedback** page lists open feedback across conversations, newest first, with a count in the navigation.
+
+**Reading it back:** feedback is read through the API or from the terminal:
+
+- `wisp feedback list --open` lists open feedback.
+- `wisp feedback show <id>` prints the conversation as Markdown, with its items, prompt versions and the feedback
+  in place.
+- `wisp feedback resolve <id> --note …` resolves it.
+
+A prompt change made from feedback goes through a prompt draft. The resolution names the published version.
+
+## Playground
+
+The playground is a page for trying the assistant without the gateways. It talks to the real hub of an operator
+you choose. Its deliveries come back to the page instead of going to Telegram or the desktop, and its
+conversations are flagged `playground`.
+
+**Sources:** each source the setup defines gets a pane:
+
+| Source | You send | You see |
+|---|---|---|
+| Telegram chat | text | the replies, styled as a chat |
+| Telegram voice note | a transcript, with a speech-to-text confidence | the voice note's text and its audio tags |
+| Telegram call / video call | lines of the call, with start and end | the live replies (three short sentences at most) |
+| Desktop companion | typed text or a push-to-talk transcript | the spoken line and the bubble |
+| Web chat, API | text | the replies |
+
+Real speech to text and text to speech come with the gateways, through go-x `speech`.
+
+**Controls:**
+
+- **Status:** place, activity, audio and quiet, which change how the Front routes and words things.
+- **Brain:** send a Pulse event, set a state, wake a session, and see the operator's brain sessions with their
+  holds.
+
+**Trace:** a pane follows the playground conversation's items live, and every conversation in it can be reviewed
+and commented on as above.
+
+Brain sessions in the playground use the operator's real MCP servers. The page says so. A "brain off" switch
+handles tasks the way `wisp chat --brain=false` does, printing them instead of running them.
+
+## Terraform
+
+Terraform manages the configuration through Terralink (`terraform-provider-terralink`, SDK `v0.2.0`), as go-orbit
+PR #40 tried it. There is no provider of our own.
+
+- **The link:** go-wisp publishes a Link named `wisp` at `/api/v1/terralink/`. It is off unless the setting is on.
+  Schema and discovery are readable without signing in. Every other call needs an API token, and each handler
+  checks the permission it needs.
+- **Handlers:** they call the same services as the API, so validation, the revision check, audit and the change
+  feed behave the same.
+- **Resources:** one per configuration resource above. `revision` is a computed attribute that is sent back as
+  `If-Match`. `id` is stable and import is supported.
+- **Prompts:** Terraform manages the latest published version. An apply saves a draft and publishes it.
+- **Secrets:** a write-only `value` with a `value_version`. Bumping the version sends a new value. The value never
+  appears in state, plans or logs.
+- **Tests:** `linktest` conformance runs in `make check`. A real Terraform run comes when the provider can be
+  released again.
+
+```hcl
+provider "tl" {
+  link     = "wisp"
+  endpoint = "https://wisp.example.com/api/v1/terralink"
+  headers  = { Authorization = "Bearer ${var.wisp_token}" }
+}
+
+resource "tl_wisp_mcp_server" "orbit" {
+  id         = "orbit"
+  definition = jsonencode({ type = "http", url = "https://orbit.example.com/mcp",
+                            headers = { Authorization = "Bearer $${ORBIT_TOKEN}" } })
+  deny       = ["delete_forever", "empty_trash"]
+}
+
+resource "tl_wisp_secret" "orbit" {
+  id            = "ORBIT_TOKEN"
+  value         = var.orbit_token   # write-only
+  value_version = 1
+}
+```
+
+## Web UI
+
+The UI uses go-spaceman's stack with go-orbit's colours.
+
+**Stack:**
+
+- React 19, Vite 8, TanStack Router (file routes), Query and Form, all as in go-spaceman.
+- Mantine 8 components and Tabler icons.
+- openapi-fetch with types generated from the OpenAPI document.
+
+**Look:** a Mantine theme built from go-orbit's tokens:
+
+- surfaces from `#0F1115` to `#212632`, an indigo accent (`#6366F1`), and the time, location, urgent and MCP
+  accents;
+- Inter and JetBrains Mono;
+- dark by default, with a light scheme behind a toggle, as go-spaceman has.
+
+**Layout:**
+
+- **Shell:** go-spaceman's: a slim top bar (live-feed badge, scheme toggle, account menu) and a collapsible
+  sidebar.
+- **Navigation:**
+  - Overview;
+  - Conversations;
+  - Feedback, with a count of open feedback;
+  - Playground;
+  - Brain, with live sessions and their holds;
+  - a **Configuration** hub: Operators, Personas, Front, Brain, Sources, Status, Abilities, Phrases, Prompts, MCP
+    servers, Routines;
+  - an **Access** hub: Accounts, API tokens, Secrets;
+  - Audit.
+
+**Pages:**
+
+- Lists are tables. Editing happens in forms that send `If-Match`, and a conflict offers to reload.
+- Prompts have go-spaceman's draft card with publish, version list, diff and roll back.
+- Secrets show their name, version and rotation time, with a write-only field to set a new value.
+- The change feed keeps open pages current.
+
+**Build:**
+
+- The source is in `ui/`, and Vite builds to `ui/dist`.
+- `ui/embed_ui.go` (build tag `embedui`, as go-spaceman's) embeds the build. Without the tag, the binary serves a
+  "UI not built" page.
+- `make ui` builds it, `make build` builds the UI and the binary, and `ui-check` runs `tsc`, the Vitest tests and
+  the drift check of the generated types.
+
+## Order of work
+
+1. **Data:**
+   - one migration for the resources, prompts with versions, secrets (`sqlkeystore`), conversations, feedback,
+     and the change feed;
+   - seeding, import and export moved onto the resources.
+2. **Conversations in the runtime:** ids on every item; the hub and the brain open, join and end conversations;
+   prompt versions on turn items.
+3. **`wisp serve` with the API:**
+   - the configuration resources, prompts, secrets, conversations, items, feedback, brain sessions and the
+     playground endpoints;
+   - the change feed;
+   - token auth.
+4. **The UI:** the shell and theme, conversations and feedback, the configuration and access pages, then the
+   playground.
+5. **Sign-in** with go-x `auth/webapi` and `auth/sqlstore` once they are released.
+6. **Terralink.**
+
+Requested from go-x so far:
+
+- `auth/sqlstore`;
+- `auth/webapi`;
+- `claude/headless` `WithLaunch`.
