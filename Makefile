@@ -1,0 +1,139 @@
+SHELL := /usr/bin/env bash
+.SHELLFLAGS := -eu -o pipefail -c
+GO ?= go
+PNPM ?= pnpm
+CARGO ?= cargo
+PYTHON ?= python3
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+LDFLAGS := -s -w -X main.version=$(VERSION)
+BIN := bin/wisp
+
+# Pinned tools, installed into .bin/ by `make tools` (and on demand by the targets that need them). These are the only
+# version pins for them: CI runs the same targets.
+TOOLS_BIN := $(CURDIR)/.bin
+GOLANGCI_LINT_VERSION := v2.15.0
+GOVULNCHECK_VERSION := v1.10.0
+ACTIONLINT_VERSION := v1.7.12
+GORELEASER_VERSION := v2.20.5
+# Each tool is installed into a directory named after its version, so changing a pin installs the new version.
+GOLANGCI := $(TOOLS_BIN)/golangci-lint-$(GOLANGCI_LINT_VERSION)/golangci-lint
+GOVULNCHECK := $(TOOLS_BIN)/govulncheck-$(GOVULNCHECK_VERSION)/govulncheck
+ACTIONLINT := $(TOOLS_BIN)/actionlint-$(ACTIONLINT_VERSION)/actionlint
+
+# The companion and the UI are checked only once they are projects; until then their targets say so and succeed.
+HAS_COMPANION := $(wildcard companion/Cargo.toml)
+HAS_UI := $(wildcard ui/pnpm-lock.yaml)
+
+.PHONY: all tools build test test-go race vet lint golint lint-actions fmt fmt-check gen gen-check generate \
+	generate-check vuln leak-check companion-check ui-check test-companion test-ui check release-snapshot clean
+
+all: build
+
+# ---- Tools ----
+tools: $(GOLANGCI) $(GOVULNCHECK) $(ACTIONLINT)
+
+$(GOLANGCI):
+	GOBIN=$(dir $@) $(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+
+$(GOVULNCHECK):
+	GOBIN=$(dir $@) $(GO) install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
+
+$(ACTIONLINT):
+	GOBIN=$(dir $@) $(GO) install github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)
+
+# ---- Build and test ----
+build:
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN) ./cmd/wisp
+
+test: test-go test-companion test-ui
+
+test-go:
+	$(GO) test ./...
+
+race:
+	$(GO) test -race -count=1 ./...
+
+vet:
+	$(GO) vet ./...
+
+# ---- Format and lint ----
+fmt: $(GOLANGCI)
+	$(GOLANGCI) fmt ./...
+ifneq ($(HAS_COMPANION),)
+	cd companion && $(CARGO) fmt --all
+endif
+
+fmt-check: $(GOLANGCI)
+	$(GOLANGCI) fmt --diff ./...
+
+lint: golint lint-actions
+
+golint: $(GOLANGCI)
+	$(GOLANGCI) run ./...
+
+lint-actions: $(ACTIONLINT)
+	$(ACTIONLINT)
+
+vuln: $(GOVULNCHECK)
+	$(GOVULNCHECK) ./...
+
+leak-check:
+	$(PYTHON) -I scripts/leak-check.py
+
+# ---- Generated files ----
+# Regenerate committed artefacts derived from code. Nothing is generated yet; generators (go generate directives,
+# schema-derived types) are added to `gen` as they land.
+gen:
+	$(GO) generate ./...
+
+# Fails when regenerating changes a tracked file.
+gen-check: gen
+	@git diff --exit-code || { echo "gen-check: generated files are out of date; run make gen and commit the result"; exit 1; }
+
+# The names the bootstrap task uses; `gen` and `gen-check` are the house names (go-orbit, go-playhead, go-x).
+generate: gen
+generate-check: gen-check
+
+# ---- Companion (Rust) and UI (TypeScript) ----
+companion-check:
+ifeq ($(HAS_COMPANION),)
+	@echo "companion-check: skipped (no companion/Cargo.toml yet)"
+else
+	cd companion && $(CARGO) fmt --all --check
+	cd companion && $(CARGO) clippy --workspace --all-targets --locked -- -D warnings
+	cd companion && $(CARGO) test --workspace --locked
+endif
+
+test-companion:
+ifeq ($(HAS_COMPANION),)
+	@echo "test-companion: skipped (no companion/Cargo.toml yet)"
+else
+	cd companion && $(CARGO) test --workspace --locked
+endif
+
+ui-check:
+ifeq ($(HAS_UI),)
+	@echo "ui-check: skipped (no ui/pnpm-lock.yaml yet)"
+else
+	cd ui && $(PNPM) install --frozen-lockfile
+	cd ui && $(PNPM) run typecheck && $(PNPM) run lint && $(PNPM) run test && $(PNPM) run build
+endif
+
+test-ui:
+ifeq ($(HAS_UI),)
+	@echo "test-ui: skipped (no ui/pnpm-lock.yaml yet)"
+else
+	cd ui && $(PNPM) run test
+endif
+
+# ---- The gate ----
+# Everything CI runs, in one command. Ordered to fail fast: the static checks first, then the tests and the build.
+check: fmt-check vet lint gen-check leak-check race vuln companion-check ui-check build
+
+# ---- Release ----
+# Local snapshot of the release archives in dist/ (never published). CI releases only from pushed v* tags.
+release-snapshot:
+	$(GO) run github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION) release --snapshot --clean
+
+clean:
+	rm -rf bin dist

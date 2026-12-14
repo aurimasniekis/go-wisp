@@ -1,0 +1,10 @@
+# Private names that must never appear in this repository, as salted SHA-256
+# hashes (one per line; '#' starts a comment). scripts/leak-check.py checks
+# every file against them.
+#
+# Add an entry with:
+#   python3 -I scripts/leak-check.py --hash
+# and give it a comment that does not reveal the name, for example:
+#   <hash>  # persona name, added 2026-12-14
+#
+# See docs/dev/conventions.md#leak-check.
