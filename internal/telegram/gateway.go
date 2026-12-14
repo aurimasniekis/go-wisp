@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/telegram/td"
@@ -52,8 +55,11 @@ type GatewayConfig struct {
 	Calls      Calls // nil: calls are off
 	Assistants Assistants
 	Voice      *voice.Holder
-	Log        *slog.Logger
-	Now        func() time.Time
+	// Attachments keeps the files operators send; nil passes on only their
+	// captions.
+	Attachments *attachment.Store
+	Log         *slog.Logger
+	Now         func() time.Time
 }
 
 // Gateway is the Telegram gateway.
@@ -205,19 +211,31 @@ type incoming struct {
 			Type   string   `json:"@type"`
 			UserID td.Int64 `json:"user_id"`
 		} `json:"sender_id"`
-		Content struct {
-			Type string `json:"@type"`
-			Text struct {
-				Text string `json:"text"`
-			} `json:"text"`
-			Caption struct {
-				Text string `json:"text"`
-			} `json:"caption"`
-			VoiceNote struct {
-				Duration int `json:"duration"`
-			} `json:"voice_note"`
-		} `json:"content"`
+		Content incomingContent `json:"content"`
 	} `json:"message"`
+}
+
+// incomingContent is a message's content.
+type incomingContent struct {
+	Type string `json:"@type"`
+	Text struct {
+		Text string `json:"text"`
+	} `json:"text"`
+	Caption struct {
+		Text string `json:"text"`
+	} `json:"caption"`
+	Photo struct {
+		Sizes []struct {
+			Photo td.File `json:"photo"`
+		} `json:"sizes"`
+	} `json:"photo"`
+	Document  mediaFile `json:"document"`
+	Audio     mediaFile `json:"audio"`
+	Video     mediaFile `json:"video"`
+	Animation mediaFile `json:"animation"`
+	VoiceNote struct {
+		Duration int `json:"duration"`
+	} `json:"voice_note"`
 }
 
 func (g *Gateway) message(ctx context.Context, raw json.RawMessage) {
@@ -257,10 +275,96 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage) {
 	default:
 		text := m.Content.Caption.Text
 		g.received(op, id, SourceChat, "file", text)
-		if text != "" {
-			g.inbox(op.ID, func() { g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: text, At: g.cfg.Now()}) })
+		kind, file, ok := m.Content.file()
+		if !ok || g.cfg.Attachments == nil {
+			if text != "" {
+				g.inbox(op.ID, func() { g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: text, At: g.cfg.Now()}) })
+			}
+			return
 		}
+		g.inbox(op.ID, func() {
+			line := g.keep(ctx, op, id, kind, file)
+			g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: strings.TrimSpace(text + "\n" + line), At: g.cfg.Now()})
+		})
 	}
+}
+
+// mediaFile is a document, an audio, a video or an animation.
+type mediaFile struct {
+	Name string `json:"file_name"`
+	MIME string `json:"mime_type"`
+	// One of these is the file, by the content's type.
+	Document  td.File `json:"document"`
+	Audio     td.File `json:"audio"`
+	Video     td.File `json:"video"`
+	Animation td.File `json:"animation"`
+}
+
+type fileRef struct {
+	id         int32
+	size       int64
+	name, mime string
+}
+
+// file picks a message's file: the largest photo size, or the media's.
+func (c incomingContent) file() (string, fileRef, bool) {
+	switch c.Type {
+	case "messagePhoto":
+		if n := len(c.Photo.Sizes); n > 0 {
+			f := c.Photo.Sizes[n-1].Photo
+			return "photo", fileRef{id: f.ID, size: max(f.Size, f.Expected), mime: "image/jpeg"}, true
+		}
+	case "messageDocument":
+		return "document", c.Document.ref(c.Document.Document), true
+	case "messageAudio":
+		return "audio", c.Audio.ref(c.Audio.Audio), true
+	case "messageVideo":
+		return "video", c.Video.ref(c.Video.Video), true
+	case "messageAnimation":
+		return "animation", c.Animation.ref(c.Animation.Animation), true
+	}
+	return "", fileRef{}, false
+}
+
+func (m mediaFile) ref(f td.File) fileRef {
+	return fileRef{id: f.ID, size: max(f.Size, f.Expected), name: m.Name, mime: m.MIME}
+}
+
+// keep downloads a file into the attachments and returns the line naming
+// it in the message, or one saying why it isn't there.
+func (g *Gateway) keep(ctx context.Context, op persona.Operator, id, kind string, f fileRef) string {
+	if f.size > attachment.MaxSize {
+		g.problem(op.ID, SourceChat, "file not kept", fmt.Errorf("%s: %w", attachment.HumanSize(f.size), attachment.ErrTooLarge))
+		return fmt.Sprintf("[%s: %s, too large to keep]", kind, attachment.HumanSize(f.size))
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	a, err := g.download(ctx, op, id, kind, f)
+	if err != nil {
+		g.problem(op.ID, SourceChat, "file not kept", err)
+		return fmt.Sprintf("[%s: could not be downloaded]", kind)
+	}
+	g.emit(op.ID, "", SourceChat, "telegram.file", map[string]any{"message": id, "attachment": a.ID, "kind": kind,
+		"name": a.Name, "mime": a.MIME, "size": a.Size})
+	return a.Line()
+}
+
+func (g *Gateway) download(ctx context.Context, op persona.Operator, id, kind string, f fileRef) (attachment.Attachment, error) {
+	path, err := g.cfg.Client.Download(ctx, f.id)
+	if err != nil {
+		return attachment.Attachment{}, err
+	}
+	r, err := os.Open(path) //nolint:gosec // TDLib's own file
+	if err != nil {
+		return attachment.Attachment{}, err
+	}
+	defer r.Close()
+	name := f.name
+	if name == "" && kind != "photo" {
+		name = filepath.Base(path)
+	}
+	return g.cfg.Attachments.Save(attachment.Attachment{Operator: op.ID, Kind: kind, Name: name, MIME: f.mime,
+		Source: SourceChat, Message: id}, r)
 }
 
 func (g *Gateway) received(op persona.Operator, id, source, kind, text string) {

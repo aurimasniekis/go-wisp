@@ -20,6 +20,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/aurimasniekis/go-wisp/internal/assistant"
+	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/live"
@@ -239,6 +240,7 @@ type telegramParts struct {
 	Keyring *keyring.Keyring
 	Voice   *voice.Holder
 	Workers brain.Workers
+	Files   *attachment.Store
 	Items   trace.Sink
 	Bus     *pubsub.Bus[changefeed.Change]
 	Log     *slog.Logger
@@ -251,8 +253,10 @@ type telegramParts struct {
 // assistants, for the console's brain page.
 func startTelegram(ctx context.Context, p telegramParts) (svc *telegram.Service, lm *live.Manager, stop func()) {
 	conn, log, bus := p.DB, p.Log, p.Bus
-	lm = live.New(live.Config{DB: conn, Items: p.Items, Lookup: p.Lookup, Workers: p.Workers, Log: log})
-	svc = telegram.NewService(telegramConfig(conn, p.DataDir, p.LibDir, p.Lookup, p.Keyring, lm, p.Voice, log))
+	lm = live.New(live.Config{DB: conn, Items: p.Items, Lookup: p.Lookup, Workers: p.Workers, Attachments: p.Files, Log: log})
+	cfg := telegramConfig(conn, p.DataDir, p.LibDir, p.Lookup, p.Keyring, lm, p.Voice, log)
+	cfg.Attachments = p.Files
+	svc = telegram.NewService(cfg)
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	start := func() {

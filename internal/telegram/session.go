@@ -265,6 +265,9 @@ func (sc *sessionClient) DiscardCall(ctx context.Context, id int32, d td.Discard
 func (sc *sessionClient) SendCallSignalingData(ctx context.Context, id int32, data []byte) error {
 	return sc.c().SendCallSignalingData(ctx, id, data)
 }
+func (sc *sessionClient) Download(ctx context.Context, fileID int32) (string, error) {
+	return sc.c().Download(ctx, fileID)
+}
 
 // Close stops TDLib.
 func (s *Session) Close(ctx context.Context) error {

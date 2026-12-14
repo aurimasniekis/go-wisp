@@ -130,7 +130,7 @@ reason). Operators that could not be found are listed on the console page.
   chat instead.
 - **Hanging up:** either side; the source stops being live and the conversation notes it. A call that fails
   to connect becomes a problem item.
-- **Files** (photos, documents) are recorded and their captions passed on; reading them comes later.
+- **Files** (photos, documents, audio, video, animations): see [Files](#files).
 - **Voice notes** wait for an Ogg Opus decoder and encoder (go-x `audio/oggopus`). Until then a voice note in
   is answered in the chat ("I can't listen to voice notes yet…", or the `stt_down` line when speech to text is
   down) with a `telegram.problem` item, and a voice note out fails, so the live assistant sends its text
@@ -138,12 +138,23 @@ reason). Operators that could not be found are listed on the console page.
 - **Video calls** are taken as voice calls; `telegram_video_call` deliveries go to the call like
   `telegram_call`'s.
 
+### Files
+
+A file an operator sends is downloaded (TDLib, up to 2 minutes) into `<data>/attachments/<operator>/<id>/` (up to 20
+MiB; larger ones are noted and a `telegram.problem` recorded), with a `telegram.file` item. The message the Front
+gets is the caption and a line naming it, `[photo f-…: photo.jpg, 120 KB]`. The Front can't open files: it hands
+them to the brain in a task, and the brain's `attachment` tool shows an image or a text file, or `start_worker`
+gives files to a worker ([brain.md](brain.md#session-tools)). The console serves them at
+`GET /api/v1/attachments/{operator}/{id}` (area `attachments`): images inline, anything else as a download, never
+as a page. They are deleted with the conversations (`keep`).
+
 ### Items
 
 `telegram.message` (in or out, the Telegram message id, kind: text, voice, file, and the length; never the
 text, which the turn's own items have), `telegram.call` (states: ringing, accepted, declined, connected,
 degraded with the side and the hang-up delay, recovered, barge_in, ended with the reason and duration),
-`telegram.ignored` (a message or call from someone who is not an operator, in the `telegram` trace), and
+`telegram.file` (a file kept: its attachment id, kind, name, type and size), `telegram.ignored` (a message or call
+from someone who is not an operator, in the `telegram` trace), and
 `telegram.problem`. Items about an operator go in the operator's live conversation. Speech items are in
 [voice.md](voice.md).
 

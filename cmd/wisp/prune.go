@@ -7,6 +7,7 @@ import (
 
 	"github.com/aurimasniekis/go-x/audit"
 
+	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/auditlog"
 	"github.com/aurimasniekis/go-wisp/internal/conversation"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
@@ -15,12 +16,13 @@ import (
 )
 
 // keepConversations deletes conversations past the conversations settings'
-// keep, with their items and their workers, every hour until ctx ends.
-func keepConversations(ctx context.Context, conn *store.DB, workers *worker.Manager, log *auditlog.Log, l *slog.Logger) {
+// keep, with their items, their workers and the files sent as long ago,
+// every hour until ctx ends.
+func keepConversations(ctx context.Context, conn *store.DB, workers *worker.Manager, files *attachment.Store, log *auditlog.Log, l *slog.Logger) {
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {
-		pruneOnce(ctx, conn, workers, log, l, time.Now())
+		pruneOnce(ctx, conn, workers, files, log, l, time.Now())
 		select {
 		case <-ctx.Done():
 			return
@@ -30,10 +32,16 @@ func keepConversations(ctx context.Context, conn *store.DB, workers *worker.Mana
 }
 
 // pruneOnce prunes what is due at now.
-func pruneOnce(ctx context.Context, conn *store.DB, workers *worker.Manager, log *auditlog.Log, l *slog.Logger, now time.Time) {
+func pruneOnce(ctx context.Context, conn *store.DB, workers *worker.Manager, files *attachment.Store, log *auditlog.Log, l *slog.Logger, now time.Time) {
 	d, err := setup.FromResources(ctx, conn.Read())
 	if err != nil || d.Conversations.Keep <= 0 {
 		return
+	}
+	removed := 0
+	if files != nil {
+		if removed, err = files.Prune(now.Add(-d.Conversations.Keep)); err != nil {
+			l.Warn("pruning attachments failed", "err", err)
+		}
 	}
 	var total conversation.Pruned
 	forgot := 0
@@ -56,11 +64,12 @@ func pruneOnce(ctx context.Context, conn *store.DB, workers *worker.Manager, log
 			break
 		}
 	}
-	if total.Conversations == 0 {
+	if total.Conversations == 0 && removed == 0 {
 		return
 	}
-	l.Info("pruned conversations", "conversations", total.Conversations, "items", total.Items, "workers", forgot, "keep", d.Conversations.Keep)
+	l.Info("pruned conversations", "conversations", total.Conversations, "items", total.Items, "workers", forgot, "attachments", removed, "keep", d.Conversations.Keep)
 	_ = log.Recorder().Record(ctx, audit.Event{Action: "conversations.prune", Actor: audit.Actor{Kind: audit.KindSystem, Name: "retention"},
-		Target:  audit.Target{Kind: "conversations"},
-		Details: map[string]any{"conversations": total.Conversations, "items": total.Items, "workers": forgot, "keep": d.Conversations.Keep.String()}})
+		Target: audit.Target{Kind: "conversations"},
+		Details: map[string]any{"conversations": total.Conversations, "items": total.Items, "workers": forgot, "attachments": removed,
+			"keep": d.Conversations.Keep.String()}})
 }

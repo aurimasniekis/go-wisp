@@ -45,6 +45,14 @@ export function fmtMs(ms: unknown): string {
   return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`
 }
 
+/** A size in bytes for people: 512 B, 120 KB, 3.4 MB. */
+export function fmtBytes(n: unknown): string {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return '—'
+  if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(1)} MB`
+  if (n >= 1 << 10) return `${Math.floor(n / (1 << 10))} KB`
+  return `${n} B`
+}
+
 /** A long id shortened for tables; the full id stays in the title attribute. */
 export function shortId(id: string | undefined, n = 8): string {
   if (!id) return ''

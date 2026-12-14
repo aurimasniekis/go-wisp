@@ -22,6 +22,8 @@ type Client interface {
 	AcceptCall(ctx context.Context, callID int32) error
 	DiscardCall(ctx context.Context, callID int32, d td.Discard) error
 	SendCallSignalingData(ctx context.Context, callID int32, data []byte) error
+	// Download fetches a file whole and returns its path on disk.
+	Download(ctx context.Context, fileID int32) (string, error)
 }
 
 // MediaEvents receive a call's media events. They must not block.
@@ -74,6 +76,17 @@ func (t *tdClient) SendText(ctx context.Context, userID int64, markdown string) 
 	}
 	m, err := t.c.SendText(ctx, userID, ft)
 	return m.ID, err
+}
+
+func (t *tdClient) Download(ctx context.Context, fileID int32) (string, error) {
+	f, err := t.c.DownloadFile(ctx, fileID)
+	if err != nil {
+		return "", err
+	}
+	if !f.Local.Downloaded || f.Local.Path == "" {
+		return "", errors.New("telegram: the download did not finish")
+	}
+	return f.Local.Path, nil
 }
 
 func (t *tdClient) Resolve(ctx context.Context, p Peer) (int64, error) {

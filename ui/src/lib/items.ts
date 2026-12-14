@@ -1,5 +1,5 @@
 import type { Item } from '@/api/client'
-import { fmtCost, fmtMs } from './format'
+import { fmtBytes, fmtCost, fmtMs } from './format'
 import type { CodeLang } from './highlight'
 import { dataOf, str } from './timeline'
 
@@ -24,6 +24,8 @@ export function describe(it: Item): { title: string; text?: string; lang?: CodeL
       return { title: `Telegram ${str(d.direction) === 'out' ? 'sent' : 'received'} ${str(d.kind) || 'message'}${typeof d.chars === 'number' ? ` · ${d.chars} characters` : ''}${typeof d.duration_s === 'number' ? ` · ${d.duration_s} s` : ''}` }
     case 'telegram.call':
       return { title: `Call ${str(d.direction) === 'out' ? 'out' : 'in'}: ${str(d.state).replace('_', ' ')}${d.side ? ` (${str(d.side) === 'tts' ? 'text to speech' : 'speech to text'})` : ''}${typeof d.duration_s === 'number' && d.duration_s > 0 ? ` · ${d.duration_s} s` : ''}`, text: str(d.reason) || str(d.opening) || undefined }
+    case 'telegram.file':
+      return { title: `Telegram: kept a ${str(d.kind)}, ${str(d.name)} (${fmtBytes(d.size)})`, text: str(d.attachment) }
     case 'telegram.ignored':
       return { title: `Telegram: ignored a ${str(d.kind) || 'message'} from user ${str(d.user)}`, text: str(d.why) }
     case 'telegram.problem':

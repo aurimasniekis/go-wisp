@@ -8,6 +8,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Files from Telegram ([docs/gateways.md](docs/gateways.md#files)): photos, documents, audio and video are kept
+  as attachments and named in the message; the brain's `attachment` tool shows images and text files, and
+  `start_worker` can give files to a worker. Served to the console, deleted with the conversations.
 - Live checks of every answer ([docs/front.md](docs/front.md)): the spike's style and leak checks, ported; style
   problems are recorded (`front.check`), leaks are sent back for another answer. `checks` in the front settings.
 - Front restarts ([docs/front.md](docs/front.md)): a turn whose session fails is retried once on a fresh session,

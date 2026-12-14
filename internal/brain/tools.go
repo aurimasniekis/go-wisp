@@ -31,6 +31,9 @@ func (s *Supervisor) server(ss *session) *mcp.Server {
 	if s.cfg.Workers != nil {
 		s.addWorkerTools(srv, t)
 	}
+	if s.cfg.Attachments != nil {
+		s.addFileTools(srv, t)
+	}
 	return srv
 }
 

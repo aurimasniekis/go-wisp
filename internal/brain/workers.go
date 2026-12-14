@@ -63,6 +63,8 @@ func (t *tools) mine(tool, id string) (Workers, worker.Info, error) {
 type startWorkerIn struct {
 	Goal string `json:"goal" jsonschema:"the worker's first message: the task, what done looks like, and anything it must not do"`
 	Repo string `json:"repo,omitempty" jsonschema:"a configured repository to work in (a fresh copy); empty starts in an empty directory"`
+	// Attachments are files the operator sent, copied into attachments/.
+	Attachments []string `json:"attachments,omitempty" jsonschema:"ids of files the operator sent (f-...), copied into the worker's attachments/ folder"`
 }
 
 func (t *tools) startWorker(ctx context.Context, in startWorkerIn) (any, error) {
@@ -76,7 +78,11 @@ func (t *tools) startWorker(ctx context.Context, in startWorkerIn) (any, error) 
 	if finished {
 		return nil, t.refuse("start_worker", errors.New("this session has finished"))
 	}
-	info, err := w.Start(ctx, worker.Spec{Operator: t.s.cfg.Operator, Thread: t.ss.thread, Goal: in.Goal, Repo: in.Repo})
+	files, err := t.attachmentFiles(in.Attachments)
+	if err != nil {
+		return nil, t.refuse("start_worker", err)
+	}
+	info, err := w.Start(ctx, worker.Spec{Operator: t.s.cfg.Operator, Thread: t.ss.thread, Goal: in.Goal, Repo: in.Repo, Files: files})
 	if err != nil {
 		return nil, t.refuse("start_worker", err)
 	}

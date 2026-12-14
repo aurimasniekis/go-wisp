@@ -18,6 +18,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 
+	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/audiostore"
 	"github.com/aurimasniekis/go-wisp/internal/auditlog"
 	"github.com/aurimasniekis/go-wisp/internal/config"
@@ -77,6 +78,8 @@ type Deps struct {
 	Chats map[string]*webchat.Gateway
 	// Audit is the audit log; nil records nothing and turns its endpoints off.
 	Audit *auditlog.Log
+	// Attachments are the files operators sent; nil serves none.
+	Attachments *attachment.Store
 }
 
 // Config is the OpenAPI description's configuration.
@@ -104,6 +107,7 @@ func Handler(d *Deps) (http.Handler, huma.API) {
 	mux.Handle("GET "+Prefix+"/watch", changefeed.Handler(d.DB.Read(), d.Bus))
 	mux.HandleFunc("GET "+Prefix+"/playground/{operator}/events", d.playgroundEvents)
 	mux.HandleFunc("GET "+Prefix+"/chat/{operator}/stream", d.chatStream)
+	mux.HandleFunc("GET "+Prefix+"/attachments/{operator}/{id}", d.attachment)
 	mux.HandleFunc("GET "+Prefix+"/audio/{id}", d.audio)
 	mux.HandleFunc("GET "+Prefix+"/workers/{id}/recording/stream", d.workerStream)
 	mux.HandleFunc("GET "+Prefix+"/workers/{id}/recording/asciicast", d.workerAsciicast)

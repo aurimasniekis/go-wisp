@@ -22,6 +22,7 @@ import (
 	"github.com/aurimasniekis/go-x/spa"
 
 	"github.com/aurimasniekis/go-wisp/internal/api"
+	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/auditlog"
 	"github.com/aurimasniekis/go-wisp/internal/config"
 	"github.com/aurimasniekis/go-wisp/internal/feedback"
@@ -120,11 +121,12 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	if d.Workers != nil {
 		defer d.Workers.Close()
 	}
+	d.Attachments = attachment.New(filepath.Join(dataDir, "attachments"))
 	// The live assistants answer operators on Telegram, when it is enabled.
 	liveItems := trace.NewDBSink(conn, log)
 	defer liveItems.Close()
 	tg, lm, stopTelegram := startTelegram(ctx, telegramParts{DB: conn, DataDir: dataDir, LibDir: *libDir, Lookup: lookupFrom(ctx, d.Secrets),
-		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Items: metrics.Items(liveItems), Bus: bus, Log: log})
+		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Files: d.Attachments, Items: metrics.Items(liveItems), Bus: bus, Log: log})
 	defer stopTelegram()
 	d.Telegram, d.Live = tg, lm
 	d.Chats = map[string]*webchat.Gateway{webchat.Source: webchat.New("web"), webchat.APISource: webchat.New("api")}
@@ -140,7 +142,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	go d.SignIn.Purge(ctx, 10*time.Minute)
 	go d.SignIn.FollowAccounts(ctx, 2*time.Second)
 	go keepSignIn(ctx, d.SignIn, bus, log)
-	go keepConversations(ctx, conn, d.Workers, d.Audit, log)
+	go keepConversations(ctx, conn, d.Workers, d.Attachments, d.Audit, log)
 	if n, err := d.SignIn.Accounts.Count(ctx); err == nil && n == 0 {
 		log.Warn("there is no account yet: add one with wisp account add <username>")
 	}

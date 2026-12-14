@@ -495,3 +495,21 @@ func TestTakeover(t *testing.T) {
 		t.Fatalf("stopped while taken over: %+v %v", stopped, err)
 	}
 }
+
+func TestStartWithFiles(t *testing.T) {
+	r := newRig(t, nil)
+	src := filepath.Join(t.TempDir(), "stored")
+	if err := os.WriteFile(src, []byte("%PDF"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	in, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "sum it", Files: []File{{Name: "../invoice.pdf", Path: src}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(in.Dir, "attachments", "invoice.pdf")); err != nil || string(b) != "%PDF" {
+		t.Fatalf("given file: %q %v", b, err)
+	}
+	if _, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "x", Files: []File{{Name: "a", Path: filepath.Join(t.TempDir(), "missing")}}}); err == nil {
+		t.Fatal("a missing file: no error")
+	}
+}

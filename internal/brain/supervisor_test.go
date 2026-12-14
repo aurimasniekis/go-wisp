@@ -3,6 +3,7 @@ package brain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -76,7 +77,16 @@ func (c *fakeConv) Turn(ctx context.Context, text string) (TurnResult, error) {
 			c.f.t.Errorf("%s/%s: %v", server, tool, err)
 			return ""
 		}
-		out := r.Content[0].(*mcp.TextContent).Text
+		var parts []string
+		for _, c := range r.Content {
+			switch c := c.(type) {
+			case *mcp.TextContent:
+				parts = append(parts, c.Text)
+			case *mcp.ImageContent:
+				parts = append(parts, fmt.Sprintf("<image %s, %d bytes>", c.MIMEType, len(c.Data)))
+			}
+		}
+		out := strings.Join(parts, "\n")
 		in, _ := json.Marshal(args)
 		res.Tools = append(res.Tools, ToolCall{Name: "mcp__" + server + "__" + tool, Input: in, Output: out, IsError: r.IsError})
 		if r.IsError {

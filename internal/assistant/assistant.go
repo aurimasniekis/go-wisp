@@ -55,6 +55,9 @@ type Options struct {
 	KeepSession bool
 	// Workers gives the brain's sessions workers; nil gives them none.
 	Workers brain.Workers
+	// Attachments are the files operators sent, for the brain's attachment
+	// tool; nil leaves it out.
+	Attachments brain.Attachments
 	// State keeps the brain's sessions across restarts; nil keeps them in
 	// memory.
 	State brain.Store
@@ -148,7 +151,7 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	h, err := hub.New(hub.Config{Front: fcfg, Deliver: o.Deliver, Log: o.Log,
 		Brain: brain.Config{Engine: eng, Model: d.Brain.Model, Location: loc, TurnTimeout: d.Brain.TurnTimeout,
 			AskWait: d.Brain.AskWait, Routines: d.Brain.Routines, Prompt: d.BrainPrompt, PromptRef: d.Prompts[prompts.Brain],
-			Workers: o.Workers, Store: o.State, MCP: d.Brain.MCP, AbilityMCP: abilityMCP(d.Catalog.Abilities)}})
+			Workers: o.Workers, Attachments: o.Attachments, Store: o.State, MCP: d.Brain.MCP, AbilityMCP: abilityMCP(d.Catalog.Abilities)}})
 	if err != nil {
 		_ = stop()
 		return nil, err

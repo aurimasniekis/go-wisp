@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -270,4 +271,42 @@ func (m *Manager) prepare(ctx context.Context, repos map[string]string, repo, di
 		return fmt.Errorf("worker: copy %s: %w", repo, err)
 	}
 	return nil
+}
+
+// giveFiles copies files into dir/attachments.
+func giveFiles(dir string, files []File) error {
+	if len(files) == 0 {
+		return nil
+	}
+	to := filepath.Join(dir, "attachments")
+	if err := os.MkdirAll(to, 0o700); err != nil {
+		return fmt.Errorf("worker: %w", err)
+	}
+	for _, f := range files {
+		name := filepath.Base(f.Name)
+		if name == "." || name == ".." || name == "/" {
+			return fmt.Errorf("worker: a file without a name (%q)", f.Name)
+		}
+		if err := copyFile(f.Path, filepath.Join(to, name)); err != nil {
+			return fmt.Errorf("worker: give %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func copyFile(from, to string) error {
+	src, err := os.Open(from) //nolint:gosec // the caller's file
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) //nolint:gosec // in the worker's directory
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		_ = dst.Close()
+		return err
+	}
+	return dst.Close()
 }

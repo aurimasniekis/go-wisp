@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/aurimasniekis/go-x/speech"
 	"github.com/aurimasniekis/go-x/speech/speechtest"
 
+	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/audiostore"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
@@ -42,6 +44,7 @@ type fakeClient struct {
 	accepted  []int32
 	discarded []int32
 	signals   int
+	files     map[int32]string // id → path, for Download
 }
 
 func (f *fakeClient) SendText(_ context.Context, user int64, text string) (int64, error) {
@@ -52,6 +55,16 @@ func (f *fakeClient) SendText(_ context.Context, user int64, text string) (int64
 	}
 	f.sent = append(f.sent, text)
 	return int64(len(f.sent)), nil
+}
+
+func (f *fakeClient) Download(_ context.Context, id int32) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p, ok := f.files[id]
+	if !ok {
+		return "", errors.New("no such file")
+	}
+	return p, nil
 }
 
 func (f *fakeClient) Resolve(_ context.Context, p Peer) (int64, error) {
@@ -547,5 +560,49 @@ func TestCallsOff(t *testing.T) {
 	}
 	if st := f.callStates(); len(st) != 1 || st[0] != "declined" {
 		t.Fatalf("states %v", st)
+	}
+}
+
+func TestFiles(t *testing.T) {
+	f := newGateway(t, voiceFor(t, ttsOnly(), &speechtest.Synthesizer{}, nil))
+	store := attachment.New(t.TempDir())
+	f.g.cfg.Attachments = store
+	dl := filepath.Join(t.TempDir(), "tdlib-file")
+	if err := os.WriteFile(dl, []byte("%PDF-1.7 fake"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.client.files = map[int32]string{5: dl, 6: dl}
+	ctx := t.Context()
+	media := func(id int64, content map[string]any) td.Update {
+		return update("updateNewMessage", map[string]any{"message": map[string]any{"id": id, "chat_id": samUser,
+			"sender_id": map[string]any{"@type": "messageSenderUser", "user_id": samUser}, "content": content}})
+	}
+	f.g.Handle(ctx, media(21, map[string]any{"@type": "messageDocument", "caption": map[string]any{"text": "the invoice"},
+		"document": map[string]any{"file_name": "invoice.pdf", "mime_type": "application/pdf", "document": map[string]any{"id": 5, "size": 13}}}))
+	f.g.Handle(ctx, media(22, map[string]any{"@type": "messagePhoto",
+		"photo": map[string]any{"sizes": []any{map[string]any{"photo": map[string]any{"id": 4, "size": 10}}, map[string]any{"photo": map[string]any{"id": 6, "size": 13}}}}}))
+	f.g.Handle(ctx, media(23, map[string]any{"@type": "messageVideo",
+		"video": map[string]any{"file_name": "big.mp4", "video": map[string]any{"id": 7, "size": attachment.MaxSize + 1}}}))
+	eventually(t, "three messages", func() bool { return len(f.a.messages()) == 3 })
+	m := f.a.messages()
+	if !strings.HasPrefix(m[0].Text, "the invoice\n[document f-") || !strings.HasSuffix(m[0].Text, ": invoice.pdf, 13 B]") {
+		t.Errorf("document: %q", m[0].Text)
+	}
+	if !strings.HasPrefix(m[1].Text, "[photo f-") || !strings.Contains(m[1].Text, ": photo.jpg,") {
+		t.Errorf("photo: %q", m[1].Text)
+	}
+	if m[2].Text != "[video: 20.0 MB, too large to keep]" {
+		t.Errorf("too large: %q", m[2].Text)
+	}
+	files := f.a.itemsOf("telegram.file")
+	if len(files) != 2 {
+		t.Fatalf("file items %+v", files)
+	}
+	a, err := store.Get("me", data(files[0])["attachment"].(string))
+	if err != nil || a.Name != "invoice.pdf" || a.MIME != "application/pdf" || a.Message != "tg-21" {
+		t.Errorf("stored %+v %v", a, err)
+	}
+	if len(f.a.itemsOf("telegram.problem")) != 1 {
+		t.Errorf("problems: %+v", f.a.itemsOf("telegram.problem"))
 	}
 }

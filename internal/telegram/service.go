@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/telegram/libs"
 	"github.com/aurimasniekis/go-wisp/internal/telegram/td"
 	"github.com/aurimasniekis/go-wisp/internal/voice"
@@ -54,8 +55,10 @@ type ServiceConfig struct {
 	Seal, Open func([]byte) ([]byte, error)
 	Assistants Assistants
 	Voice      *voice.Holder
-	Version    string
-	Log        *slog.Logger
+	// Attachments keeps the files operators send.
+	Attachments *attachment.Store
+	Version     string
+	Log         *slog.Logger
 	// Lib replaces loading TDLib (tests).
 	Lib func(path string) (td.Lib, error)
 }
@@ -151,7 +154,7 @@ func (s *Service) Start(ctx context.Context) error {
 		return nil
 	}
 	g := NewGateway(GatewayConfig{Settings: st, Client: sess.Client(), Calls: s.calls, Assistants: s.cfg.Assistants,
-		Voice: s.cfg.Voice, Log: s.cfg.Log})
+		Voice: s.cfg.Voice, Attachments: s.cfg.Attachments, Log: s.cfg.Log})
 	gp.Store(g)
 	s.session, s.gateway = sess, g
 	return nil

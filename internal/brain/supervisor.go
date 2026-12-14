@@ -63,6 +63,9 @@ type Config struct {
 	// Workers runs the sessions' workers; without it sessions have no
 	// worker tools.
 	Workers Workers
+	// Attachments are the files the operator sent; nil leaves out the
+	// attachment tool.
+	Attachments Attachments
 	// Store keeps the sessions across restarts; nil keeps them in memory.
 	Store Store
 	// MCP names every MCP server the engine gives sessions; AbilityMCP

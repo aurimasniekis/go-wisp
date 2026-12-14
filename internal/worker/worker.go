@@ -86,6 +86,14 @@ type Spec struct {
 	// Repo names a repository in Config.Repos to work in (a clone of a git
 	// repository, else a copy); empty starts in an empty directory.
 	Repo string
+	// Files are copied into the directory's attachments/ folder.
+	Files []File
+}
+
+// File is a file to give a worker: Path's contents as attachments/Name.
+type File struct {
+	Name string
+	Path string
 }
 
 // Permission is a tool call waiting for a decision.
@@ -537,6 +545,10 @@ func (m *Manager) Start(ctx context.Context, spec Spec) (Info, error) {
 		return Info{}, err
 	}
 	if err := m.prepare(ctx, rs.Repos, spec.Repo, dir); err != nil {
+		return Info{}, err
+	}
+	if err := giveFiles(dir, spec.Files); err != nil {
+		_ = os.RemoveAll(dir)
 		return Info{}, err
 	}
 	real, err := filepath.EvalSymlinks(dir)
