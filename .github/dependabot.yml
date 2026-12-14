@@ -1,0 +1,61 @@
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: chore
+      include: scope
+    labels: [dependencies]
+    open-pull-requests-limit: 10
+    groups:
+      golang-x:
+        patterns: ["golang.org/x/*"]
+      go-x:
+        patterns: ["github.com/aurimasniekis/go-x/*"]
+      other:
+        patterns: ["*"]
+        exclude-patterns: ["golang.org/x/*", "github.com/aurimasniekis/go-x/*"]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: ci
+    labels: [dependencies]
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # The desktop companion. Until companion/Cargo.toml exists Dependabot reports
+  # "dependency file not found" for this entry; that does not affect CI.
+  - package-ecosystem: cargo
+    directory: "/companion"
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: chore
+      include: scope
+    labels: [dependencies]
+    groups:
+      cargo:
+        patterns: ["*"]
+
+  # The web UI (ui/package.json; pnpm through the lock file once it exists).
+  - package-ecosystem: npm
+    directory: "/ui"
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: chore
+      include: scope
+    labels: [dependencies]
+    groups:
+      npm:
+        patterns: ["*"]

@@ -1,0 +1,60 @@
+name: ui
+
+# The TypeScript web UI. Runs only when ui/ (or this workflow) changes, and passes while ui/ has no pnpm-lock.yaml
+# yet.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ui/**"
+      - ".github/workflows/ui.yml"
+  pull_request:
+    paths:
+      - "ui/**"
+      - ".github/workflows/ui.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Is there a project?
+        id: guard
+        run: |
+          if [ -f pnpm-lock.yaml ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "No ui/pnpm-lock.yaml yet: nothing to check." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.guard.outputs.present == 'true'
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.guard.outputs.present == 'true'
+        with:
+          node-version-file: ui/.node-version
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - if: steps.guard.outputs.present == 'true'
+        run: pnpm install --frozen-lockfile
+      - if: steps.guard.outputs.present == 'true'
+        run: pnpm run typecheck
+      - if: steps.guard.outputs.present == 'true'
+        run: pnpm run lint
+      - if: steps.guard.outputs.present == 'true'
+        run: pnpm run test
+      - if: steps.guard.outputs.present == 'true'
+        run: pnpm run build
+      - name: Dependency audit
+        if: steps.guard.outputs.present == 'true'
+        run: pnpm audit --prod --audit-level high

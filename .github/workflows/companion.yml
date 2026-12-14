@@ -1,0 +1,50 @@
+name: companion
+
+# The Rust desktop companion. Runs only when companion/ (or this workflow) changes, and passes while companion/
+# has no Cargo.toml yet.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "companion/**"
+      - ".github/workflows/companion.yml"
+  pull_request:
+    paths:
+      - "companion/**"
+      - ".github/workflows/companion.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: companion
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Is there a project?
+        id: guard
+        run: |
+          if [ -f Cargo.toml ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "No companion/Cargo.toml yet: nothing to check." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      # rustup (preinstalled on the runner) installs the toolchain in rust-toolchain.toml.
+      - name: Toolchain
+        if: steps.guard.outputs.present == 'true'
+        run: rustup toolchain install
+      - name: Format
+        if: steps.guard.outputs.present == 'true'
+        run: cargo fmt --all --check
+      - name: Clippy
+        if: steps.guard.outputs.present == 'true'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test
+        if: steps.guard.outputs.present == 'true'
+        run: cargo test --workspace --locked
