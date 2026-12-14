@@ -2,6 +2,7 @@ import { ActionIcon, Badge, Box, Group, Loader, SegmentedControl, Slider, Stack,
 import { IconDownload, IconPlayerPauseFilled, IconPlayerPlayFilled, IconPlayerSkipBackFilled } from '@tabler/icons-react'
 import type { Terminal } from 'ghostty-web'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useTabVisible } from '@/lib/useTabVisible'
 import { api, unwrap } from '@/api/client'
 import { API_PREFIX } from '@/api/session'
 import { createTerminal, disposeTerminal, fitFont, wheelScrollsBox } from './ghostty'
@@ -50,28 +51,6 @@ function useTerminal() {
   return { ref, box, term, error }
 }
 
-/** How long a hidden tab keeps its live stream before giving the connection back. */
-const HIDDEN_GRACE_MS = 5_000
-
-/** Whether the tab is visible, turning false only after it has been hidden for HIDDEN_GRACE_MS. */
-function useTabVisible(): boolean {
-  const [visible, setVisible] = useState(() => typeof document === 'undefined' || document.visibilityState !== 'hidden')
-  useEffect(() => {
-    if (typeof document === 'undefined') return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const onChange = () => {
-      clearTimeout(timer)
-      if (document.visibilityState === 'hidden') timer = setTimeout(() => setVisible(false), HIDDEN_GRACE_MS)
-      else setVisible(true)
-    }
-    document.addEventListener('visibilitychange', onChange)
-    return () => {
-      clearTimeout(timer)
-      document.removeEventListener('visibilitychange', onChange)
-    }
-  }, [])
-  return visible
-}
 
 type LiveState = 'connecting' | 'live' | 'ended'
 

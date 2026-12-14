@@ -286,8 +286,7 @@ Known limits:
 
 ## Not in this version
 
-- The gateways: Telegram, web, desktop, API.
-- Speech to text and text to speech (spoken text carries audio tags for the voice).
-- The brain's stored state and workers (see [brain.md](brain.md#later)).
+- The desktop and API gateways (Telegram and the web chat are in [gateways.md](gateways.md); speech in
+  [voice.md](voice.md); the brain in [brain.md](brain.md)).
 - Session restarts on compaction or failure.
 - Live checks of style and leaks, which the spike ran offline.

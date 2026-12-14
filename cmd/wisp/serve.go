@@ -32,6 +32,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/signin"
 	"github.com/aurimasniekis/go-wisp/internal/terralink"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
+	"github.com/aurimasniekis/go-wisp/internal/webchat"
 	"github.com/aurimasniekis/go-wisp/ui"
 )
 
@@ -126,6 +127,8 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Items: metrics.Items(liveItems), Bus: bus, Log: log})
 	defer stopTelegram()
 	d.Telegram, d.Live = tg, lm
+	d.Chat = webchat.New()
+	lm.AddGateway(d.Chat)
 	if err := hl.Checker.Add(telegramCheck(tg), ssoCheck(d.SignIn)); err != nil {
 		return err
 	}

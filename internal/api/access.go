@@ -87,7 +87,7 @@ func (d *Deps) operatorOf(path string) (operator, what, id string, ok bool) {
 		return "", "", "", false
 	}
 	switch parts[0] {
-	case "playground":
+	case "playground", "chat":
 		return parts[1], "operator", parts[1], true
 	case "workers":
 		if d.Workers == nil {

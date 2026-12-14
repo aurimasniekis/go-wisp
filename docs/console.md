@@ -452,11 +452,12 @@ The UI uses go-spaceman's stack with go-orbit's colours.
   - Overview;
   - Conversations;
   - Feedback, with a count of open feedback;
+  - Chat: the web chat with an operator's live assistant ([gateways.md](gateways.md#web-chat));
   - Playground;
   - Brain: each live assistant's brain with its sessions, their holds, questions and workers, and a wake for
     admins (`GET /brain/live`, `POST /brain/wake`); below it, every brain session from its items, newest first,
     with its purpose, origin, turns, cost, problems, end and conversation (`GET /brain/sessions`, playground ones
-    on request). Live assistants run while a gateway (Telegram) does;
+    on request). Live assistants run once Telegram is enabled or the web chat is first used;
   - Workers: the brain's workers, each with its terminal (live while it runs, a replay after, an asciicast
     download), which conversations also show inline ([brain.md](brain.md#workers));
   - Voice: both speech sides, the system lines and the stored voice lines;

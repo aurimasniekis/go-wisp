@@ -59,6 +59,13 @@ type Manager struct {
 	gateways map[string]Gateway
 	changed  bool
 	closed   bool
+
+	// startMu makes Ensure start the assistants once; ctx is theirs, until
+	// Close.
+	startMu sync.Mutex
+	started bool
+	ctx     context.Context
+	cancel  context.CancelFunc
 }
 
 type run struct {
@@ -91,7 +98,9 @@ func New(cfg Config) *Manager {
 	if cfg.Items == nil {
 		cfg.Items = trace.Discard
 	}
-	return &Manager{cfg: cfg, runs: map[string]*run{}, gateways: map[string]Gateway{}}
+	m := &Manager{cfg: cfg, runs: map[string]*run{}, gateways: map[string]Gateway{}}
+	m.ctx, m.cancel = context.WithCancel(context.Background())
+	return m
 }
 
 // AddGateway routes deliveries on g's channel to g.
@@ -99,6 +108,26 @@ func (m *Manager) AddGateway(g Gateway) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.gateways[g.Channel()] = g
+}
+
+// Ensure starts the assistants unless they run: a gateway calls it when
+// it is enabled or first used. They run until Close. An operator whose
+// assistant fails to start is tried again at the next setup change.
+func (m *Manager) Ensure() error {
+	m.startMu.Lock()
+	defer m.startMu.Unlock()
+	if m.started {
+		return nil
+	}
+	m.started = true
+	return m.Start(m.ctx)
+}
+
+// Running reports whether the assistants have been started.
+func (m *Manager) Running() bool {
+	m.startMu.Lock()
+	defer m.startMu.Unlock()
+	return m.started
 }
 
 // Start starts an assistant for every operator in the stored setup; the
@@ -350,6 +379,7 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 
 // Close stops every assistant.
 func (m *Manager) Close() error {
+	m.cancel()
 	m.mu.Lock()
 	m.closed = true
 	runs := m.runs

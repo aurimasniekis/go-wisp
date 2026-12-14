@@ -4,7 +4,7 @@ Status: built, 2026-12-14 (voice notes and video wait for go-x `audio/oggopus` a
 
 A gateway connects a channel (Telegram, the web, the desktop, the API) to the operators' assistants. It turns
 what arrives into Front input (messages, live sources) and carries the Front's deliveries back. The first
-gateway is Telegram, with text, voice notes and voice calls.
+gateways are Telegram, with text, voice notes and voice calls, and the console's web chat.
 
 ## Live assistants
 
@@ -17,6 +17,20 @@ setup, the Front, the brain and the hub, with deliveries routed to the gateways 
 - Input from all gateways goes through the operator's assistant one turn at a time, as the Front requires.
 - A setup change rebuilds the live assistants when they are idle (no call in progress), like the playground's.
 - Conversations are tracked as for the playground (`internal/conversation`), without the playground flag.
+
+## Web chat
+
+The console's **Chat** page talks to an operator's live assistant on `web_chat` (channel `web`): the same
+assistant, brain and memory as Telegram, not the playground's.
+
+- `POST /api/v1/chat/{operator}/messages {text}` adds the message and returns it at once; the turn runs after,
+  so a slow turn doesn't hold the request. Its answers, and anything the persona sends on `web_chat` later (a
+  brain note, say), arrive on `GET /chat/{operator}/stream` (SSE `message` events, ids their sequence numbers;
+  `after` or `Last-Event-ID` to resume). `GET /chat/{operator}/messages` lists them.
+- Wisp keeps the last 500 lines per operator in memory; the conversations keep everything, as for any source.
+- A turn that fails adds a system line saying so.
+- Area `chat`: operators read and write the chats of the operators they see; the first message starts the live
+  assistants if Telegram hasn't.
 
 ## Telegram
 

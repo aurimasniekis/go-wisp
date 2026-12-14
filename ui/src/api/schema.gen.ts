@@ -195,6 +195,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chat/{operator}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The web chat with an operator's live assistant (what this server keeps) */
+        get: operations["list-chat"];
+        put?: never;
+        /** Write to an operator's live assistant on web_chat; its answers arrive on the stream */
+        post: operations["send-chat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/config/{kind}": {
         parameters: {
             query?: never;
@@ -1413,6 +1431,16 @@ export interface components {
             items: components["schemas"]["VoiceLine"][];
             next_before?: string;
         };
+        ListMessage: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/ListMessage.json
+             */
+            readonly $schema?: string;
+            items: components["schemas"]["WebchatMessage"][];
+            next_before?: string;
+        };
         ListPrompt: {
             /**
              * Format: uri
@@ -1888,6 +1916,15 @@ export interface components {
             /** @description The id of the version to publish again */
             version: string;
         };
+        SayInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/SayInBody.json
+             */
+            readonly $schema?: string;
+            text: string;
+        };
         SecretsSecret: {
             /**
              * Format: uri
@@ -2146,6 +2183,24 @@ export interface components {
             text: string;
             /** @description A session's thread; empty starts a new session if a routine takes it */
             thread?: string;
+        };
+        WebchatMessage: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/WebchatMessage.json
+             */
+            readonly $schema?: string;
+            /** Format: date-time */
+            at: string;
+            by?: string;
+            from: string;
+            id: string;
+            kind?: string;
+            re?: string;
+            /** Format: int64 */
+            seq: number;
+            text: string;
         };
         Worker: {
             /**
@@ -2674,6 +2729,75 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "list-chat": {
+        parameters: {
+            query?: {
+                /** @description Only messages after this sequence number */
+                after?: number;
+            };
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListMessage"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "send-chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SayInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebchatMessage"];
+                };
             };
             /** @description Error */
             default: {

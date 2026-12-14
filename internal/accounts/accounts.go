@@ -44,6 +44,7 @@ var Policy = rbac.Policy{
 			{Object: "conversations", Action: "read"},
 			{Object: "feedback", Action: "read"}, {Object: "feedback", Action: "write"},
 			{Object: "playground", Action: "read"}, {Object: "playground", Action: "write"},
+			{Object: "chat", Action: "read"}, {Object: "chat", Action: "write"},
 			{Object: "workers", Action: "read"},
 			{Object: "brain", Action: "read"},
 			{Object: "audio", Action: "read"},

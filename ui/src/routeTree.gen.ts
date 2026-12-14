@@ -17,6 +17,7 @@ import { Route as AccountsRouteImport } from './routes/accounts'
 import { Route as AuditRouteImport } from './routes/audit'
 import { Route as BrainRouteImport } from './routes/brain'
 import { Route as BrainSettingsRouteImport } from './routes/brain-settings'
+import { Route as ChatRouteImport } from './routes/chat'
 import { Route as ConfigurationRouteImport } from './routes/configuration'
 import { Route as FeedbackRouteImport } from './routes/feedback'
 import { Route as FrontRouteImport } from './routes/front'
@@ -81,6 +82,11 @@ const BrainRoute = BrainRouteImport.update({
 const BrainSettingsRoute = BrainSettingsRouteImport.update({
   id: '/brain-settings',
   path: '/brain-settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ChatRoute = ChatRouteImport.update({
+  id: '/chat',
+  path: '/chat',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ConfigurationRoute = ConfigurationRouteImport.update({
@@ -219,6 +225,7 @@ export interface FileRoutesByFullPath {
   '/audit': typeof AuditRoute
   '/brain': typeof BrainRoute
   '/brain-settings': typeof BrainSettingsRoute
+  '/chat': typeof ChatRoute
   '/configuration': typeof ConfigurationRoute
   '/feedback': typeof FeedbackRoute
   '/front': typeof FrontRoute
@@ -254,6 +261,7 @@ export interface FileRoutesByTo {
   '/audit': typeof AuditRoute
   '/brain': typeof BrainRoute
   '/brain-settings': typeof BrainSettingsRoute
+  '/chat': typeof ChatRoute
   '/configuration': typeof ConfigurationRoute
   '/feedback': typeof FeedbackRoute
   '/front': typeof FrontRoute
@@ -290,6 +298,7 @@ export interface FileRoutesById {
   '/audit': typeof AuditRoute
   '/brain': typeof BrainRoute
   '/brain-settings': typeof BrainSettingsRoute
+  '/chat': typeof ChatRoute
   '/configuration': typeof ConfigurationRoute
   '/feedback': typeof FeedbackRoute
   '/front': typeof FrontRoute
@@ -327,6 +336,7 @@ export interface FileRouteTypes {
     | '/audit'
     | '/brain'
     | '/brain-settings'
+    | '/chat'
     | '/configuration'
     | '/feedback'
     | '/front'
@@ -362,6 +372,7 @@ export interface FileRouteTypes {
     | '/audit'
     | '/brain'
     | '/brain-settings'
+    | '/chat'
     | '/configuration'
     | '/feedback'
     | '/front'
@@ -397,6 +408,7 @@ export interface FileRouteTypes {
     | '/audit'
     | '/brain'
     | '/brain-settings'
+    | '/chat'
     | '/configuration'
     | '/feedback'
     | '/front'
@@ -433,6 +445,7 @@ export interface RootRouteChildren {
   AuditRoute: typeof AuditRoute
   BrainRoute: typeof BrainRoute
   BrainSettingsRoute: typeof BrainSettingsRoute
+  ChatRoute: typeof ChatRoute
   ConfigurationRoute: typeof ConfigurationRoute
   FeedbackRoute: typeof FeedbackRoute
   FrontRoute: typeof FrontRoute
@@ -516,6 +529,13 @@ declare module '@tanstack/react-router' {
       path: '/brain-settings'
       fullPath: '/brain-settings'
       preLoaderRoute: typeof BrainSettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/chat': {
+      id: '/chat'
+      path: '/chat'
+      fullPath: '/chat'
+      preLoaderRoute: typeof ChatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/configuration': {
@@ -705,6 +725,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuditRoute: AuditRoute,
   BrainRoute: BrainRoute,
   BrainSettingsRoute: BrainSettingsRoute,
+  ChatRoute: ChatRoute,
   ConfigurationRoute: ConfigurationRoute,
   FeedbackRoute: FeedbackRoute,
   FrontRoute: FrontRoute,

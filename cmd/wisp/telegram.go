@@ -255,16 +255,14 @@ func startTelegram(ctx context.Context, p telegramParts) (svc *telegram.Service,
 	svc = telegram.NewService(telegramConfig(conn, p.DataDir, p.LibDir, p.Lookup, p.Keyring, lm, p.Voice, log))
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
-	started := false
 	start := func() {
 		d, err := setup.Load(ctx, conn)
 		if err != nil {
 			log.Warn("telegram: load the setup", "err", err)
 			return
 		}
-		if d.Telegram.Enabled && !started {
-			started = true
-			if err := lm.Start(ctx); err != nil {
+		if d.Telegram.Enabled {
+			if err := lm.Ensure(); err != nil {
 				log.Warn("live: start", "err", err)
 			}
 		}

@@ -31,6 +31,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/store"
 	"github.com/aurimasniekis/go-wisp/internal/telegram"
 	"github.com/aurimasniekis/go-wisp/internal/voice"
+	"github.com/aurimasniekis/go-wisp/internal/webchat"
 	"github.com/aurimasniekis/go-wisp/internal/worker"
 )
 
@@ -71,6 +72,8 @@ type Deps struct {
 	Telegram *telegram.Service
 	// Live is the live assistants, for the brain page; nil shows none.
 	Live *live.Manager
+	// Chat is the web chat with the live assistants; nil turns it off.
+	Chat *webchat.Gateway
 	// Audit is the audit log; nil records nothing and turns its endpoints off.
 	Audit *auditlog.Log
 }
@@ -99,6 +102,7 @@ func Handler(d *Deps) (http.Handler, huma.API) {
 	register(a, d)
 	mux.Handle("GET "+Prefix+"/watch", changefeed.Handler(d.DB.Read(), d.Bus))
 	mux.HandleFunc("GET "+Prefix+"/playground/{operator}/events", d.playgroundEvents)
+	mux.HandleFunc("GET "+Prefix+"/chat/{operator}/stream", d.chatStream)
 	mux.HandleFunc("GET "+Prefix+"/audio/{id}", d.audio)
 	mux.HandleFunc("GET "+Prefix+"/workers/{id}/recording/stream", d.workerStream)
 	mux.HandleFunc("GET "+Prefix+"/workers/{id}/recording/asciicast", d.workerAsciicast)
@@ -127,6 +131,7 @@ func register(a huma.API, d *Deps) {
 	registerTelegram(a, d)
 	registerBrain(a, d)
 	registerAudit(a, d)
+	registerChat(a, d)
 }
 
 // --- authentication ---
