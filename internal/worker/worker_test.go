@@ -400,3 +400,46 @@ func TestHookRelay(t *testing.T) {
 		t.Fatalf("answer = %s", out.String())
 	}
 }
+
+// TestForget deletes a finished worker of a pruned thread, with its files,
+// and leaves live workers and other threads alone.
+func TestForget(t *testing.T) {
+	r := newRig(t, nil)
+	done, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-old", Goal: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-old", Goal: "still going"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-new", Goal: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{done.ID, other.ID} {
+		if _, err := r.m.Stop(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err := r.m.Forget([]string{"t-old"})
+	if err != nil || n != 1 {
+		t.Fatalf("forgot %d, %v", n, err)
+	}
+	if _, err := r.m.Get(done.ID); err != ErrNotFound {
+		t.Errorf("the forgotten worker: %v", err)
+	}
+	for _, p := range []string{done.Dir, filepath.Join(r.m.cfg.Dir, "workers", done.ID), r.m.RecordingDir(done.ID)} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s is still there: %v", p, err)
+		}
+	}
+	for _, id := range []string{live.ID, other.ID} {
+		if _, err := r.m.Get(id); err != nil {
+			t.Errorf("%s: %v", id, err)
+		}
+	}
+	if _, err := os.Stat(other.Dir); err != nil {
+		t.Errorf("another thread's directory: %v", err)
+	}
+}

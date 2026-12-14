@@ -275,6 +275,12 @@ state (`open` or `ended`), what it follows, and a `playground` flag. Once it end
 made from its items: the first message or wake, how many turns and brain sessions, cost, and any problems. No
 model call is needed.
 
+**How long it is kept:** `keep` in `settings/conversations` (such as `2160h` for 90 days; none by default keeps
+everything). Every hour, conversations that ended longer ago than that are deleted with their items; those with
+feedback are kept for review. When a brain thread is left with no item, its finished workers go too: their
+recordings, settings and working directories. Each prune is an audit event (`conversations.prune`, by the
+system). Spoken audio belongs to the voice-line cache, not to conversations, so it stays.
+
 **In the UI:**
 
 - **Conversations:** a list, filterable by operator, source, origin, date, feedback and problems.

@@ -8,6 +8,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Conversation retention ([docs/console.md](docs/console.md#conversations)): `keep` in the conversations settings
+  deletes ended conversations (but not those with feedback) with their items every hour, and the finished
+  workers of threads left empty, with their recordings and directories.
 - MCP servers per ability ([docs/brain.md](docs/brain.md#mcp-servers)): an ability's `mcp` list narrows the
   brain's servers for sessions started for it; the others are denied on the launch.
 - The Pulse feed ([docs/brain.md](docs/brain.md#pulse)): an operator's `pulse` section names an MCP server of the

@@ -366,6 +366,39 @@ func (m *Manager) Close() {
 	}
 }
 
+// Forget deletes the finished workers of these threads: their record,
+// recording, settings and working directory. Live workers stay. It
+// returns how many it deleted.
+func (m *Manager) Forget(threads []string) (int, error) {
+	if len(threads) == 0 {
+		return 0, nil
+	}
+	m.mu.Lock()
+	var gone []Info
+	for id, j := range m.workers {
+		if j.info.Ended != nil && slices.Contains(threads, j.info.Thread) {
+			gone = append(gone, j.info)
+			delete(m.workers, id)
+		}
+	}
+	m.mu.Unlock()
+	var errs []error
+	for _, in := range gone {
+		for _, dir := range []string{filepath.Join(m.cfg.Dir, "workers", in.ID), m.RecordingDir(in.ID), in.Dir} {
+			if dir == "" || !strings.HasPrefix(dir, m.cfg.Dir+string(filepath.Separator)) {
+				continue // only what is ours
+			}
+			if err := os.RemoveAll(dir); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		if in.Dir != "" {
+			_ = os.Remove(filepath.Dir(in.Dir)) // the thread's directory, once empty
+		}
+	}
+	return len(gone), errors.Join(errs...)
+}
+
 // Hub fans out the recordings' records to live viewers, by worker id.
 func (m *Manager) Hub() *recording.Hub { return &m.hub }
 

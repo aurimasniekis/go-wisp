@@ -135,6 +135,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	go d.SignIn.Purge(ctx, 10*time.Minute)
 	go d.SignIn.FollowAccounts(ctx, 2*time.Second)
 	go keepSignIn(ctx, d.SignIn, bus, log)
+	go keepConversations(ctx, conn, d.Workers, d.Audit, log)
 	if n, err := d.SignIn.Accounts.Count(ctx); err == nil && n == 0 {
 		log.Warn("there is no account yet: add one with wisp account add <username>")
 	}

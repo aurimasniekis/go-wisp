@@ -373,7 +373,6 @@ Every worker's terminal is recorded whole, from start to exit, the way SpaceMan 
 
 ## Later
 
-- **Workers:** pruning recordings and working directories with their conversation; an operator's takeover of a
-  worker's terminal from the console.
+- **Workers:** an operator's takeover of a worker's terminal from the console.
 - **Pulse over NATS:** a direct NATS subscription through the operator's grants, instead of polling, once Pulse
   issues NATS credentials for them.

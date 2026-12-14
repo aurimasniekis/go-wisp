@@ -44,12 +44,19 @@ type Settings struct {
 	Idle time.Duration `yaml:"idle" json:"idle,omitempty"`
 	// Sources overrides Idle per source id. Live sources end with the call.
 	Sources map[string]time.Duration `yaml:"sources" json:"sources,omitempty"`
+	// Keep deletes conversations this long after they end, with their
+	// items and their workers' recordings and directories; those with
+	// feedback are kept. Zero keeps everything.
+	Keep time.Duration `yaml:"keep" json:"keep,omitempty"`
 }
 
 // Validate reports negative durations.
 func (s Settings) Validate() error {
 	if s.Idle < 0 {
 		return fmt.Errorf("conversations: idle %v is negative", s.Idle)
+	}
+	if s.Keep < 0 || s.Keep > 0 && s.Keep < time.Hour {
+		return fmt.Errorf("conversations: keep %v: use at least 1h, or 0 to keep everything", s.Keep)
 	}
 	for src, d := range s.Sources {
 		if d <= 0 {
