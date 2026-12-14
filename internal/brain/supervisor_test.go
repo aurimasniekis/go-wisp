@@ -112,9 +112,9 @@ func newRig(t *testing.T, cfg Config) *rig {
 	}
 	r := &rig{eng: &fakeEngine{t: t, scripts: map[string]script{}, turns: map[string][]string{}}, clock: clock.NewFake(t0), items: &trace.Mem{}}
 	cfg.Clock, cfg.Location, cfg.Engine, cfg.Sink, cfg.Operator = r.clock, loc, r.eng, r.items, "op1"
-	cfg.OnNote = func(n front.Note) {
+	cfg.OnNote = func(ns ...front.Note) {
 		r.mu.Lock()
-		r.notes = append(r.notes, n)
+		r.notes = append(r.notes, ns...)
 		r.mu.Unlock()
 	}
 	sup, err := New(cfg)

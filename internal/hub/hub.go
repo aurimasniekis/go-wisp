@@ -113,10 +113,11 @@ func (h *Hub) tasks(out *front.Output) {
 	}
 }
 
-// note queues a note from the brain for the next Front turn.
-func (h *Hub) note(n front.Note) {
+// note queues notes from the brain (a turn's, together) for the next Front
+// turn.
+func (h *Hub) note(ns ...front.Note) {
 	h.mu.Lock()
-	h.notes = append(h.notes, n)
+	h.notes = append(h.notes, ns...)
 	h.bump()
 	h.mu.Unlock()
 	select {

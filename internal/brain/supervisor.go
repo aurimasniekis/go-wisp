@@ -45,10 +45,11 @@ type Config struct {
 	// Skills are SKILL.md documents by name, given to every session.
 	Skills   map[string]string
 	Routines []Routine
-	// OnNote receives every note for the Front: a turn's notes when the
-	// turn ends, a question, call or urgent note at once. It must not
-	// block for long; it may call Task (an answer) at once.
-	OnNote func(front.Note)
+	// OnNote receives every note for the Front: a turn's notes together
+	// when the turn ends, a question, call or urgent note at once (with
+	// what the outbox held before it). It must not block for long; it may
+	// call Task (an answer) at once.
+	OnNote func(...front.Note)
 	Sink   trace.Sink
 	// KeepWarm keeps a session's process between wakes; otherwise it ends
 	// after every turn and the next wake resumes the conversation.
@@ -725,12 +726,10 @@ func (s *Supervisor) flush(ss *session) {
 	notes := ss.outbox
 	ss.outbox = nil
 	s.mu.Unlock()
-	if s.cfg.OnNote == nil {
+	if s.cfg.OnNote == nil || len(notes) == 0 {
 		return
 	}
-	for _, n := range notes {
-		s.cfg.OnNote(n)
-	}
+	s.cfg.OnNote(notes...)
 }
 
 // endSession drops what a finished session holds. s.mu is held.
