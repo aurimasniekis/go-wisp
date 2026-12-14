@@ -30,8 +30,12 @@ function Playground() {
 
   const start = useMutation({
     mutationFn: async () => unwrap(await api.POST('/playground/{operator}/start', { params: { path: { operator: operator! } }, body: { brain } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['playground'] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['playground'] }),
   })
+  // The first message (or call) starts the playground: no need to press Start.
+  const ensure = async () => {
+    if (!info) await start.mutateAsync()
+  }
   const stop = useMutation({
     mutationFn: async () => check(await api.POST('/playground/{operator}/stop', { params: { path: { operator: operator! } } })),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['playground'] }),
@@ -46,7 +50,10 @@ function Playground() {
   const docs = new Map((sources.data ?? []).map((s) => [s.id, (s.doc ?? {}) as Record<string, unknown>]))
   // One chat at a time: the picked source's, with unread counts on the others (a brain note may land anywhere).
   const [chosen, setChosen] = useState<string | null>(null)
-  const source = info?.sources.includes(chosen ?? '') ? chosen : (info?.sources[0] ?? null)
+  // Before it runs, every source in the setup (a run has them all).
+  const srcs = info?.sources ?? (sources.data ?? []).map((s) => s.id)
+  const live = info?.live ?? []
+  const source = srcs.includes(chosen ?? '') ? chosen : (srcs[0] ?? null)
   const [read, setRead] = useState<Record<string, number>>({})
   const count = (s: string) => state.panes[s]?.length ?? 0
   const shown = source ? count(source) : 0
@@ -92,21 +99,20 @@ function Playground() {
       </Card>
 
       {runs.isPending && <Skeleton h={300} />}
-      {runs.data && !info && (
-        <Text c="dimmed" size="sm" ta="center" py="xl">{operator ? `The playground for ${operator} is not running. Start it to send messages.` : 'There are no operators.'}</Text>
-      )}
-      {info && operator && (
+      {runs.data && !operator && <Text c="dimmed" size="sm" ta="center" py="xl">There are no operators.</Text>}
+      {runs.data && operator && (
         <Grid gutter="md">
-          <Grid.Col span={{ base: 12, xl: 8 }}>
+          <Grid.Col span={{ base: 12, xl: info ? 8 : 12 }}>
             {state.ended && <Alert color="gray" mb="sm">This run has stopped.</Alert>}
+            {!info && <Text c="dimmed" size="xs" mb="xs">Not running: your first message starts it{brain ? ', with the brain' : ''}.</Text>}
             <Tabs value={source} onChange={setChosen} variant="pills" mb="sm" keepMounted={false}>
               <Tabs.List aria-label="Sources">
-                {info.sources.map((s) => {
+                {srcs.map((s) => {
                   const unread = s === source ? 0 : count(s) - (read[s] ?? 0)
                   return (
                     <Tabs.Tab key={s} value={s} className="mono"
                       rightSection={unread > 0 ? <Badge size="xs" circle color="urgent" aria-label={`${unread} unread`}>{unread}</Badge>
-                        : info.live.includes(s) ? <Badge size="xs" color="location" variant="dot">call</Badge> : null}>
+                        : live.includes(s) ? <Badge size="xs" color="location" variant="dot">call</Badge> : null}>
                       {s}
                     </Tabs.Tab>
                   )
@@ -115,12 +121,13 @@ function Playground() {
             </Tabs>
             {source && (
               <SourcePane key={source} operator={operator} source={source} summary={docs.get(source)?.summary as string | undefined} style={paneStyle(docs.get(source))}
-                lines={state.panes[source] ?? []} live={info.live.includes(source)} busy={busy} setBusy={setBusy} dispatch={dispatch} />
+                lines={state.panes[source] ?? []} live={live.includes(source)} busy={busy || start.isPending} setBusy={setBusy} dispatch={dispatch} ensure={ensure} />
             )}
-            {Object.keys(state.panes).filter((s) => !info.sources.includes(s)).map((s) => (
+            {Object.keys(state.panes).filter((s) => !srcs.includes(s)).map((s) => (
               <Text key={s} size="xs" c="dimmed" mt="xs">Delivered to {s}, which has no pane: {state.panes[s].length} line(s).</Text>
             ))}
           </Grid.Col>
+          {info && (
           <Grid.Col span={{ base: 12, xl: 4 }}>
             <Stack gap="sm">
               <PlaygroundConversations operator={operator} />
@@ -129,6 +136,7 @@ function Playground() {
               <EventLog events={state.events} />
             </Stack>
           </Grid.Col>
+          )}
         </Grid>
       )}
     </>

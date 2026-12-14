@@ -111,15 +111,32 @@ describe('playground', () => {
     expect(await screen.findByText('Call started')).toBeInTheDocument()
   })
 
-  it('offers to start a playground that is not running', async () => {
-    mockApi({
+  it('starts the playground with the first message', async () => {
+    let running = false
+    const calls = mockApi({
       'GET /config/operator': { items: [resource('operator', 'me', { id: 'me' })] },
-      'GET /config/source': { items: [] },
-      'GET /playground': { items: [] },
+      'GET /config/source': { items: [resource('source', 'web_chat', { channel: 'web', in: 'text', out: 'text' })] },
+      'GET /config/status_field': { items: [] },
+      'GET /playground': () => ({ items: running ? [{ ...info, sources: ['web_chat'] }] : [] }),
+      'GET /conversations': { items: [] },
       'GET /feedback': { items: [] },
+      'POST /playground/me/start': () => {
+        running = true
+        return { ...info, sources: ['web_chat'] }
+      },
+      'POST /playground/me/send': () => ({
+        seq: 1, at: '2026-01-01T10:01:00Z', kind: 'turn', cause: 'message', problems: [], tasks: [],
+        message: { at: '2026-01-01T10:00:58Z', source: 'web_chat', text: 'hi' },
+        deliveries: [{ kind: 'reply', target: 'web_chat', text: 'Hello.', note: false }],
+      }),
     })
     renderAt('/playground')
-    expect(await screen.findByText(/is not running/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    expect(await screen.findByText(/your first message starts it/)).toBeInTheDocument()
+    const chat = await screen.findByRole('region', { name: 'Source web_chat' })
+    fireEvent.change(within(chat).getByLabelText('Message on web_chat'), { target: { value: 'hi' } })
+    fireEvent.click(within(chat).getByRole('button', { name: 'Send on web_chat' }))
+    expect(await screen.findByText('Hello.')).toBeInTheDocument()
+    const order = calls.filter((c) => c.method === 'POST').map((c) => c.path)
+    expect(order).toEqual(['/playground/me/start', '/playground/me/send'])
   })
 })

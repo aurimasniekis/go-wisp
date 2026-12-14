@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useReducer, useState } from 'react'
+import { useEffect, useReducer, useRef, useState } from 'react'
 import { API_PREFIX } from '@/api/session'
 import { initialPg, pgReducer, type PgEvent } from '@/lib/playground'
 
@@ -16,8 +16,13 @@ export function usePlaygroundRun(operator: string | null, run: string | null) {
   const [state, dispatch] = useReducer(pgReducer, initialPg)
   const [stream, setStream] = useState<StreamState>('off')
 
+  // A new record for another operator or another run; not when a run starts from none (the first message starts it,
+  // and its turn may already be here).
+  const prev = useRef<{ operator: string | null; run: string | null }>({ operator, run })
   useEffect(() => {
-    dispatch({ type: 'reset' })
+    const p = prev.current
+    prev.current = { operator, run }
+    if (p.operator !== operator || (p.run !== null && p.run !== run)) dispatch({ type: 'reset' })
   }, [operator, run])
 
   useEffect(() => {

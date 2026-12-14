@@ -11,16 +11,22 @@ import { fmtAgo, fmtCost, fmtTime, shortId } from '@/lib/format'
 import { notifyOk } from '@/lib/notify'
 import type { PgAction, PgEvent, PgInfo } from '@/lib/playground'
 
-/** The operator's status as the gateways would report it: one choice per status field (place, activity, audio, quiet…). */
+/**
+ * The operator's status as the gateways would report it, as a JSON object (field → value). The status fields defined
+ * in the setup are listed as a reference; the Front reports a field or value it does not know.
+ */
 export function StatusControls({ info, busy, setBusy, dispatch }: { info: PgInfo; busy: boolean; setBusy: (b: boolean) => void; dispatch: (a: PgAction) => void }) {
   const fields = useResources('status_field').data ?? []
-  const [status, setStatus] = useState<Record<string, string>>(info.status)
-  const dirty = JSON.stringify(status) !== JSON.stringify(info.status)
+  const [text, setText] = useState(() => JSON.stringify(info.status, null, 2))
+  const parsed = parseDoc(text)
+  const bad = parsed.doc && Object.entries(parsed.doc).find(([, v]) => typeof v !== 'string')
+  const error = parsed.error ?? (bad ? `${bad[0]}: values are strings` : undefined)
+  const dirty = !error && JSON.stringify(parsed.doc) !== JSON.stringify(info.status)
   const qc = useQueryClient()
   const apply = useMutation({
     mutationFn: async () => {
       setBusy(true)
-      const clean = Object.fromEntries(Object.entries(status).filter(([, v]) => v))
+      const clean = Object.fromEntries(Object.entries(parsed.doc ?? {}).filter(([, v]) => v !== '')) as Record<string, string>
       return unwrap(await api.POST('/playground/{operator}/status', { params: { path: { operator: info.operator } }, body: { status: clean } }))
     },
     onSuccess: (ev) => {
@@ -33,21 +39,32 @@ export function StatusControls({ info, busy, setBusy, dispatch }: { info: PgInfo
     <Card p="sm">
       <Title order={6} mb="xs">Status</Title>
       <Stack gap={6}>
-        {fields.map((f) => {
-          const doc = (f.doc ?? {}) as { name?: string; doc?: string; values?: { name: string; hint?: string }[] }
-          const name = doc.name ?? f.id
-          const values = doc.values ?? []
-          return values.length ? (
-            <Select key={f.id} label={name} description={doc.doc} clearable placeholder="not set" data={values.map((v) => v.name)} value={status[name] || null}
-              onChange={(v) => setStatus((s) => ({ ...s, [name]: v ?? '' }))} />
-          ) : (
-            <TextInput key={f.id} label={name} description={doc.doc} value={status[name] ?? ''} onChange={(e) => { const v = e.currentTarget.value; setStatus((s) => ({ ...s, [name]: v })) }} />
-          )
-        })}
+        <JsonEditor aria-label="Status" minRows={3} maxRows={14} value={text} onChange={setText} error={text.trim() ? error : undefined} />
         <ProblemAlert error={apply.error} />
         <Group justify="flex-end">
           <Button size="xs" disabled={!dirty || busy} loading={apply.isPending} onClick={() => apply.mutate()}>Apply status</Button>
         </Group>
+        {fields.length > 0 && (
+          <Accordion variant="default" chevronPosition="left">
+            <Accordion.Item value="fields">
+              <Accordion.Control><Text size="xs" c="dimmed">Status fields in the setup ({fields.length})</Text></Accordion.Control>
+              <Accordion.Panel>
+                <Stack gap={4}>
+                  {fields.map((f) => {
+                    const doc = (f.doc ?? {}) as { name?: string; doc?: string; values?: { name: string }[] }
+                    return (
+                      <Text key={f.id} size="xs">
+                        <Text span size="xs" className="mono" fw={600}>{doc.name ?? f.id}</Text>
+                        {doc.values?.length ? <Text span size="xs" className="mono" c="dimmed">: {doc.values.map((v) => v.name).join(' | ')}</Text> : <Text span size="xs" c="dimmed">: any text</Text>}
+                        {doc.doc && <Text span size="xs" c="dimmed"> · {doc.doc}</Text>}
+                      </Text>
+                    )
+                  })}
+                </Stack>
+              </Accordion.Panel>
+            </Accordion.Item>
+          </Accordion>
+        )}
       </Stack>
     </Card>
   )

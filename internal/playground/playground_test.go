@@ -82,6 +82,12 @@ func TestPlayground(t *testing.T) {
 	if ev.Message == nil || ev.Message.Source != "web_chat" || ev.Message.Text != "remind me at five" {
 		t.Errorf("the event does not carry the operator's message: %+v", ev.Message)
 	}
+	if _, err := r.SetStatus(ctx, front.Status{"mood": "great"}); apperr.CodeOf(err) != apperr.CodeInvalid {
+		t.Errorf("unknown status field: %v", err)
+	}
+	if l := m.List(); len(l) != 1 || len(l[0].Status) != 0 {
+		t.Errorf("a refused status was kept: %+v", l)
+	}
 	if err := r.Event("evt.x", nil); apperr.CodeOf(err) != apperr.CodeConflict {
 		t.Errorf("brain event with the brain off: %v", err)
 	}

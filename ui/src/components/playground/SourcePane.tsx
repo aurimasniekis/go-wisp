@@ -44,7 +44,7 @@ function Line({ l, style }: { l: PaneLine; style: PaneStyle }) {
  * (chat, voice note, call, desktop companion, API). A spoken source sends a transcript with a speech-to-text
  * confidence; a call is started and ended here and takes lines only while it is on.
  */
-export function SourcePane({ operator, source, summary, style, lines, live, busy, setBusy, dispatch }: {
+export function SourcePane({ operator, source, summary, style, lines, live, busy, setBusy, dispatch, ensure }: {
   operator: string
   source: string
   summary?: string
@@ -54,6 +54,8 @@ export function SourcePane({ operator, source, summary, style, lines, live, busy
   busy: boolean
   setBusy: (b: boolean) => void
   dispatch: (a: PgAction) => void
+  /** Starts the playground if it is not running. */
+  ensure: () => Promise<void>
 }) {
   const qc = useQueryClient()
   const [text, setText] = useState('')
@@ -68,6 +70,7 @@ export function SourcePane({ operator, source, summary, style, lines, live, busy
 
   const send = useMutation({
     mutationFn: async (t: string) => {
+      await ensure()
       dispatch({ type: 'sent', source, text: t, sttConf: speech ? conf : undefined, at: new Date().toISOString(), key: `m${Date.now()}` })
       setBusy(true)
       return unwrap(await api.POST('/playground/{operator}/send', { params: { path: { operator } }, body: { source, text: t, stt_conf: speech ? conf : undefined } }))
@@ -80,6 +83,7 @@ export function SourcePane({ operator, source, summary, style, lines, live, busy
   })
   const call = useMutation({
     mutationFn: async (active: boolean) => {
+      await ensure()
       setBusy(true)
       return unwrap(await api.POST('/playground/{operator}/live', { params: { path: { operator } }, body: { source, active } }))
     },

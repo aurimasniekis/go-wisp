@@ -353,6 +353,10 @@ func (r *Run) SetStatus(ctx context.Context, st front.Status) (Event, error) {
 	if st == nil {
 		st = front.Status{}
 	}
+	// Checked before it is kept: a run that kept a bad status would send it with every turn.
+	if err := r.a.Catalog.ValidateStatus(st); err != nil {
+		return Event{}, apperr.Wrap(apperr.CodeInvalid, err, "%v", err)
+	}
 	r.mu.Lock()
 	r.st = st
 	r.mu.Unlock()
