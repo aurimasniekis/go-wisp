@@ -1,0 +1,212 @@
+# Brain
+
+The brain does the assistant's work. The [Front](front.md) talks; the brain acts. It has no persona, never
+speaks to the operator directly, and reaches them only through notes the Front turns into replies, messages,
+voice or calls.
+
+The brain runs as **sessions**: several at a time per operator, each one job with its own thread. A session is
+woken by more than the Front: schedules, Pulse events and state changes, API calls and its own workers. Whatever
+belongs to a session, by thread, subscription or worker, goes back to that session.
+
+This document describes the first version: wakes, the router, sessions, their tools and questions, and the
+items they emit. Workers, Pulse over NATS and stored routines follow (see [Later](#later)).
+
+## Why this shape
+
+A spike measured the design with a simulated household (reminders, calendar, contacts, music, home, Pulse) and
+deterministic checks, 23 scenarios on a virtual clock plus real interactive Claude Code workers. It found:
+- Sonnet passed 96/96 runs, at $0.09 a scenario. A turn takes 5.8 s p50 and 7.4 s p90.
+- Haiku is 13× cheaper but passed 89%. It left sessions open, and it talked when it should have stayed quiet.
+- The deterministic router sent 100% of wakes to the right session.
+- Each failure was fixed by a rule in code, not by a hint in the prompt:
+  - `finish` is refused until the operator has been told something;
+  - a turn that leaves nothing to wait for ends the session;
+  - an API wake reopens a finished thread.
+
+So routing, waiting and bookkeeping are code. The model does the work and writes the notes.
+
+## Wakes
+
+Every input to the brain is a **wake**:
+
+| Field | |
+|---|---|
+| `origin` | `front` (a task or an answer), `schedule` (a timer), `event`/`state` (Pulse), `api`, `worker`, `routine` |
+| `thread` | the session it belongs to, when known |
+| `subject` | an event's subject, such as `evt.backup.nightly.failed` |
+| `text`, `data` | what happened |
+| `note` | why the session asked for this wake (a subscription's or timer's note) |
+
+## The router
+
+The router is code, with no model. It tries these in order:
+1. **Thread:** a wake with a thread goes to that session: Front continuations and answers, API calls about
+   a job, the session's own timers and workers.
+2. **Subscriptions and watches:** an event goes to every session subscribed to its subject (NATS wildcards
+   `*` and `>`, plus an optional filter on its data). A state change goes to every session watching that
+   state with a matching condition (`changed`, `= value`, `!= value`).
+3. **Routines:** an event, a state change or a cron tick that matches a routine starts a **new** session. The
+   routine's description becomes the session's purpose.
+4. **New task:** a Front task with `new` starts a session for its ability.
+
+Anything else is recorded as `brain.unrouted`. A Front or API wake on a finished thread reopens it, so the
+operator can follow up on a job days later and an outside system can deliver what a session waited for.
+
+## Sessions
+
+A session is one headless Claude Code conversation (go-x `claude/headless`) with one purpose.
+- **One turn at a time.** Wakes that arrive during a turn are queued, and a burst is merged into the next
+  turn, so ten events cost one turn.
+- **No process between wakes.** The process ends after each turn, and the next wake resumes the
+  conversation (`--resume`). State lives in the conversation and the database, not in a running process.
+- **States:**
+  - `active`: in a turn;
+  - `idle`: waits for wakes;
+  - `waiting`: a question is open;
+  - `done`;
+  - `failed`.
+- **Holds:** a session holds subscriptions, watches, timers, workers and at most one open question. `finish`
+  drops them all. A turn that ends with nothing held and no question open also ends the session, so a job
+  can't be left open by mistake.
+
+### Sandbox
+
+Sessions run in a container (go-x `hostexec`) with every tool and **no permission prompts**
+(`bypassPermissions`). The container is the sandbox; the brain never asks the operator to approve its own
+actions. Each session gets its own working directory in the container (`/work/<thread>`). Its skills are
+written to `.claude/skills` there.
+
+The session's own tools are MCP servers served from the wisp process and bridged into the session (go-x
+`mcpbridge`), so their credentials never enter the container. A server for an outside service offers the
+session only the tools on its allowlist.
+
+### Envelope
+
+Each turn is one user message:
+
+```text
+<turn now="Mon 2026-12-14 08:05" zone="Europe/Vilnius">
+<session origin="front" ability="reminders" started="Mon 2026-12-14 08:00">text Tom that I'm running late</session>
+<wakes>
+<wake origin="front" at="Mon 2026-12-14 08:05">Tom Hill</wake>
+</wakes>
+<mine>
+<asking>Which Tom: Tom Baker or Tom Hill?</asking>
+</mine>
+</turn>
+```
+
+## Session tools
+
+The `brain` MCP server is bound to the session that calls it.
+
+| Tool | |
+|---|---|
+| `note(kind, text, urgency, via)` | Tells the operator something through the Front. `kind` is `tell`, `call` (time-critical) or `hold` (for when they are free). `via` is a hint: `text`, `voice` or `call`. |
+| `ask(question, urgency, default, wait)` | Asks one question (see [Questions](#questions)). |
+| `subscribe(subject, filter, note, repeat)` | Wakes the session on matching Pulse events, once by default. |
+| `watch_state(name, condition, note, repeat)` | Wakes the session when a state matches. |
+| `wake_at(at \| in_minutes \| cron, note)` | Wakes the session later. A timer wakes the session, not the operator; reminders for the operator are the reminders tool's job. |
+| `cancel(id)`, `list_mine()` | Manages what the session holds. |
+| `finish(summary)` | Ends the job. It is refused while a question is open, and in a job the operator started, until the operator has been told something. The summary goes to the items, not to the operator. |
+
+## Questions
+
+The brain asks only for a fact it cannot find or reasonably infer, such as which of two people with the same
+name. It never asks for permission or confirmation. A question is a note of kind `ask`. A session has at most
+one open question; asking ends the turn, and the answer comes back as a Front wake on the thread.
+
+**How long a question waits depends on its urgency.** The setup holds the defaults:
+
+| Urgency | Waits | For example |
+|---|---|---|
+| `high` | 10 minutes | a worker waiting on a permission, something about to leave |
+| `normal` | 30 minutes | which Tom to text |
+| `low` | 24 hours | which day to book a haircut |
+
+`wait` overrides the default when the job has a deadline of its own ("before the shop closes at 20:00").
+
+**A question may carry a default**, the answer the session goes with when nobody answers. The note to the
+Front carries the question, its default and when it expires. The Front can then say, for example, "Which Tom?
+If I don't hear back by 10:40, I'll text Tom Baker."
+
+When a question expires:
+- The question closes, and its expiry is recorded as an item.
+- The session is woken.
+  - **With a default:** "No answer by 10:40; go with your default: Tom Baker." The session does that and
+    tells the operator what it did.
+  - **Without a default:** the session drops the job or the step, says what was not done, and finishes.
+- An answer that arrives later still reaches the session on its thread. The session can then undo or redo
+  what the default did.
+
+A question about something irreversible (a payment, deleting data) has no default: it waits, and then it is
+not done.
+
+## Notes to the Front
+
+The brain hands the Front a `front.Note`:
+- `thread`;
+- `kind` (`tell`, `ask`, `call` or `hold`);
+- `urgency`;
+- `via`;
+- `text`;
+- for a question, its `default` and `expires`.
+
+The Front's envelope shows them as attributes:
+
+```text
+<note id="n2" from="brain" thread="t1" kind="ask" urgency="normal" default="Tom Baker" expires="10:40">Which Tom: Tom Baker or Tom Hill?</note>
+```
+
+The Front hands the brain a `front.Task`:
+- a new job, with `new` and an `ability`;
+- or an answer or a change for a job, with its `thread`.
+
+## Items
+
+Everything the brain does becomes an item in the same list as the Front's (see [Items](front.md#items)).
+- **Actor** is `brain`, with the model and the Claude Code session id.
+- **Thread** is the session's thread. The UI groups by it.
+- **Span:** each turn is a span. Every item the turn causes (thinking, tool calls, notes, holds) is in it.
+- **`caused_by`** links a turn to the wakes it handled.
+
+| Type | When |
+|---|---|
+| `brain.session` | A session starts: thread, purpose, origin, ability, routine, model. |
+| `brain.wake` | A wake arrives: origin, subject, text, data, note. |
+| `brain.route` | The router placed a wake: the session and the rule (thread, subscription, watch, routine, new). |
+| `brain.unrouted` | A wake no session or routine wanted, and why. |
+| `brain.turn` | A turn starts: the envelope. The span of everything below. |
+| `brain.thinking` | The model's thinking. |
+| `brain.tool_call` | A tool call: name, input, output or error. |
+| `brain.turn_end` | The turn's result: duration, process start, steps, tokens, cost, and any error. |
+| `brain.note` | A note handed to the Front, questions included. |
+| `brain.ask_end` | A question closed: `answered`, `expired` (with the default applied, if any) or `dropped`. |
+| `brain.hold` | A subscription, watch or timer was added, fired, cancelled or dropped. |
+| `brain.end` | The session ended: summary, whether it ended by itself, turns, cost. |
+| `brain.problem` | Something failed: a turn error, a refused tool call. |
+
+## Setup
+
+The `brain` setup section holds:
+
+```yaml
+brain:
+  model: sonnet
+  image: wisp-brain:latest     # the container image
+  max_turns: 40                # tool-use steps per turn
+  turn_timeout: 10m
+  ask_wait: {high: 10m, normal: 30m, low: 24h}
+```
+
+## Later
+
+- **Workers:** interactive Claude Code in herdr-core terminals (go-x `herdr/core`).
+  - A worker's questions, results and permission requests wake the session that started it.
+  - A permission request becomes a `high` question with no default, so no answer means deny.
+  - The operator's yes becomes a Claude Code permission rule for the rest of the job.
+- **Pulse:** a NATS subscription per operator through their Pulse grants, feeding events and states into
+  the router.
+- **Stored state:** sessions, holds and routines in SQLite, so the brain picks up where it was after a
+  restart.
+- **Routines** as setup data: cron, event or state triggers, each with a description.

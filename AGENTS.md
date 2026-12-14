@@ -3,7 +3,7 @@
 Wisp is a self-hosted personal assistant: the operator talks to one assistant persona across the web,
 Telegram (text, voice notes, voice and video calls), a desktop companion and an API. It is being rebuilt from
 scratch. **Today only the Front is built** ([`docs/front.md`](docs/front.md)): its setup in SQLite and a terminal
-chat; the gateways, the Mind and the Crew are not.
+chat; the brain is being built ([`docs/brain.md`](docs/brain.md)); the gateways are not.
 
 **Read first:** [`docs/dev/conventions.md`](docs/dev/conventions.md) has the house style, where each choice
 comes from, the open questions and every deliberate deviation from the sibling projects.
@@ -13,15 +13,16 @@ comes from, the open questions and every deliberate deviation from the sibling p
 The assistant has three layers:
 
 - **Front**: the assistant's voice: one long-lived session per operator that talks on every source and hands
-  work to the Mind and the Crew ([`docs/front.md`](docs/front.md)).
-- **Mind**: thinking and planning, in Claude Code sessions.
-- **Crew**: background tasks, in Claude Code sessions.
+  work to the brain ([`docs/front.md`](docs/front.md)).
+- **Brain**: does the work: several sessions per operator, each one job, woken by the Front, schedules, Pulse
+  events, the API and its workers ([`docs/brain.md`](docs/brain.md)).
+- **Workers**: interactive Claude Code sessions the brain starts for coding and other long work.
 
 They run in four kinds of process:
 
-- **server**: the Go binary `wisp` (`cmd/wisp`). It holds the Front, the Mind and the Crew, the gateway, memory
+- **server**: the Go binary `wisp` (`cmd/wisp`). It holds the Front, the brain, the gateway, memory
   and one SQLite file.
-- **node**: Node agents that run the Claude Code sessions for the Mind and the Crew.
+- **node**: Node agents that run the Claude Code sessions for the brain and its workers.
 - **companion**: the Rust desktop companion (`companion/`): the persona's avatar, microphone and push-to-talk.
 - **UI**: the TypeScript web UI (`ui/`).
 

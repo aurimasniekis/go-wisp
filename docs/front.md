@@ -2,11 +2,11 @@
 
 The Front is the assistant's voice. It is the only part of Wisp the operator hears or reads, on every source:
 web chat, Telegram text, voice notes and calls, the desktop companion and the API. It does no work itself.
-The Mind and the Crew do the work in their own sessions, many jobs at a time, and report back to the Front,
+The brain ([brain.md](brain.md)) does the work in its own sessions, many jobs at a time, and report back to the Front,
 which says it to the operator in the persona's voice, on the right source.
 
 This document describes the first version: the turn loop, its configuration and the items it emits. Gateways,
-the Mind, the Crew and speech are separate parts and are out of scope here.
+the brain and speech are separate parts and are out of scope here.
 
 ## Why one session
 
@@ -44,7 +44,7 @@ into the next one. Each turn runs these steps:
    <status source="telegram_call" state="active"/>
    <started re="m3" thread="t2" ability="reminders"/>
    <msg id="m4" source="telegram_call" at="08:14:05" stt_conf="0.93">what did Tom's email say?</msg>
-   <note id="n2" from="mind" thread="t1" kind="tell" urgency="normal" at="08:14:06">Backup finished.</note>
+   <note id="n2" from="brain" thread="t1" kind="tell" urgency="normal" at="08:14:06">Backup finished.</note>
    ```
 
    - The status line is sent only when the status changed.
@@ -60,7 +60,7 @@ into the next one. Each turn runs these steps:
    <send to="SOURCE" re="m4">extra text, such as a link the call can't carry</send>
    <send to="SOURCE" re="n2">news from a note</send>
    <call via="telegram_call" re="n3">spoken opening line</call>
-   <task re="m5" ability="reminders">new work for the Mind, in plain words</task>
+   <task re="m5" ability="reminders">new work for the brain, in plain words</task>
    <task re="m6" thread="t1">an answer or change for job t1</task>
    <none re="m7" why="short reason"/>
    ```
@@ -132,7 +132,7 @@ base: ""          # optional base personality file; default built in
 prompt: ""        # optional prompt template file; default built in
 sources: []       # every source and its style rules
 status: []        # status fields and values: hints, sources to avoid, do-not-disturb
-abilities: []     # what the Mind and Crew can do, for the prompt
+abilities: []     # what the brain can do, for the prompt
 unsayable: []     # what the operator is never asked to give (ids, links, codes)
 register: []      # chatbot phrasing to avoid
 ```
@@ -227,6 +227,6 @@ Known limits:
 
 - The gateways: Telegram, web, desktop, API.
 - Speech to text and text to speech (spoken text carries audio tags for the voice).
-- The Mind and the Crew.
+- The brain (see [brain.md](brain.md)).
 - Session restarts on compaction or failure.
 - Live checks of style and leaks, which the spike ran offline.

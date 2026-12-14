@@ -9,7 +9,7 @@ generated from Conventional Commits by the release workflow.
 ### Added
 
 - The Front, the assistant's voice: one long-lived Claude Code session per operator across every source, with
-  format retries, do-not-disturb and live-source guards, threads for work handed to the Mind and the Crew, and
+  format retries, do-not-disturb and live-source guards, threads for work handed to the brain, and
   an item for everything it does ([docs/front.md](docs/front.md)).
 - The setup: sources, status, abilities, settings, the base personality, personas and operators as data, seeded
   once from a YAML file into SQLite (`wisp seed`, `wisp import`; `wisp.setup.example.yaml`).
