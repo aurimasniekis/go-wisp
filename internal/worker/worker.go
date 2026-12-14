@@ -1,0 +1,737 @@
+// Package worker runs the brain's workers (docs/brain.md, "Workers"):
+// interactive Claude Code in herdr-core terminals, one per job, each in its
+// own working directory with its own settings. Every worker's terminal is
+// recorded whole, from start to exit (go-x term/recording), for live
+// viewers and replay. Its state, its turns and its permission requests are
+// reported to whoever listens for its operator: the brain supervisor,
+// which wakes the session that started it.
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/aurimasniekis/go-x/claude/hooks"
+	"github.com/aurimasniekis/go-x/claude/interactive"
+	"github.com/aurimasniekis/go-x/claude/settings"
+	"github.com/aurimasniekis/go-x/herdr/core"
+	"github.com/aurimasniekis/go-x/term/recording"
+	"github.com/aurimasniekis/go-x/ulid"
+)
+
+// Defaults.
+const (
+	DefaultCols              = 200
+	DefaultRows              = 50
+	DefaultPermissionTimeout = 10 * time.Minute
+	DefaultMaxRecordingBytes = 256 << 20
+	DefaultStopGrace         = 10 * time.Second
+)
+
+// Phases of a worker, as claude/interactive classifies them.
+const (
+	PhaseStarting   = string(interactive.PhaseStarting)
+	PhaseIdle       = string(interactive.PhaseIdle)
+	PhaseWorking    = string(interactive.PhaseWorking)
+	PhaseBackground = string(interactive.PhaseBackground)
+	PhaseDone       = string(interactive.PhaseDone)
+	PhaseBlocked    = string(interactive.PhaseBlocked)
+	PhaseError      = string(interactive.PhaseError)
+	PhaseFinished   = string(interactive.PhaseFinished)
+)
+
+// Event kinds.
+const (
+	EventStarted    = "started"
+	EventTurn       = "turn"       // a turn ended: the worker waits for the next message
+	EventBlocked    = "blocked"    // it waits on a dialog (a question or a login)
+	EventPermission = "permission" // it asks to use a tool
+	EventDecided    = "decided"    // a permission was answered
+	EventFinished   = "finished"   // the program ended
+)
+
+// Errors.
+var (
+	ErrNotFound = errors.New("worker: no such worker")
+	ErrFinished = errors.New("worker: the worker has finished")
+	ErrNoPerm   = errors.New("worker: no such permission request")
+)
+
+// Spec starts a worker.
+type Spec struct {
+	Operator string
+	// Thread is the brain session that owns the worker.
+	Thread string
+	// Goal is the first message.
+	Goal string
+	// Repo names a repository in Config.Repos to work in (a clone of a git
+	// repository, else a copy); empty starts in an empty directory.
+	Repo string
+}
+
+// Permission is a tool call waiting for a decision.
+type Permission struct {
+	ID      string          `json:"id"`
+	Tool    string          `json:"tool"`
+	Summary string          `json:"summary"`
+	Input   json.RawMessage `json:"input,omitempty"`
+	Asked   time.Time       `json:"asked"`
+}
+
+// Info describes a worker.
+type Info struct {
+	ID       string `json:"id"`
+	Operator string `json:"operator"`
+	Thread   string `json:"thread"`
+	Goal     string `json:"goal"`
+	Repo     string `json:"repo,omitempty"`
+	Dir      string `json:"dir"`
+	// Session is the Claude Code session id.
+	Session string     `json:"session,omitempty"`
+	Started time.Time  `json:"started"`
+	Ended   *time.Time `json:"ended,omitempty"`
+	Phase   string     `json:"phase"`
+	// Blocked is what a blocked worker waits on: permission, question or
+	// auth.
+	Blocked  string `json:"blocked,omitempty"`
+	Turn     uint64 `json:"turn"`
+	Title    string `json:"title,omitempty"`
+	ExitCode *int   `json:"exit_code,omitempty"`
+	// Reason is how it ended: exited, killed, stopped, lost.
+	Reason  string       `json:"reason,omitempty"`
+	Pending []Permission `json:"pending,omitempty"`
+	// Rules are the permission rules granted for the rest of the job.
+	Rules []string `json:"rules,omitempty"`
+}
+
+// Live reports whether the worker still runs.
+func (i Info) Live() bool { return i.Ended == nil }
+
+// Event is something a worker did.
+type Event struct {
+	Kind       string
+	Worker     Info
+	Permission *Permission
+	// Allowed is the decision, for EventDecided.
+	Allowed bool
+}
+
+// Config configures a Manager.
+type Config struct {
+	// Dir is the data directory: herdr/ (the core), work/ (the working
+	// directories), workers/ (each worker's settings and description) and
+	// recordings/ are under it.
+	Dir string
+	// Hook is the binary (and fixed arguments) Claude Code runs for hooks;
+	// the hooks package appends the word "hook", so [/usr/local/bin/wisp]
+	// runs `wisp hook`.
+	Hook []string
+	// Claude is the Claude Code binary; "claude" when empty.
+	Claude string
+	// Auth returns the credential workers run with; none when nil.
+	Auth func() (settings.Auth, error)
+	// Model is the workers' model; Claude Code's default when empty.
+	Model string
+	// Allow are permission rules every worker gets, such as
+	// "Bash(go test:*)"; everything else outside its directory asks.
+	Allow []string
+	// Repos are the repositories sessions may name, by name.
+	Repos map[string]string
+	// PermissionTimeout is how long a permission request waits for an
+	// answer before it is denied; DefaultPermissionTimeout when zero.
+	PermissionTimeout time.Duration
+	// MaxRecordingBytes caps one recording; DefaultMaxRecordingBytes when
+	// zero.
+	MaxRecordingBytes int64
+	// StopGrace is how long a stopped worker gets after the interrupt
+	// before it is killed; DefaultStopGrace when zero.
+	StopGrace time.Duration
+	// Core is the herdr-core client (tests); when nil, Open starts an
+	// isolated core under Dir/herdr and stops it on Close.
+	Core *core.Client
+	// SecretsDir is where launch secrets are staged for the shim; a
+	// private directory next to the sockets when empty.
+	SecretsDir string
+	Log        *slog.Logger
+	Now        func() time.Time
+}
+
+// Manager runs workers. It is safe for concurrent use.
+type Manager struct {
+	cfg   Config
+	core  *core.Client
+	cl    *interactive.Client
+	hooks *hooks.Server
+	hub   recording.Hub
+	stop  func()
+
+	mu        sync.Mutex
+	workers   map[string]*job
+	listeners map[string]map[int]func(Event)
+	nextL     int
+	closed    bool
+
+	ctx       context.Context
+	cancel    context.CancelFunc
+	wg        sync.WaitGroup // watchers and recorders
+	hooksDone chan struct{}
+	// run is the directory of sockets and staged secrets.
+	run string
+}
+
+type job struct {
+	info    Info
+	sess    *interactive.Session
+	cancel  context.CancelFunc
+	pending map[string]*request
+	seq     int
+	// stopping is set by Stop, so the end is reported as stopped.
+	stopping bool
+}
+
+type request struct {
+	Permission
+	in hooks.HookInput
+	ch chan decision
+}
+
+type decision struct {
+	allow, always bool
+	why           string
+}
+
+var ids ulid.Generator
+
+// Open starts the manager: the herdr core (unless Config.Core is set) and
+// the hooks socket. Workers a previous run left unfinished are marked lost.
+func Open(ctx context.Context, cfg Config) (*Manager, error) {
+	if !filepath.IsAbs(cfg.Dir) {
+		return nil, fmt.Errorf("worker: dir %q is not absolute", cfg.Dir)
+	}
+	if cfg.Claude == "" {
+		cfg.Claude = "claude"
+	}
+	if cfg.PermissionTimeout <= 0 {
+		cfg.PermissionTimeout = DefaultPermissionTimeout
+	}
+	if cfg.MaxRecordingBytes <= 0 {
+		cfg.MaxRecordingBytes = DefaultMaxRecordingBytes
+	}
+	if cfg.StopGrace <= 0 {
+		cfg.StopGrace = DefaultStopGrace
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.New(slog.DiscardHandler)
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	for _, d := range []string{"work", "workers", "recordings"} {
+		if err := os.MkdirAll(filepath.Join(cfg.Dir, d), 0o700); err != nil {
+			return nil, fmt.Errorf("worker: %w", err)
+		}
+	}
+	run, err := runDir(cfg.Dir)
+	if err != nil {
+		return nil, err
+	}
+	m := &Manager{cfg: cfg, workers: map[string]*job{}, listeners: map[string]map[int]func(Event){}, run: run}
+	m.ctx, m.cancel = context.WithCancel(context.WithoutCancel(ctx))
+	if err := m.load(); err != nil {
+		return nil, err
+	}
+	m.core = cfg.Core
+	if m.core == nil {
+		c, stop, err := startCore(ctx, cfg.Dir, run)
+		if err != nil {
+			return nil, err
+		}
+		m.core, m.stop = c, stop
+	}
+	if cfg.SecretsDir == "" {
+		cfg.SecretsDir = run
+	}
+	opts := []interactive.Option{interactive.WithBinary(cfg.Claude), interactive.WithLogger(cfg.Log),
+		interactive.WithSecretsDir(cfg.SecretsDir)}
+	m.cl = interactive.New(m.core, opts...)
+	if err := m.cl.SweepSecrets(ctx, 10*time.Minute); err != nil {
+		cfg.Log.Warn("worker: sweep launch secrets", "err", err)
+	}
+	if err := m.serveHooks(); err != nil {
+		m.Close()
+		return nil, err
+	}
+	return m, nil
+}
+
+// load reads the workers a previous run left; unfinished ones are lost.
+func (m *Manager) load() error {
+	dir := filepath.Join(m.cfg.Dir, "workers")
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("worker: %w", err)
+	}
+	for _, e := range ents {
+		b, err := os.ReadFile(filepath.Join(dir, e.Name(), "worker.json")) //nolint:gosec // our own data directory
+		if err != nil {
+			continue
+		}
+		var in Info
+		if json.Unmarshal(b, &in) != nil || in.ID != e.Name() {
+			continue
+		}
+		if in.Ended == nil {
+			now := m.cfg.Now().UTC()
+			in.Ended, in.Reason, in.Phase, in.Pending = &now, "lost", PhaseFinished, nil
+			m.save(in)
+		}
+		m.workers[in.ID] = &job{info: in, pending: map[string]*request{}}
+	}
+	return nil
+}
+
+func (m *Manager) save(in Info) {
+	b, err := json.MarshalIndent(in, "", "  ")
+	if err == nil {
+		dir := filepath.Join(m.cfg.Dir, "workers", in.ID)
+		if err = os.MkdirAll(dir, 0o700); err == nil {
+			err = os.WriteFile(filepath.Join(dir, "worker.json"), b, 0o600)
+		}
+	}
+	if err != nil {
+		m.cfg.Log.Warn("worker: save", "worker", in.ID, "err", err)
+	}
+}
+
+// Close stops every live worker, the core it started and the hooks socket.
+func (m *Manager) Close() {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return
+	}
+	m.closed = true
+	var live []*interactive.Session
+	for _, j := range m.workers {
+		if j.sess != nil && j.info.Live() {
+			live = append(live, j.sess)
+		}
+	}
+	m.mu.Unlock()
+	grace := min(m.cfg.StopGrace, 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*grace+5*time.Second)
+	var wg sync.WaitGroup
+	for _, s := range live {
+		wg.Go(func() { _, _ = s.Stop(ctx, grace) })
+	}
+	wg.Wait()
+	cancel()
+	// Give the watchers a moment to record how they ended.
+	done := make(chan struct{})
+	go func() { m.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+	}
+	m.cancel()
+	m.wg.Wait()
+	if m.hooksDone != nil {
+		<-m.hooksDone
+	}
+	if m.stop != nil {
+		m.stop()
+	}
+	// A run directory outside Dir is a temporary one.
+	if rel, err := filepath.Rel(m.cfg.Dir, m.run); err != nil || strings.HasPrefix(rel, "..") {
+		_ = os.RemoveAll(m.run)
+	} else {
+		_ = os.Remove(filepath.Join(m.run, "hooks.sock"))
+	}
+}
+
+// Hub fans out the recordings' records to live viewers, by worker id.
+func (m *Manager) Hub() *recording.Hub { return &m.hub }
+
+// RecordingDir is where a worker's recording is.
+func (m *Manager) RecordingDir(id string) string {
+	return filepath.Join(m.cfg.Dir, "recordings", id)
+}
+
+// Listen calls fn with every event of the operator's workers until stop.
+// fn must not block for long.
+func (m *Manager) Listen(operator string, fn func(Event)) (stop func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nextL++
+	n := m.nextL
+	if m.listeners[operator] == nil {
+		m.listeners[operator] = map[int]func(Event){}
+	}
+	m.listeners[operator][n] = fn
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		delete(m.listeners[operator], n)
+	}
+}
+
+// emit tells the operator's listeners. m.mu is not held.
+func (m *Manager) emit(ev Event) {
+	m.mu.Lock()
+	fns := slices.Collect(maps.Values(m.listeners[ev.Worker.Operator]))
+	m.mu.Unlock()
+	for _, fn := range fns {
+		fn(ev)
+	}
+}
+
+// List returns the workers, newest first; operator "" lists everyone's.
+func (m *Manager) List(operator string) []Info {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []Info{}
+	for _, j := range m.workers {
+		if operator == "" || j.info.Operator == operator {
+			out = append(out, j.snapshot())
+		}
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].ID > out[b].ID })
+	return out
+}
+
+// Get returns a worker.
+func (m *Manager) Get(id string) (Info, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	j, ok := m.workers[id]
+	if !ok {
+		return Info{}, ErrNotFound
+	}
+	return j.snapshot(), nil
+}
+
+// snapshot copies the info with its pending requests. m.mu is held.
+func (j *job) snapshot() Info {
+	in := j.info
+	in.Rules = slices.Clone(in.Rules)
+	in.Pending = nil
+	for _, r := range j.pending {
+		in.Pending = append(in.Pending, r.Permission)
+	}
+	sort.Slice(in.Pending, func(a, b int) bool { return in.Pending[a].Asked.Before(in.Pending[b].Asked) })
+	return in
+}
+
+func (m *Manager) live(id string) (*job, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	j, ok := m.workers[id]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	if !j.info.Live() || j.sess == nil {
+		return nil, ErrFinished
+	}
+	return j, nil
+}
+
+// Start starts a worker on a goal.
+func (m *Manager) Start(ctx context.Context, spec Spec) (Info, error) {
+	if strings.TrimSpace(spec.Goal) == "" {
+		return Info{}, errors.New("worker: a worker needs a goal")
+	}
+	if spec.Thread == "" || spec.Operator == "" {
+		return Info{}, errors.New("worker: a worker needs an operator and a thread")
+	}
+	m.mu.Lock()
+	closed := m.closed
+	m.mu.Unlock()
+	if closed {
+		return Info{}, errors.New("worker: shut down")
+	}
+	now := m.cfg.Now().UTC()
+	id := "w-" + strings.ToLower(ids.NewAt(now).String())
+	dir := filepath.Join(m.cfg.Dir, "work", safe(spec.Thread), id)
+	if err := m.prepare(ctx, spec.Repo, dir); err != nil {
+		return Info{}, err
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return Info{}, fmt.Errorf("worker: %w", err)
+	}
+	launch, rules, err := m.launch(id, real)
+	if err != nil {
+		m.hooks.Unregister(id)
+		return Info{}, err
+	}
+	in := Info{ID: id, Operator: spec.Operator, Thread: spec.Thread, Goal: spec.Goal, Repo: spec.Repo, Dir: real, Started: now,
+		Phase: PhaseStarting, Rules: rules}
+	jctx, cancel := context.WithCancel(m.ctx)
+	j := &job{info: in, cancel: cancel, pending: map[string]*request{}}
+	m.mu.Lock()
+	m.workers[id] = j
+	m.mu.Unlock()
+	sess, err := m.cl.Start(ctx, interactive.Spec{Name: id, Cwd: real, Launch: launch, Prompt: spec.Goal, NoParent: true,
+		Size:   &core.Size{Cols: DefaultCols, Rows: DefaultRows},
+		Labels: map[string]string{"wisp.worker": id, "wisp.operator": spec.Operator, "wisp.thread": spec.Thread}})
+	if err != nil {
+		cancel()
+		m.hooks.Unregister(id)
+		m.mu.Lock()
+		delete(m.workers, id)
+		m.mu.Unlock()
+		return Info{}, fmt.Errorf("worker: start: %w", err)
+	}
+	m.mu.Lock()
+	j.sess, j.info.Session = sess, sess.ID()
+	snap := j.snapshot()
+	m.mu.Unlock()
+	m.save(snap)
+	m.wg.Add(2)
+	go m.record(jctx, id, sess)
+	go m.watch(jctx, id, sess)
+	m.emit(Event{Kind: EventStarted, Worker: snap})
+	return snap, nil
+}
+
+// launch renders the worker's settings: its directory trusted, edits in
+// it accepted, the configured rules allowed, everything else asked through
+// the PermissionRequest hook; AskUserQuestion and plan mode are denied, so
+// a question ends the turn in plain text.
+func (m *Manager) launch(id, dir string) (settings.Launch, []string, error) {
+	reg, err := m.hooks.Register(id)
+	if err != nil {
+		return settings.Launch{}, nil, fmt.Errorf("worker: hooks: %w", err)
+	}
+	hookEnv, err := reg.Env()
+	if err != nil {
+		return settings.Launch{}, nil, fmt.Errorf("worker: hooks: %w", err)
+	}
+	hs, _, err := reg.Settings(m.cfg.Hook[0], m.cfg.Hook[1:]...)
+	if err != nil {
+		return settings.Launch{}, nil, fmt.Errorf("worker: hooks: %w", err)
+	}
+	cfgDir := filepath.Join(m.cfg.Dir, "workers", id, "config")
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		return settings.Launch{}, nil, fmt.Errorf("worker: %w", err)
+	}
+	if cfgDir, err = filepath.EvalSymlinks(cfgDir); err != nil {
+		return settings.Launch{}, nil, fmt.Errorf("worker: %w", err)
+	}
+	layout := settings.Layout{ConfigDir: cfgDir, WorkDir: dir}
+	protect, err := settings.ProtectRules(layout)
+	if err != nil {
+		return settings.Launch{}, nil, fmt.Errorf("worker: %w", err)
+	}
+	p := settings.Unattended([]string{dir}, settings.DenyTerminalPrompts())
+	s := p.Session
+	s.Permissions.DenyInsteadOfPrompting = new(false) // the hook asks instead
+	s.Permissions.DefaultMode = settings.ModeAcceptEdits
+	allow := []string{}
+	for _, r := range m.cfg.Allow {
+		s.Permissions.Allow = append(s.Permissions.Allow, settings.PermissionRule(r))
+		allow = append(allow, r)
+	}
+	s.Permissions.Deny = append(s.Permissions.Deny, protect...)
+	s.Hooks = hs.Hooks
+	if m.cfg.Model != "" {
+		s.Model = m.cfg.Model
+	}
+	p.SecretEnv = settings.Secrets(hookEnv)
+	if m.cfg.Auth != nil {
+		if p.Auth, err = m.cfg.Auth(); err != nil {
+			return settings.Launch{}, nil, fmt.Errorf("worker: credential: %w", err)
+		}
+	}
+	b, err := p.Render(layout)
+	if err != nil {
+		return settings.Launch{}, nil, fmt.Errorf("worker: settings: %w", err)
+	}
+	if err := settings.Apply(m.ctx, nil, cfgDir, b.Config); err != nil {
+		return settings.Launch{}, nil, fmt.Errorf("worker: settings: %w", err)
+	}
+	if err := settings.Apply(m.ctx, nil, dir, b.Project); err != nil {
+		return settings.Launch{}, nil, fmt.Errorf("worker: settings: %w", err)
+	}
+	return b.Launch, allow, nil
+}
+
+// record writes the terminal to the worker's recording until it ends.
+func (m *Manager) record(ctx context.Context, id string, sess *interactive.Session) {
+	defer m.wg.Done()
+	defer m.hub.End(id)
+	w, err := recording.Open(m.RecordingDir(id), recording.WithMaxBytes(m.cfg.MaxRecordingBytes))
+	if err != nil {
+		m.cfg.Log.Warn("worker: recording", "worker", id, "err", err)
+		return
+	}
+	defer func() { _ = w.Close() }()
+	if err := sess.Record(ctx, w, interactive.RecordTo(&m.hub, id)); err != nil && ctx.Err() == nil {
+		m.cfg.Log.Warn("worker: recording", "worker", id, "err", err)
+	}
+}
+
+// watch follows the worker's state and reports its turns, dialogs and end.
+func (m *Manager) watch(ctx context.Context, id string, sess *interactive.Session) {
+	defer m.wg.Done()
+	ended := false
+	for ev, err := range sess.Events(ctx) {
+		if err != nil {
+			if ctx.Err() == nil {
+				m.cfg.Log.Warn("worker: events", "worker", id, "err", err)
+			}
+			break
+		}
+		switch ev.Kind {
+		case interactive.EventState:
+			m.state(id, ev.State)
+		case interactive.EventTurn:
+			m.mu.Lock()
+			j := m.workers[id]
+			j.info.Turn, j.info.Phase, j.info.Blocked = ev.State.Turn, string(ev.State.Phase), string(ev.State.Kind)
+			snap := j.snapshot()
+			m.mu.Unlock()
+			if ev.State.Phase != interactive.PhaseBlocked {
+				m.emit(Event{Kind: EventTurn, Worker: snap})
+			}
+		case interactive.EventTitle:
+			m.mu.Lock()
+			m.workers[id].info.Title = ev.Title
+			m.mu.Unlock()
+		case interactive.EventFinished:
+			m.finish(id, ev.End, "")
+			ended = true
+		}
+		if ended {
+			break
+		}
+	}
+	if !ended {
+		m.finish(id, nil, "lost")
+	}
+}
+
+// state records a state change; entering a dialog other than a permission
+// the hook answers is reported.
+func (m *Manager) state(id string, st interactive.State) {
+	m.mu.Lock()
+	j := m.workers[id]
+	was := j.info.Phase
+	j.info.Phase, j.info.Blocked, j.info.Turn = string(st.Phase), string(st.Kind), max(j.info.Turn, st.Turn)
+	snap := j.snapshot()
+	hookAsks := len(j.pending) > 0
+	m.mu.Unlock()
+	if st.Phase == interactive.PhaseBlocked && was != PhaseBlocked && (st.Kind != core.BlockedPermission || !hookAsks) {
+		m.emit(Event{Kind: EventBlocked, Worker: snap})
+	}
+}
+
+func (m *Manager) finish(id string, end *core.TerminalEnd, reason string) {
+	m.mu.Lock()
+	j := m.workers[id]
+	if j == nil || !j.info.Live() {
+		m.mu.Unlock()
+		return
+	}
+	now := m.cfg.Now().UTC()
+	j.info.Ended, j.info.Phase = &now, PhaseFinished
+	if end != nil {
+		j.info.ExitCode, j.info.Reason = end.ExitCode, string(end.Reason)
+	}
+	if j.info.Reason == "" {
+		j.info.Reason = reason
+	}
+	if j.stopping {
+		j.info.Reason = "stopped"
+	}
+	for _, r := range j.pending {
+		select {
+		case r.ch <- decision{why: "the worker ended"}:
+		default:
+		}
+	}
+	j.pending = map[string]*request{}
+	snap := j.snapshot()
+	m.mu.Unlock()
+	m.hooks.Unregister(id)
+	m.save(snap)
+	m.emit(Event{Kind: EventFinished, Worker: snap})
+}
+
+// Screen returns the text on the worker's screen, with history lines of
+// scrollback.
+func (m *Manager) Screen(ctx context.Context, id string, history int) (string, error) {
+	j, err := m.live(id)
+	if err != nil {
+		return "", err
+	}
+	s, err := j.sess.Screen(ctx, history)
+	if err != nil {
+		return "", fmt.Errorf("worker: read: %w", err)
+	}
+	return s.Text, nil
+}
+
+// Send types a message for the worker; it is queued when the worker is
+// working.
+func (m *Manager) Send(ctx context.Context, id, text string) error {
+	if strings.TrimSpace(text) == "" {
+		return errors.New("worker: empty message")
+	}
+	j, err := m.live(id)
+	if err != nil {
+		return err
+	}
+	if _, err := j.sess.Send(ctx, text, interactive.GateQueued); err != nil {
+		return fmt.Errorf("worker: send: %w", err)
+	}
+	return nil
+}
+
+// Stop interrupts the worker and ends it.
+func (m *Manager) Stop(ctx context.Context, id string) (Info, error) {
+	j, err := m.live(id)
+	if err != nil {
+		return Info{}, err
+	}
+	m.mu.Lock()
+	j.stopping = true
+	m.mu.Unlock()
+	end, err := j.sess.Stop(ctx, m.cfg.StopGrace)
+	if err != nil {
+		return Info{}, fmt.Errorf("worker: stop: %w", err)
+	}
+	m.finish(id, &end, "")
+	return m.Get(id)
+}
+
+// Decide answers a permission request: allow or deny it, and with always
+// allow its kind for the rest of the job (a Claude Code session rule).
+func (m *Manager) Decide(id, permission string, allow, always bool) error {
+	m.mu.Lock()
+	j, ok := m.workers[id]
+	if !ok {
+		m.mu.Unlock()
+		return ErrNotFound
+	}
+	r, ok := j.pending[permission]
+	if !ok {
+		m.mu.Unlock()
+		return ErrNoPerm
+	}
+	delete(j.pending, permission)
+	m.mu.Unlock()
+	r.ch <- decision{allow: allow, always: always && allow}
+	return nil
+}

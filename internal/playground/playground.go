@@ -41,7 +41,9 @@ type Config struct {
 	// Voice speaks replies on sources with spoken output; nil leaves them
 	// as text, with a notice.
 	Voice *voice.Holder
-	Log   *slog.Logger
+	// Workers gives the brain's sessions workers; nil gives them none.
+	Workers brain.Workers
+	Log     *slog.Logger
 }
 
 // Manager keeps one playground assistant running per operator, started with
@@ -314,7 +316,7 @@ func (m *Manager) rebuild(ctx context.Context, operator, why string) (*Run, erro
 	}
 	r := &Run{operator: operator, voice: m.cfg.Voice, tracker: tr, started: time.Now(), live: map[string]bool{}, sts: map[string]string{}, st: front.Status{}, log: l}
 	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: brainTap{next: tr, log: l}, Brain: m.brains[operator],
-		Deliver: r.delivered, Lookup: m.cfg.Lookup, KeepSession: true, Log: m.cfg.Log})
+		Deliver: r.delivered, Lookup: m.cfg.Lookup, KeepSession: true, Workers: m.cfg.Workers, Log: m.cfg.Log})
 	if err != nil {
 		tr.Close()
 		l.add(Event{At: time.Now(), Kind: "error", Cause: "clear", Error: "the playground did not start: " + err.Error(),

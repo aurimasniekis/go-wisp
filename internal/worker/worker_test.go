@@ -1,0 +1,357 @@
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/aurimasniekis/go-x/claude/hooks"
+	"github.com/aurimasniekis/go-x/claude/settings"
+	"github.com/aurimasniekis/go-x/herdr/core"
+	"github.com/aurimasniekis/go-x/herdr/core/coretest"
+	"github.com/aurimasniekis/go-x/term/recording"
+)
+
+type rig struct {
+	t    *testing.T
+	fake *coretest.Core
+	m    *Manager
+	mu   sync.Mutex
+	evs  []Event
+}
+
+func newRig(t *testing.T, mod func(*Config)) *rig {
+	t.Helper()
+	fake := coretest.New(t)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Dir: dir, Hook: []string{"/usr/local/bin/wisp"}, Core: fake.Client(t.Context()),
+		Allow: []string{"Bash(go test:*)"}, StopGrace: 10 * time.Millisecond,
+		Auth: func() (settings.Auth, error) { return settings.Auth{APIKey: "sk-test"}, nil }}
+	if mod != nil {
+		mod(&cfg)
+	}
+	m, err := Open(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	r := &rig{t: t, fake: fake, m: m}
+	m.Listen("op", func(ev Event) {
+		r.mu.Lock()
+		r.evs = append(r.evs, ev)
+		r.mu.Unlock()
+	})
+	t.Cleanup(m.Close)
+	return r
+}
+
+func (r *rig) waitEvent(kind string) Event {
+	r.t.Helper()
+	return r.waitEventFor(kind, 10*time.Second)
+}
+
+func (r *rig) waitEventFor(kind string, d time.Duration) Event {
+	r.t.Helper()
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		r.mu.Lock()
+		for _, ev := range r.evs {
+			if ev.Kind == kind {
+				r.mu.Unlock()
+				return ev
+			}
+		}
+		r.mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+	}
+	r.t.Fatalf("no %s event", kind)
+	return Event{}
+}
+
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestStartRecordsAndFinishes(t *testing.T) {
+	r := newRig(t, nil)
+	in, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "fix the tests"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if !strings.HasPrefix(in.ID, "w-") || in.Session == "" || !in.Live() {
+		t.Fatalf("info = %+v", in)
+	}
+	if want := filepath.Join(r.m.cfg.Dir, "work", "t-1", in.ID); in.Dir != want {
+		t.Fatalf("dir = %q, want %q", in.Dir, want)
+	}
+	r.waitEvent(EventStarted)
+
+	term, ok := r.fake.Terminal(in.ID)
+	if !ok {
+		t.Fatal("no terminal")
+	}
+	if term.Cols != DefaultCols || term.Rows != DefaultRows {
+		t.Fatalf("size = %dx%d", term.Cols, term.Rows)
+	}
+	argv := strings.Join(term.Argv, " ")
+	if !strings.Contains(argv, "-- fix the tests") || strings.Contains(argv, "sk-test") {
+		t.Fatalf("argv = %q", argv)
+	}
+	if term.Labels["wisp.thread"] != "t-1" {
+		t.Fatalf("labels = %v", term.Labels)
+	}
+
+	// The settings: edits accepted, the rule allowed, the hook wired.
+	b, err := os.ReadFile(filepath.Join(r.m.cfg.Dir, "workers", in.ID, "config", "launch", "settings.json"))
+	if err != nil {
+		matches, _ := filepath.Glob(filepath.Join(r.m.cfg.Dir, "workers", in.ID, "config", "*", "*"))
+		t.Fatalf("settings: %v (have %v)", err, matches)
+	}
+	s := string(b)
+	for _, want := range []string{`"acceptEdits"`, `Bash(go test:*)`, `PermissionRequest`, `/usr/local/bin/wisp hook`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("settings lack %s:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "sk-test") || strings.Contains(s, hooks.EnvToken) {
+		t.Fatal("a secret is in the settings")
+	}
+
+	eventually(t, "the recorder to open", func() bool {
+		res, err := recording.Read(os.DirFS(r.m.RecordingDir(in.ID)), 0)
+		return err == nil && len(res.Records) > 0
+	})
+	r.fake.Output(in.ID, []byte("hello from claude\r\n"))
+	r.fake.SetStatus(in.ID, core.Status{State: core.StatusIdle})
+	r.fake.SetStatus(in.ID, core.Status{State: core.StatusWorking})
+	code := 0
+	r.fake.Finish(in.ID, core.TerminalEnd{Reason: core.ReasonExited, ExitCode: &code})
+	ev := r.waitEvent(EventFinished)
+	if ev.Worker.Live() || ev.Worker.Reason != "exited" || ev.Worker.ExitCode == nil {
+		t.Fatalf("finished = %+v", ev.Worker)
+	}
+
+	// The recording has the output and the close.
+	eventually(t, "the recording to close", func() bool {
+		res, err := recording.Read(os.DirFS(r.m.RecordingDir(in.ID)), 0)
+		if err != nil {
+			return false
+		}
+		var out strings.Builder
+		closed := false
+		for _, rec := range res.Records {
+			if rec.Kind == recording.KindOutput {
+				out.Write(rec.Data)
+			}
+			closed = closed || rec.Kind == recording.KindClose
+		}
+		return closed && strings.Contains(out.String(), "hello from claude")
+	})
+
+	// The description is kept on disk.
+	b, err = os.ReadFile(filepath.Join(r.m.cfg.Dir, "workers", in.ID, "worker.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved Info
+	if err := json.Unmarshal(b, &saved); err != nil || saved.Ended == nil || saved.Goal != "fix the tests" {
+		t.Fatalf("saved = %+v, %v", saved, err)
+	}
+	if _, err := r.m.Screen(t.Context(), in.ID, 0); err != ErrFinished {
+		t.Fatalf("Screen after the end: %v", err)
+	}
+}
+
+func TestPermissionAllowAlways(t *testing.T) {
+	r := newRig(t, nil)
+	in, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "make deploy"}})
+	type result struct {
+		out hooks.HookOutput
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		out, err := r.m.permission(t.Context(), in.ID, hooks.HookInput{ToolName: "Bash",
+			ToolInput: json.RawMessage(`{"command":"make deploy"}`), Raw: raw})
+		done <- result{out, err}
+	}()
+	ev := r.waitEvent(EventPermission)
+	if ev.Permission == nil || ev.Permission.Summary != "Bash: make deploy" {
+		t.Fatalf("permission = %+v", ev.Permission)
+	}
+	got, _ := r.m.Get(in.ID)
+	if len(got.Pending) != 1 {
+		t.Fatalf("pending = %+v", got.Pending)
+	}
+	if err := r.m.Decide(in.ID, "nope", true, false); err != ErrNoPerm {
+		t.Fatalf("Decide unknown: %v", err)
+	}
+	if err := r.m.Decide(in.ID, ev.Permission.ID, true, true); err != nil {
+		t.Fatal(err)
+	}
+	res := <-done
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	s := string(res.out.HookSpecific)
+	if !strings.Contains(s, `"allow"`) || !strings.Contains(s, `"addRules"`) || !strings.Contains(s, `make deploy`) {
+		t.Fatalf("answer = %s", s)
+	}
+	dec := r.waitEvent(EventDecided)
+	if !dec.Allowed {
+		t.Fatal("not allowed")
+	}
+	got, _ = r.m.Get(in.ID)
+	if len(got.Pending) != 0 || len(got.Rules) != 2 || got.Rules[1] != "Bash(make deploy)" {
+		t.Fatalf("after = %+v", got)
+	}
+}
+
+func TestPermissionTimesOutToDeny(t *testing.T) {
+	r := newRig(t, nil)
+	in, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	out, err := r.m.permission(ctx, in.ID, hooks.HookInput{ToolName: "WebFetch", ToolInput: json.RawMessage(`{"url":"https://example.com"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(out.HookSpecific); !strings.Contains(s, `"deny"`) || !strings.Contains(s, "nobody answered") {
+		t.Fatalf("answer = %s", s)
+	}
+	got, _ := r.m.Get(in.ID)
+	if len(got.Pending) != 0 {
+		t.Fatalf("pending = %+v", got.Pending)
+	}
+	// A request for an unknown worker is denied at once.
+	out, _ = r.m.permission(t.Context(), "w-nope", hooks.HookInput{ToolName: "Bash"})
+	if !strings.Contains(string(out.HookSpecific), `"deny"`) {
+		t.Fatalf("unknown = %s", out.HookSpecific)
+	}
+}
+
+func TestSendScreenStop(t *testing.T) {
+	r := newRig(t, nil)
+	in, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.fake.SetScreen(in.ID, "> ready")
+	txt, err := r.m.Screen(t.Context(), in.ID, 0)
+	if err != nil || !strings.Contains(txt, "ready") {
+		t.Fatalf("Screen = %q, %v", txt, err)
+	}
+	r.fake.SetStatus(in.ID, core.Status{State: core.StatusIdle})
+	if err := r.m.Send(t.Context(), in.ID, "also update the docs"); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	eventually(t, "the message", func() bool {
+		for _, s := range r.fake.Sent(in.ID) {
+			if strings.Contains(s.Text, "also update the docs") {
+				return true
+			}
+		}
+		return false
+	})
+	if _, err := r.m.Stop(t.Context(), "w-nope"); err != ErrNotFound {
+		t.Fatalf("Stop unknown: %v", err)
+	}
+	stopped, err := r.m.Stop(t.Context(), in.ID)
+	if err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if stopped.Live() || stopped.Reason != "stopped" {
+		t.Fatalf("stopped = %+v", stopped)
+	}
+	if err := r.m.Send(t.Context(), in.ID, "x"); err != ErrFinished {
+		t.Fatalf("Send after stop: %v", err)
+	}
+}
+
+func TestReopenMarksLost(t *testing.T) {
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	r := newRig(t, func(c *Config) { c.Dir = dir })
+	in, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a crash: the description says it still runs.
+	live := in
+	live.Ended = nil
+	r.m.save(live)
+	m2, err := Open(t.Context(), Config{Dir: dir, Hook: []string{"/bin/wisp"}, Core: coretest.New(t).Client(t.Context())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m2.Close()
+	got, err := m2.Get(in.ID)
+	if err != nil || got.Live() || got.Reason != "lost" {
+		t.Fatalf("reopened = %+v, %v", got, err)
+	}
+	if l := m2.List("op"); len(l) != 1 || len(m2.List("other")) != 0 {
+		t.Fatalf("List = %+v", l)
+	}
+}
+
+func TestRepoClone(t *testing.T) {
+	src := t.TempDir()
+	run := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = src
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	if err := os.WriteFile(filepath.Join(src, "README"), []byte("hi"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "README")
+	run("commit", "-qm", "init")
+	plain := t.TempDir()
+	if err := os.WriteFile(filepath.Join(plain, "notes.txt"), []byte("n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := newRig(t, func(c *Config) { c.Repos = map[string]string{"app": src, "notes": plain} })
+	in, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "go", Repo: "app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(in.Dir, ".git")); err != nil {
+		t.Fatalf("not a clone: %v", err)
+	}
+	in2, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "go", Repo: "notes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(in2.Dir, "notes.txt")); err != nil {
+		t.Fatalf("not a copy: %v", err)
+	}
+	if _, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "go", Repo: "nope"}); err == nil ||
+		!strings.Contains(err.Error(), "use one of") {
+		t.Fatalf("unknown repo: %v", err)
+	}
+}

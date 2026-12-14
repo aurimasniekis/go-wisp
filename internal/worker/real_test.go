@@ -1,0 +1,103 @@
+package worker
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aurimasniekis/go-x/claude/settings"
+	"github.com/aurimasniekis/go-x/term/recording"
+)
+
+// TestRealCore runs a worker in a real herdr core (hc and herdr-core on
+// PATH) with a stand-in for Claude Code. WISP_TEST_HERDR=1 turns it on.
+func TestRealCore(t *testing.T) {
+	if os.Getenv("WISP_TEST_HERDR") != "1" {
+		t.Skip("set WISP_TEST_HERDR=1 to run against a real herdr core")
+	}
+	if _, err := exec.LookPath("hc"); err != nil {
+		t.Skip("no hc on PATH")
+	}
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	fake := filepath.Join(dir, "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf 'fake claude started\\r\\n'\nsleep 1\nexit 0\n"), 0o700); err != nil { //nolint:gosec // a test script
+		t.Fatal(err)
+	}
+	r := newRealRig(t, dir, fake)
+	in, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "hello"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	ev := r.waitEvent(EventFinished)
+	if ev.Worker.ExitCode == nil || *ev.Worker.ExitCode != 0 {
+		t.Fatalf("finished = %+v", ev.Worker)
+	}
+	eventually(t, "the recording", func() bool {
+		res, err := recording.Read(os.DirFS(r.m.RecordingDir(in.ID)), 0)
+		if err != nil {
+			return false
+		}
+		var out strings.Builder
+		for _, rec := range res.Records {
+			out.Write(rec.Data)
+		}
+		return strings.Contains(out.String(), "fake claude started")
+	})
+}
+
+// TestRealClaude runs Claude Code itself: WISP_TEST_CLAUDE=1 with
+// CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY set. It costs a turn.
+func TestRealClaude(t *testing.T) {
+	if os.Getenv("WISP_TEST_CLAUDE") != "1" {
+		t.Skip("set WISP_TEST_CLAUDE=1 (and a credential) to run real Claude Code")
+	}
+	auth := settings.Auth{OAuthToken: os.Getenv("CLAUDE_CODE_OAUTH_TOKEN"), APIKey: os.Getenv("ANTHROPIC_API_KEY")}
+	if auth.OAuthToken != "" {
+		auth.APIKey = ""
+	}
+	if auth.OAuthToken == "" && auth.APIKey == "" {
+		t.Skip("no credential")
+	}
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	r := newRealRig(t, dir, "claude")
+	r.m.cfg.Auth = func() (settings.Auth, error) { return auth, nil }
+	in, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "Write the word ready to a file named ready.txt, then reply done."})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	deadline := time.Now().Add(3 * time.Minute)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(filepath.Join(in.Dir, "ready.txt")); err == nil {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	r.waitEventFor(EventTurn, 3*time.Minute)
+	text, err := r.m.Screen(t.Context(), in.ID, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("screen:\n%s", text)
+	if _, err := r.m.Stop(t.Context(), in.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newRealRig(t *testing.T, dir, claude string) *rig {
+	t.Helper()
+	m, err := Open(t.Context(), Config{Dir: dir, Hook: []string{"/usr/bin/false"}, Claude: claude})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	r := &rig{t: t, m: m}
+	m.Listen("op", func(ev Event) {
+		r.mu.Lock()
+		r.evs = append(r.evs, ev)
+		r.mu.Unlock()
+	})
+	t.Cleanup(m.Close)
+	return r
+}

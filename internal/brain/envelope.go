@@ -60,7 +60,7 @@ func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
 		b.WriteString("</wake>\n")
 	}
 	b.WriteString("</wakes>\n")
-	if len(ss.subs)+len(ss.watches)+len(ss.timers) > 0 || ss.question != nil {
+	if len(ss.subs)+len(ss.watches)+len(ss.timers)+len(ss.workers) > 0 || ss.question != nil {
 		b.WriteString("<mine>\n")
 		for _, x := range ss.subs {
 			fmt.Fprintf(&b, "<sub id=\"%s\" subject=\"%s\" repeat=\"%v\">%s</sub>\n", x.ID, escAttr.Replace(x.Subject), !x.Once, escBody.Replace(x.Note))
@@ -75,6 +75,9 @@ func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
 			fmt.Fprintf(&b, "<timer id=\"%s\" at=\"%s\"", x.ID, s.stamp(x.At))
 			attr(&b, "cron", x.Cron)
 			fmt.Fprintf(&b, ">%s</timer>\n", escBody.Replace(x.Note))
+		}
+		if len(ss.workers) > 0 {
+			fmt.Fprintf(&b, "<workers>%s</workers>\n", ss.workerNames())
 		}
 		if q := ss.question; q != nil {
 			b.WriteString("<asking")

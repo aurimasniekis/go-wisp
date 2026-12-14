@@ -53,7 +53,9 @@ type Options struct {
 	// KeepSession keeps the Front's session however long it is idle (the
 	// playground's lasts until it is cleared).
 	KeepSession bool
-	Log         *slog.Logger
+	// Workers gives the brain's sessions workers; nil gives them none.
+	Workers brain.Workers
+	Log     *slog.Logger
 }
 
 // Assistant is one operator's running assistant.
@@ -132,7 +134,8 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	}
 	h, err := hub.New(hub.Config{Front: fcfg, Deliver: o.Deliver, Log: o.Log,
 		Brain: brain.Config{Engine: eng, Model: d.Brain.Model, Location: loc, TurnTimeout: d.Brain.TurnTimeout,
-			AskWait: d.Brain.AskWait, Routines: d.Brain.Routines, Prompt: d.BrainPrompt, PromptRef: d.Prompts[prompts.Brain]}})
+			AskWait: d.Brain.AskWait, Routines: d.Brain.Routines, Prompt: d.BrainPrompt, PromptRef: d.Prompts[prompts.Brain],
+			Workers: o.Workers}})
 	if err != nil {
 		_ = stop()
 		return nil, err

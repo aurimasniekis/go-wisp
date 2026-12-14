@@ -73,6 +73,8 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		return chatCmd(ctx, args[1:], in, out)
 	case "items":
 		return itemsCmd(ctx, args[1:], out)
+	case "hook": // run by workers' Claude Code, not by hand
+		return hookCmd(ctx, in, out)
 	case "help", "-h", "--help":
 		_, err := fmt.Fprint(out, usage)
 		return err

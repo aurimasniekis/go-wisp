@@ -28,6 +28,9 @@ func (s *Supervisor) server(ss *session) *mcp.Server {
 	add(srv, "cancel", "Cancel one of this session's subscriptions, watches or timers by id.", t.cancel)
 	add(srv, "list_mine", "This session's subscriptions, watches, timers and open question.", t.listMine)
 	add(srv, "finish", "End this session: its subscriptions and timers stop. Call it when the job is done and nothing is left to wait for, after telling the operator the result.", t.finish)
+	if s.cfg.Workers != nil {
+		s.addWorkerTools(srv, t)
+	}
 	return srv
 }
 

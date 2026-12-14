@@ -1,0 +1,311 @@
+package brain
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/aurimasniekis/go-wisp/internal/trace"
+	"github.com/aurimasniekis/go-wisp/internal/worker"
+)
+
+// OriginWorker is a wake from one of the session's workers.
+const OriginWorker = "worker"
+
+// Workers runs the sessions' workers: interactive Claude Code in recorded
+// terminals (internal/worker). *worker.Manager implements it.
+type Workers interface {
+	Start(ctx context.Context, spec worker.Spec) (worker.Info, error)
+	Get(id string) (worker.Info, error)
+	Screen(ctx context.Context, id string, history int) (string, error)
+	Send(ctx context.Context, id, text string) error
+	Decide(id, permission string, allow, always bool) error
+	Stop(ctx context.Context, id string) (worker.Info, error)
+	Listen(operator string, fn func(worker.Event)) (stop func())
+}
+
+// addWorkerTools registers the worker tools on a session's server.
+func (s *Supervisor) addWorkerTools(srv *mcp.Server, t *tools) {
+	add(srv, "start_worker", "Start a worker: Claude Code in its own terminal and working directory, for a job that needs code, files or commands. goal is its first message, written like a task for a capable engineer. It may read and edit files in its directory and run the allowed commands; anything else asks you (a permission wake). You are woken when it ends a turn, waits on a dialog, asks a permission or exits. The operator can watch its terminal.", t.startWorker)
+	add(srv, "worker_status", "A worker's state: phase (starting, working, idle, blocked, finished, ...), turn count, pending permission requests and the rules granted so far.", t.workerStatus)
+	add(srv, "worker_read", "The text on a worker's screen, with history lines of scrollback (default 0, up to 2000): read it to see what it did, asks or shows.", t.workerRead)
+	add(srv, "worker_send", "Type a message for a worker, as a person at its terminal would: the next step, an answer to its question, a correction. It is queued when the worker is busy.", t.workerSend)
+	add(srv, "decide_permission", "Answer a worker's permission request. allow=true needs the operator's yes to your question about it, after the request came; always=true also allows the same kind of call for the rest of the job. A request nobody answers in time is denied.", t.decidePermission)
+	add(srv, "worker_stop", "Stop a worker: interrupt it and end its program. Stop it when its job is done, abandoned or going wrong.", t.workerStop)
+}
+
+func (t *tools) workers() (Workers, error) {
+	if t.s.cfg.Workers == nil {
+		return nil, errors.New("workers are not available here")
+	}
+	return t.s.cfg.Workers, nil
+}
+
+// mine returns the worker if it belongs to this session.
+func (t *tools) mine(tool, id string) (Workers, worker.Info, error) {
+	w, err := t.workers()
+	if err != nil {
+		return nil, worker.Info{}, t.refuse(tool, err)
+	}
+	in, err := w.Get(id)
+	if err != nil || in.Thread != t.ss.thread || in.Operator != t.s.cfg.Operator {
+		return nil, worker.Info{}, t.refuse(tool, fmt.Errorf("no worker %q in this session", id))
+	}
+	return w, in, nil
+}
+
+type startWorkerIn struct {
+	Goal string `json:"goal" jsonschema:"the worker's first message: the task, what done looks like, and anything it must not do"`
+	Repo string `json:"repo,omitempty" jsonschema:"a configured repository to work in (a fresh copy); empty starts in an empty directory"`
+}
+
+func (t *tools) startWorker(ctx context.Context, in startWorkerIn) (any, error) {
+	w, err := t.workers()
+	if err != nil {
+		return nil, t.refuse("start_worker", err)
+	}
+	t.s.mu.Lock()
+	finished := t.ss.finished
+	t.s.mu.Unlock()
+	if finished {
+		return nil, t.refuse("start_worker", errors.New("this session has finished"))
+	}
+	info, err := w.Start(ctx, worker.Spec{Operator: t.s.cfg.Operator, Thread: t.ss.thread, Goal: in.Goal, Repo: in.Repo})
+	if err != nil {
+		return nil, t.refuse("start_worker", err)
+	}
+	t.s.mu.Lock()
+	if t.ss.workers == nil {
+		t.ss.workers = map[string]bool{}
+	}
+	t.ss.workers[info.ID] = true
+	t.s.mu.Unlock()
+	return map[string]any{"worker": info.ID, "phase": info.Phase,
+		"next": "End your turn: you are woken when the worker ends a turn, waits on something or exits."}, nil
+}
+
+type workerIn struct {
+	Worker string `json:"worker" jsonschema:"the worker id, w-..."`
+}
+
+func (t *tools) workerStatus(_ context.Context, in workerIn) (any, error) {
+	_, info, err := t.mine("worker_status", in.Worker)
+	if err != nil {
+		return nil, err
+	}
+	return workerView(info), nil
+}
+
+func workerView(in worker.Info) map[string]any {
+	v := map[string]any{"worker": in.ID, "phase": in.Phase, "turn": in.Turn, "goal": in.Goal}
+	if in.Blocked != "" {
+		v["blocked_on"] = in.Blocked
+	}
+	if in.Title != "" {
+		v["title"] = in.Title
+	}
+	if len(in.Pending) > 0 {
+		v["pending_permissions"] = in.Pending
+	}
+	if len(in.Rules) > 0 {
+		v["allowed_rules"] = in.Rules
+	}
+	if in.Ended != nil {
+		v["ended"] = in.Reason
+		if in.ExitCode != nil {
+			v["exit_code"] = *in.ExitCode
+		}
+	}
+	return v
+}
+
+type workerReadIn struct {
+	Worker  string `json:"worker" jsonschema:"the worker id"`
+	History int    `json:"history,omitempty" jsonschema:"lines of scrollback above the screen, up to 2000"`
+}
+
+func (t *tools) workerRead(ctx context.Context, in workerReadIn) (any, error) {
+	w, _, err := t.mine("worker_read", in.Worker)
+	if err != nil {
+		return nil, err
+	}
+	text, err := w.Screen(ctx, in.Worker, min(max(in.History, 0), 2000))
+	if err != nil {
+		return nil, t.refuse("worker_read", err)
+	}
+	return text, nil
+}
+
+type workerSendIn struct {
+	Worker string `json:"worker" jsonschema:"the worker id"`
+	Text   string `json:"text" jsonschema:"the message"`
+}
+
+func (t *tools) workerSend(ctx context.Context, in workerSendIn) (any, error) {
+	w, _, err := t.mine("worker_send", in.Worker)
+	if err != nil {
+		return nil, err
+	}
+	if err := w.Send(ctx, in.Worker, in.Text); err != nil {
+		return nil, t.refuse("worker_send", err)
+	}
+	return "Sent. End your turn: you are woken when the worker ends its turn.", nil
+}
+
+type decideIn struct {
+	Worker     string `json:"worker" jsonschema:"the worker id"`
+	Permission string `json:"permission" jsonschema:"the request id from the permission wake, p..."`
+	Allow      bool   `json:"allow" jsonschema:"true only when the operator said yes"`
+	Always     bool   `json:"always,omitempty" jsonschema:"with allow: allow this kind of call for the rest of the job"`
+}
+
+func (t *tools) decidePermission(_ context.Context, in decideIn) (any, error) {
+	w, info, err := t.mine("decide_permission", in.Worker)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(info.Pending, func(p worker.Permission) bool { return p.ID == in.Permission })
+	if i < 0 {
+		return nil, t.refuse("decide_permission", fmt.Errorf("no pending request %q (it may have timed out and been denied)", in.Permission))
+	}
+	if in.Allow {
+		t.s.mu.Lock()
+		answered := t.ss.answered
+		t.s.mu.Unlock()
+		if !answered.After(info.Pending[i].Asked) {
+			return nil, t.refuse("decide_permission", errors.New("allow needs the operator's answer: ask them first (urgency high, no default), then decide when the answer wakes you"))
+		}
+	}
+	if err := w.Decide(in.Worker, in.Permission, in.Allow, in.Always); err != nil {
+		return nil, t.refuse("decide_permission", err)
+	}
+	if !in.Allow {
+		return "Denied.", nil
+	}
+	if in.Always {
+		return "Allowed, and for the rest of the job.", nil
+	}
+	return "Allowed once.", nil
+}
+
+func (t *tools) workerStop(ctx context.Context, in workerIn) (any, error) {
+	w, _, err := t.mine("worker_stop", in.Worker)
+	if err != nil {
+		return nil, err
+	}
+	// The session stopped it: its end needs no wake.
+	t.s.mu.Lock()
+	delete(t.ss.workers, in.Worker)
+	t.s.mu.Unlock()
+	info, err := w.Stop(ctx, in.Worker)
+	if err != nil && !errors.Is(err, worker.ErrFinished) {
+		return nil, t.refuse("worker_stop", err)
+	}
+	if errors.Is(err, worker.ErrFinished) {
+		return "It had already ended.", nil
+	}
+	return workerView(info), nil
+}
+
+// onWorker turns a worker's event into a brain.worker item and, for the
+// ones a session acts on, a wake on the worker's thread.
+func (s *Supervisor) onWorker(ev worker.Event) {
+	in := ev.Worker
+	data := map[string]any{"event": ev.Kind, "worker": in.ID, "phase": in.Phase, "turn": in.Turn}
+	switch ev.Kind {
+	case worker.EventStarted:
+		data["goal"], data["repo"] = in.Goal, in.Repo
+	case worker.EventBlocked:
+		data["blocked_on"] = in.Blocked
+	case worker.EventPermission, worker.EventDecided:
+		data["permission"] = ev.Permission
+		if ev.Kind == worker.EventDecided {
+			data["allowed"] = ev.Allowed
+		}
+	case worker.EventFinished:
+		data["reason"] = in.Reason
+		if in.ExitCode != nil {
+			data["exit_code"] = *in.ExitCode
+		}
+	}
+	var text string
+	switch ev.Kind {
+	case worker.EventTurn:
+		text = fmt.Sprintf("Worker %s ended turn %d and waits for its next message. Read its screen (worker_read), then send the next step (worker_send), or stop it (worker_stop) when the job is done and tell the operator the result.", in.ID, in.Turn)
+	case worker.EventBlocked:
+		if in.Blocked == "auth" {
+			text = fmt.Sprintf("Worker %s cannot sign in to Claude: stop it and tell the operator.", in.ID)
+		} else {
+			text = fmt.Sprintf("Worker %s waits on a %s dialog. Read its screen (worker_read) and answer it with worker_send, or ask the operator.", in.ID, in.Blocked)
+		}
+	case worker.EventPermission:
+		by := ev.Permission.Asked.Add(s.cfg.AskWait[UrgencyHigh]).In(s.cfg.Location).Format("15:04")
+		text = fmt.Sprintf("Worker %s asks permission (request %s) for %s. Ask the operator in plain words what it wants to do and why (ask, urgency high, no default); when their answer wakes you, call decide_permission. Nobody answering by %s denies it.", in.ID, ev.Permission.ID, ev.Permission.Summary, by)
+	case worker.EventFinished:
+		text = fmt.Sprintf("Worker %s ended (%s). Check the result and tell the operator.", in.ID, in.Reason)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ss := s.sessions[in.Thread]
+	if ss == nil {
+		return // another supervisor's (the playground's or the live one's)
+	}
+	now := s.now()
+	s.cfg.Sink.Emit(trace.Item{ID: trace.NewID(now), TS: now, Trace: s.cfg.Operator, Thread: in.Thread, Span: ss.span,
+		Actor: trace.Actor{Kind: trace.ActorBrain, Model: ss.model, Session: ss.claudeID}, Type: "brain.worker", Data: data})
+	if ev.Kind == worker.EventStarted {
+		if ss.workers == nil {
+			ss.workers = map[string]bool{}
+		}
+		ss.workers[in.ID] = true
+	}
+	if ev.Kind == worker.EventFinished {
+		if !ss.workers[in.ID] {
+			return // the session stopped it
+		}
+		delete(ss.workers, in.ID)
+	}
+	if text == "" || ss.state == StateDone || ss.finished || s.closed {
+		return
+	}
+	s.enqueue(ss, Wake{Origin: OriginWorker, Ref: in.ID, Text: text, Data: workerWakeData(ev)}, "worker "+in.ID)
+}
+
+func workerWakeData(ev worker.Event) map[string]any {
+	d := map[string]any{"worker": ev.Worker.ID, "event": ev.Kind}
+	if ev.Permission != nil {
+		d["permission"] = ev.Permission.ID
+		d["tool"] = ev.Permission.Tool
+	}
+	return d
+}
+
+// stopWorkers stops a finished session's live workers. s.mu is held.
+func (s *Supervisor) stopWorkers(ss *session) {
+	if s.cfg.Workers == nil || len(ss.workers) == 0 {
+		return
+	}
+	ids := slices.Sorted(maps.Keys(ss.workers))
+	ss.workers = nil
+	w := s.cfg.Workers
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		for _, id := range ids {
+			if _, err := w.Stop(ctx, id); err != nil && !errors.Is(err, worker.ErrFinished) && !errors.Is(err, worker.ErrNotFound) {
+				s.cfg.Log.Warn("brain: stop worker", "worker", id, "err", err)
+			}
+		}
+	}()
+}
+
+// workerNames lists a session's live workers for the envelope. s.mu is held.
+func (ss *session) workerNames() string {
+	return strings.Join(slices.Sorted(maps.Keys(ss.workers)), " ")
+}

@@ -59,7 +59,10 @@ type Config struct {
 	AskWait map[string]time.Duration
 	// TurnTimeout bounds one turn; zero means 10 minutes.
 	TurnTimeout time.Duration
-	Log         *slog.Logger
+	// Workers runs the sessions' workers; without it sessions have no
+	// worker tools.
+	Workers Workers
+	Log     *slog.Logger
 }
 
 // Supervisor owns the brain sessions of one operator: it routes wakes,
@@ -80,6 +83,7 @@ type Supervisor struct {
 	closed   bool
 	ctx      context.Context
 	cancel   context.CancelFunc
+	unlisten func()
 }
 
 type routine struct {
@@ -108,6 +112,10 @@ type session struct {
 	span string
 	// outbox holds the running turn's notes for the Front.
 	outbox []front.Note
+	// workers are the session's live workers, by id.
+	workers map[string]bool
+	// answered is when the Front last brought the operator's words.
+	answered time.Time
 }
 
 // New returns a Supervisor. Call Run to fire timers on the clock.
@@ -156,6 +164,9 @@ func New(cfg Config) (*Supervisor, error) {
 		s.routines = append(s.routines, rt)
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
+	if cfg.Workers != nil {
+		s.unlisten = cfg.Workers.Listen(cfg.Operator, s.onWorker)
+	}
 	return s, nil
 }
 
@@ -204,6 +215,12 @@ func (s *Supervisor) Close() error {
 	s.mu.Lock()
 	s.closed = true
 	s.cancel()
+	if s.unlisten != nil {
+		s.unlisten()
+	}
+	for _, ss := range s.sessions {
+		s.stopWorkers(ss) // nothing would hear from them
+	}
 	var convs []Conversation
 	for _, ss := range s.sessions {
 		if ss.conv != nil && !ss.running {
@@ -610,6 +627,11 @@ func (s *Supervisor) run(ss *session) {
 		wakes := ss.queue
 		ss.queue = nil
 		ss.state = StateActive
+		for _, w := range wakes {
+			if w.Origin == OriginFront {
+				ss.answered = s.now()
+			}
+		}
 		if q := ss.question; q != nil {
 			for _, w := range wakes {
 				if w.Origin == OriginFront {
@@ -704,7 +726,7 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	// A session that ends a turn with nothing to wait for can only be woken
 	// by a message on its thread, which reopens it: so it is done, even if
 	// it did not call finish.
-	if !ss.finished && len(ss.queue) == 0 && ss.question == nil && len(ss.subs) == 0 && len(ss.watches) == 0 && len(ss.timers) == 0 {
+	if !ss.finished && len(ss.queue) == 0 && ss.question == nil && len(ss.subs) == 0 && len(ss.watches) == 0 && len(ss.timers) == 0 && len(ss.workers) == 0 {
 		ss.finished, ss.autoFinished = true, true
 	}
 	closeIt := ss.finished || !s.cfg.KeepWarm
@@ -753,6 +775,7 @@ func (s *Supervisor) drop(ss *session) {
 		s.emit(ss, "brain.ask_end", map[string]any{"outcome": "dropped", "question": q.Text, "note": q.Note})
 	}
 	ss.subs, ss.watches, ss.timers, ss.question = nil, nil, nil, nil
+	s.stopWorkers(ss)
 }
 
 func (s *Supervisor) fail(ss *session, caused []string, err error) {
@@ -791,6 +814,8 @@ type SessionView struct {
 	CostUSD  float64   `json:"cost_usd"`
 	ClaudeID string    `json:"claude_id,omitempty"`
 	Error    string    `json:"error,omitempty"`
+	// Workers are the session's live workers.
+	Workers []string `json:"workers,omitempty"`
 }
 
 // Sessions returns every session, oldest first.
@@ -806,7 +831,7 @@ func (s *Supervisor) Sessions() []SessionView {
 		v := SessionView{Thread: ss.thread, Purpose: ss.purpose, Origin: ss.origin, Ability: ss.ability, Routine: ss.routine,
 			Started: ss.started, State: ss.state, Subs: slices.Clone(ss.subs), Watches: slices.Clone(ss.watches),
 			Timers: slices.Clone(ss.timers), Summary: ss.summary, Turns: ss.turns, Notes: ss.notes, CostUSD: ss.costUSD,
-			ClaudeID: ss.claudeID, Error: ss.lastErr}
+			ClaudeID: ss.claudeID, Error: ss.lastErr, Workers: slices.Sorted(maps.Keys(ss.workers))}
 		if ss.question != nil {
 			q := *ss.question
 			v.Question = &q
