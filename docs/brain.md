@@ -272,12 +272,47 @@ A routine has exactly one trigger: `cron` (in the operator's zone), `subject` (w
 `state` (with a `cond`). `make brain-image` builds the image from `docker/brain.Dockerfile`: Alpine, Claude
 Code, git, curl, jq and ripgrep, running as an unprivileged user in `/work`.
 
-## Later
+## Workers
 
-- **Workers:** interactive Claude Code in herdr-core terminals (go-x `herdr/core`).
-  - A worker's questions, results and permission requests wake the session that started it.
+A session hands coding and other long work to a **worker**: interactive Claude Code (`claude`, not `claude -p`)
+in a herdr-core terminal (go-x `herdr/core`), so the worker is the same program you would watch at your own desk.
+The brain's sessions stay headless; only workers are interactive.
+
+- **Running.** One isolated herdr core per serve (`herdr/core` `Home` under `<data>/herdr`), one terminal per
+  worker, 200×50, in `/work/<thread>/<worker>` (a copy or a worktree of the repository the session named). The
+  worker's settings are rendered per job (go-x `claude/settings`): Read, Edit and Write inside its directory and
+  the commands the job allows; everything else asks.
+- **Status.** Claude Code's terminal status (OSC 7501: working, idle, blocked on a question or a permission)
+  and its PermissionRequest hook (go-x `claude/hooks`, through `wisp hook`) become wakes on the session that
+  started the worker.
   - A permission request becomes a `high` question with no default, so no answer means deny.
   - The operator's yes becomes a Claude Code permission rule for the rest of the job.
+- **Tools** for the session: `start_worker`, `worker_status`, `worker_read` (the screen as text),
+  `worker_send`, `decide_permission`, `worker_stop`.
+
+### Recordings
+
+Every worker's terminal is recorded whole, from start to exit, the way SpaceMan records its runs:
+
+- **Recorder.** serve attaches to the terminal as an observer (`herdr/core` `Attach`) and writes every byte of
+  output, resizes and the exit with go-x `term/recording` (zstd segments, flushed once a second) under
+  `<data>/recordings/<worker>`. The recorder never slows the worker: viewers read the recording, not the
+  terminal. A broken attachment re-attaches and records a gap.
+- **Live.** A `recording.Hub` fans new records out to viewers: `GET /api/v1/workers/{id}/recording/stream`
+  (SSE) sends the tail first (`recording.Tail`, the last 256 KiB, with its prelude), then each record.
+- **Replay.** `GET /api/v1/workers/{id}/recording` returns the records; the console plays them back with
+  play/pause, speed and a seek slider (idle stretches shortened), and offers an asciicast v3 download
+  (`recording.ExportAsciicast`).
+- **Console.** The worker's page draws the terminal with `ghostty-web` (Ghostty's VT parser as WebAssembly), the
+  same renderer as SpaceMan: watch-only (no keystrokes leave the page), the font fitted to the 200 columns.
+  SpaceMan's fix carries over: write a full reset (`ESC c`) before disposing a terminal, or the next one hangs.
+- **Where it shows.** The worker's items (`brain.worker`) link to the recording, and the conversation that
+  started it shows the worker inline: live while it runs, replay after.
+- **Keeping.** Recordings are capped at 256 MiB each and pruned with their conversation; area `workers`.
+
+## Later
+
+- **Workers:** see "Workers" above; built after the voice layer.
 - **Pulse:** a NATS subscription per operator through their Pulse grants, feeding events and states into
   the router.
 - **Stored state:** sessions and holds in SQLite, so the brain picks up where it was after a restart.
