@@ -78,9 +78,12 @@ type Assistant struct {
 
 	// The status: the fields set directly, and those computed from states
 	// and events (docs/front.md, "Status from states and events").
-	sink     trace.Sink
-	logger   *slog.Logger
-	mapper   *status.Mapper
+	sink   trace.Sink
+	logger *slog.Logger
+	mapper *status.Mapper
+	// rmu serializes refreshes: each computes and applies the status in turn,
+	// so an older computation never replaces a newer one.
+	rmu      sync.Mutex
 	smu      sync.Mutex
 	direct   front.Status
 	computed front.Status
@@ -208,6 +211,8 @@ func (a *Assistant) refresh(ctx context.Context) error {
 	if !a.mapper.Computed() {
 		return nil
 	}
+	a.rmu.Lock()
+	defer a.rmu.Unlock()
 	st, problems := a.mapper.Status()
 	a.smu.Lock()
 	for f, p := range problems {

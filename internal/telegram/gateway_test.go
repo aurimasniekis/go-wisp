@@ -347,21 +347,24 @@ func TestChat(t *testing.T) {
 	if ig := f.a.itemsOf("telegram.ignored"); len(ig) != 1 || data(ig[0])["user"] != stranger || ig[0].Trace != "telegram" {
 		t.Fatalf("ignored %+v", ig)
 	}
+	// The reply's item is recorded once the send returns.
 	var in, out int
-	for _, it := range f.a.itemsOf("telegram.message") {
-		switch data(it)["direction"] {
-		case "in":
-			in++
-		case "out":
-			out++
-			if it.Span != "turn-x" {
-				t.Errorf("the reply's item is outside its turn: %+v", it)
+	count := func() bool {
+		in, out = 0, 0
+		for _, it := range f.a.itemsOf("telegram.message") {
+			switch data(it)["direction"] {
+			case "in":
+				in++
+			case "out":
+				out++
+				if it.Span != "turn-x" {
+					t.Errorf("the reply's item is outside its turn: %+v", it)
+				}
 			}
 		}
+		return in == 1 && out == 1
 	}
-	if in != 1 || out != 1 {
-		t.Fatalf("message items in %d, out %d", in, out)
-	}
+	eventually(t, "the message items", count)
 	// Voice notes can't go out yet: the live assistants fall back to the chat.
 	if err := f.g.Deliver(ctx, f.a.Operators()[0], front.Delivery{Target: SourceVoice, Text: "x"}, ""); !errors.Is(err, ErrNoVoiceNotes) {
 		t.Fatalf("voice note: %v", err)
