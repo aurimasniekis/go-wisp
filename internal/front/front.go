@@ -158,6 +158,7 @@ type Front struct {
 	mu  sync.Mutex
 
 	session     Session
+	lastTurn    time.Time // when the session last had a turn, or started
 	sessionSpan string
 	sessionID   string
 	model       string
@@ -201,6 +202,29 @@ func New(cfg Config) (*Front, error) {
 }
 
 // Close ends the session.
+// Warm starts the session now, so the first message doesn't wait for it.
+func (f *Front) Warm(ctx context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.ensureSession(ctx)
+}
+
+// Recycle replaces a session that had no turn for Settings.Idle with a
+// fresh, warm one; it reports whether it did. The new session starts with a
+// clean context: the operator's next words begin a new conversation anyway.
+func (f *Front) Recycle(ctx context.Context) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.session == nil || f.cfg.Now().Sub(f.lastTurn) < f.cfg.Catalog.Settings.Idle() {
+		return false, nil
+	}
+	if err := f.session.Close(); err != nil {
+		f.cfg.Log.Warn("front.session.close", "err", err)
+	}
+	f.session = nil
+	return true, f.ensureSession(ctx)
+}
+
 func (f *Front) Close() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -242,6 +266,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 	if err := f.ensureSession(ctx); err != nil {
 		return Output{}, err
 	}
+	f.lastTurn = f.cfg.Now()
 
 	t := &turn{span: f.newID(), msgs: map[string]Msg{}, notes: map[string]Note{}, cause: map[string]string{}}
 	env := envelope{fields: f.fieldOrder()}
@@ -412,6 +437,7 @@ func (f *Front) ensureSession(ctx context.Context) error {
 		return fmt.Errorf("front: start session: %w", err)
 	}
 	f.session, f.model, f.sessionID = s, model, ""
+	f.lastTurn = f.cfg.Now()
 	f.nMsg, f.nNote, f.nThread = 0, 0, 0
 	f.threadShort, f.threadJob = map[string]string{}, map[string]string{}
 	f.shown, f.receipts, f.pendingLive = nil, nil, nil

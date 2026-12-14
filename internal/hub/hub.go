@@ -91,6 +91,9 @@ func New(cfg Config) (*Hub, error) {
 // sessions.
 func (h *Hub) Brain() *brain.Supervisor { return h.brain }
 
+// Front returns the hub's Front.
+func (h *Hub) Front() *front.Front { return h.front }
+
 // Handle runs a Front turn for the operator's input and hands its tasks to
 // the brain. A task the brain refuses is added to the output's problems.
 func (h *Hub) Handle(ctx context.Context, in front.Input) (front.Output, error) {

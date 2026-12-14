@@ -134,7 +134,7 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 		return nil, err
 	}
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	a.handler, a.hub, a.cancel, a.done, a.stopEng = h, h, cancel, make(chan struct{}), stop
+	a.handler, a.hub, a.front, a.cancel, a.done, a.stopEng = h, h, h.Front(), cancel, make(chan struct{}), stop
 	go func() { defer close(a.done); h.Run(runCtx) }()
 	a.startStatus(ctx)
 	return a, nil
@@ -221,17 +221,19 @@ func (a *Assistant) refresh(ctx context.Context) error {
 	return err
 }
 
-// startStatus computes the status once, and again every minute for the
-// expressions that read the time.
+// startStatus warms the Front's session (so the first message doesn't wait
+// for it) and computes the status; then, each minute, it computes the
+// status again for the expressions that read the time and replaces a Front
+// session that has been idle for its settings' session_idle with a warm one.
 func (a *Assistant) startStatus(ctx context.Context) {
-	if !a.mapper.Computed() {
-		return
-	}
 	tctx, stop := context.WithCancel(context.WithoutCancel(ctx))
 	a.stopTick, a.ticked = stop, make(chan struct{})
-	_ = a.refresh(tctx)
 	go func() {
 		defer close(a.ticked)
+		if err := a.front.Warm(tctx); err != nil {
+			a.warn("front warm-up", err)
+		}
+		a.warn("status refresh", a.refresh(tctx))
 		t := time.NewTicker(time.Minute)
 		defer t.Stop()
 		for {
@@ -239,12 +241,19 @@ func (a *Assistant) startStatus(ctx context.Context) {
 			case <-tctx.Done():
 				return
 			case <-t.C:
-				if err := a.refresh(tctx); err != nil && a.logger != nil {
-					a.logger.Warn("status refresh", "operator", a.Operator.ID, "err", err)
+				a.warn("status refresh", a.refresh(tctx))
+				if _, err := a.front.Recycle(tctx); err != nil {
+					a.warn("front session recycle", err)
 				}
 			}
 		}
 	}()
+}
+
+func (a *Assistant) warn(what string, err error) {
+	if err != nil && a.logger != nil && !errors.Is(err, context.Canceled) {
+		a.logger.Warn(what, "operator", a.Operator.ID, "err", err)
+	}
 }
 
 // Brain returns the brain, or nil when it does not run.

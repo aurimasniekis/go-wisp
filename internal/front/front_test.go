@@ -399,3 +399,37 @@ func envelopeNote(t *testing.T, n front.Note) string {
 	}
 	return s.last()
 }
+
+func TestWarmAndRecycle(t *testing.T) {
+	d := setup.Default()
+	d.Operators = []persona.Operator{{ID: "me", Name: "Sam Rivera", CallAs: "Sam"}}
+	c, p, o, err := d.For("me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &script{answers: []string{`<reply to="telegram_chat" re="m1">Hi.</reply>`}}
+	now := at
+	f, err := front.New(front.Config{Catalog: c, Persona: p, Operator: o, Start: s.start, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if err := f.Warm(ctx); err != nil || s.starts != 1 {
+		t.Fatalf("warm: %v, %d starts", err, s.starts)
+	}
+	// The first message uses the warm session.
+	if _, err := f.Handle(ctx, front.Input{Msgs: []front.Msg{msg("1", "telegram_chat", "hi")}}); err != nil || s.starts != 1 {
+		t.Fatalf("handle: %v, %d starts", err, s.starts)
+	}
+	now = now.Add(29 * time.Minute)
+	if ok, err := f.Recycle(ctx); ok || err != nil {
+		t.Errorf("recycled before the idle time: %v %v", ok, err)
+	}
+	now = now.Add(2 * time.Minute)
+	if ok, err := f.Recycle(ctx); !ok || err != nil || s.starts != 2 {
+		t.Errorf("not recycled after 31 idle minutes: %v %v, %d starts", ok, err, s.starts)
+	}
+	if ok, _ := f.Recycle(ctx); ok {
+		t.Error("a fresh session was recycled at once")
+	}
+}

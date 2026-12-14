@@ -53,6 +53,11 @@ into the next one. Each turn runs these steps:
    - `<started>` is a receipt for a task the Front handed over on an earlier turn; it needs no answer.
 2. **Session.** The envelope goes to the operator's session. The session's prompt is rendered when it starts,
    from the setup (below): sources, status fields, abilities, persona and operator.
+   - The session starts when the assistant does, not with the first message, so that message doesn't wait for
+     the CLI to start.
+   - A session with no turn for `session_idle` (front settings; 30 minutes by default, the same as a
+     conversation's quiet gap) is replaced at once by a fresh one: the next message is fast and starts with a
+     clean context.
 3. **Parse.** The answer must be blocks and nothing else:
 
    ```text

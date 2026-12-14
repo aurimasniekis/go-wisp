@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"time"
 )
 
 // Modes a source carries in one direction.
@@ -132,6 +133,22 @@ type Settings struct {
 	Bare bool `yaml:"bare,omitempty" json:"bare,omitempty"`
 	// MaxBudgetUSD caps one session's spend; 0 means no cap.
 	MaxBudgetUSD float64 `yaml:"max_budget_usd,omitempty" json:"max_budget_usd,omitempty"`
+	// SessionIdle replaces a session that had no turn for this long with a
+	// fresh one, started at once so the next message doesn't wait for it;
+	// 0 means DefaultSessionIdle.
+	SessionIdle time.Duration `yaml:"session_idle,omitempty" json:"session_idle,omitempty"`
+}
+
+// DefaultSessionIdle is how long a session may go without a turn before it
+// is replaced; the same as a conversation's quiet gap.
+const DefaultSessionIdle = 30 * time.Minute
+
+// Idle returns SessionIdle, or its default.
+func (s Settings) Idle() time.Duration {
+	if s.SessionIdle > 0 {
+		return s.SessionIdle
+	}
+	return DefaultSessionIdle
 }
 
 // Catalog is everything configurable the Front knows.
