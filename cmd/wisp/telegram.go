@@ -247,10 +247,11 @@ type telegramParts struct {
 // startTelegram starts the live assistants and the gateway when Telegram is
 // enabled, and follows the setup: a telegram settings or secret change
 // restarts the account; an operators' change rebuilds the assistants and
-// finds the accounts again. stop ends them and waits.
-func startTelegram(ctx context.Context, p telegramParts) (svc *telegram.Service, stop func()) {
+// finds the accounts again. stop ends them and waits. lm is the live
+// assistants, for the console's brain page.
+func startTelegram(ctx context.Context, p telegramParts) (svc *telegram.Service, lm *live.Manager, stop func()) {
 	conn, log, bus := p.DB, p.Log, p.Bus
-	lm := live.New(live.Config{DB: conn, Items: p.Items, Lookup: p.Lookup, Workers: p.Workers, Log: log})
+	lm = live.New(live.Config{DB: conn, Items: p.Items, Lookup: p.Lookup, Workers: p.Workers, Log: log})
 	svc = telegram.NewService(telegramConfig(conn, p.DataDir, p.LibDir, p.Lookup, p.Keyring, lm, p.Voice, log))
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -305,7 +306,7 @@ func startTelegram(ctx context.Context, p telegramParts) (svc *telegram.Service,
 			}
 		}
 	}()
-	return svc, func() { cancel(); <-done }
+	return svc, lm, func() { cancel(); <-done }
 }
 
 // telegramCheck is the gateway's health check.

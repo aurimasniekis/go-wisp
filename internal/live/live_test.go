@@ -116,4 +116,14 @@ func TestLive(t *testing.T) {
 	if problems != 2 {
 		t.Fatalf("%d problems, want 2 (the voice note, the web chat)", problems)
 	}
+	if bs := m.Brains(); len(bs) != 1 || bs[0].Operator != "me" || bs[0].Sessions == nil {
+		t.Errorf("brains: %+v", bs)
+	} else if !bs[0].Running {
+		if err := m.Wake("me", "", "x"); err == nil {
+			t.Error("waking a missing brain: no error")
+		}
+	}
+	if err := m.Wake("nobody", "", "x"); err == nil {
+		t.Error("waking an unknown operator's brain: no error")
+	}
 }

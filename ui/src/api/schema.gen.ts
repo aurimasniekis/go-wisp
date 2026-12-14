@@ -110,6 +110,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/brain/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The live assistants' brains with their sessions and holds (the playground's are under /playground) */
+        get: operations["live-brains"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/brain/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Brain sessions from their items, newest first: purpose, turns, cost, end and conversation */
+        get: operations["brain-sessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/brain/wake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send a live brain an outside system's message */
+        post: operations["wake-brain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/config/{kind}": {
         parameters: {
             query?: never;
@@ -973,6 +1024,28 @@ export interface components {
             started_at: string;
             summary: components["schemas"]["ConversationSummary"];
         };
+        ConversationBrainSession: {
+            ability?: string;
+            conversation?: string;
+            /** Format: double */
+            cost_usd: number;
+            /** Format: date-time */
+            ended_at?: string;
+            model?: string;
+            operator: string;
+            origin: string;
+            playground: boolean;
+            /** Format: int64 */
+            problems: number;
+            purpose: string;
+            routine?: string;
+            /** Format: date-time */
+            started_at: string;
+            summary?: string;
+            thread: string;
+            /** Format: int64 */
+            turns: number;
+        };
         ConversationDetail: {
             /**
              * Format: uri
@@ -1122,6 +1195,26 @@ export interface components {
             items: components["schemas"]["AccountsAccount"][];
             next_before?: string;
         };
+        ListBrain: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/ListBrain.json
+             */
+            readonly $schema?: string;
+            items: components["schemas"]["LiveBrain"][];
+            next_before?: string;
+        };
+        ListBrainSession: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/ListBrainSession.json
+             */
+            readonly $schema?: string;
+            items: components["schemas"]["ConversationBrainSession"][];
+            next_before?: string;
+        };
         ListConversation: {
             /**
              * Format: uri
@@ -1221,6 +1314,12 @@ export interface components {
             readonly $schema?: string;
             items: components["schemas"]["Worker"][];
             next_before?: string;
+        };
+        LiveBrain: {
+            model?: string;
+            operator: string;
+            running: boolean;
+            sessions: components["schemas"]["BrainSessionView"][];
         };
         LiveInBody: {
             /**
@@ -1866,6 +1965,18 @@ export interface components {
             /** @description A session's thread; empty starts a new session if a routine takes it */
             thread?: string;
         };
+        WakeInBody1: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/WakeInBody1.json
+             */
+            readonly $schema?: string;
+            operator: string;
+            text: string;
+            /** @description A session's thread; empty starts a new session if a routine takes it */
+            thread?: string;
+        };
         Worker: {
             /**
              * Format: uri
@@ -2218,6 +2329,104 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "live-brains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListBrain"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "brain-sessions": {
+        parameters: {
+            query?: {
+                operator?: string;
+                /** @description Open sessions (no end yet) or ended ones */
+                state?: "open" | "ended" | "";
+                /** @description Only playground sessions (true) or real ones (false) */
+                playground?: "true" | "false" | "";
+                /** @description next_before of the previous page */
+                before?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListBrainSession"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "wake-brain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WakeInBody1"];
+            };
+        };
         responses: {
             /** @description No Content */
             204: {

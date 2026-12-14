@@ -118,10 +118,10 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	// The live assistants answer operators on Telegram, when it is enabled.
 	liveItems := trace.NewDBSink(conn, log)
 	defer liveItems.Close()
-	tg, stopTelegram := startTelegram(ctx, telegramParts{DB: conn, DataDir: dataDir, LibDir: *libDir, Lookup: lookupFrom(ctx, d.Secrets),
+	tg, lm, stopTelegram := startTelegram(ctx, telegramParts{DB: conn, DataDir: dataDir, LibDir: *libDir, Lookup: lookupFrom(ctx, d.Secrets),
 		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Items: metrics.Items(liveItems), Bus: bus, Log: log})
 	defer stopTelegram()
-	d.Telegram = tg
+	d.Telegram, d.Live = tg, lm
 	if err := hl.Checker.Add(telegramCheck(tg), ssoCheck(d.SignIn)); err != nil {
 		return err
 	}

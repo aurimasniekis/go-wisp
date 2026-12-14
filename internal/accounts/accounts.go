@@ -45,6 +45,7 @@ var Policy = rbac.Policy{
 			{Object: "feedback", Action: "read"}, {Object: "feedback", Action: "write"},
 			{Object: "playground", Action: "read"}, {Object: "playground", Action: "write"},
 			{Object: "workers", Action: "read"},
+			{Object: "brain", Action: "read"},
 			{Object: "audio", Action: "read"},
 			{Object: "watch", Action: "read"}, // ids and types only, for live updates
 		},

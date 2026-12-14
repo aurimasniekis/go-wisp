@@ -21,6 +21,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/audiostore"
 	"github.com/aurimasniekis/go-wisp/internal/config"
 	"github.com/aurimasniekis/go-wisp/internal/feedback"
+	"github.com/aurimasniekis/go-wisp/internal/live"
 	"github.com/aurimasniekis/go-wisp/internal/obs"
 	"github.com/aurimasniekis/go-wisp/internal/playground"
 	"github.com/aurimasniekis/go-wisp/internal/prompts"
@@ -67,6 +68,8 @@ type Deps struct {
 	Workers *worker.Manager
 	// Telegram is the Telegram gateway; nil turns its endpoints off.
 	Telegram *telegram.Service
+	// Live is the live assistants, for the brain page; nil shows none.
+	Live *live.Manager
 }
 
 // Config is the OpenAPI description's configuration.
@@ -118,6 +121,7 @@ func register(a huma.API, d *Deps) {
 	registerVoice(a, d)
 	registerWorkers(a, d)
 	registerTelegram(a, d)
+	registerBrain(a, d)
 }
 
 // --- authentication ---

@@ -122,7 +122,7 @@ can be linked to operators, and there are two roles:
 | Role | Can |
 |---|---|
 | `admin` | Everything: configuration, secrets, accounts, every operator's conversations. |
-| `operator` | Their operators' conversations (`conversations:read`), feedback on them (`feedback:read`/`write`), their playgrounds (`playground:read`/`write`), their workers and recordings (`workers:read`), stored audio (`audio:read`), the overview (`system:read`) and live updates (`watch:read`). |
+| `operator` | Their operators' conversations (`conversations:read`), feedback on them (`feedback:read`/`write`), their playgrounds (`playground:read`/`write`), their workers and recordings (`workers:read`), their brain sessions (`brain:read`), stored audio (`audio:read`), the overview (`system:read`) and live updates (`watch:read`). |
 
 An admin sets an account's role and operators on the Accounts page, or with `PUT /api/v1/accounts/{id}/access
 {"role": "operator", "operators": ["me"]}` (a step-up, like the other account changes). The links are kept in
@@ -427,7 +427,10 @@ The UI uses go-spaceman's stack with go-orbit's colours.
   - Conversations;
   - Feedback, with a count of open feedback;
   - Playground;
-  - Brain, with live sessions and their holds;
+  - Brain: each live assistant's brain with its sessions, their holds, questions and workers, and a wake for
+    admins (`GET /brain/live`, `POST /brain/wake`); below it, every brain session from its items, newest first,
+    with its purpose, origin, turns, cost, problems, end and conversation (`GET /brain/sessions`, playground ones
+    on request). Live assistants run while a gateway (Telegram) does;
   - Workers: the brain's workers, each with its terminal (live while it runs, a replay after, an asciicast
     download), which conversations also show inline ([brain.md](brain.md#workers));
   - Voice: both speech sides, the system lines and the stored voice lines;

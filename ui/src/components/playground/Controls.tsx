@@ -4,10 +4,11 @@ import { useState } from 'react'
 import { api, check, unwrap } from '@/api/client'
 import { useResources } from '@/api/queries'
 import { JsonEditor, parseDoc } from '@/components/JsonEditor'
+import { BrainSessionList } from '@/components/BrainSessionList'
 import { CodeView } from '@/components/CodeView'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { ProblemAlert } from '@/components/ProblemAlert'
-import { fmtAgo, fmtCost, fmtTime, shortId } from '@/lib/format'
+import { fmtTime, shortId } from '@/lib/format'
 import { prettyJSON } from '@/lib/highlight'
 import { describe } from '@/lib/items'
 import { notifyOk } from '@/lib/notify'
@@ -188,34 +189,7 @@ export function BrainControls({ info }: { info: PgInfo }) {
       </Stack>
       <Title order={6} mt="md" mb="xs">Sessions</Title>
       <ProblemAlert error={sessions.error} />
-      {sessions.data?.length === 0 && <Text size="sm" c="dimmed">No brain sessions yet.</Text>}
-      <Accordion variant="contained" chevronPosition="left">
-        {(sessions.data ?? []).map((s) => {
-          const holds = (s.subs?.length ?? 0) + (s.watches?.length ?? 0) + (s.timers?.length ?? 0)
-          return (
-            <Accordion.Item key={s.thread} value={s.thread}>
-              <Accordion.Control>
-                <Group gap={6} wrap="nowrap">
-                  <Badge color={s.state === 'running' ? 'location' : 'gray'} variant="dot">{s.state}</Badge>
-                  <Text size="sm" lineClamp={1}>{s.purpose}</Text>
-                </Group>
-              </Accordion.Control>
-              <Accordion.Panel>
-                <Stack gap={4}>
-                  <Text size="xs" c="dimmed">{s.origin}{s.ability ? ` · ${s.ability}` : ''}{s.routine ? ` · routine ${s.routine}` : ''} · started {fmtAgo(s.started)}</Text>
-                  <Text size="xs">{s.turns} turns · {s.notes} notes · {fmtCost(s.cost_usd)} · {holds} hold{holds === 1 ? '' : 's'}</Text>
-                  {s.subs?.map((h) => <Text key={h.id} size="xs" className="mono">sub {h.subject}{h.once ? ' (once)' : ''}: {h.note}</Text>)}
-                  {s.watches?.map((h) => <Text key={h.id} size="xs" className="mono">watch {h.name} {h.cond}{h.once ? ' (once)' : ''}: {h.note}</Text>)}
-                  {s.timers?.map((h) => <Text key={h.id} size="xs" className="mono">timer {h.cron || fmtTime(h.at)}: {h.note}</Text>)}
-                  {s.question && <Text size="xs">Asked: {s.question.text} (until {fmtTime(s.question.expires)})</Text>}
-                  {s.summary && <Text size="xs" c="dimmed">{s.summary}</Text>}
-                  {s.error && <Text size="xs" c="urgent.4">{s.error}</Text>}
-                </Stack>
-              </Accordion.Panel>
-            </Accordion.Item>
-          )
-        })}
-      </Accordion>
+      <BrainSessionList sessions={sessions.data ?? []} />
     </Card>
   )
 }

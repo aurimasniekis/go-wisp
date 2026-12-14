@@ -331,3 +331,48 @@ func (m *Manager) Close() error {
 	}
 	return errors.Join(errs...)
 }
+
+// Brain is a live assistant's brain as the console shows it.
+type Brain struct {
+	Operator string `json:"operator"`
+	// Running is false when the assistant runs without a brain (no image).
+	Running  bool                `json:"running"`
+	Model    string              `json:"model,omitempty"`
+	Sessions []brain.SessionView `json:"sessions"`
+}
+
+// Brains returns each live assistant's brain, by operator.
+func (m *Manager) Brains() []Brain {
+	m.mu.Lock()
+	runs := make([]*run, 0, len(m.runs))
+	for _, r := range m.runs {
+		runs = append(runs, r)
+	}
+	m.mu.Unlock()
+	out := make([]Brain, 0, len(runs))
+	for _, r := range runs {
+		b := Brain{Operator: r.a.Operator.ID, Sessions: []brain.SessionView{}}
+		if s := r.a.Brain(); s != nil {
+			b.Running = true
+			_, b.Model = s.Prompt()
+			b.Sessions = s.Sessions()
+		}
+		out = append(out, b)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Operator < out[j].Operator })
+	return out
+}
+
+// Wake sends an outside system's message to an operator's brain: to a
+// session's thread, or with no thread to whichever routine takes it.
+func (m *Manager) Wake(operator, thread, text string) error {
+	r, err := m.get(operator)
+	if err != nil {
+		return err
+	}
+	b := r.a.Brain()
+	if b == nil {
+		return apperr.New(apperr.CodeUnavailable, "operator %q's assistant runs without a brain", operator)
+	}
+	return b.Wake(brain.Wake{Thread: thread, Text: text, Origin: brain.OriginAPI})
+}

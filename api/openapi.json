@@ -479,6 +479,73 @@
         ],
         "type": "object"
       },
+      "ConversationBrainSession": {
+        "additionalProperties": false,
+        "properties": {
+          "ability": {
+            "type": "string"
+          },
+          "conversation": {
+            "type": "string"
+          },
+          "cost_usd": {
+            "format": "double",
+            "type": "number"
+          },
+          "ended_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "operator": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "playground": {
+            "type": "boolean"
+          },
+          "problems": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "routine": {
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "thread": {
+            "type": "string"
+          },
+          "turns": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "thread",
+          "operator",
+          "playground",
+          "purpose",
+          "origin",
+          "started_at",
+          "turns",
+          "cost_usd",
+          "problems"
+        ],
+        "type": "object"
+      },
       "ConversationDetail": {
         "additionalProperties": false,
         "properties": {
@@ -910,6 +977,60 @@
         ],
         "type": "object"
       },
+      "ListBrain": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/ListBrain.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LiveBrain"
+            },
+            "type": "array"
+          },
+          "next_before": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ListBrainSession": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/ListBrainSession.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConversationBrainSession"
+            },
+            "type": "array"
+          },
+          "next_before": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "ListConversation": {
         "additionalProperties": false,
         "properties": {
@@ -1177,6 +1298,32 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "LiveBrain": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "operator": {
+            "type": "string"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/BrainSessionView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "operator",
+          "running",
+          "sessions"
         ],
         "type": "object"
       },
@@ -2962,6 +3109,36 @@
         ],
         "type": "object"
       },
+      "WakeInBody1": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/WakeInBody1.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "operator": {
+            "type": "string"
+          },
+          "text": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "thread": {
+            "description": "A session's thread; empty starts a new session if a routine takes it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operator",
+          "text"
+        ],
+        "type": "object"
+      },
       "Worker": {
         "additionalProperties": false,
         "properties": {
@@ -3520,6 +3697,164 @@
         "summary": "Turn an account's second factor off, for someone who lost it (its sessions end); needs a recent sign-in with the second factor",
         "tags": [
           "Accounts"
+        ]
+      }
+    },
+    "/brain/live": {
+      "get": {
+        "operationId": "live-brains",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListBrain"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "The live assistants' brains with their sessions and holds (the playground's are under /playground)",
+        "tags": [
+          "Brain"
+        ]
+      }
+    },
+    "/brain/sessions": {
+      "get": {
+        "operationId": "brain-sessions",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "operator",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Open sessions (no end yet) or ended ones",
+            "explode": false,
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "description": "Open sessions (no end yet) or ended ones",
+              "enum": [
+                "open",
+                "ended",
+                ""
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only playground sessions (true) or real ones (false)",
+            "explode": false,
+            "in": "query",
+            "name": "playground",
+            "schema": {
+              "description": "Only playground sessions (true) or real ones (false)",
+              "enum": [
+                "true",
+                "false",
+                ""
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "next_before of the previous page",
+            "explode": false,
+            "in": "query",
+            "name": "before",
+            "schema": {
+              "description": "next_before of the previous page",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListBrainSession"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Brain sessions from their items, newest first: purpose, turns, cost, end and conversation",
+        "tags": [
+          "Brain"
+        ]
+      }
+    },
+    "/brain/wake": {
+      "post": {
+        "operationId": "wake-brain",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WakeInBody1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Send a live brain an outside system's message",
+        "tags": [
+          "Brain"
         ]
       }
     },

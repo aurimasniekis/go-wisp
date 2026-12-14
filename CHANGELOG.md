@@ -8,6 +8,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- The Brain page: the live assistants' brain sessions with their holds, questions and workers, a wake for
+  admins, and every brain session's history from its items (`GET /brain/live`, `GET /brain/sessions`,
+  `POST /brain/wake`).
 - Forms for every configuration kind and settings document, generated from the Go types and their doc
   comments (`internal/setup/formgen`), with the JSON editor kept as a tab on the same document.
 - The `operator` role ([docs/console.md](docs/console.md#accounts-and-sign-in)): an account linked to operators
