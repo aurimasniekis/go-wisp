@@ -1,14 +1,15 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { api, getJSON, unwrap, type Me, type Schemas } from './client'
+import { auth } from './auth'
+import { api, unwrap, type Schemas } from './client'
 import { keys } from './keys'
 import { setSession } from './session'
 
-/** The signed-in account. Until sign-in exists the request fails and the shell shows no account. */
+/** The session document: who is signed in (authenticated false when nobody is), and the CSRF token. */
 export function useMe() {
   return useQuery({
     queryKey: ['me'],
-    queryFn: async ({ signal }) => {
-      const me = await getJSON<Me>('/auth/me', signal)
+    queryFn: async () => {
+      const me = await auth.me()
       setSession(me.csrf_token)
       return me
     },

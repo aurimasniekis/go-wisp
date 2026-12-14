@@ -1,12 +1,15 @@
 import { ActionIcon, AppShell, Badge, Group, Menu, NavLink, ScrollArea, Stack, Text, Tooltip, UnstyledButton, useComputedColorScheme, useMantineColorScheme, VisuallyHidden } from '@mantine/core'
 import { useDisclosure, useLocalStorage } from '@mantine/hooks'
-import { IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLogout, IconMoon, IconSun, IconUserCircle } from '@tabler/icons-react'
+import { IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLogout, IconMoon, IconSettings, IconSun, IconUserCircle } from '@tabler/icons-react'
 import { Link, useRouterState } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { auth } from '@/api/auth'
 import { useFeedback, useMe } from '@/api/queries'
 import { onPath, visibleHubs, visibleNav } from '@/lib/nav'
 import { useWatch, type LiveState } from '@/lib/watch'
 import { Logo } from './Logo'
+import { StepUpModal } from './StepUpModal'
 
 export type { LiveState }
 
@@ -23,7 +26,16 @@ function LiveIndicator({ state }: { state: LiveState }) {
 
 function UserMenu() {
   const me = useMe().data
-  const name = me?.user?.name ?? 'Not signed in'
+  const qc = useQueryClient()
+  const name = me?.user?.name || me?.user?.username || 'Not signed in'
+  const signOut = async () => {
+    try {
+      await auth.logout()
+    } finally {
+      qc.clear()
+      window.location.assign('/sign-in')
+    }
+  }
   return (
     <Menu position="bottom-end" width={200}>
       <Menu.Target>
@@ -35,10 +47,12 @@ function UserMenu() {
         </UnstyledButton>
       </Menu.Target>
       <Menu.Dropdown>
-        <Menu.Label>{me?.user?.email ?? name}</Menu.Label>
+        <Menu.Label>{me?.user?.username ?? name}</Menu.Label>
         {me?.user ? (
-          // Sign-out arrives with sign-in (go-x auth/webapi); the page link is enough until then.
-          <Menu.Item component={Link} to="/sign-in" leftSection={<IconLogout size={14} />}>Sign out</Menu.Item>
+          <>
+            <Menu.Item component={Link} to="/account" leftSection={<IconSettings size={14} />}>Account</Menu.Item>
+            <Menu.Item leftSection={<IconLogout size={14} />} onClick={() => void signOut()}>Sign out</Menu.Item>
+          </>
         ) : (
           <Menu.Item component={Link} to="/sign-in" leftSection={<IconUserCircle size={14} />}>Sign in</Menu.Item>
         )}
@@ -124,6 +138,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
       </AppShell.Navbar>
 
       <AppShell.Main>{children}</AppShell.Main>
+      <StepUpModal />
     </AppShell>
   )
 }

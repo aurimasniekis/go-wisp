@@ -1,8 +1,10 @@
-import { Anchor, Center, Stack, Text, Title } from '@mantine/core'
+import { Anchor, Button, Center, Loader, Stack, Text, Title } from '@mantine/core'
 import type { QueryClient } from '@tanstack/react-query'
-import { createRootRouteWithContext, Link, Outlet, useRouterState } from '@tanstack/react-router'
-import { isPublicPath } from '@/api/session'
+import { createRootRouteWithContext, Link, Navigate, Outlet, useRouterState } from '@tanstack/react-router'
+import { useMe } from '@/api/queries'
+import { isPublicPath, safeReturnTo } from '@/api/session'
 import { AppLayout } from '@/components/AppLayout'
+import { ErrorAlert } from '@/components/ErrorAlert'
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: Root,
@@ -10,14 +12,36 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 })
 
 /**
- * Public pages (sign-in) render bare; every other page sits in the shell. The session gate (redirect to sign-in when
- * GET /api/v1/auth/me answers 401) arrives with the auth API.
+ * Public pages (sign-in) render bare; every other page needs a session (GET /api/v1/auth/me) and sits in the shell.
+ * Without one, or with the second factor still to enter, the browser goes to sign-in and comes back afterwards.
  */
 function Root() {
   const path = useRouterState({ select: (s) => s.location.pathname })
-  return isPublicPath(path) ? (
-    <Outlet />
-  ) : (
+  return isPublicPath(path) ? <Outlet /> : <Gate />
+}
+
+function Gate() {
+  const me = useMe()
+  const href = useRouterState({ select: (s) => s.location.href })
+  if (me.isPending) {
+    return (
+      <Center mih="100vh">
+        <Loader aria-label="Loading" />
+      </Center>
+    )
+  }
+  if (me.isError) {
+    return (
+      <Center mih="100vh" p="md">
+        <Stack maw={420}>
+          <ErrorAlert error={me.error} />
+          <Button variant="default" onClick={() => void me.refetch()}>Try again</Button>
+        </Stack>
+      </Center>
+    )
+  }
+  if (!me.data.authenticated || me.data.limited) return <Navigate to="/sign-in" search={{ return_to: safeReturnTo(href) }} replace />
+  return (
     <AppLayout>
       <Outlet />
     </AppLayout>

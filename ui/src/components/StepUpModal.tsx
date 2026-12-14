@@ -1,0 +1,98 @@
+import { Alert, Button, Group, Modal, PasswordInput, SegmentedControl, Stack, Text, TextInput } from '@mantine/core'
+import { useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
+import { auth } from '@/api/auth'
+import { useMe } from '@/api/queries'
+import { ProblemAlert } from '@/components/ProblemAlert'
+import { registerStepUp, type StepUpNeed } from '@/lib/stepUp'
+
+/**
+ * Asks for the password (and, for actions that need it, a fresh second factor) before a sensitive action, then
+ * reauthenticates (POST /auth/reauth). Mounted once in the shell; withStepUp opens it.
+ */
+export function StepUpModal() {
+  const qc = useQueryClient()
+  const me = useMe().data
+  const [need, setNeed] = useState<StepUpNeed | null>(null)
+  const done = useRef<((ok: boolean) => void) | null>(null)
+  const [password, setPassword] = useState('')
+  const [code, setCode] = useState('')
+  const [kind, setKind] = useState<'code' | 'recovery'>('code')
+  const [err, setErr] = useState<unknown>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(
+    () =>
+      registerStepUp(
+        (n) =>
+          new Promise<boolean>((resolve) => {
+            done.current = resolve
+            setNeed(n)
+            setPassword('')
+            setCode('')
+            setErr(null)
+          }),
+      ),
+    [],
+  )
+
+  const close = (ok: boolean) => {
+    done.current?.(ok)
+    done.current = null
+    setNeed(null)
+  }
+  const askPassword = !!me?.has_password && (need === 'password' || need === 'mfa')
+  const askCode = need === 'mfa' && !!me?.two_factor_enabled
+  const submit = async () => {
+    setBusy(true)
+    setErr(null)
+    try {
+      const body: { password?: string; code?: string; recovery_code?: string } = {}
+      if (askPassword) body.password = password
+      if (askCode) body[kind === 'code' ? 'code' : 'recovery_code'] = code.trim()
+      const fresh = await auth.reauth(body)
+      qc.setQueryData(['me'], fresh)
+      close(true)
+    } catch (e) {
+      setErr(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal opened={need !== null} onClose={() => close(false)} title="Confirm it's you" centered>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          void submit()
+        }}
+      >
+        <Stack gap="sm">
+          <Text size="sm" c="dimmed">
+            {need === 'mfa' ? 'This needs a recent sign-in with your second factor.' : 'This needs a recent sign-in.'}
+          </Text>
+          {!askPassword && !askCode && (
+            <Alert color="time">Your account has no password: sign out and in again through single sign-on, then retry.</Alert>
+          )}
+          {askPassword && (
+            <PasswordInput label="Password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.currentTarget.value)} data-autofocus required />
+          )}
+          {askCode && (
+            <>
+              <SegmentedControl size="xs" value={kind} onChange={(v) => setKind(v as 'code' | 'recovery')}
+                data={[{ value: 'code', label: 'Authenticator code' }, { value: 'recovery', label: 'Recovery code' }]} />
+              <TextInput label={kind === 'code' ? 'Code' : 'Recovery code'} autoComplete="one-time-code" inputMode={kind === 'code' ? 'numeric' : 'text'}
+                value={code} onChange={(e) => setCode(e.currentTarget.value)} required />
+            </>
+          )}
+          <ProblemAlert error={err} />
+          <Group justify="flex-end" gap="xs">
+            <Button variant="default" onClick={() => close(false)}>Cancel</Button>
+            <Button type="submit" loading={busy} disabled={!askPassword && !askCode}>Confirm</Button>
+          </Group>
+        </Stack>
+      </form>
+    </Modal>
+  )
+}

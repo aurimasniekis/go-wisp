@@ -13,6 +13,9 @@ generated from Conventional Commits by the release workflow.
   a session or a token, `--dev` included; `wisp account add` makes the first account, `/api/v1/accounts` manages
   them, and Terralink takes account tokens. `WISP_API_TOKEN` and `--dev`'s no-token access are gone; `wisp serve`
   needs a key-encryption key and takes `--public-url`.
+- Console sign-in: the sign-in page (password, authenticator or recovery code, SSO buttons), a session gate that
+  returns to the page after sign-in, step-up for sensitive actions, and the account (password, authenticator app
+  with QR code, sessions), API tokens and accounts pages. Deleting an account revokes its tokens.
 - The Front, the assistant's voice: one long-lived Claude Code session per operator across every source, with
   format retries, do-not-disturb and live-source guards, threads for work handed to the brain, and
   an item for everything it does ([docs/front.md](docs/front.md)).

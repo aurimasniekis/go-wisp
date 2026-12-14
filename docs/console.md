@@ -66,6 +66,24 @@ wisp account add <username> [--name "…"] [--password-stdin]
 wisp account list | passwd <username> | reset-2fa <username> | delete <username>
 ```
 
+(`make account USERNAME=…` runs the first against the dev database.)
+
+**In the console:**
+
+- Pages need a session. Without one (or with the second factor still to enter) the browser goes to `/sign-in`
+  and comes back to where it was (`return_to`, same-origin paths only).
+- `/sign-in`: user name and password, then the authenticator code or a recovery code; one button per SSO
+  provider; a failed SSO sign-in comes back with `sso_error`.
+- `/account`: change the password (ends the other sessions), set up or turn off the authenticator app (a QR code,
+  then a code to confirm; recovery codes are shown once), and see and end sessions.
+- `/tokens`: the account's own tokens: everything it can do, Terraform's scope, or chosen areas (read, or read
+  and write), with an expiry of up to a year. A new token is shown once.
+- `/accounts` (admins): add accounts (with a password, or SSO only), rename, set a password, remove the second
+  factor, unlink SSO identities, delete (which ends the account's sessions and revokes its tokens).
+- Step-up: a sensitive action answered with `reauth_required` or `mfa_required` opens a dialog for the password
+  (and the code, when the account has a second factor), calls `POST /auth/reauth` and tries the action again.
+  Actions that need the second factor ask only accounts that have one.
+
 `wisp serve --public-url` is the origin the console is served from (default `http://<addr>`; `make serve-dev`
 passes Vite's). Unsafe requests must come from it, cookies are Secure when it is https, and SSO redirect URIs are
 `<public-url>/api/v1/auth/sso/<provider>/callback`.
@@ -412,7 +430,8 @@ The UI uses go-spaceman's stack with go-orbit's colours.
    - token auth.
 4. **The UI:** the shell and theme, conversations and feedback, the configuration and access pages, then the
    playground.
-5. **Sign-in** with go-x `auth/webapi` and `auth/sqlstore` once they are released.
+5. **Sign-in** with go-x `auth/webapi` and `auth/sqlstore`: accounts, sessions, second factor and tokens are
+   built; SSO providers and the `sign_in` settings come next.
 6. **Terralink.**
 
 Requested from go-x so far:

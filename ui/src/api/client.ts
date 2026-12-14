@@ -27,17 +27,7 @@ export type DiffLine = Schemas['PromptsLine']
 export type Secret = Schemas['SecretsSecret']
 export type System = Schemas['System']
 
-/**
- * The signed-in account (GET /api/v1/auth/me). Written by hand until the API's OpenAPI document exists; it will come
- * from Schemas then.
- */
-export interface Me {
-  user?: { id: string; name: string; email?: string }
-  roles: string[]
-  /** The second factor is still to be entered: only sign-in pages work. */
-  limited?: boolean
-  csrf_token?: string
-}
+export type { Me } from './auth'
 
 /** Problem details (RFC 9457) with a stable `code`, as go-x humakit writes them. */
 export interface Problem {

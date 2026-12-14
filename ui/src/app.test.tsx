@@ -1,6 +1,6 @@
 import { screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mockApi, renderAt } from './test/render'
+import { mockApi, renderAt, SIGNED_OUT } from './test/render'
 
 beforeEach(() => {
   mockApi({ 'GET /prompts': { items: [] } })
@@ -17,6 +17,7 @@ describe('app', () => {
   })
 
   it('renders sign-in without the shell', async () => {
+    mockApi({ 'GET /auth/me': SIGNED_OUT })
     renderAt('/sign-in')
     expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
     expect(screen.queryByRole('navigation', { name: 'Main navigation' })).toBeNull()

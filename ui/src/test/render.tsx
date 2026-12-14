@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
 import { render } from '@testing-library/react'
 import { vi } from 'vitest'
+import type { Me } from '@/api/auth'
 import { routeTree } from '@/routeTree.gen'
 import { cssVariablesResolver, theme } from '@/theme/theme'
 
@@ -29,10 +30,27 @@ export interface Call {
 
 type Handler = ((c: Call) => unknown) | object
 
+/** The session document of a signed-in admin, the default answer to GET /auth/me. */
+export const ADMIN_ME: Me = {
+  authenticated: true,
+  user: { id: 'acc_1', username: 'sam', name: 'Sam' },
+  roles: ['admin'],
+  permissions: [{ object: '*', action: '*' }],
+  two_factor_enabled: false,
+  has_password: true,
+  limited: false,
+  mfa_required: false,
+  csrf_token: 'csrf-1',
+  providers: [],
+}
+
+/** GET /auth/me with nobody signed in. */
+export const SIGNED_OUT: Me = { ...ADMIN_ME, authenticated: false, user: null, roles: [], permissions: [], has_password: false, csrf_token: 'csrf-0' }
+
 /**
  * Stubs fetch with handlers keyed by "METHOD /path" (the path after /api/v1, without the query). A handler is a JSON
- * body, or a function of the call that returns one or a Response; anything unhandled answers 404 as a problem. /auth/me answers 401, as it does until
- * sign-in exists. Returns the calls made.
+ * body, or a function of the call that returns one or a Response; anything unhandled answers 404 as a problem. GET
+ * /auth/me answers ADMIN_ME unless a handler says otherwise. Returns the calls made.
  */
 export function mockApi(handlers: Record<string, Handler>): Call[] {
   const calls: Call[] = []
@@ -43,8 +61,7 @@ export function mockApi(handlers: Record<string, Handler>): Call[] {
     const text = req.method === 'GET' ? '' : await req.text()
     const call = { method: req.method, path: `${path}${url.search}`, body: text ? JSON.parse(text) : undefined, headers: req.headers }
     calls.push(call)
-    if (path === '/auth/me') return new Response(null, { status: 401 })
-    const h = handlers[`${req.method} ${path}`]
+    const h = handlers[`${req.method} ${path}`] ?? (req.method === 'GET' && path === '/auth/me' ? ADMIN_ME : undefined)
     if (!h) return Response.json({ status: 404, title: 'Not Found', detail: `no mock for ${req.method} ${path}` }, { status: 404, headers: { 'Content-Type': 'application/problem+json' } })
     const out = typeof h === 'function' ? (h as (c: Call) => unknown)(call) : h
     return out instanceof Response ? out : Response.json(out ?? {})

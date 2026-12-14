@@ -78,23 +78,20 @@ export const hubs: Hub[] = [
   },
 ]
 
-/**
- * Whether `me` may see an entry. Without an account (sign-in is not wired yet) everything is shown; the API refuses
- * what the account may not do.
- */
-const shown = (v: Visibility, me: Me | null | undefined) => !v.admin || !me || me.roles.includes('admin')
+/** Whether `me` may see an entry (the API refuses what the account may not do in any case). */
+const shown = (v: Visibility, me: Pick<Me, 'roles'> | null | undefined) => !v.admin || !me || me.roles.includes('admin')
 
-export function visibleNav(me: Me | null | undefined): NavItem[] {
+export function visibleNav(me: Pick<Me, 'roles'> | null | undefined): NavItem[] {
   return nav.filter((n) => shown(n, me))
 }
 
 /** The tabs of a hub the user may see. */
-export function visibleTabs(hub: Hub, me: Me | null | undefined): HubTab[] {
+export function visibleTabs(hub: Hub, me: Pick<Me, 'roles'> | null | undefined): HubTab[] {
   return hub.tabs.filter((t) => shown(t, me))
 }
 
 /** The hubs with at least one visible tab, each with only its visible tabs. */
-export function visibleHubs(me: Me | null | undefined): Hub[] {
+export function visibleHubs(me: Pick<Me, 'roles'> | null | undefined): Hub[] {
   return hubs.map((h) => ({ ...h, tabs: visibleTabs(h, me) })).filter((h) => h.tabs.length > 0)
 }
 
