@@ -1209,6 +1209,8 @@ export interface operations {
                 problems?: boolean;
                 /** @description Only conversations with open feedback */
                 feedback?: boolean;
+                /** @description Only playground conversations (true) or real ones (false) */
+                playground?: "true" | "false" | "";
                 /** @description next_before of the previous page */
                 before?: string;
                 limit?: number;

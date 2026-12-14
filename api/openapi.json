@@ -2074,6 +2074,21 @@
             }
           },
           {
+            "description": "Only playground conversations (true) or real ones (false)",
+            "explode": false,
+            "in": "query",
+            "name": "playground",
+            "schema": {
+              "description": "Only playground conversations (true) or real ones (false)",
+              "enum": [
+                "true",
+                "false",
+                ""
+              ],
+              "type": "string"
+            }
+          },
+          {
             "description": "next_before of the previous page",
             "explode": false,
             "in": "query",

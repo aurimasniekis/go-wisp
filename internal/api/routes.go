@@ -366,6 +366,7 @@ func registerConversations(a huma.API, d *Deps) {
 		State        string `query:"state" enum:"open,ended,"`
 		Problems     bool   `query:"problems" doc:"Only conversations with problems"`
 		WithFeedback bool   `query:"feedback" doc:"Only conversations with open feedback"`
+		Playground   string `query:"playground" enum:"true,false," doc:"Only playground conversations (true) or real ones (false)"`
 		Before       string `query:"before" doc:"next_before of the previous page"`
 		Limit        int    `query:"limit" minimum:"1" maximum:"200" default:"50"`
 	}
@@ -376,6 +377,10 @@ func registerConversations(a huma.API, d *Deps) {
 			if in.State != "" {
 				open := in.State == "open"
 				q.Open = &open
+			}
+			if in.Playground != "" {
+				pg := in.Playground == "true"
+				q.Playground = &pg
 			}
 			cs, err := conversation.List(ctx, d.DB, q)
 			if err != nil {
