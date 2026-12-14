@@ -1,0 +1,232 @@
+# Front
+
+The Front is the assistant's voice. It is the only part of Wisp the operator hears or reads, on every source:
+web chat, Telegram text, voice notes and calls, the desktop companion and the API. It does no work itself.
+The Mind and the Crew do the work in their own sessions, many jobs at a time, and report back to the Front,
+which says it to the operator in the persona's voice, on the right source.
+
+This document describes the first version: the turn loop, its configuration and the items it emits. Gateways,
+the Mind, the Crew and speech are separate parts and are out of scope here.
+
+## Why one session
+
+A spike measured whether one long-lived Claude Code session (Haiku, `--system-prompt`, no tools) can serve one
+operator across 8 sources. It used scripted scenarios and deterministic checks, about 2,000 turns per run.
+
+With a persona, format retries and the do-not-disturb rules, the last run reached:
+- routing (the right source for each answer): 99.8%;
+- format after one retry: 100%;
+- no calls or voice into a meeting, sleep or quiet hours;
+- no "done" claimed before the brain confirmed it;
+- first words p50: 920 ms to 1,000 ms.
+
+Latency is the constraint: every line added to the prompt costs time to first words.
+
+So the Front is **one session per operator**. Every source and every job shares it, so what was said on one
+source is known on all of them. Code does what code does better than a model:
+- message ids;
+- retries;
+- do-not-disturb;
+- live-source state;
+- threads;
+- the record of everything that happened.
+
+## The turn loop
+
+Everything that arrives for an operator is batched into one **turn**: operator messages, notes from jobs, status
+changes and live-source changes. Turns for one operator never overlap; whatever arrives while a turn runs goes
+into the next one. Each turn runs these steps:
+
+1. **Envelope.** The Front renders the turn as one user message:
+
+   ```text
+   <operator place="car" activity="driving" since="08:12"/>
+   <status source="telegram_call" state="active"/>
+   <started re="m3" thread="t2" ability="reminders"/>
+   <msg id="m4" source="telegram_call" at="08:14:05" stt_conf="0.93">what did Tom's email say?</msg>
+   <note id="n2" from="mind" thread="t1" kind="tell" urgency="normal" at="08:14:06">Backup finished.</note>
+   ```
+
+   - The status line is sent only when the status changed.
+   - Message, note and thread ids are short (`m4`, `n2`, `t1`) and local to the session. The Front maps
+     them to the gateway's and the jobs' own ids, so the model never sees a long id it could garble.
+   - `<started>` is a receipt for a task the Front handed over on an earlier turn; it needs no answer.
+2. **Session.** The envelope goes to the operator's session. The session's prompt is rendered when it starts,
+   from the setup (below): sources, status fields, abilities, persona and operator.
+3. **Parse.** The answer must be blocks and nothing else:
+
+   ```text
+   <reply to="SOURCE" re="m4">answer, on the message's source</reply>
+   <send to="SOURCE" re="m4">extra text, such as a link the call can't carry</send>
+   <send to="SOURCE" re="n2">news from a note</send>
+   <call via="telegram_call" re="n3">spoken opening line</call>
+   <task re="m5" ability="reminders">new work for the Mind, in plain words</task>
+   <task re="m6" thread="t1">an answer or change for job t1</task>
+   <none re="m7" why="short reason"/>
+   ```
+
+   In *implied* routing the model writes no `to` or `via`; the Front picks the target (see Routing).
+4. **Validate.** The Front checks the answer's form:
+   - every message is answered exactly once: a reply or a none, or only sends when its live source has ended;
+   - every note gets a send or a call, or a single none;
+   - ids are from this turn;
+   - targets are known sources that can carry output;
+   - tasks name a known ability or a known thread.
+5. **Retry.** A malformed answer is not delivered. It goes back once with `<retry>` and what was wrong, and the
+   second answer replaces it. In the spike about 3% of turns needed a retry, almost all plain text without
+   blocks, and the retry fixed almost all of them.
+
+   If the answer is still malformed, the Front delivers the valid blocks and reports the rest as problems.
+6. **Guards.** The Front then changes targets the model should not have chosen:
+   - **Do-not-disturb:** a call, or a send to a spoken source, while the status says do not disturb (meeting,
+     sleep, quiet hours, another call) becomes a send to the quiet source (`quiet_to`, Telegram chat by
+     default), unless the note's urgency is `high`.
+   - **Live sources:** a reply or send to a live source (a call) that is not active goes to that source's
+     text companion.
+
+   Each change is recorded as an item.
+7. **Output.** The Front returns:
+   - **deliveries:** reply, send or call, with the resolved target, text, an optional desktop bubble, and the
+     caller's id it answers;
+   - **tasks:** a new task gets a thread id at once, and its receipt goes into the next envelope; a
+     continuation names the job's own thread;
+   - **problems:** anything left unhandled.
+
+   Delivering, speaking and running tasks belong to the caller.
+
+### Routing
+
+The `routing` setting picks one of two modes:
+- **`declared`** (the default): the model names every target.
+- **`implied`:** the model names none, and the Front picks them:
+  - a reply goes to its message's source;
+  - a send for a message goes to that source's text companion;
+  - a call goes to `call_via`;
+  - a send for a note goes to the first `note_routes` rule whose status values match.
+
+The spike measured both modes at the same routing accuracy; implied was about 80 ms faster to first words.
+
+## Setup: configuration as data
+
+Everything the Front needs to know is data:
+- sources and their rules;
+- status fields and values;
+- abilities;
+- the phrase lists;
+- settings;
+- the base personality, the personas and the operator.
+
+**The YAML seeds the database once.** A setup YAML file fills an empty database. After that the **database is
+the source of truth**, edited later through the API and UI. Two commands:
+- `wisp seed` applies a file only to an empty database;
+- `wisp import` applies one on purpose and replaces the stored setup.
+
+A setup file only needs the sections it changes. Every section it contains replaces the built-in default
+section as a whole, and every other section keeps the built-in default.
+
+```yaml
+front:            # settings: model, routing, retries, quiet_to, call_via, note_routes
+operator:         # who the Front talks to, and which persona it uses
+personas:         # persona bundles to load, by path
+base: ""          # optional base personality file; default built in
+prompt: ""        # optional prompt template file; default built in
+sources: []       # every source and its style rules
+status: []        # status fields and values: hints, sources to avoid, do-not-disturb
+abilities: []     # what the Mind and Crew can do, for the prompt
+unsayable: []     # what the operator is never asked to give (ids, links, codes)
+register: []      # chatbot phrasing to avoid
+```
+
+[`wisp.setup.example.yaml`](../wisp.setup.example.yaml) shows every section.
+
+### Database
+
+The first migration creates:
+
+| Table | Holds |
+|---|---|
+| `setup` | One row per section key (`front`, `prompt`, `sources`, `status`, `abilities`, `unsayable`, `register`), as JSON, plus `seeded` (when, from which file, its hash). |
+| `personas` | The base personality and each persona, as JSON layers (`layer` is `base` or `persona`). Merged when a session starts. |
+| `operators` | Each operator, as JSON, with the persona they use. |
+| `items` | Every item the Front emits (see Items). |
+
+The persona documents are stored, not their paths, so a database works without the files it was seeded from.
+
+### Personas
+
+A persona has three layers, each above the one before:
+1. **The core rules** in the prompt template: sources, format, notes, tasks, asking, status. No persona changes
+   them.
+2. **The base personality**, owned by the project: values in priority order, how to report work, mistakes, bad
+   news, approvals and stop (locked), the never list.
+3. **A persona**: identity, traits, quirks (kept rare), moods, extra behaviour, never items and sample lines.
+
+`Merge` lays the persona over the base:
+- the base's values are fixed;
+- traits, moods and quirks override by name, and a quirk can be turned off;
+- behaviour sections add rules or replace them, except locked ones;
+- never items and lines are added.
+
+A persona **bundle** is a directory with `persona.yaml`, and later the avatar and voice. Only the neutral
+`personas/default/` is in this repository. An operator's own persona is a private bundle:
+- in the gitignored `personas/<name>/` of a checkout,
+- or in a private repository,
+
+and the setup file points to it by path. It reaches the database through `wisp seed` or `wisp import`, and
+never enters this repository.
+
+### Operator
+
+An operator entry has:
+- a name, and how the persona addresses them (`call_as`);
+- pronouns and languages;
+- facts the persona simply knows;
+- preferences;
+- the persona to use.
+
+## Items
+
+Everything the Front does becomes an **item** in one ordered list. Each item:
+- has an id (ULID) and a time;
+- belongs to an operator's trace;
+- has a span and its parent, and the items that caused it;
+- has an actor (operator, front, runtime), a type, a source, a thread and type-specific data.
+
+The Front hands each item to a sink as it happens and does not wait on it. The SQLite sink writes them to
+`items`. A website timeline, replay and datasets are built on that table later.
+
+| Type | When |
+|---|---|
+| `front.session` | A session starts: model, prompt hash, the rendered prompt, session id. |
+| `operator.message`, `brain.note` | An item arrives in a turn. |
+| `operator.status`, `source.status` | The status or a live source changes. |
+| `front.turn` | A turn starts: the envelope. The span of everything below. |
+| `front.thinking` | The model's thinking, when it thinks. |
+| `front.output` | The raw answer: latency (first text, first words, total), tokens, cost. |
+| `front.rejected` | A malformed answer sent back, with the problems. |
+| `runtime.guard` | A target the Front changed, with the rule and the before and after. |
+| `front.block` | Each block as delivered or handed over. |
+| `front.problem` | Something left unhandled after the retries. |
+
+The brain, tools, speech and delivery add their own types to the same list when they exist.
+
+## The session
+
+`internal/front/claude` runs the session through go-x `claude/headless`, isolated from the machine's
+configuration:
+- `--system-prompt`;
+- no tools, MCP servers, settings files or slash commands;
+- partial messages, for first-words timing.
+
+Known limits:
+- With a subscription login, the CLI still injects a reminder with the account's email, the working
+  directory and the date. `--bare` removes it, but needs `ANTHROPIC_API_KEY`; the `bare` setting turns it on.
+- `total_cost_usd` is cumulative per session, so a turn's cost is a difference.
+
+## Not in this version
+
+- The gateways: Telegram, web, desktop, API.
+- Speech to text and text to speech (spoken text carries audio tags for the voice).
+- The Mind and the Crew.
+- Session restarts on compaction or failure.
+- Live checks of style and leaks, which the spike ran offline.

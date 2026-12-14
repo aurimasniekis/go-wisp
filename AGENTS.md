@@ -12,7 +12,8 @@ comes from, the open questions and every deliberate deviation from the sibling p
 
 The assistant has three layers:
 
-- **Front**: the assistant's voice, made of *reflex*, *talker* and *liaison*.
+- **Front**: the assistant's voice: one long-lived session per operator that talks on every source and hands
+  work to the Mind and the Crew ([`docs/front.md`](docs/front.md)).
 - **Mind**: thinking and planning, in Claude Code sessions.
 - **Crew**: background tasks, in Claude Code sessions.
 
