@@ -50,7 +50,10 @@ type Options struct {
 	StartBrain func(ctx context.Context, d setup.Data, lookup Lookup) (brain.Engine, func() error, error)
 	// FrontStart starts the Front's sessions; Claude Code when nil.
 	FrontStart front.StartFunc
-	Log        *slog.Logger
+	// KeepSession keeps the Front's session however long it is idle (the
+	// playground's lasts until it is cleared).
+	KeepSession bool
+	Log         *slog.Logger
 }
 
 // Assistant is one operator's running assistant.
@@ -66,6 +69,7 @@ type Assistant struct {
 	}
 	hub     *hub.Hub
 	front   *front.Front
+	keep    bool // KeepSession
 	cancel  context.CancelFunc
 	done    chan struct{}
 	stopEng func() error
@@ -103,7 +107,7 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &Assistant{Data: d, Catalog: c, Persona: p, Operator: op, Location: loc, sink: o.Sink, logger: o.Log, mapper: m,
+	a := &Assistant{keep: o.KeepSession, Data: d, Catalog: c, Persona: p, Operator: op, Location: loc, sink: o.Sink, logger: o.Log, mapper: m,
 		direct: front.Status{}, computed: front.Status{}, problems: map[string]string{}}
 	fcfg := front.Config{Catalog: c, Persona: p, Operator: op, Sink: o.Sink, Start: o.FrontStart}
 	if !o.Brain || d.Brain.Image == "" {
@@ -242,6 +246,9 @@ func (a *Assistant) startStatus(ctx context.Context) {
 				return
 			case <-t.C:
 				a.warn("status refresh", a.refresh(tctx))
+				if a.keep {
+					continue
+				}
 				if _, err := a.front.Recycle(tctx); err != nil {
 					a.warn("front session recycle", err)
 				}
@@ -257,6 +264,9 @@ func (a *Assistant) warn(what string, err error) {
 }
 
 // Brain returns the brain, or nil when it does not run.
+// Front returns the assistant's Front.
+func (a *Assistant) Front() *front.Front { return a.front }
+
 func (a *Assistant) Brain() *brain.Supervisor {
 	if a.hub == nil {
 		return nil

@@ -50,7 +50,7 @@ describe('playground', () => {
     renderAt('/playground')
     const chat = await screen.findByRole('region', { name: 'Source web_chat' })
     expect(screen.queryByRole('region', { name: 'Source voice_note' })).not.toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: /voice_note/ })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Voice note/ })).toBeInTheDocument()
 
     // The stream for this run.
     const es = FakeEventSource.last('/playground/me/events')!
@@ -63,7 +63,7 @@ describe('playground', () => {
     expect(within(chat).getByText('hello')).toBeInTheDocument()
     const sent = calls.find((c) => c.method === 'POST' && c.path === '/playground/me/send')!
     expect(sent.body).toEqual({ source: 'web_chat', text: 'hello' })
-    expect(screen.getByText('Set a reminder')).toBeInTheDocument()
+    expect(screen.getAllByText('Set a reminder')).toHaveLength(2) // in the chat, and in the log
     expect(screen.getByText('(shown only: brain off)')).toBeInTheDocument()
 
     // The same turn again from the stream is not shown twice; a note's turn delivers to another source, which shows
@@ -76,14 +76,14 @@ describe('playground', () => {
     expect(within(chat).getAllByText('You said: hello')).toHaveLength(1)
     expect(screen.getByText('too long')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('tab', { name: /voice_note/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /Voice note/ }))
     const voice = await screen.findByRole('region', { name: 'Source voice_note' })
     expect(voice).toHaveTextContent('voice note')
     expect(within(voice).getByText('All done.')).toBeInTheDocument()
     expect(within(voice).getByText('laughs')).toBeInTheDocument()
     expect(screen.queryByLabelText('1 unread')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('tab', { name: /phone_call/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /Phone call/ }))
     const call = await screen.findByRole('region', { name: 'Source phone_call' })
     expect(within(call).getByRole('button', { name: 'Start call' })).toBeInTheDocument()
     expect(within(call).getByLabelText('Message on phone_call')).toBeDisabled()
@@ -106,30 +106,45 @@ describe('playground', () => {
     expect(within(chat).getByText('Here.')).toBeInTheDocument()
     expect(screen.getByText('web_chat: are you there?')).toBeInTheDocument()
     expect(screen.getByText('home.away: (unset) → true')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('tab', { name: /phone_call/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /Phone call/ }))
     expect(await screen.findByText('Call started')).toBeInTheDocument()
   })
 
-  it('shows a restart in the chat and the log, and the brain switch restarts with the brain', async () => {
+  it('shows the brain between the messages, a setup change, a clear with its saved conversation, and the brain switch', async () => {
     const calls = mockApi({
       'GET /config/operator': { items: [resource('operator', 'me', { id: 'me' })] },
-      'GET /config/source': { items: [resource('source', 'web_chat', { channel: 'web' })] },
+      'GET /config/source': { items: [resource('source', 'web_chat', { channel: 'web' }), resource('source', 'api', { channel: 'api' })] },
       'GET /config/status_field': { items: [] },
-      'GET /playground': { items: [{ ...info, sources: ['web_chat'] }] },
+      'GET /playground': { items: [{ ...info, sources: ['web_chat', 'api'] }] },
+      'GET /playground/me/prompts': { front: { model: 'haiku', prompt: '# You are the Front', started_at: '2026-01-01T10:00:00Z' } },
       'GET /conversations': { items: [] },
       'GET /feedback': { items: [] },
-      'POST /playground/me/start': () => ({ ...info, brain: true, sources: ['web_chat'] }),
+      'POST /playground/me/start': () => ({ ...info, brain: true, sources: ['web_chat', 'api'] }),
     })
     renderAt('/playground')
+    expect(await screen.findByRole('tab', { name: 'Web chat' })).toBeInTheDocument()
     const chat = await screen.findByRole('region', { name: 'Source web_chat' })
     const es = FakeEventSource.last('/playground/me/events')!
     es.open()
-    es.emit('playground', { seq: 1, at: '2026-01-01T10:01:00Z', kind: 'turn', cause: 'message', problems: [], tasks: [],
-      message: { at: '2026-01-01T10:00:58Z', source: 'web_chat', text: 'hi' }, deliveries: [] })
-    es.emit('playground', { seq: 2, at: '2026-01-01T10:02:00Z', kind: 'system', cause: 'restart', note: 'the configuration changed',
+    // The brain's lines come before the turn's event (the brain starts while the Front's turn ends): still in place.
+    es.emit('playground', { seq: 1, at: '2026-01-01T10:01:01Z', kind: 'brain', cause: 'brain', problems: [], tasks: [], deliveries: [],
+      item: { id: 'i1', ts: 0, trace: 'me', thread: 'th1', type: 'brain.note', data: { kind: 'tell', text: 'Reminder set.' } } })
+    es.emit('playground', { seq: 2, at: '2026-01-01T10:01:00Z', kind: 'turn', cause: 'message', problems: [],
+      message: { at: '2026-01-01T10:00:58Z', source: 'web_chat', text: 'remind me at five' },
+      tasks: [{ thread: 'th1', new: true, ability: 'reminders', text: 'remind Sam at 17:00', ran: true }],
+      deliveries: [{ kind: 'reply', target: 'web_chat', text: 'Sure.' }] })
+    expect(await within(chat).findByText('remind Sam at 17:00')).toBeInTheDocument()
+    const lines = within(chat).getAllByText(/remind me at five|Sure\.|remind Sam at 17:00|Reminder set\./).map((n) => n.textContent)
+    expect(lines).toEqual(['remind me at five', 'Sure.', 'remind Sam at 17:00', 'Reminder set.'])
+    expect(within(chat).getByText(/Brain · Brain note/)).toBeInTheDocument()
+    es.emit('playground', { seq: 3, at: '2026-01-01T10:02:00Z', kind: 'system', cause: 'setup', note: 'the setup changed: clear the playground to use it',
       problems: [], tasks: [], deliveries: [] })
-    expect(await within(chat).findByText('Restarted: the configuration changed')).toBeInTheDocument()
-    expect(screen.getByText('restarted: the configuration changed')).toBeInTheDocument()
+    expect(await within(chat).findByText('The setup changed: clear the playground to use it')).toBeInTheDocument()
+    expect(screen.getByText('Prompts')).toBeInTheDocument()
+    es.emit('playground', { seq: 4, at: '2026-01-01T10:03:00Z', kind: 'system', cause: 'clear', note: 'cleared', conversations: ['c1'],
+      problems: [], tasks: [], deliveries: [] })
+    await vi.waitFor(() => expect(within(chat).queryByText('remind me at five')).not.toBeInTheDocument())
+    expect(screen.getByRole('link', { name: 'conversation 1' })).toHaveAttribute('href', '/conversations/c1')
     fireEvent.click(screen.getByRole('switch', { name: /Brain/ }))
     await vi.waitFor(() => expect(calls.find((c) => c.path === '/playground/me/start')?.body).toEqual({ brain: true }))
   })

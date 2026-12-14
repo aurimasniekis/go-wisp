@@ -159,6 +159,8 @@ type Front struct {
 
 	session     Session
 	lastTurn    time.Time // when the session last had a turn, or started
+	prompt      string    // the session's system prompt
+	startedAt   time.Time
 	sessionSpan string
 	sessionID   string
 	model       string
@@ -202,6 +204,17 @@ func New(cfg Config) (*Front, error) {
 }
 
 // Close ends the session.
+// SessionPrompt returns the running session's system prompt and model, and
+// when it started; all empty with no session.
+func (f *Front) SessionPrompt() (prompt, model string, started time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.session == nil {
+		return "", "", time.Time{}
+	}
+	return f.prompt, f.model, f.startedAt
+}
+
 // Warm starts the session now, so the first message doesn't wait for it.
 func (f *Front) Warm(ctx context.Context) error {
 	f.mu.Lock()
@@ -437,7 +450,7 @@ func (f *Front) ensureSession(ctx context.Context) error {
 		return fmt.Errorf("front: start session: %w", err)
 	}
 	f.session, f.model, f.sessionID = s, model, ""
-	f.lastTurn = f.cfg.Now()
+	f.lastTurn, f.startedAt, f.prompt = f.cfg.Now(), f.cfg.Now(), prompt
 	f.nMsg, f.nNote, f.nThread = 0, 0, 0
 	f.threadShort, f.threadJob = map[string]string{}, map[string]string{}
 	f.shown, f.receipts, f.pendingLive = nil, nil, nil

@@ -7,9 +7,11 @@ import { AnchorLink } from '@/components/AnchorLink'
 import { ConversationBadges } from '@/components/conversation/ConversationBadges'
 import { JsonEditor, parseDoc } from '@/components/JsonEditor'
 import { CodeView } from '@/components/CodeView'
+import { ErrorAlert } from '@/components/ErrorAlert'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { fmtAgo, fmtCost, fmtTime, shortId } from '@/lib/format'
 import { prettyJSON } from '@/lib/highlight'
+import { describe } from '@/lib/items'
 import { notifyOk } from '@/lib/notify'
 import type { PgAction, PgEvent, PgInfo } from '@/lib/playground'
 
@@ -171,7 +173,7 @@ export function BrainControls({ info }: { info: PgInfo }) {
     return (
       <Card p="sm">
         <Title order={6} mb={4}>Brain</Title>
-        <Text size="sm" c="dimmed">The brain is off: tasks are shown, not run. Restart the playground with the brain to drive it.</Text>
+        <Text size="sm" c="dimmed">The brain is off: tasks are shown, not run. Switch the brain on to drive it.</Text>
       </Card>
     )
   }
@@ -222,7 +224,8 @@ export function BrainControls({ info }: { info: PgInfo }) {
 
 /** What one event was started by: the page's input, said briefly. */
 function eventInput(e: PgEvent): string {
-  if (e.kind === 'system') return `restarted: ${e.note ?? ''}`
+  if (e.kind === 'system') return e.cause === 'clear' ? 'cleared' : (e.note ?? 'the setup changed')
+  if (e.kind === 'brain' && e.item) return `brain: ${describe(e.item).title}`
   if (e.message) return `${e.message.source}: ${e.message.text}`
   if (e.live) return `${e.live.source}: call ${e.live.active ? 'started' : 'ended'}`
   if (e.status) {
@@ -291,6 +294,41 @@ export function PlaygroundConversations({ operator }: { operator: string }) {
           </Group>
         ))}
       </Stack>
+    </Card>
+  )
+}
+
+/** The system prompts the playground uses: the Front session's, the one clearing would use, and the brain's. */
+export function PromptsCard({ operator, startedAt }: { operator: string; startedAt: string }) {
+  const q = useQuery({
+    queryKey: ['playground', operator, 'prompts', startedAt],
+    queryFn: async ({ signal }) => unwrap(await api.GET('/playground/{operator}/prompts', { params: { path: { operator } }, signal })),
+  })
+  const p = q.data
+  return (
+    <Card p="sm">
+      <Text fw={600} size="sm" mb="xs">Prompts</Text>
+      <ErrorAlert error={q.error} />
+      {p && (
+        <Accordion variant="separated" chevronPosition="left">
+          <Accordion.Item value="front">
+            <Accordion.Control><Text size="sm">Front · {p.front.model}{p.front.started_at ? ` · since ${fmtTime(p.front.started_at)}` : ' · next session'}</Text></Accordion.Control>
+            <Accordion.Panel><CodeView code={p.front.prompt} lang="markdown" /></Accordion.Panel>
+          </Accordion.Item>
+          {p.next && (
+            <Accordion.Item value="next">
+              <Accordion.Control><Text size="sm" c="time">After clearing · {p.next.model}</Text></Accordion.Control>
+              <Accordion.Panel><CodeView code={p.next.prompt} lang="markdown" /></Accordion.Panel>
+            </Accordion.Item>
+          )}
+          {p.brain && (
+            <Accordion.Item value="brain">
+              <Accordion.Control><Text size="sm">Brain · {p.brain.model}</Text></Accordion.Control>
+              <Accordion.Panel><CodeView code={p.brain.prompt} lang="markdown" /></Accordion.Panel>
+            </Accordion.Item>
+          )}
+        </Accordion>
+      )}
     </Card>
   )
 }

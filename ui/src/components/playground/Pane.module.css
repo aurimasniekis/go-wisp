@@ -17,7 +17,8 @@
 
 .me,
 .it,
-.sys {
+.sys,
+.brain {
   padding: 6px 10px;
   border-radius: var(--mantine-radius-md);
   max-width: 85%;
@@ -58,4 +59,11 @@
   background: var(--mantine-color-body);
   border: 1px solid var(--mantine-color-default-border);
   font-size: var(--mantine-font-size-xs);
+}
+
+.brain {
+  align-self: center;
+  width: 85%;
+  background: var(--mantine-color-mcp-light);
+  border-left: 3px solid var(--mantine-color-mcp-6);
 }

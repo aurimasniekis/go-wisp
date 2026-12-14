@@ -54,14 +54,23 @@ func registerPlayground(a huma.API, d *Deps) {
 			info, err := d.Playground.Start(ctx, in.Operator, in.Body.Brain)
 			return &body[playground.Info]{info}, fail(err)
 		})
-	huma.Register(a, op("restart-playground", http.MethodPost, "/playground/{operator}/restart",
-		"Rebuild an operator's playground from the stored setup; the Front starts a new session", tag),
+	huma.Register(a, op("clear-playground", http.MethodPost, "/playground/{operator}/clear",
+		"Clear an operator's playground: its conversations are saved (ended), and it starts again from the stored setup with a new Front session", tag),
 		func(ctx context.Context, in *OperatorPath) (*body[playground.Info], error) {
 			if d.Playground == nil {
 				return nil, fail(errNoPlayground)
 			}
-			info, err := d.Playground.Restart(ctx, in.Operator, "restarted from the page")
+			info, err := d.Playground.Clear(ctx, in.Operator)
 			return &body[playground.Info]{info}, fail(err)
+		})
+	huma.Register(a, op("playground-prompts", http.MethodGet, "/playground/{operator}/prompts",
+		"The system prompts the operator's playground uses, and the one clearing it would use", tag),
+		func(ctx context.Context, in *OperatorPath) (*body[playground.Prompts], error) {
+			if d.Playground == nil {
+				return nil, fail(errNoPlayground)
+			}
+			p, err := d.Playground.Prompts(ctx, in.Operator)
+			return &body[playground.Prompts]{p}, fail(err)
 		})
 	huma.Register(a, op("stop-playground", http.MethodPost, "/playground/{operator}/stop", "Stop an operator's playground", tag),
 		func(_ context.Context, in *OperatorPath) (*struct{}, error) {

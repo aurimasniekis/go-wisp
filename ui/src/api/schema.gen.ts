@@ -160,6 +160,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/playground/{operator}/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Clear an operator's playground: its conversations are saved (ended), and it starts again from the stored setup with a new Front session */
+        post: operations["clear-playground"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/playground/{operator}/event": {
         parameters: {
             query?: never;
@@ -194,17 +211,17 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/playground/{operator}/restart": {
+    "/playground/{operator}/prompts": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** The system prompts the operator's playground uses, and the one clearing it would use */
+        get: operations["playground-prompts"];
         put?: never;
-        /** Rebuild an operator's playground from the stored setup; the Front starts a new session */
-        post: operations["restart-playground"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -780,24 +797,28 @@ export interface components {
             /** Format: date-time */
             at: string;
             /**
-             * @description What started it: the page, the brain's notes, or a restart
+             * @description What started it: the page, the brain, a clear or a setup change
              * @enum {string}
              */
-            cause: "message" | "status" | "live" | "note" | "event" | "state" | "wake" | "restart";
+            cause: "message" | "status" | "live" | "note" | "event" | "state" | "wake" | "clear" | "setup" | "brain";
+            /** @description The conversations a clear saved (ended) */
+            conversations?: string[];
             deliveries: components["schemas"]["PlaygroundDeliveryView"][];
             error?: string;
             /** @description An event, a state change or a wake the page sent */
             input?: components["schemas"]["PlaygroundInputView"];
+            /** @description The brain's item */
+            item?: components["schemas"]["TraceItem"];
             /**
-             * @description input: an event, a state change or a wake, with no Front turn of its own; system: the playground restarted
+             * @description input: an event, a state change or a wake, with no Front turn of its own; system: the playground was cleared or its setup changed; brain: one of the brain's items
              * @enum {string}
              */
-            kind: "turn" | "error" | "input" | "system";
+            kind: "turn" | "error" | "input" | "system" | "brain";
             /** @description The call that started or ended, when that started the turn */
             live?: components["schemas"]["PlaygroundLiveView"];
             /** @description The operator's message, when a message started the turn */
             message?: components["schemas"]["PlaygroundMessageView"];
-            /** @description Why the playground restarted */
+            /** @description Why the playground was cleared, or what changed */
             note?: string;
             problems: string[];
             /** Format: int64 */
@@ -818,6 +839,8 @@ export interface components {
             readonly $schema?: string;
             /** @description Whether the brain runs; without it tasks are only shown */
             brain: boolean;
+            /** @description Why the stored setup differs from the one it runs; clearing picks it up */
+            changed?: string;
             computed: {
                 [key: string]: string;
             };
@@ -860,6 +883,28 @@ export interface components {
             /** Format: double */
             stt_conf?: number;
             text: string;
+        };
+        PlaygroundPromptView: {
+            model: string;
+            prompt: string;
+            /**
+             * Format: date-time
+             * @description When the session with it started
+             */
+            started_at?: string;
+        };
+        PlaygroundPrompts: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/PlaygroundPrompts.json
+             */
+            readonly $schema?: string;
+            /** @description What every brain session starts with, when the brain runs */
+            brain?: components["schemas"]["PlaygroundPromptView"];
+            /** @description The Front session's; before it starts, the one it will use */
+            front: components["schemas"]["PlaygroundPromptView"];
+            next?: components["schemas"]["PlaygroundPromptView"];
         };
         PlaygroundTaskView: {
             ability?: string;
@@ -1536,6 +1581,37 @@ export interface operations {
             };
         };
     };
+    "clear-playground": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaygroundInfo"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
     "playground-event": {
         parameters: {
             query?: never;
@@ -1604,7 +1680,7 @@ export interface operations {
             };
         };
     };
-    "restart-playground": {
+    "playground-prompts": {
         parameters: {
             query?: never;
             header?: never;
@@ -1621,7 +1697,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PlaygroundInfo"];
+                    "application/json": components["schemas"]["PlaygroundPrompts"];
                 };
             };
             /** @description Error */

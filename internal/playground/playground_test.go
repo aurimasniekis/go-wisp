@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/aurimasniekis/go-x/changefeed"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -112,27 +113,44 @@ func TestPlayground(t *testing.T) {
 		t.Errorf("events: %+v", evs)
 	}
 
-	// A restart keeps the log (with a note why) and the states set; the computed status follows them.
-	if _, err := m.Restart(ctx, "me", "the configuration changed"); err != nil {
+	// The prompt is the warm session's.
+	pr, err := m.Prompts(ctx, "me")
+	if err != nil || !strings.Contains(pr.Front.Prompt, "web_chat") || pr.Front.StartedAt == nil || pr.Next != nil || pr.Brain != nil {
+		t.Errorf("prompts: %+v %v", pr.Next, err)
+	}
+
+	// A setup change doesn't interrupt the session: the chat says so, once.
+	m.Changed("the setup changed")
+	m.Changed("the setup changed")
+	evs, _ = m.Events("me", 3)
+	if len(evs) != 1 || evs[0].Kind != "system" || evs[0].Cause != "setup" {
+		t.Errorf("after a change: %+v", evs)
+	}
+	if l := m.List(); l[0].Changed != "the setup changed" {
+		t.Errorf("changed: %+v", l[0])
+	}
+
+	// Clearing saves the conversation, empties the log and keeps the states; the setup is the stored one again.
+	if _, err := m.Clear(ctx, "me"); err != nil {
 		t.Fatal(err)
 	}
-	evs, _ = m.Events("me", 3)
-	if len(evs) != 1 || evs[0].Seq != 4 || evs[0].Kind != "system" || evs[0].Note != "the configuration changed" {
-		t.Errorf("after a restart: %+v", evs)
+	evs, _ = m.Events("me", 0)
+	if len(evs) != 1 || evs[0].Seq != 5 || evs[0].Cause != "clear" || len(evs[0].Conversations) != 1 {
+		t.Errorf("after a clear: %+v", evs)
 	}
-	if l := m.List(); len(l) != 1 || l[0].Computed["activity"] != "driving" || l[0].States["car.driving"] != "true" {
-		t.Errorf("states after a restart: %+v", l)
+	if l := m.List(); len(l) != 1 || l[0].Computed["activity"] != "driving" || l[0].States["car.driving"] != "true" || l[0].Changed != "" {
+		t.Errorf("after a clear: %+v", l)
 	}
 	if err := m.Stop("me"); err != nil {
 		t.Fatal(err)
 	}
-	if _, more := m.Events("me", 4); more == nil {
+	if _, more := m.Events("me", 5); more == nil {
 		t.Error("a stopped run ended the operator's stream")
 	}
 	if err := m.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, more := m.Events("me", 4); more != nil {
+	if _, more := m.Events("me", 5); more != nil {
 		t.Error("a closed manager still says more may come")
 	}
 	items.Close()

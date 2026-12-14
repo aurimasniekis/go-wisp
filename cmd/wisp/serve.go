@@ -183,8 +183,8 @@ func webUI(dir string) (http.Handler, error) {
 }
 
 // keepPlaygrounds starts every operator's playground, so the page is ready
-// before the first message, and rebuilds them after a configuration change
-// (once the changes settle for a moment).
+// before the first message, and marks them changed after a configuration
+// change (once the changes settle for a moment); clearing picks it up.
 func keepPlaygrounds(ctx context.Context, m *playground.Manager, bus *pubsub.Bus[changefeed.Change], log *slog.Logger) {
 	sub := bus.Subscribe(64)
 	defer sub.Close()
@@ -202,9 +202,7 @@ func keepPlaygrounds(ctx context.Context, m *playground.Manager, bus *pubsub.Bus
 			}
 		case <-settle:
 			settle = nil
-			if err := m.Reload(ctx, "the configuration changed"); err != nil {
-				log.Warn("playground: reload", "err", err)
-			}
+			m.Changed("the setup changed")
 		}
 	}
 }

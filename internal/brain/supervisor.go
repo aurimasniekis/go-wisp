@@ -795,6 +795,9 @@ type SessionView struct {
 }
 
 // Sessions returns every session, oldest first.
+// Prompt returns the system prompt and model every brain session starts with.
+func (s *Supervisor) Prompt() (prompt, model string) { return s.prompt, s.cfg.Model }
+
 func (s *Supervisor) Sessions() []SessionView {
 	s.mu.Lock()
 	defer s.mu.Unlock()

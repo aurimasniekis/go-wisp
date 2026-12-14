@@ -254,20 +254,32 @@ handles tasks the way `wisp chat --brain=false` does, printing them instead of r
 
 **How it runs:** `wisp serve` keeps one playground assistant running per operator (`--playground=false` turns the
 playground off). It starts them all when it starts, so the page is ready and the Front's session is warm before
-the first message. When the configuration changes (a resource, a published prompt or a secret), it rebuilds them
-from the stored setup once the changes settle; the status set directly and the states set from the page carry
-over, and the chat shows the restart. The Brain switch restarts the operator's playground with or without the
-brain (`POST …/start` with `brain`), and Restart rebuilds it by hand (`POST …/restart`); there is no Start or Stop
-on the page. The page sends messages, status
-and calls (`/send`, `/status`, `/live`), sends states and events (`/state`, `/event`), drives the brain
-(`/brain/wake`, `/brain/sessions`), and follows `/api/v1/playground/{operator}/events`, a Server-Sent Events stream of everything
-in the run: what the page sent (messages, calls, status, brain events, states and wakes) and every turn's
-deliveries, tasks and problems, including the turns the brain's notes cause, and each restart. The stream is the
-operator's, not one run's: it keeps the last 500 events across restarts and replays them, so a page that comes back
-shows everything again. The playground's
-conversations are tracked apart from real ones, so a real message never joins a playground conversation.
-`wisp chat` and the playground run the same assistant code; both take the brain's credential and the MCP
-servers' `${NAME}` values from the secrets store first, then from the environment.
+the first message.
+- **One session until cleared.** The playground's Front session isn't replaced when idle, and its conversations
+  don't end on a quiet gap.
+- **Clear playground** (`POST …/clear`) ends (saves) its conversations, empties the chat and starts again from
+  the stored setup with a new session; the page links the saved conversations. The status set directly and the
+  states set from the page carry over. Switching the brain on or off clears too (`POST …/start` with `brain`).
+- **A setup change** (a resource, a published prompt or a secret) doesn't interrupt the session: the chat and the
+  header say the setup changed, and clearing picks it up.
+- **Prompts** (`GET …/prompts`) shows the Front session's system prompt and model, the one clearing would use when
+  the setup changed, and the brain's.
+
+The page sends messages, status and calls (`/send`, `/status`, `/live`), sends states and events (`/state`,
+`/event`), drives the brain (`/brain/wake`, `/brain/sessions`), and follows `/api/v1/playground/{operator}/events`,
+a Server-Sent Events stream of everything in the run:
+- what the page sent (messages, calls, status, brain events, states and wakes);
+- every turn's deliveries, tasks and problems, including the turns the brain's notes cause;
+- the brain's own items: its wakes, tool calls, notes, holds and problems (not its envelopes: the conversation view
+  has them);
+- clears and setup changes.
+
+The chat shows the tasks and the brain's items between the messages, in the chat the task was asked in, or in
+every chat for a session that an event or a routine started. The stream is the operator's, not one run's: it keeps
+the last 500 events since the last clear and replays them, so a page that comes back shows everything again. The
+playground's conversations are tracked apart from real ones, so a real message never joins a playground
+conversation. `wisp chat` and the playground run the same assistant code; both take the brain's credential and the
+MCP servers' `${NAME}` values from the secrets store first, then from the environment.
 
 ## Terraform
 

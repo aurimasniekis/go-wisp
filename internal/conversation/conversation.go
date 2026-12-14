@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -457,6 +458,23 @@ func (t *Tracker) push(c conv, isNew bool) {
 			t.ops <- op{c: c, isNew: isNew}
 		}
 	}
+}
+
+// EndAll ends an operator's open conversations, calls included, and
+// returns their ids; the playground's Clear saves its conversations so.
+func (t *Tracker) EndAll(operator string) []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var ids []string
+	for _, c := range t.open {
+		if c.trace != operator {
+			continue
+		}
+		ids = append(ids, c.id)
+		t.end(c)
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // Close writes what is queued and stops the writer. Items emitted after

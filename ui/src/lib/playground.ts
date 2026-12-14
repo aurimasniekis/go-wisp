@@ -1,10 +1,17 @@
-import type { Schemas } from '@/api/client'
+import type { Item, Schemas } from '@/api/client'
 
 /** The playground (docs/console.md, "Playground"): how a source's pane looks, and the page's record of a run. */
 
 export type PgEvent = Schemas['PlaygroundEvent']
 export type PgInfo = Schemas['PlaygroundInfo']
 export type PgSession = Schemas['BrainSessionView']
+export type PgPrompts = Schemas['PlaygroundPrompts']
+
+/** A source's name for people: its summary ("Telegram text chat"), or its id made readable ("Web chat"). */
+export function sourceLabel(id: string, summary?: string): string {
+  const s = summary?.trim() || id.replace(/[_-]+/g, ' ')
+  return s.charAt(0).toUpperCase() + s.slice(1)
+}
 
 /**
  * How a pane looks and what it sends, from the source's document: a call (live), a voice note (speech in), the
@@ -24,8 +31,14 @@ export function paneStyle(doc: Record<string, unknown> | undefined): PaneStyle {
 export interface PaneLine {
   key: string
   at: string
-  from: 'operator' | 'assistant' | 'system'
+  from: 'operator' | 'assistant' | 'system' | 'task' | 'brain'
   text: string
+  /** The brain's item, for its lines. */
+  item?: Item
+  /** The brain thread a task or a brain line belongs to. */
+  thread?: string
+  /** Whether a task ran (the brain is on). */
+  ran?: boolean
   /** Delivery kind (reply, send, call), for the assistant's lines. */
   kind?: string
   bubble?: string
@@ -41,12 +54,18 @@ export interface PgState {
   seen: Record<number, true>
   /** Lines by source id. */
   panes: Record<string, PaneLine[]>
-  /** Every event, oldest first. */
+  /** The brain's lines, oldest first; each shows in the chat its thread came from (chatLines). */
+  brain: PaneLine[]
+  /** The source each brain thread came from: where the operator asked for the task. */
+  threads: Record<string, string>
+  /** Every event since the last clear, oldest first. */
   events: PgEvent[]
+  /** The last clear, with the conversations it saved. */
+  cleared?: { at: string; conversations: string[] }
   ended: boolean
 }
 
-export const initialPg: PgState = { seen: {}, panes: {}, events: [], ended: false }
+export const initialPg: PgState = { seen: {}, panes: {}, brain: [], threads: {}, events: [], ended: false }
 
 export type PgAction =
   | { type: 'sent'; source: string; text: string; sttConf?: number; at: string; key: string }
@@ -67,7 +86,13 @@ export function pgReducer(s: PgState, a: PgAction): PgState {
     case 'event': {
       const ev = a.ev
       if (s.seen[ev.seq]) return s
+      // A clear starts the record again (its conversations are saved: the page links them).
+      if (ev.kind === 'system' && ev.cause === 'clear') {
+        return { ...initialPg, seen: { [ev.seq]: true }, events: [ev], cleared: { at: ev.at, conversations: ev.conversations ?? [] } }
+      }
       let panes = s.panes
+      let brain = s.brain
+      let threads = s.threads
       // The run records what the page sent, so a page that comes back shows it again; a line shown as sent is
       // replaced where it stands.
       if (ev.message) {
@@ -77,11 +102,14 @@ export function pgReducer(s: PgState, a: PgAction): PgState {
         const i = lines.findIndex((l) => l.pending && l.text === m.text)
         panes = i < 0 ? push(panes, m.source, line) : { ...panes, [m.source]: lines.map((l, j) => (j === i ? line : l)) }
       }
-      // A restart shows in every chat with lines: the Front's next reply starts a new session.
+      // A setup change shows in every chat with lines: the session goes on with the old one.
       if (ev.kind === 'system') {
         for (const src of Object.keys(panes)) {
-          panes = push(panes, src, { key: `e${ev.seq}.sys.${src}`, at: ev.at, from: 'system', text: `Restarted: ${ev.note ?? 'the playground restarted'}` })
+          panes = push(panes, src, { key: `e${ev.seq}.sys.${src}`, at: ev.at, from: 'system', text: ev.note ? ev.note.charAt(0).toUpperCase() + ev.note.slice(1) : 'The setup changed' })
         }
+      }
+      if (ev.kind === 'brain' && ev.item) {
+        brain = [...brain, { key: `e${ev.seq}.b`, at: ev.at, from: 'brain', text: '', item: ev.item, thread: ev.item.thread || undefined }]
       }
       if (ev.live) {
         panes = push(panes, ev.live.source, { key: `e${ev.seq}.live`, at: ev.at, from: 'system', text: ev.live.active ? 'Call started' : 'Call ended' })
@@ -89,9 +117,32 @@ export function pgReducer(s: PgState, a: PgAction): PgState {
       ev.deliveries.forEach((d, i) => {
         panes = push(panes, d.target, { key: `e${ev.seq}.${i}`, at: ev.at, from: 'assistant', text: d.text, kind: d.kind, bubble: d.bubble, note: d.note })
       })
-      return { ...s, seen: { ...s.seen, [ev.seq]: true }, panes, events: [...s.events, ev].sort((x, y) => x.seq - y.seq) }
+      // The tasks a turn gave the brain show where they were asked for, and their threads' lines follow them there.
+      const asked = ev.message?.source ?? ev.deliveries[0]?.target
+      if (asked) {
+        for (const [i, t] of ev.tasks.entries()) {
+          if (!threads[t.thread]) threads = { ...threads, [t.thread]: asked }
+          panes = push(panes, asked, { key: `e${ev.seq}.t${i}`, at: ev.at, from: 'task', text: t.text, kind: t.ability || undefined, thread: t.thread, ran: t.ran, note: !t.new })
+        }
+      }
+      return { ...s, seen: { ...s.seen, [ev.seq]: true }, panes, brain, threads, events: [...s.events, ev].sort((x, y) => x.seq - y.seq) }
     }
   }
+}
+
+/**
+ * A source's chat: its lines with the brain's in between, by time. A brain line shows in the chat its thread's task
+ * was asked in; one whose thread came from elsewhere (an event, a routine, a wake) shows in every chat.
+ */
+export function chatLines(s: PgState, source: string): PaneLine[] {
+  const own = s.panes[source] ?? []
+  const brain = s.brain.filter((l) => !l.thread || !s.threads[l.thread] || s.threads[l.thread] === source)
+  if (brain.length === 0) return own
+  const t = (l: PaneLine) => Date.parse(l.at) || 0
+  // Stable: lines at the same time keep their order, and the brain's come after the turn that started them.
+  return [...own.map((l, i) => ({ l, i, k: 0 })), ...brain.map((l, i) => ({ l, i, k: 1 }))]
+    .sort((a, b) => t(a.l) - t(b.l) || a.k - b.k || a.i - b.i)
+    .map((x) => x.l)
 }
 
 /** The newest sequence number applied, to resume the stream after. */

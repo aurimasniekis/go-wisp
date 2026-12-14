@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from 'react'
 import { api, unwrap } from '@/api/client'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { fmtTime } from '@/lib/format'
-import { audioParts, type PaneLine, type PaneStyle, type PgAction } from '@/lib/playground'
+import { describe } from '@/lib/items'
+import { audioParts, sourceLabel, type PaneLine, type PaneStyle, type PgAction } from '@/lib/playground'
 import classes from './Pane.module.css'
 
 const STYLE_LABEL: Record<PaneStyle, string> = { call: 'call', voice: 'voice note', desktop: 'desktop', api: 'API', chat: 'chat' }
@@ -19,8 +20,29 @@ function Spoken({ text }: { text: string }) {
   )
 }
 
+/** The brain at work: a task the Front gave it, or one of the brain's own items (a wake, a tool call, a note). */
+function BrainLine({ l }: { l: PaneLine }) {
+  if (l.from === 'task') {
+    return (
+      <div className={classes.brain}>
+        <Text size="xs" fw={600} c="mcp">{l.note ? 'To the brain' : 'Task for the brain'}{l.kind ? ` · ${l.kind}` : ''}{l.ran ? '' : ' · not run (the brain is off)'}</Text>
+        <Text size="sm">{l.text}</Text>
+      </div>
+    )
+  }
+  const d = describe(l.item!)
+  return (
+    <div className={classes.brain}>
+      <Text size="xs" fw={600} c="mcp">Brain · {d.title}</Text>
+      {d.text && <Text size="xs" c="dimmed" lineClamp={4} title={d.text}>{d.text}</Text>}
+      <Text size="xs" c="dimmed">{fmtTime(l.at)}</Text>
+    </div>
+  )
+}
+
 function Line({ l, style }: { l: PaneLine; style: PaneStyle }) {
   if (l.from === 'system') return <div className={classes.sys}>{l.text}</div>
+  if (l.from === 'task' || l.from === 'brain') return <BrainLine l={l} />
   const spoken = style === 'voice' || style === 'call' || style === 'desktop'
   if (l.from === 'operator') {
     return (
@@ -100,7 +122,7 @@ export function SourcePane({ operator, source, summary, style, lines, live, busy
     <Card p="sm" className={`${classes.pane} ${classes[style] ?? ''}`} aria-label={`Source ${source}`} component="section">
       <Group justify="space-between" mb={4} wrap="nowrap">
         <Group gap={6} wrap="nowrap">
-          <Text size="sm" fw={600} className="mono">{source}</Text>
+          <Text size="sm" fw={600}>{sourceLabel(source, summary)}</Text>
           <Badge variant="default">{STYLE_LABEL[style]}</Badge>
           {style === 'call' && (live ? <Badge color="location" variant="dot">on a call</Badge> : <Badge color="gray">no call</Badge>)}
         </Group>
@@ -111,7 +133,7 @@ export function SourcePane({ operator, source, summary, style, lines, live, busy
           </Button>
         )}
       </Group>
-      {summary && <Text size="xs" c="dimmed" mb={4} lineClamp={2}>{summary}</Text>}
+      <Text size="xs" c="dimmed" mb={4}>{source}</Text>
       <Box className={classes.lines} role="log" aria-label={`${source} messages`}>
         {lines.length === 0 && <Text size="xs" c="dimmed" ta="center" mt="lg">Nothing here yet.</Text>}
         {lines.map((l) => <Line key={l.key} l={l} style={style} />)}

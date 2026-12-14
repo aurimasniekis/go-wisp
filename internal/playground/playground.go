@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -39,9 +40,10 @@ type Config struct {
 	Log   *slog.Logger
 }
 
-// Manager keeps one playground assistant running per operator: started with
-// wisp serve (StartAll), rebuilt when the configuration changes (Reload),
-// with the operator's event log kept across restarts.
+// Manager keeps one playground assistant running per operator, started with
+// wisp serve (StartAll). Each has one Front session until it is cleared
+// (Clear), which saves its conversations and starts afresh from the stored
+// setup; a configuration change only marks it changed (Changed).
 type Manager struct {
 	cfg    Config
 	mu     sync.Mutex
@@ -74,6 +76,14 @@ func (l *opLog) add(ev Event) Event {
 		l.wake = make(chan struct{})
 	}
 	return ev
+}
+
+// reset drops the events (the sequence goes on, so a page that follows
+// sees what comes next).
+func (l *opLog) reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.evs = nil
 }
 
 func (l *opLog) after(after int64) ([]Event, <-chan struct{}) {
@@ -124,6 +134,7 @@ type Info struct {
 	ComputedFields []string          `json:"computed_fields"`
 	Live           []string          `json:"live"`
 	States         map[string]string `json:"states" doc:"The Pulse states set from the page, as text"`
+	Changed        string            `json:"changed,omitempty" doc:"Why the stored setup differs from the one it runs; clearing picks it up"`
 }
 
 // Run is one operator's playground assistant.
@@ -140,10 +151,13 @@ type Run struct {
 	live map[string]bool
 	sts  map[string]string // Pulse states set from the page
 	log  *opLog
+	// changed says why the setup changed since the run started; empty when
+	// it runs the stored setup.
+	changed string
 }
 
-// Start starts an operator's playground, or returns the running one; a run
-// with the brain on when off was asked (or the other way) is restarted.
+// Start starts an operator's playground, or returns the running one; asking
+// for the brain on when it is off (or the other way) clears it.
 func (m *Manager) Start(ctx context.Context, operator string, withBrain bool) (Info, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -161,11 +175,11 @@ func (m *Manager) Start(ctx context.Context, operator string, withBrain bool) (I
 		return r.info(), nil
 	}
 	m.brains[operator] = withBrain
-	why := "the brain was switched " + map[bool]string{true: "on", false: "off"}[withBrain]
-	if m.runs[operator] == nil {
-		why = ""
+	why := ""
+	if m.runs[operator] != nil {
+		why = "the brain was switched " + map[bool]string{true: "on", false: "off"}[withBrain]
 	}
-	r, err := m.restart(ctx, operator, why)
+	r, err := m.rebuild(ctx, operator, why)
 	if err != nil {
 		return Info{}, err
 	}
@@ -183,7 +197,7 @@ func (m *Manager) StartAll(ctx context.Context) error {
 	for _, o := range d.Operators {
 		m.mu.Lock()
 		if m.runs[o.ID] == nil && !m.closed {
-			_, err = m.restart(ctx, o.ID, "")
+			_, err = m.rebuild(ctx, o.ID, "")
 			errs = append(errs, err)
 		}
 		m.mu.Unlock()
@@ -191,32 +205,38 @@ func (m *Manager) StartAll(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// Reload rebuilds every running playground from the stored setup, keeping
-// each operator's log, status and states; the Front starts a new session.
-func (m *Manager) Reload(ctx context.Context, why string) error {
+// Changed marks the running playgrounds as built from an older setup: the
+// session goes on, and the chat says that clearing it picks the change up.
+func (m *Manager) Changed(why string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var errs []error
 	for _, op := range slices.Sorted(maps.Keys(m.runs)) {
-		if _, err := m.restart(ctx, op, why); err != nil {
-			errs = append(errs, err)
+		r := m.runs[op]
+		r.mu.Lock()
+		first := r.changed == ""
+		r.changed = why
+		r.mu.Unlock()
+		if first {
+			r.log.add(Event{At: time.Now(), Kind: "system", Cause: "setup", Note: why + ": clear the playground to use it",
+				Delivery: []DeliveryView{}, Tasks: []TaskView{}, Problems: []string{}})
 		}
 	}
-	return errors.Join(errs...)
 }
 
-// Restart rebuilds one operator's playground.
-func (m *Manager) Restart(ctx context.Context, operator, why string) (Info, error) {
+// Clear saves an operator's playground conversations (ends them), empties
+// its log and starts it again from the stored setup with a new Front
+// session; the status and states set from the page carry over.
+func (m *Manager) Clear(ctx context.Context, operator string) (Info, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	r, err := m.restart(ctx, operator, why)
+	r, err := m.rebuild(ctx, operator, "cleared")
 	if err != nil {
 		return Info{}, err
 	}
 	return r.info(), nil
 }
 
-// Affects reports whether a change means the playgrounds should be rebuilt:
+// Affects reports whether a change means the playgrounds run an older setup:
 // a configuration resource of one of kinds, a published prompt or a secret.
 func Affects(c changefeed.Change, kinds []string) bool {
 	switch c.Type {
@@ -251,35 +271,48 @@ func (m *Manager) Events(operator string, after int64) ([]Event, <-chan struct{}
 	return l.after(after)
 }
 
-// restart replaces an operator's run (or starts the first) with one built
-// from the stored setup; the caller holds m.mu. The status set directly and
-// the states set from the page carry over; calls end.
-func (m *Manager) restart(ctx context.Context, operator, why string) (*Run, error) {
+// forever is how long a playground conversation may be quiet: it lasts
+// until the playground is cleared.
+const forever = 100 * 365 * 24 * time.Hour
+
+// rebuild replaces an operator's run (or starts the first) with one built
+// from the stored setup; the caller holds m.mu. With why set it clears: the
+// old run's conversations end, the log empties and records the clear.
+func (m *Manager) rebuild(ctx context.Context, operator, why string) (*Run, error) {
 	if m.closed {
 		return nil, apperr.New(apperr.CodeUnavailable, "the playground is shut down")
 	}
+	l := m.logFor(operator)
 	prev := m.runs[operator]
+	var saved []string
 	if prev != nil {
 		delete(m.runs, operator)
-		if err := prev.close(); err != nil {
+		var err error
+		if saved, err = prev.closeSaving(why != ""); err != nil {
 			m.cfg.Log.Warn("playground: stop", "operator", operator, "err", err)
 		}
+	}
+	if why != "" {
+		l.reset()
+		l.add(Event{At: time.Now(), Kind: "system", Cause: "clear", Note: why, Conversations: saved,
+			Delivery: []DeliveryView{}, Tasks: []TaskView{}, Problems: []string{}})
 	}
 	d, err := setup.Load(ctx, m.cfg.DB)
 	if err != nil {
 		return nil, err
 	}
-	tr, err := conversation.New(ctx, conversation.Config{DB: m.cfg.DB, Next: m.cfg.Items, Settings: d.Conversations, Playground: true, Log: m.cfg.Log})
+	tr, err := conversation.New(ctx, conversation.Config{DB: m.cfg.DB, Next: m.cfg.Items,
+		Settings: conversation.Settings{Idle: forever}, Playground: true, Log: m.cfg.Log})
 	if err != nil {
 		return nil, err
 	}
-	l := m.logFor(operator)
 	r := &Run{tracker: tr, started: time.Now(), live: map[string]bool{}, sts: map[string]string{}, st: front.Status{}, log: l}
-	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: tr, Brain: m.brains[operator], Deliver: r.delivered,
-		Lookup: m.cfg.Lookup, Log: m.cfg.Log})
+	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: brainTap{next: tr, log: l}, Brain: m.brains[operator],
+		Deliver: r.delivered, Lookup: m.cfg.Lookup, KeepSession: true, Log: m.cfg.Log})
 	if err != nil {
 		tr.Close()
-		l.add(Event{At: time.Now(), Kind: "system", Cause: "restart", Note: "did not start: " + err.Error(), Delivery: []DeliveryView{}, Tasks: []TaskView{}, Problems: []string{}})
+		l.add(Event{At: time.Now(), Kind: "error", Cause: "clear", Error: "the playground did not start: " + err.Error(),
+			Delivery: []DeliveryView{}, Tasks: []TaskView{}, Problems: []string{}})
 		return nil, apperr.Wrap(apperr.CodeInvalid, err, "the playground for %q did not start: %v", operator, err)
 	}
 	r.a, r.brain = a, a.Brain() != nil
@@ -302,10 +335,83 @@ func (m *Manager) restart(ctx context.Context, operator, why string) (*Run, erro
 			}
 		}
 	}
-	if why != "" {
-		l.add(Event{At: time.Now(), Kind: "system", Cause: "restart", Note: why, Delivery: []DeliveryView{}, Tasks: []TaskView{}, Problems: []string{}})
-	}
 	return r, nil
+}
+
+// PromptView is a system prompt a session starts with.
+type PromptView struct {
+	Model     string     `json:"model"`
+	Prompt    string     `json:"prompt"`
+	StartedAt *time.Time `json:"started_at,omitempty" doc:"When the session with it started"`
+}
+
+// Prompts are the prompts an operator's playground uses.
+type Prompts struct {
+	Front PromptView `json:"front" doc:"The Front session's; before it starts, the one it will use"`
+	// Next is the Front prompt the stored setup gives when it differs from
+	// the session's: clearing the playground uses it.
+	Next  *PromptView `json:"next,omitempty"`
+	Brain *PromptView `json:"brain,omitempty" doc:"What every brain session starts with, when the brain runs"`
+}
+
+// Prompts returns the prompts an operator's playground uses.
+func (m *Manager) Prompts(ctx context.Context, operator string) (Prompts, error) {
+	r, err := m.Get(operator)
+	if err != nil {
+		return Prompts{}, err
+	}
+	var out Prompts
+	if prompt, model, started := r.a.Front().SessionPrompt(); prompt != "" {
+		out.Front = PromptView{Model: model, Prompt: prompt, StartedAt: &started}
+	}
+	if b := r.a.Brain(); b != nil {
+		prompt, model := b.Prompt()
+		out.Brain = &PromptView{Model: model, Prompt: prompt}
+	}
+	d, err := setup.Load(ctx, m.cfg.DB)
+	if err != nil {
+		return Prompts{}, err
+	}
+	nv, ok := storedPrompt(d, operator)
+	if !ok {
+		return out, nil // the operator left the setup, or it doesn't render: the session's is all there is
+	}
+	switch {
+	case out.Front.Prompt == "":
+		out.Front = nv
+	case nv.Prompt != out.Front.Prompt || nv.Model != r.a.Catalog.Settings.Model: // the session's model is the one the CLI reports
+		out.Next = &nv
+	}
+	return out, nil
+}
+
+// storedPrompt renders an operator's Front prompt from the setup d.
+func storedPrompt(d setup.Data, operator string) (PromptView, bool) {
+	c, p, o, err := d.For(operator)
+	if err != nil {
+		return PromptView{}, false
+	}
+	prompt, err := front.RenderPrompt(c, p, o)
+	if err != nil {
+		return PromptView{}, false
+	}
+	return PromptView{Model: c.Settings.Model, Prompt: prompt}, true
+}
+
+// brainTap passes items on, and puts the brain's in the operator's log so the
+// chat shows them between the messages. The turns' envelopes and the routing
+// are left out: the conversation view has them.
+type brainTap struct {
+	next trace.Sink
+	log  *opLog
+}
+
+func (b brainTap) Emit(it trace.Item) {
+	b.next.Emit(it)
+	if !strings.HasPrefix(it.Type, "brain.") || it.Type == "brain.turn" || it.Type == "brain.route" {
+		return
+	}
+	b.log.add(Event{At: it.TS, Kind: "brain", Cause: "brain", Item: &it, Delivery: []DeliveryView{}, Tasks: []TaskView{}, Problems: []string{}})
 }
 
 // Get returns an operator's running playground.
@@ -359,16 +465,28 @@ func (m *Manager) Close() error {
 }
 
 func (r *Run) close() error {
+	_, err := r.closeSaving(false)
+	return err
+}
+
+// closeSaving stops the run; with save, its operator's open conversations
+// end first (the ids it returns), so a new run starts new ones.
+func (r *Run) closeSaving(save bool) ([]string, error) {
 	r.stop()
 	err := r.a.Close()
+	var ids []string
+	if save {
+		ids = r.tracker.EndAll(r.a.Operator.ID)
+	}
 	r.tracker.Close()
-	return err
+	return ids, err
 }
 
 func (r *Run) info() Info {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	in := Info{Operator: r.a.Operator.ID, Brain: r.brain, StartedAt: r.started, Status: map[string]string{}, Live: []string{}, States: map[string]string{}}
+	in := Info{Operator: r.a.Operator.ID, Brain: r.brain, StartedAt: r.started, Status: map[string]string{}, Live: []string{}, States: map[string]string{},
+		Changed: r.changed}
 	for _, s := range r.a.Catalog.Sources {
 		in.Sources = append(in.Sources, s.ID)
 	}
@@ -398,20 +516,22 @@ func (r *Run) info() Info {
 // delivered, the tasks it started (shown only, without the brain) and its
 // problems.
 type Event struct {
-	Seq      int64             `json:"seq"`
-	At       time.Time         `json:"at"`
-	Kind     string            `json:"kind" enum:"turn,error,input,system" doc:"input: an event, a state change or a wake, with no Front turn of its own; system: the playground restarted"`
-	Turn     string            `json:"turn,omitempty"`
-	Cause    string            `json:"cause" enum:"message,status,live,note,event,state,wake,restart" doc:"What started it: the page, the brain's notes, or a restart"`
-	Note     string            `json:"note,omitempty" doc:"Why the playground restarted"`
-	Message  *MessageView      `json:"message,omitempty" doc:"The operator's message, when a message started the turn"`
-	Live     *LiveView         `json:"live,omitempty" doc:"The call that started or ended, when that started the turn"`
-	Status   map[string]string `json:"status,omitempty" doc:"The status set, when that started the turn"`
-	Input    *InputView        `json:"input,omitempty" doc:"An event, a state change or a wake the page sent"`
-	Delivery []DeliveryView    `json:"deliveries"`
-	Tasks    []TaskView        `json:"tasks"`
-	Problems []string          `json:"problems"`
-	Error    string            `json:"error,omitempty"`
+	Seq           int64             `json:"seq"`
+	At            time.Time         `json:"at"`
+	Kind          string            `json:"kind" enum:"turn,error,input,system,brain" doc:"input: an event, a state change or a wake, with no Front turn of its own; system: the playground was cleared or its setup changed; brain: one of the brain's items"`
+	Turn          string            `json:"turn,omitempty"`
+	Cause         string            `json:"cause" enum:"message,status,live,note,event,state,wake,clear,setup,brain" doc:"What started it: the page, the brain, a clear or a setup change"`
+	Note          string            `json:"note,omitempty" doc:"Why the playground was cleared, or what changed"`
+	Conversations []string          `json:"conversations,omitempty" doc:"The conversations a clear saved (ended)"`
+	Item          *trace.Item       `json:"item,omitempty" doc:"The brain's item"`
+	Message       *MessageView      `json:"message,omitempty" doc:"The operator's message, when a message started the turn"`
+	Live          *LiveView         `json:"live,omitempty" doc:"The call that started or ended, when that started the turn"`
+	Status        map[string]string `json:"status,omitempty" doc:"The status set, when that started the turn"`
+	Input         *InputView        `json:"input,omitempty" doc:"An event, a state change or a wake the page sent"`
+	Delivery      []DeliveryView    `json:"deliveries"`
+	Tasks         []TaskView        `json:"tasks"`
+	Problems      []string          `json:"problems"`
+	Error         string            `json:"error,omitempty"`
 }
 
 // MessageView is what the operator said, so a page that comes back shows it

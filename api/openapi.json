@@ -964,7 +964,7 @@
             "type": "string"
           },
           "cause": {
-            "description": "What started it: the page, the brain's notes, or a restart",
+            "description": "What started it: the page, the brain, a clear or a setup change",
             "enum": [
               "message",
               "status",
@@ -973,9 +973,18 @@
               "event",
               "state",
               "wake",
-              "restart"
+              "clear",
+              "setup",
+              "brain"
             ],
             "type": "string"
+          },
+          "conversations": {
+            "description": "The conversations a clear saved (ended)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "deliveries": {
             "items": {
@@ -990,13 +999,18 @@
             "$ref": "#/components/schemas/PlaygroundInputView",
             "description": "An event, a state change or a wake the page sent"
           },
+          "item": {
+            "$ref": "#/components/schemas/TraceItem",
+            "description": "The brain's item"
+          },
           "kind": {
-            "description": "input: an event, a state change or a wake, with no Front turn of its own; system: the playground restarted",
+            "description": "input: an event, a state change or a wake, with no Front turn of its own; system: the playground was cleared or its setup changed; brain: one of the brain's items",
             "enum": [
               "turn",
               "error",
               "input",
-              "system"
+              "system",
+              "brain"
             ],
             "type": "string"
           },
@@ -1009,7 +1023,7 @@
             "description": "The operator's message, when a message started the turn"
           },
           "note": {
-            "description": "Why the playground restarted",
+            "description": "Why the playground was cleared, or what changed",
             "type": "string"
           },
           "problems": {
@@ -1065,6 +1079,10 @@
           "brain": {
             "description": "Whether the brain runs; without it tasks are only shown",
             "type": "boolean"
+          },
+          "changed": {
+            "description": "Why the stored setup differs from the one it runs; clearing picks it up",
+            "type": "string"
           },
           "computed": {
             "additionalProperties": {
@@ -1200,6 +1218,56 @@
           "at",
           "source",
           "text"
+        ],
+        "type": "object"
+      },
+      "PlaygroundPromptView": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "started_at": {
+            "description": "When the session with it started",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "prompt"
+        ],
+        "type": "object"
+      },
+      "PlaygroundPrompts": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/PlaygroundPrompts.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "brain": {
+            "$ref": "#/components/schemas/PlaygroundPromptView",
+            "description": "What every brain session starts with, when the brain runs"
+          },
+          "front": {
+            "$ref": "#/components/schemas/PlaygroundPromptView",
+            "description": "The Front session's; before it starts, the one it will use"
+          },
+          "next": {
+            "$ref": "#/components/schemas/PlaygroundPromptView"
+          }
+        },
+        "required": [
+          "front"
         ],
         "type": "object"
       },
@@ -2611,6 +2679,47 @@
         ]
       }
     },
+    "/playground/{operator}/clear": {
+      "post": {
+        "operationId": "clear-playground",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaygroundInfo"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Clear an operator's playground: its conversations are saved (ended), and it starts again from the stored setup with a new Front session",
+        "tags": [
+          "Playground"
+        ]
+      }
+    },
     "/playground/{operator}/event": {
       "post": {
         "operationId": "playground-event",
@@ -2706,9 +2815,9 @@
         ]
       }
     },
-    "/playground/{operator}/restart": {
-      "post": {
-        "operationId": "restart-playground",
+    "/playground/{operator}/prompts": {
+      "get": {
+        "operationId": "playground-prompts",
         "parameters": [
           {
             "in": "path",
@@ -2724,7 +2833,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PlaygroundInfo"
+                  "$ref": "#/components/schemas/PlaygroundPrompts"
                 }
               }
             },
@@ -2741,7 +2850,7 @@
             "description": "Error"
           }
         },
-        "summary": "Rebuild an operator's playground from the stored setup; the Front starts a new session",
+        "summary": "The system prompts the operator's playground uses, and the one clearing it would use",
         "tags": [
           "Playground"
         ]
