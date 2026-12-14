@@ -89,6 +89,17 @@ into the next one. Each turn runs these steps:
    blocks, and the retry fixed almost all of them.
 
    If the answer is still malformed, the Front delivers the valid blocks and reports the rest as problems.
+
+   **Checks.** Every reply, send and call also goes through the spike's checks, now live (`checks` in the front
+   settings, each `off`, `report` or `retry`):
+   - **`style`** (default `report`): the target source's rules: words, sentences, markdown, links, codes,
+     audio tags (on spoken sources only, one per sentence, at most 6 words), and the desktop bubble;
+   - **`leaks`** (default `retry`): the machinery reaching the operator: "the brain", notes, instructions,
+     urgency levels, "the operator", "I was told to", block markup, a short id the session has used (`m4`,
+     `t1`), or more than 8 words in a row copied from a brain note in the turn.
+
+   `report` records a `front.check` item, and the answer goes out. `retry` sends it back like a malformed answer,
+   within the same `retries`; what is left after them goes out and is recorded.
 6. **Guards.** The Front then changes targets the model should not have chosen:
    - **Do-not-disturb:** a call, or a send to a spoken source, while the status says do not disturb (meeting,
      sleep, quiet hours, another call) becomes a send to the quiet source (`quiet_to`, Telegram chat by
@@ -191,7 +202,7 @@ A setup file only needs the sections it changes. Every section it contains repla
 section as a whole, and every other section keeps the built-in default.
 
 ```yaml
-front:            # settings: model, routing, retries, quiet_to, call_via, note_routes
+front:            # settings: model, routing, retries, checks, quiet_to, call_via, note_routes
 brain:            # the brain's model, image, waits, routines and MCP servers (brain.md, "Setup")
 mcp: {}           # the operator's MCP servers, by name (brain.md, "MCP servers")
 operator:         # who the Front talks to, their time zone, persona, and where their Pulse is read
@@ -274,6 +285,7 @@ The Front hands each item to a sink as it happens and does not wait on it. The S
 | `front.rejected` | A malformed answer sent back, with the problems. |
 | `runtime.guard` | A target the Front changed, with the rule and the before and after. |
 | `front.block` | Each block as delivered or handed over. |
+| `front.check` | A live check's findings on a block: the check, its mode, the block and the problems. |
 | `front.problem` | Something left unhandled after the retries. |
 | `front.restart` | The session failed or compacted; the next turn starts a fresh one with a recap. |
 
@@ -296,4 +308,3 @@ Known limits:
 
 - The desktop gateway (Telegram, the web chat and the API channel are in [gateways.md](gateways.md); speech in
   [voice.md](voice.md); the brain in [brain.md](brain.md)).
-- Live checks of style and leaks, which the spike ran offline.

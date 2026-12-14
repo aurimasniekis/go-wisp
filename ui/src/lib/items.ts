@@ -46,6 +46,8 @@ export function describe(it: Item): { title: string; text?: string; lang?: CodeL
       return { title: 'Answer sent back', text: Array.isArray(d.problems) ? d.problems.map(str).join('\n') : str(d.raw) }
     case 'front.problem':
       return { title: 'Problem', text: str(d.problem) }
+    case 'front.check':
+      return { title: `Check ${str(d.check)} (${str(d.mode)}): ${str(d.kind)} → ${str(d.target)}`, text: Array.isArray(d.problems) ? d.problems.map(str).join('\n') : '' }
     case 'runtime.guard': {
       const b = (d.before ?? {}) as Record<string, unknown>
       const a = (d.after ?? {}) as Record<string, unknown>

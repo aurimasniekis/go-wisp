@@ -73,6 +73,8 @@ type override struct {
 // or map's values.
 var overrides = map[string]override{
 	"front.Settings.routing":           {enum: []string{front.Declared, front.Implied}},
+	"front.Checks.style":               {enum: []string{front.CheckOff, front.CheckReport, front.CheckRetry}},
+	"front.Checks.leaks":               {enum: []string{front.CheckOff, front.CheckReport, front.CheckRetry}},
 	"front.Settings.quiet_to":          {ref: setup.KindSource},
 	"front.Settings.call_via":          {ref: setup.KindSource},
 	"front.Settings.model":             {sug: []string{"haiku", "sonnet", "opus"}},

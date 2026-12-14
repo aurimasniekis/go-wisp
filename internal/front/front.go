@@ -263,6 +263,8 @@ type turn struct {
 	notes map[string]Note
 	order []string          // short ids, messages first
 	cause map[string]string // short id → item id
+	// reports are the last answer's findings of the live checks.
+	reports []map[string]any
 }
 
 // Handle runs one turn. Input with no messages or notes only updates the
@@ -380,6 +382,9 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 	}
 
 	out := Output{Turn: t.span, Problems: problems}
+	for _, c := range t.reports {
+		f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.check", Data: c})
+	}
 	for _, b := range blocks {
 		f.apply(t, b, &out)
 	}
@@ -580,7 +585,67 @@ func (f *Front) review(t *turn, raw string) ([]Block, []string) {
 		}
 		valid = append(valid, b)
 	}
-	return valid, append(problems, handled(t, valid)...)
+	problems = append(problems, handled(t, valid)...)
+	return valid, append(problems, f.inspect(t, valid)...)
+}
+
+// inspect runs the live checks on what would be delivered: it returns the
+// problems to send back, and keeps the ones only reported in t.reports.
+func (f *Front) inspect(t *turn, blocks []Block) []string {
+	checks := f.cfg.Catalog.Settings.Checks
+	style, leaks := checks.StyleMode(), checks.LeakMode()
+	t.reports = nil
+	if style == CheckOff && leaks == CheckOff {
+		return nil
+	}
+	var notes []string
+	for _, n := range t.notes {
+		notes = append(notes, n.Text)
+	}
+	ids := f.shortIDs()
+	var retry []string
+	for _, b := range blocks {
+		if b.Kind != KindReply && b.Kind != KindSend && b.Kind != KindCall {
+			continue
+		}
+		tag := fmt.Sprintf("<%s re=%q>", b.Kind, b.Re)
+		for _, c := range []struct {
+			check, mode string
+			found       func() []string
+		}{
+			{"style", style, func() []string { src, _ := f.cfg.Catalog.Source(b.Target); return StyleProblems(b, src) }},
+			{"leaks", leaks, func() []string { return Leaks(b.AllText(), notes, ids) }},
+		} {
+			if c.mode == CheckOff {
+				continue
+			}
+			found := c.found()
+			if len(found) == 0 {
+				continue
+			}
+			if c.mode == CheckRetry {
+				retry = append(retry, fmt.Sprintf("%s: %s", tag, strings.Join(found, "; ")))
+			}
+			t.reports = append(t.reports, map[string]any{"check": c.check, "mode": c.mode, "kind": b.Kind,
+				"re": b.Re, "target": b.Target, "problems": found})
+		}
+	}
+	return retry
+}
+
+// shortIDs are the session's short ids so far.
+func (f *Front) shortIDs() map[string]bool {
+	ids := map[string]bool{}
+	for i := 1; i <= f.nMsg; i++ {
+		ids["m"+strconv.Itoa(i)] = true
+	}
+	for i := 1; i <= f.nNote; i++ {
+		ids["n"+strconv.Itoa(i)] = true
+	}
+	for s := range f.threadJob {
+		ids[s] = true
+	}
+	return ids
 }
 
 // resolve sets the targets of implied routing: a reply goes to its

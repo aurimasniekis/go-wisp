@@ -26,6 +26,10 @@ describe('items', () => {
     expect(describeItem(item('front.restart', { reason: 'compacted', recap: 6 })).title).toBe('Front session compacted its context: the next turn starts a fresh one, with a recap of 6 lines')
     expect(describeItem(item('front.turn', { envelope: '<msg/>', retry: true })).title).toBe('Envelope, retried on a fresh session')
   })
+  it('reads a check', () => {
+    expect(describeItem(item('front.check', { check: 'style', mode: 'report', kind: 'reply', target: 'telegram_call', problems: ['4 sentences, at most 3'] })))
+      .toEqual({ title: 'Check style (report): reply → telegram_call', text: '4 sentences, at most 3' })
+  })
   it('falls back to the type', () => {
     expect(describeItem(item('something.new', null)).title).toBe('something.new')
   })

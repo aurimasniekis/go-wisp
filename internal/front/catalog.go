@@ -140,6 +140,8 @@ type Settings struct {
 	// fresh one, started at once so the next message doesn't wait for it;
 	// 0 means DefaultSessionIdle.
 	SessionIdle time.Duration `yaml:"session_idle,omitempty" json:"session_idle,omitempty"`
+	// Checks are the live checks of each answer.
+	Checks Checks `yaml:"checks,omitempty" json:"checks,omitzero"`
 }
 
 // DefaultSessionIdle is how long a session may go without a turn before it
@@ -232,6 +234,9 @@ func (c Catalog) Validate() error {
 	}
 	if st.Retries < 0 || st.Retries > 3 {
 		bad("settings: retries must be 0 to 3")
+	}
+	if !validMode(st.Checks.Style) || !validMode(st.Checks.Leaks) {
+		bad("settings: checks must be %q, %q or %q", CheckOff, CheckReport, CheckRetry)
 	}
 	if !textSource(st.QuietTo) {
 		bad("settings: quiet_to %q is not a text source that is always there", st.QuietTo)

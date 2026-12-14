@@ -8,6 +8,8 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Live checks of every answer ([docs/front.md](docs/front.md)): the spike's style and leak checks, ported; style
+  problems are recorded (`front.check`), leaks are sent back for another answer. `checks` in the front settings.
 - Front restarts ([docs/front.md](docs/front.md)): a turn whose session fails is retried once on a fresh session,
   and a session that compacts its context is replaced; the new one keeps the short ids and gets a recap of the
   conversation's last lines.
