@@ -220,7 +220,8 @@ The playground is a page for trying the assistant without the gateways. It talks
 you choose. Its deliveries come back to the page instead of going to Telegram or the desktop, and its
 conversations are flagged `playground`.
 
-**Sources:** each source the setup defines gets a pane:
+**Sources:** one chat at a time, with a switcher over the sources the setup defines; a source not shown counts its
+unread deliveries (a brain note may go anywhere). Each source's chat looks like the source:
 
 | Source | You send | You see |
 |---|---|---|

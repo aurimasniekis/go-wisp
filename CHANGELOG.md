@@ -60,8 +60,8 @@ generated from Conventional Commits by the release workflow.
   what came in and what was delivered, brain sessions by thread with collapsible tool calls, the raw record on
   demand); feedback on a conversation or an item with replies and state changes; a JSON editor per configuration
   kind and the settings documents, with If-Match, the whole-setup check's findings and reload on a conflict; prompt
-  drafts, publishing, version history, diffs and roll back; write-only secrets; and the playground with a pane per
-  source, status, calls and brain controls. The change feed keeps open pages current and drives the live badge.
+  drafts, publishing, version history, diffs and roll back; write-only secrets; and the playground with one chat and a
+  source switcher (unread counts on the others), status, calls and brain controls. The change feed keeps open pages current and drives the live badge.
 - `wisp chat` to talk to the Front from the terminal, and `wisp items` to print what it did.
 - Repository bootstrap: toolchains, conventions, CI, Dependabot and the tag-gated release configuration. No
   product code yet.

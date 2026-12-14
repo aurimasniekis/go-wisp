@@ -61,7 +61,10 @@ export function SourcePane({ operator, source, summary, style, lines, live, busy
   const [mode, setMode] = useState<'typed' | 'spoken'>(style === 'desktop' ? 'typed' : 'spoken')
   const end = useRef<HTMLDivElement>(null)
   const speech = style === 'voice' || style === 'call' || (style === 'desktop' && mode === 'spoken')
-  useEffect(() => end.current?.scrollIntoView?.({ block: 'nearest' }), [lines.length])
+  // A block body: an effect's return value is its cleanup, and Chrome's scrollIntoView returns a Promise.
+  useEffect(() => {
+    end.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [lines.length])
 
   const send = useMutation({
     mutationFn: async (t: string) => {

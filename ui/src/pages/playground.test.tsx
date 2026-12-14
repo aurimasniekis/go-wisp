@@ -11,7 +11,11 @@ const info = {
 
 let calls: Call[]
 
+const scrollIntoView = Element.prototype.scrollIntoView
+
 beforeEach(() => {
+  // As in Chrome, which returns a Promise: an effect that returned it would crash when React cleaned it up.
+  Element.prototype.scrollIntoView = () => Promise.resolve() as unknown as void
   FakeEventSource.instances = []
   vi.stubGlobal('EventSource', FakeEventSource)
   calls = mockApi({
@@ -36,17 +40,16 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  Element.prototype.scrollIntoView = scrollIntoView
   vi.unstubAllGlobals()
 })
 
 describe('playground', () => {
-  it('shows a pane per source, warns about real calls, sends and follows the stream', async () => {
+  it('shows one source at a time, warns about real calls, sends and follows the stream', async () => {
     renderAt('/playground')
     const chat = await screen.findByRole('region', { name: 'Source web_chat' })
-    expect(screen.getByRole('region', { name: 'Source voice_note' })).toHaveTextContent('voice note')
-    const call = screen.getByRole('region', { name: 'Source phone_call' })
-    expect(within(call).getByRole('button', { name: 'Start call' })).toBeInTheDocument()
-    expect(within(call).getByLabelText('Message on phone_call')).toBeDisabled()
+    expect(screen.queryByRole('region', { name: 'Source voice_note' })).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /voice_note/ })).toBeInTheDocument()
     expect(screen.getByText(/Every turn is a real model call/)).toBeInTheDocument()
 
     // The stream for this run.
@@ -63,15 +66,27 @@ describe('playground', () => {
     expect(screen.getByText('Set a reminder')).toBeInTheDocument()
     expect(screen.getByText('(shown only: brain off)')).toBeInTheDocument()
 
-    // The same turn again from the stream is not shown twice; a note's turn delivers to another pane.
+    // The same turn again from the stream is not shown twice; a note's turn delivers to another source, which shows
+    // it as unread until picked.
     es.emit('playground', { seq: 1, at: '2026-01-01T10:01:00Z', kind: 'turn', cause: 'message', problems: [], tasks: [],
       deliveries: [{ kind: 'reply', target: 'web_chat', text: 'You said: hello', note: false }] })
     es.emit('playground', { seq: 2, at: '2026-01-01T10:02:00Z', kind: 'turn', cause: 'note', problems: ['too long'], tasks: [],
       deliveries: [{ kind: 'send', target: 'voice_note', text: '[laughs] All done.', note: true }] })
-    expect(await screen.findByText('All done.')).toBeInTheDocument()
+    expect(await screen.findByLabelText('1 unread')).toBeInTheDocument()
     expect(within(chat).getAllByText('You said: hello')).toHaveLength(1)
-    expect(screen.getByText('laughs')).toBeInTheDocument()
     expect(screen.getByText('too long')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('tab', { name: /voice_note/ }))
+    const voice = await screen.findByRole('region', { name: 'Source voice_note' })
+    expect(voice).toHaveTextContent('voice note')
+    expect(within(voice).getByText('All done.')).toBeInTheDocument()
+    expect(within(voice).getByText('laughs')).toBeInTheDocument()
+    expect(screen.queryByLabelText('1 unread')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('tab', { name: /phone_call/ }))
+    const call = await screen.findByRole('region', { name: 'Source phone_call' })
+    expect(within(call).getByRole('button', { name: 'Start call' })).toBeInTheDocument()
+    expect(within(call).getByLabelText('Message on phone_call')).toBeDisabled()
   })
 
   it('offers to start a playground that is not running', async () => {

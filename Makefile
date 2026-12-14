@@ -25,7 +25,7 @@ HAS_COMPANION := $(wildcard companion/Cargo.toml)
 HAS_UI := $(wildcard ui/pnpm-lock.yaml)
 
 .PHONY: all tools build test test-go race vet lint golint lint-actions fmt fmt-check gen gen-check generate \
-	generate-check vuln leak-check companion-check ui-deps ui ui-check test-companion test-ui check release-snapshot brain-image clean serve
+	generate-check vuln leak-check companion-check ui-deps ui ui-check test-companion test-ui check release-snapshot brain-image clean serve serve-dev
 
 all: build
 
@@ -107,6 +107,15 @@ serve: ui build
 	@mkdir -p $(dir $(DB))
 	$(BIN) seed --db $(DB) --setup $(SETUP)
 	$(BIN) serve --dev --db $(DB) --addr $(ADDR) --ui-dir ui/dist $(SERVE_FLAGS)
+
+# make serve-dev is make serve with the UI from Vite's dev server (hot reload) on http://localhost:5173, which proxies
+# /api to wisp on ADDR. wisp stops when the dev server does.
+serve-dev: ui-deps build
+	@mkdir -p $(dir $(DB))
+	$(BIN) seed --db $(DB) --setup $(SETUP)
+	@$(BIN) serve --dev --db $(DB) --addr $(ADDR) $(SERVE_FLAGS) & pid=$$!; \
+	trap 'kill $$pid 2>/dev/null' EXIT INT TERM; \
+	cd ui && WISP_DEV_API_URL=http://$(ADDR) $(PNPM) run dev
 
 # ---- Companion (Rust) and UI (TypeScript) ----
 companion-check:
