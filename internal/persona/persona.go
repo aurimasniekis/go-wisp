@@ -125,6 +125,21 @@ type Operator struct {
 	// Telegram is their Telegram account: a user id, @username or +phone
 	// (docs/gateways.md). The persona answers and calls only operators.
 	Telegram string `yaml:"telegram,omitempty" json:"telegram,omitempty"`
+	// Pulse reads the operator's Pulse: its events and states feed the
+	// computed status and the brain's subscriptions and watches.
+	Pulse *PulseFeed `yaml:"pulse,omitempty" json:"pulse,omitempty"`
+}
+
+// PulseFeed is where an operator's Pulse is read from.
+type PulseFeed struct {
+	// MCP names the server of the setup's mcp section that reads Pulse
+	// with the operator's grants.
+	MCP string `yaml:"mcp" json:"mcp"`
+	// Subject is the events to read, a pattern the grants cover; "evt.>"
+	// when empty.
+	Subject string `yaml:"subject,omitempty" json:"subject,omitempty"`
+	// Every is how often Pulse is read; 5s when zero.
+	Every time.Duration `yaml:"every,omitempty" json:"every,omitempty"`
 }
 
 // Location returns the operator's time zone.

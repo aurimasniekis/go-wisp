@@ -135,6 +135,8 @@ func TestReadFileErrors(t *testing.T) {
 		"bad routine":     "operator: {id: me, name: Sam}\nbrain: {routines: [{id: r, description: x}]}\n",
 		"unknown server":  "operator: {id: me, name: Sam}\nbrain: {mcp: [calendar]}\n",
 		"bad server":      "operator: {id: me, name: Sam}\nmcp: {calendar: {type: http}}\n",
+		"unknown pulse":   "operator: {id: me, name: Sam, pulse: {mcp: pulse}}\n",
+		"fast pulse":      "operator: {id: me, name: Sam, pulse: {mcp: pulse, every: 10ms}}\nmcp: {pulse: {type: http, url: https://pulse.example.com/mcp}}\n",
 	} {
 		if _, err := setup.ReadFile(write(t, dir, name+".yaml", body)); err == nil {
 			t.Errorf("%s: want an error", name)

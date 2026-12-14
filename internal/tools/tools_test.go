@@ -162,3 +162,22 @@ func TestProfileErrors(t *testing.T) {
 		t.Error("unknown server accepted")
 	}
 }
+
+func TestResolved(t *testing.T) {
+	s := tools.Server{Def: settings.MCPServer{Type: settings.TransportHTTP, URL: "https://${HOST:-pulse.example.com}/mcp",
+		Headers: map[string]string{"Authorization": "Bearer ${TOKEN}"}, Args: []string{"--x=${TOKEN}"}}}
+	env := map[string]string{"TOKEN": "t0k"}
+	d, err := s.Resolved(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.URL != "https://pulse.example.com/mcp" || d.Headers["Authorization"] != "Bearer t0k" || d.Args[0] != "--x=t0k" {
+		t.Errorf("resolved %+v", d)
+	}
+	if s.Def.Headers["Authorization"] != "Bearer ${TOKEN}" {
+		t.Error("the definition itself changed")
+	}
+	if _, err := s.Resolved(func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "TOKEN") {
+		t.Errorf("a missing secret: %v", err)
+	}
+}

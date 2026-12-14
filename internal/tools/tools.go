@@ -239,3 +239,45 @@ func (s Server) refs() []secretRef {
 	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
 	return out
 }
+
+// Resolved returns s's definition with every secret reference replaced by
+// its value from getenv (or its default): for a client in this process,
+// where Claude Code's own expansion does not run. A reference without a
+// value or default is an error naming the variable, never a value.
+func (s Server) Resolved(getenv func(string) string) (settings.MCPServer, error) {
+	var errs []error
+	expand := func(v string) string {
+		return ref.ReplaceAllStringFunc(v, func(m string) string {
+			sub := ref.FindStringSubmatch(m)
+			if val := getenv(sub[1]); val != "" {
+				return val
+			}
+			if sub[2] != "" {
+				return strings.TrimPrefix(sub[2], ":-")
+			}
+			errs = append(errs, fmt.Errorf("mcp server needs %s in the environment", sub[1]))
+			return ""
+		})
+	}
+	d := s.Def
+	d.Command, d.URL = expand(d.Command), expand(d.URL)
+	d.Args = slices.Clone(d.Args)
+	for i, a := range d.Args {
+		d.Args[i] = expand(a)
+	}
+	if d.Env != nil {
+		env := make(map[string]string, len(d.Env))
+		for k, v := range d.Env {
+			env[k] = expand(v)
+		}
+		d.Env = env
+	}
+	if d.Headers != nil {
+		h := make(map[string]string, len(d.Headers))
+		for k, v := range d.Headers {
+			h[k] = expand(v)
+		}
+		d.Headers = h
+	}
+	return d, errors.Join(errs...)
+}

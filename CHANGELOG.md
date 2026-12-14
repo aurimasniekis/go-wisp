@@ -8,6 +8,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- The Pulse feed ([docs/brain.md](docs/brain.md#pulse)): an operator's `pulse` section names an MCP server of the
+  setup; each live assistant polls its `list_states` and `search_events` and feeds the computed status and the
+  brain's subscriptions and watches. The Brain page shows each feed.
 - The brain's stored state ([docs/brain.md](docs/brain.md#stored-state)): a live assistant's sessions, holds,
   open questions and conversations survive a restart (`brain_sessions`, and a `/work` Docker volume per
   operator); a session cut short or whose workers stopped is woken to say so.

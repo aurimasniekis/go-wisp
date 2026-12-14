@@ -90,6 +90,8 @@ var overrides = map[string]override{
 	"front.Ability.example":            {typ: "text"},
 	"brain.Settings.model":             {sug: []string{"haiku", "sonnet", "opus"}},
 	"brain.Settings.mcp[]":             {ref: setup.KindMCPServer},
+	"persona.PulseFeed.mcp":            {ref: setup.KindMCPServer},
+	"persona.PulseFeed.subject":        {sug: []string{"evt.>"}},
 	"brain.Settings.ask_wait":          {keys: []string{"low", "normal", "high"}},
 	"brain.Routine.description":        {typ: "text"},
 	"brain.Routine.cond":               {typ: "text"},

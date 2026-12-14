@@ -158,7 +158,8 @@ status:
 Setting a computed field directly is refused, so there is one source of truth for each field.
 
 **Where states and events come from:** whatever feeds the brain feeds the status too. Today that is `wisp chat`'s
-`/event` and `/state` and the playground. The real Pulse subscription will feed both.
+`/event` and `/state`, the playground, and for live assistants the operator's Pulse feed (`operator.pulse`, see
+[brain.md](brain.md#pulse)).
 
 **In the playground:** the status card shows the computed status (read-only) and the direct fields (a JSON object).
 States and events are set in the World card, which now works with the brain off as well, since the status reads
@@ -186,7 +187,7 @@ section as a whole, and every other section keeps the built-in default.
 front:            # settings: model, routing, retries, quiet_to, call_via, note_routes
 brain:            # the brain's model, image, waits, routines and MCP servers (brain.md, "Setup")
 mcp: {}           # the operator's MCP servers, by name (brain.md, "MCP servers")
-operator:         # who the Front talks to, their time zone, and which persona it uses
+operator:         # who the Front talks to, their time zone, persona, and where their Pulse is read
 personas:         # persona bundles to load, by path
 base: ""          # optional base personality file; default built in
 prompt: ""        # optional prompt template file; default built in

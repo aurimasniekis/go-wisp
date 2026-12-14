@@ -228,6 +228,23 @@ The hub (`internal/hub`) holds one operator's Front and brain:
 container's environment only; it is never on a command line, in a log or in an item. `/event`, `/state` and
 `/wake` stand in for Pulse and outside systems, and `/sessions` lists the brain's sessions.
 
+## Pulse
+
+A live assistant reads its operator's Pulse when the operator has a `pulse` section: `{mcp: pulse, subject:
+"evt.>", every: 5s}`, naming a server of the setup's `mcp` section, whose token carries the operator's grants
+(`internal/pulsefeed`). Pulse's MCP has no live subscription, so the feed polls, as the spike did:
+
+- `list_states` each period: the first read sets the states without counting them as changes (the brain is not
+  woken); later a changed value, or a state that went away (its value becomes unknown), is a state change.
+- `search_events` on the subject from when the feed started, oldest first, up to 500 a period; the time of the last
+  event read is where the next read starts, and events at that time are not read twice.
+- Both go to the assistant: the computed status, then the brain's routing (subscriptions, watches, routines).
+- A failed read is logged when its error changes; the next read connects again. The Brain page shows each feed:
+  connected or not, its subject, what it read and the last error.
+
+The server's secret references are resolved in wisp's process (`tools.Server.Resolved`); http, sse and stdio
+servers work. The playground and `wisp chat` take events and states by hand.
+
 ## Items
 
 Everything the brain does becomes an item in the same list as the Front's (see [Items](front.md#items)).
@@ -354,6 +371,6 @@ Every worker's terminal is recorded whole, from start to exit, the way SpaceMan 
 
 - **Workers:** pruning recordings and working directories with their conversation; an operator's takeover of a
   worker's terminal from the console.
-- **Pulse:** a NATS subscription per operator through their Pulse grants, feeding events and states into
-  the router.
+- **Pulse over NATS:** a direct NATS subscription through the operator's grants, instead of polling, once Pulse
+  issues NATS credentials for them.
 - **Tools per ability:** a narrower server list for sessions started for one ability.

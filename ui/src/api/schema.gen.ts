@@ -1415,6 +1415,7 @@ export interface components {
         LiveBrain: {
             model?: string;
             operator: string;
+            pulse?: components["schemas"]["PulsefeedStatus"];
             running: boolean;
             sessions: components["schemas"]["BrainSessionView"][];
         };
@@ -1719,6 +1720,17 @@ export interface components {
             revision: number;
             sha256: string;
             state: string;
+        };
+        PulsefeedStatus: {
+            connected: boolean;
+            error?: string;
+            /** Format: int64 */
+            events: number;
+            /** Format: date-time */
+            last_read?: string;
+            /** Format: int64 */
+            states: number;
+            subject: string;
         };
         PutResource: {
             /**

@@ -21,8 +21,10 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/conversation"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
+	"github.com/aurimasniekis/go-wisp/internal/pulsefeed"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/tools"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
 
@@ -63,6 +65,19 @@ type run struct {
 	a    *assistant.Assistant
 	turn sync.Mutex
 	live map[string]bool
+	// feed reads the operator's Pulse; nil without one.
+	feed     *pulsefeed.Feed
+	stopFeed context.CancelFunc
+	feedDone chan struct{}
+}
+
+// close stops the feed, then the assistant.
+func (r *run) close() error {
+	if r.feed != nil {
+		r.stopFeed()
+		<-r.feedDone
+	}
+	return r.a.Close()
 }
 
 // New returns a Manager; Start starts the assistants.
@@ -119,6 +134,22 @@ func (m *Manager) startLocked(ctx context.Context, d setup.Data, operator string
 		return err
 	}
 	r.a = a
+	if p := a.Operator.Pulse; p != nil {
+		srv := d.MCP[p.MCP]
+		lookup := m.cfg.Lookup
+		r.feed = pulsefeed.New(pulsefeed.Config{Target: a, Subject: p.Subject, Every: p.Every, Log: m.cfg.Log.With("operator", operator),
+			Dial: func(ctx context.Context) (pulsefeed.Caller, error) {
+				def, err := srv.Resolved(lookup)
+				if err != nil {
+					return nil, err
+				}
+				return tools.Dial(ctx, def, "wisp-pulse-feed")
+			}})
+		var fctx context.Context
+		fctx, r.stopFeed = context.WithCancel(context.Background())
+		r.feedDone = make(chan struct{})
+		go func() { defer close(r.feedDone); r.feed.Run(fctx) }()
+	}
 	m.runs[operator] = r
 	return nil
 }
@@ -299,7 +330,7 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 	m.runs = map[string]*run{}
 	m.mu.Unlock()
 	for id, r := range old {
-		if err := r.a.Close(); err != nil {
+		if err := r.close(); err != nil {
 			m.cfg.Log.Warn("live: stop", "operator", id, "err", err)
 		}
 	}
@@ -326,7 +357,7 @@ func (m *Manager) Close() error {
 	m.mu.Unlock()
 	var errs []error
 	for _, r := range runs {
-		errs = append(errs, r.a.Close())
+		errs = append(errs, r.close())
 	}
 	if m.tracker != nil {
 		m.tracker.Close()
@@ -341,6 +372,8 @@ type Brain struct {
 	Running  bool                `json:"running"`
 	Model    string              `json:"model,omitempty"`
 	Sessions []brain.SessionView `json:"sessions"`
+	// Pulse is what the operator's Pulse feed has read; nil without one.
+	Pulse *pulsefeed.Status `json:"pulse,omitempty"`
 }
 
 // Brains returns each live assistant's brain, by operator.
@@ -358,6 +391,10 @@ func (m *Manager) Brains() []Brain {
 			b.Running = true
 			_, b.Model = s.Prompt()
 			b.Sessions = s.Sessions()
+		}
+		if r.feed != nil {
+			st := r.feed.Status()
+			b.Pulse = &st
 		}
 		out = append(out, b)
 	}

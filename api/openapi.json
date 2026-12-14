@@ -1484,6 +1484,9 @@
           "operator": {
             "type": "string"
           },
+          "pulse": {
+            "$ref": "#/components/schemas/PulsefeedStatus"
+          },
           "running": {
             "type": "boolean"
           },
@@ -2343,6 +2346,39 @@
           "sha256",
           "revision",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "PulsefeedStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "connected": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string"
+          },
+          "events": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "last_read": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "states": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "connected",
+          "events",
+          "states"
         ],
         "type": "object"
       },

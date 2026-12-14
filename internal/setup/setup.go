@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -245,6 +246,14 @@ func (d *Data) Validate() error {
 		o := &d.Operators[i]
 		if o.Persona == "" {
 			o.Persona = DefaultPersona
+		}
+		if p := o.Pulse; p != nil {
+			if err := d.MCP.Check("operator "+o.ID+" pulse", []string{p.MCP}); err != nil {
+				errs = append(errs, err)
+			}
+			if p.Every < 0 || p.Every > 0 && p.Every < time.Second {
+				errs = append(errs, fmt.Errorf("setup: operator %s: pulse.every %s: use at least 1s", o.ID, p.Every))
+			}
 		}
 		if o.Telegram != "" {
 			if _, err := telegram.ParsePeer(o.Telegram); err != nil {

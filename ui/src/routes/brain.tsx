@@ -42,6 +42,21 @@ function Brain() {
   )
 }
 
+/** What the operator's Pulse feed has read: events and states reach the status and the brain's holds. */
+function PulseLine({ pulse }: { pulse?: Schemas['PulsefeedStatus'] }) {
+  if (!pulse) {
+    return <Text size="xs" c="dimmed" mb="xs">No Pulse feed: set the operator's pulse section to wake sessions on events and states.</Text>
+  }
+  return (
+    <Group gap="xs" mb="xs">
+      <Badge size="sm" variant="light" color={pulse.connected ? 'location' : 'urgent'}>Pulse {pulse.connected ? 'connected' : 'not connected'}</Badge>
+      <Text size="xs" c="dimmed" className="mono">{pulse.subject}</Text>
+      <Text size="xs" c="dimmed">{pulse.events} event{pulse.events === 1 ? '' : 's'} · {pulse.states} state change{pulse.states === 1 ? '' : 's'}{pulse.last_read ? ` · read ${fmtAgo(pulse.last_read)}` : ''}</Text>
+      {pulse.error && <Text size="xs" c="urgent.4" lineClamp={1}>{pulse.error}</Text>}
+    </Group>
+  )
+}
+
 function LiveBrain({ brain }: { brain: Schemas['LiveBrain'] }) {
   const admin = useMe().data?.roles.includes('admin') ?? false
   return (
@@ -54,6 +69,7 @@ function LiveBrain({ brain }: { brain: Schemas['LiveBrain'] }) {
         </Group>
         <Text size="xs" c="dimmed">{brain.sessions.length} session{brain.sessions.length === 1 ? '' : 's'}</Text>
       </Group>
+      <PulseLine pulse={brain.pulse} />
       {!brain.running && <Text size="sm" c="dimmed">This assistant runs without a brain: set the brain's image in the <AnchorLink to="/brain-settings">brain settings</AnchorLink>.</Text>}
       {brain.running && <BrainSessionList sessions={brain.sessions} empty="No sessions right now." />}
       {brain.running && admin && <Wake brain={brain} />}

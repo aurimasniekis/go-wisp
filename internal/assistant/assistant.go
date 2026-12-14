@@ -205,6 +205,13 @@ func (a *Assistant) State(ctx context.Context, name string, value any, at time.T
 	return a.refresh(ctx)
 }
 
+// SeedState sets a Pulse state's value as read at start: the computed
+// status is updated, and the brain, which watches changes, is not woken.
+func (a *Assistant) SeedState(ctx context.Context, name string, value any, at time.Time) error {
+	a.mapper.SetState(name, status.State{Value: value, Active: value != nil && value != false && value != "", Since: at})
+	return a.refresh(ctx)
+}
+
 // Event records a Pulse event: the brain gets it (when it runs), and the
 // computed status is updated.
 func (a *Assistant) Event(ctx context.Context, id, subject string, data map[string]any, at time.Time) error {

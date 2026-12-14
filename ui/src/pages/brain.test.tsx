@@ -12,7 +12,8 @@ const session = {
 describe('brain page', () => {
   it('shows live sessions with their holds, wakes one, and lists the history', async () => {
     const calls = mockApi({
-      'GET /brain/live': { items: [{ operator: 'me', running: true, model: 'sonnet', sessions: [session] }] },
+      'GET /brain/live': { items: [{ operator: 'me', running: true, model: 'sonnet', sessions: [session],
+        pulse: { subject: 'evt.home.>', connected: true, events: 12, states: 1, last_read: new Date().toISOString() } }] },
       'GET /brain/sessions': {
         items: [{ thread: 'th-0', operator: 'me', conversation: 'c-1', playground: false, purpose: 'morning brief', origin: 'routine', routine: 'morning',
           started_at: new Date().toISOString(), ended_at: new Date().toISOString(), summary: 'sent', turns: 3, cost_usd: 0.1, problems: 1 }],
@@ -22,6 +23,8 @@ describe('brain page', () => {
     })
     renderAt('/brain')
     fireEvent.click(await screen.findByText('remind about the parcel'))
+    expect(screen.getByText('Pulse connected')).toBeInTheDocument()
+    expect(screen.getByText(/12 events · 1 state change/)).toBeInTheDocument()
     expect(await screen.findByText('watch home.away == true (once): remind')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'morning brief' })).toHaveAttribute('href', '/conversations/c-1')
     expect(screen.getByText('1 problem')).toBeInTheDocument()

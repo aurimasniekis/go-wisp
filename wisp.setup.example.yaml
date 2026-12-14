@@ -24,6 +24,10 @@ operator:
   persona: default
   # Time zone (IANA). The Front and the brain show times in it. UTC when left out.
   zone: Europe/Berlin
+  # Read Pulse through a server of the mcp section, with the operator's
+  # grants: its events and states feed the computed status and wake brain
+  # sessions that subscribed or watch (docs/brain.md, "Pulse").
+  # pulse: {mcp: pulse, subject: "evt.>", every: 5s}
 
 # Persona bundles: directories with a persona.yaml (docs/personas.md). Keep
 # your own outside this repository, or in the gitignored personas/<id>/.
