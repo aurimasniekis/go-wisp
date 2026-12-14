@@ -61,4 +61,7 @@ type TurnResult struct {
 	Start    time.Duration `json:"start,omitempty"`
 	// Steps is the model's tool-use steps in the turn.
 	Steps int `json:"steps,omitempty"`
+	// MCP lists the MCP servers that did not connect, as "name: status",
+	// and MCP configuration the model's process refused.
+	MCP []string `json:"mcp,omitempty"`
 }

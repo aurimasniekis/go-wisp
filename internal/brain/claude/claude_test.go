@@ -9,9 +9,12 @@ import (
 
 	"github.com/aurimasniekis/go-x/claude/headless"
 	"github.com/aurimasniekis/go-x/claude/headless/headlesstest"
+	"github.com/aurimasniekis/go-x/claude/settings"
+	"gopkg.in/yaml.v3"
 
 	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/brain/claude"
+	"github.com/aurimasniekis/go-wisp/internal/tools"
 )
 
 func TestMain(m *testing.M) {
@@ -36,12 +39,17 @@ func result(cost string) string {
 		`,"usage":{"input_tokens":12,"output_tokens":7,"cache_read_input_tokens":3000,"cache_creation_input_tokens":40},"session_id":"` + sid + `"}`
 }
 
+// initWith is an init message listing MCP servers.
+func initWith(servers string) string {
+	return strings.Replace(headlesstest.Init(sid), `"mcp_servers":[]`, `"mcp_servers":[`+servers+`]`, 1)
+}
+
 func TestTurns(t *testing.T) {
 	t.Parallel()
 	fake, err := headlesstest.New(headlesstest.Script{
 		headlesstest.Handshake(),
 		headlesstest.Expect("user"),
-		headlesstest.Emit(headlesstest.Init(sid), toolUse, subagent, toolResult, headlesstest.Assistant("waiting"), result("0.02")),
+		headlesstest.Emit(initWith(`{"name":"brain","status":"connected"},{"name":"orbit","status":"failed"}`), toolUse, subagent, toolResult, headlesstest.Assistant("waiting"), result("0.02")),
 		headlesstest.Expect("user"),
 		headlesstest.Emit(headlesstest.Init(sid), headlesstest.Assistant("done"), result("0.05")),
 		headlesstest.WaitEOF(),
@@ -50,8 +58,19 @@ func TestTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer fake.Close()
-	root := t.TempDir()
-	eng := claude.New(claude.Config{WorkRoot: root, Env: map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "secret"},
+	root, err := filepath.EvalSymlinks(t.TempDir()) // a real path, as claude/settings wants
+	if err != nil {
+		t.Fatal(err)
+	}
+	var servers tools.Set
+	if err := yaml.Unmarshal([]byte(`orbit: {type: http, url: https://orbit.example.com/mcp, headers: {Authorization: "Bearer ${ORBIT_TOKEN}"}, deny: [delete_forever]}`), &servers); err != nil {
+		t.Fatal(err)
+	}
+	profile, err := servers.Profile([]string{"orbit"}, func(string) string { return "orbit-secret" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := claude.New(claude.Config{WorkRoot: root, Auth: settings.Auth{OAuthToken: "oauth-secret"}, Profile: profile,
 		Options: []headless.Option{headless.WithBinary(fake.Path())}})
 	conv, err := eng.Start(t.Context(), brain.StartSpec{Thread: "01J/x", Model: "sonnet", Prompt: "be a brain session", Resume: "prev-session",
 		Skills: map[string]string{"groceries": "---\nname: groceries\n---\nOne reminder per item."}})
@@ -73,6 +92,9 @@ func TestTurns(t *testing.T) {
 	if len(res.Thinking) != 1 || res.Thinking[0] != "two Toms: ask" || res.Text != "waiting" {
 		t.Errorf("thinking %q text %q", res.Thinking, res.Text)
 	}
+	if !slices.Equal(res.MCP, []string{"orbit: failed"}) {
+		t.Errorf("mcp = %q", res.MCP)
+	}
 	res, err = conv.Turn(t.Context(), "<turn/>")
 	if err != nil {
 		t.Fatal(err)
@@ -92,15 +114,43 @@ func TestTurns(t *testing.T) {
 	if err != nil || len(calls) != 1 {
 		t.Fatalf("calls = %d %v", len(calls), err)
 	}
-	args := calls[0].Args
-	for _, want := range []string{"--permission-mode=bypassPermissions", "--append-system-prompt=be a brain session",
-		"--resume=prev-session", "--model=sonnet", "--setting-sources=project", "--max-turns=40"} {
-		if !slices.Contains(args, want) {
-			t.Errorf("args miss %s: %q", want, args)
+	args := strings.Join(calls[0].Args, " ")
+	for _, want := range []string{"--permission-mode=bypassPermissions", "--append-system-prompt-file", "--strict-mcp-config",
+		"--resume=prev-session", "--model=sonnet", "--setting-sources project", "--max-turns=40", "--mcp-config"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("args miss %s: %s", want, args)
 		}
 	}
-	if v, ok := calls[0].Getenv("CLAUDE_CODE_OAUTH_TOKEN"); !ok || v != "secret" {
-		t.Error("credential not passed")
+	if strings.Contains(args, "secret") {
+		t.Errorf("a secret on the command line: %s", args)
+	}
+	cfgDir := filepath.Join(root, ".claude-config")
+	for name, want := range map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "oauth-secret", "ORBIT_TOKEN": "orbit-secret", "CLAUDE_CONFIG_DIR": cfgDir} {
+		if v, ok := calls[0].Getenv(name); !ok || v != want {
+			t.Errorf("%s not passed", name)
+		}
+	}
+	// The profile's files: the prompt, the servers and their deny rules;
+	// no secret value in any file.
+	for name, want := range map[string]string{"launch/system-prompt.md": "be a brain session",
+		"launch/mcp.json": "${ORBIT_TOKEN}", "launch/settings.json": "mcp__orbit__delete_forever"} {
+		b, err := os.ReadFile(filepath.Join(cfgDir, name))
+		if err != nil || !strings.Contains(string(b), want) {
+			t.Errorf("%s = %q %v", name, b, err)
+		}
+	}
+	err = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		if err == nil && strings.Contains(string(b), "secret") {
+			t.Errorf("%s holds a secret", p)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	want, _ := filepath.EvalSymlinks(filepath.Join(root, "01J_x"))
 	if got, _ := filepath.EvalSymlinks(calls[0].Dir); got != want {

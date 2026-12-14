@@ -684,6 +684,9 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 		s.emit(ss, "brain.tool_call", tc)
 	}
 	s.emit(ss, "brain.turn_end", map[string]any{"result": res, "error": errText(err)})
+	if len(res.MCP) > 0 && startDur > 0 { // reported once per process
+		s.emit(ss, "brain.problem", map[string]any{"error": "MCP servers did not connect", "mcp": res.MCP})
+	}
 	if err != nil {
 		s.mu.Lock()
 		ss.lastErr = err.Error()

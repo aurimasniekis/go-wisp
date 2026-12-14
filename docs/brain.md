@@ -77,9 +77,39 @@ Sessions run in a container (go-x `hostexec`) with every tool and **no permissio
 actions. Each session gets its own working directory in the container (`/work/<thread>`). Its skills are
 written to `.claude/skills` there.
 
-The session's own tools are MCP servers served from the wisp process and bridged into the session (go-x
-`mcpbridge`), so their credentials never enter the container. A server for an outside service offers the
-session only the tools on its allowlist.
+Every launch is configured through go-x `claude/settings`: a profile is rendered and written into the
+container before claude starts. Its parts:
+
+- **Config directory:** one for the brain (`/work/.claude-config`), not the image user's `~/.claude`. Its
+  `launch/` files hold the session settings, the MCP configuration and the brain prompt.
+- **Project scope:** the session's working directory, with the skills.
+- **Credential:** goes into the process environment only.
+
+The `brain` MCP server is served from the wisp process and bridged into the session (go-x `mcpbridge`). Its
+tools act on the session itself, so nothing about it enters the container.
+
+### MCP servers
+
+The operator's services (reminders, calendar, music, Pulse, …) are MCP servers named in the setup's `mcp`
+section. The `brain` section lists the ones sessions get. Each launch gets them through its profile:
+
+- **Servers:** a `--mcp-config` file with `--strict-mcp-config`. A session gets the listed servers and the
+  `brain` server, and nothing from a `.mcp.json` it could write itself.
+- **Secrets:** referenced by name, as `${ORBIT_TOKEN}` in a header, URL, command, argument or env value, and
+  never written into the setup. The values come from wisp's environment when the brain starts. A missing one
+  stops the start, unless it has a default (`${NAME:-value}`). The values go into claude's process
+  environment only, never into a file or onto a command line. Claude Code expands the references itself.
+  Use names of your own (`ORBIT_TOKEN`). In a remote server's URL and headers, Claude Code reads its own
+  credential variables, and other well-known ones such as `NPM_TOKEN`, as empty.
+- **Deny lists:** a server's `deny` list becomes deny rules (`mcp__<server>__<tool>`) in the session
+  settings. Claude Code enforces deny rules in `bypassPermissions` mode too.
+
+A session runs with every tool and has a shell, so **it can read these secrets from its environment**.
+Give the brain tokens meant for it, with only the grants it needs, such as a Pulse token that cannot
+publish. The same `mcp` section will configure workers and other Claude Code launches the service makes;
+each names the servers it gets.
+
+A server that fails to connect does not stop the turn. Its name and status go into a `brain.problem` item.
 
 ### Envelope
 
@@ -203,7 +233,7 @@ Everything the brain does becomes an item in the same list as the Front's (see [
 | `brain.ask_end` | A question closed: `answered`, `expired` (with the default applied, if any) or `dropped`. |
 | `brain.hold` | A subscription, watch or timer was added, fired, cancelled or dropped. |
 | `brain.end` | The session ended: summary, whether it ended by itself, turns, cost. |
-| `brain.problem` | Something failed: a turn error, a refused tool call. |
+| `brain.problem` | Something failed: a turn error, a refused tool call, MCP servers that did not connect. |
 
 ## Setup
 
@@ -220,7 +250,23 @@ brain:
     - {id: morning, cron: "30 7 * * 1-5", description: "Tell the operator today's calendar and the weather."}
     - {id: parcel, subject: evt.parcel.*.delivered, description: "Tell the operator what came."}
     - {id: leaving, state: home.away, cond: "= true", description: "Check the windows are closed."}
+  mcp: [orbit, pulse]          # servers from the mcp section that every session gets
+
+mcp:                           # the operator's MCP servers, by name
+  orbit:
+    type: http
+    url: https://orbit.example.com/mcp
+    headers: {Authorization: "Bearer ${ORBIT_TOKEN}"}   # the value comes from wisp's environment
+    deny: [delete_forever, empty_trash]                 # tools no session may call
+  pulse:
+    type: http
+    url: https://pulse.example.com/mcp
+    headers: {Authorization: "Bearer ${PULSE_TOKEN}"}
 ```
+
+A server is a Claude Code MCP server definition: `type` (stdio, http, sse or ws), with `command`, `args` and
+`env` for stdio, or `url` and `headers` for the others, and an optional `timeout` in milliseconds. `deny` is
+wisp's own key. Unknown keys are refused.
 
 A routine has exactly one trigger: `cron` (in the operator's zone), `subject` (with an optional `filter`) or
 `state` (with a `cond`). `make brain-image` builds the image from `docker/brain.Dockerfile`: Alpine, Claude
@@ -235,5 +281,4 @@ Code, git, curl, jq and ripgrep, running as an unprivileged user in `/work`.
 - **Pulse:** a NATS subscription per operator through their Pulse grants, feeding events and states into
   the router.
 - **Stored state:** sessions and holds in SQLite, so the brain picks up where it was after a restart.
-- **Tools:** the operator's MCP servers (reminders, calendar, messages, music, home) for brain sessions, served
-  from the wisp process to an allowlist per ability.
+- **Tools per ability:** a narrower server list for sessions started for one ability.

@@ -4,7 +4,8 @@ Wisp is a self-hosted personal assistant: the operator talks to one assistant pe
 Telegram (text, voice notes, voice and video calls), a desktop companion and an API. It is being rebuilt from
 scratch. **Today the Front and the first brain are built** ([`docs/front.md`](docs/front.md),
 [`docs/brain.md`](docs/brain.md)): their setup in SQLite, the hub joining them (`internal/hub`) and a terminal
-chat; the brain's tools, workers and stored state, and the gateways, are not.
+chat; the brain's sessions get the operator's MCP servers from the setup. Workers, stored state and the
+gateways are not built.
 
 **Read first:** [`docs/dev/conventions.md`](docs/dev/conventions.md) has the house style, where each choice
 comes from, the open questions and every deliberate deviation from the sibling projects.

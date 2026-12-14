@@ -6,36 +6,48 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/aurimasniekis/go-x/claude/settings"
 	"github.com/aurimasniekis/go-x/hostexec"
 
 	"github.com/aurimasniekis/go-wisp/internal/brain"
 	brainclaude "github.com/aurimasniekis/go-wisp/internal/brain/claude"
+	"github.com/aurimasniekis/go-wisp/internal/setup"
 )
 
-// credentialEnv are the variables that can carry the brain's credential,
-// in order of preference. Their values are never printed or logged.
-var credentialEnv = []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"}
+// credential returns the brain's credential from the environment:
+// CLAUDE_CODE_OAUTH_TOKEN (claude setup-token) or else ANTHROPIC_API_KEY.
+// Its value is never printed or logged.
+func credential() (settings.Auth, error) {
+	if v := os.Getenv("CLAUDE_CODE_OAUTH_TOKEN"); v != "" {
+		return settings.Auth{OAuthToken: v}, nil
+	}
+	if v := os.Getenv("ANTHROPIC_API_KEY"); v != "" {
+		return settings.Auth{APIKey: v}, nil
+	}
+	return settings.Auth{}, errors.New("the brain needs CLAUDE_CODE_OAUTH_TOKEN (claude setup-token) or ANTHROPIC_API_KEY in the environment")
+}
 
 // startBrain starts the brain's container and returns an engine whose
-// sessions run in it, and a function that removes the container.
-func startBrain(ctx context.Context, st brain.Settings) (brain.Engine, func() error, error) {
+// sessions run in it, with the MCP servers the brain section names, and a
+// function that removes the container. Everything the servers need from the
+// environment is checked before the container starts.
+func startBrain(ctx context.Context, d setup.Data) (brain.Engine, func() error, error) {
+	st := d.Brain
 	if st.Image == "" {
 		return nil, nil, errors.New("the setup's brain section has no image (make brain-image builds one)")
 	}
-	env := map[string]string{}
-	for _, name := range credentialEnv {
-		if v := os.Getenv(name); v != "" {
-			env[name] = v
-			break
-		}
+	auth, err := credential()
+	if err != nil {
+		return nil, nil, err
 	}
-	if len(env) == 0 {
-		return nil, nil, fmt.Errorf("the brain needs %s (claude setup-token) or %s in the environment", credentialEnv[0], credentialEnv[1])
+	servers, err := d.MCP.Profile(st.MCP, os.Getenv)
+	if err != nil {
+		return nil, nil, err
 	}
 	host, err := hostexec.StartContainer(ctx, hostexec.EngineDocker, st.Image)
 	if err != nil {
 		return nil, nil, fmt.Errorf("brain container: %w", err)
 	}
-	eng := brainclaude.New(brainclaude.Config{Host: host, WorkRoot: "/work", Env: env, MaxTurns: st.MaxTurns})
+	eng := brainclaude.New(brainclaude.Config{Host: host, WorkRoot: "/work", Auth: auth, Profile: servers, MaxTurns: st.MaxTurns})
 	return eng, host.Close, nil
 }

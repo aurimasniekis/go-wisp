@@ -30,6 +30,10 @@ brain:
   max_turns: 40
   turn_timeout: 10m
   ask_wait: {high: 10m, normal: 30m, low: 24h}
+  mcp: []
+
+# The operator's MCP servers, by name (docs/brain.md, "MCP servers"). None built in.
+mcp: {}
 
 sources:
   - id: web_chat
@@ -125,7 +129,7 @@ status:
   - name: since
     doc: when the status started (HH:MM)
 
-# What the Mind and the Crew can do. A placeholder: list what yours really do.
+# What the brain can do. A placeholder: list what yours really does.
 abilities:
   - {id: reminders, summary: "set, move or cancel reminders and to-dos; add to shopping lists", example: "remind the operator to call the dentist at 17:00"}
   - {id: calendar, summary: "read the calendar; add, move or cancel events", example: "move the dentist appointment to next week"}

@@ -59,6 +59,24 @@ brain:
   # schedule (in the operator's zone), a Pulse event subject, or a state change.
   routines:
     - {id: morning, cron: "30 7 * * 1-5", description: "Tell the operator, by voice, today's calendar and the weather."}
+  # Servers from the mcp section below that every session gets.
+  mcp: [reminders, events]
+
+# The operator's MCP servers, by name: Claude Code server definitions, plus an
+# optional deny list of tools no session may call. Never write a secret here:
+# refer to it as ${NAME}, and set NAME in wisp's environment. A session has a
+# shell and can read these values, so give it tokens meant for it, with only
+# the grants it needs.
+mcp:
+  reminders:
+    type: http
+    url: https://reminders.example.com/mcp
+    headers: {Authorization: "Bearer ${REMINDERS_TOKEN}"}
+    deny: [delete_forever, empty_trash]
+  events:
+    type: http
+    url: https://events.example.com/mcp
+    headers: {Authorization: "Bearer ${EVENTS_TOKEN}"}
 
 # What the brain can do. List what yours really does.
 abilities:

@@ -126,7 +126,8 @@ section as a whole, and every other section keeps the built-in default.
 
 ```yaml
 front:            # settings: model, routing, retries, quiet_to, call_via, note_routes
-brain:            # the brain's model, image, waits and routines (brain.md, "Setup")
+brain:            # the brain's model, image, waits, routines and MCP servers (brain.md, "Setup")
+mcp: {}           # the operator's MCP servers, by name (brain.md, "MCP servers")
 operator:         # who the Front talks to, their time zone, and which persona it uses
 personas:         # persona bundles to load, by path
 base: ""          # optional base personality file; default built in
@@ -228,6 +229,6 @@ Known limits:
 
 - The gateways: Telegram, web, desktop, API.
 - Speech to text and text to speech (spoken text carries audio tags for the voice).
-- The brain's tools beyond its sandbox, and its stored state (see [brain.md](brain.md#later)).
+- The brain's stored state and workers (see [brain.md](brain.md#later)).
 - Session restarts on compaction or failure.
 - Live checks of style and leaks, which the spike ran offline.

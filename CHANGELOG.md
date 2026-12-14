@@ -21,6 +21,10 @@ generated from Conventional Commits by the release workflow.
   container image (`make brain-image`), with `/event`, `/state`, `/wake` and `/sessions` to drive the brain by
   hand.
 - `operator.zone`: the operator's time zone; the Front and the brain show times in it.
+- The setup's `mcp` section: the operator's MCP servers, with secrets referred to as `${NAME}` and taken from
+  wisp's environment, and per-server deny lists. `brain.mcp` names the servers brain sessions get; each launch
+  receives them through a go-x `claude/settings` profile, which now configures the whole brain launch (prompt,
+  skills, credential) in a config directory of its own.
 - The setup: sources, status, abilities, settings, the base personality, personas and operators as data, seeded
   once from a YAML file into SQLite (`wisp seed`, `wisp import`; `wisp.setup.example.yaml`).
 - Persona bundles with a neutral default persona ([docs/personas.md](docs/personas.md)).

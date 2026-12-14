@@ -9,10 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/tools"
 	"github.com/aurimasniekis/go-wisp/migrations"
 )
 
@@ -71,6 +74,9 @@ func TestExampleFile(t *testing.T) {
 	if b.Image != "wisp-brain:latest" || b.TurnTimeout != 10*time.Minute || b.AskWait["low"] != 24*time.Hour || len(b.Routines) != 1 {
 		t.Errorf("brain %+v", b)
 	}
+	if !reflect.DeepEqual(b.MCP, []string{"reminders", "events"}) || len(d.MCP) != 2 || len(d.MCP["reminders"].Deny) != 2 {
+		t.Errorf("mcp %q, servers %+v", b.MCP, d.MCP)
+	}
 	if d.Operators[0].Zone != "Europe/Berlin" {
 		t.Errorf("zone %q", d.Operators[0].Zone)
 	}
@@ -124,6 +130,8 @@ func TestReadFileErrors(t *testing.T) {
 		"bad zone":        "operator: {id: me, name: Sam, zone: Local}\n",
 		"bad ask wait":    "operator: {id: me, name: Sam}\nbrain: {ask_wait: {urgent: 5m}}\n",
 		"bad routine":     "operator: {id: me, name: Sam}\nbrain: {routines: [{id: r, description: x}]}\n",
+		"unknown server":  "operator: {id: me, name: Sam}\nbrain: {mcp: [calendar]}\n",
+		"bad server":      "operator: {id: me, name: Sam}\nmcp: {calendar: {type: http}}\n",
 	} {
 		if _, err := setup.ReadFile(write(t, dir, name+".yaml", body)); err == nil {
 			t.Errorf("%s: want an error", name)
@@ -143,6 +151,11 @@ func TestSeedAndLoad(t *testing.T) {
 	}
 	d := setup.Default()
 	d.Operators = []persona.Operator{operator()}
+	var servers tools.Set
+	if err := yaml.Unmarshal([]byte("calendar: {type: http, url: https://calendar.example.com/mcp, headers: {Authorization: \"Bearer ${CAL_TOKEN}\"}, deny: [delete_event]}"), &servers); err != nil {
+		t.Fatal(err)
+	}
+	d.MCP, d.Brain.MCP = servers, []string{"calendar"}
 	seeded, err := setup.Seed(t.Context(), db, d, "first.yaml")
 	if err != nil || !seeded {
 		t.Fatalf("seed: %v, %v", seeded, err)
@@ -158,6 +171,9 @@ func TestSeedAndLoad(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.Brain, d.Brain) {
 		t.Errorf("brain %+v, want %+v", got.Brain, d.Brain)
+	}
+	if !reflect.DeepEqual(got.MCP, d.MCP) {
+		t.Errorf("mcp %+v, want %+v", got.MCP, d.MCP)
 	}
 	if got.Operators[0].ID != "me" || len(got.Catalog.Sources) != len(d.Catalog.Sources) || got.Base.ID != "base" ||
 		!reflect.DeepEqual(got.Catalog.Settings, d.Catalog.Settings) || !reflect.DeepEqual(got.Catalog.Status, d.Catalog.Status) {
@@ -176,11 +192,12 @@ func TestSeedAndLoad(t *testing.T) {
 		t.Errorf("after import: %+v, %v", got.Operators, err)
 	}
 
-	// A setup stored before the brain section existed gets the built-in one.
-	if _, err := db.W.ExecContext(t.Context(), `DELETE FROM setup WHERE key = 'brain'`); err != nil {
+	// A setup stored before the brain and mcp sections existed gets the
+	// built-in ones.
+	if _, err := db.W.ExecContext(t.Context(), `DELETE FROM setup WHERE key IN ('brain', 'mcp')`); err != nil {
 		t.Fatal(err)
 	}
-	if got, err = setup.Load(t.Context(), db); err != nil || got.Brain.Model != "sonnet" {
-		t.Errorf("without a brain section: %+v, %v", got.Brain, err)
+	if got, err = setup.Load(t.Context(), db); err != nil || got.Brain.Model != "sonnet" || len(got.MCP) != 0 {
+		t.Errorf("without brain and mcp sections: %+v %+v, %v", got.Brain, got.MCP, err)
 	}
 }

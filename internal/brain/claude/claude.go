@@ -1,23 +1,31 @@
 // Package claude runs brain sessions as headless Claude Code processes (go-x
 // claude/headless), normally in a container (go-x hostexec). The container is
 // the sandbox: a session has every tool and no permission prompts
-// (bypassPermissions). The brain prompt is appended to Claude Code's own, and
-// the session's MCP servers are served from this process through go-x
-// mcpbridge, so their credentials never enter the container.
+// (bypassPermissions).
+//
+// Each launch is configured with a go-x claude/settings profile: the brain
+// prompt (appended to Claude Code's own), the skills, the setup's MCP servers
+// with their deny rules and secrets, and the credential. The profile's files
+// are written into the container; credentials and secrets go only into the
+// process environment. The in-process servers of a session (its brain tools)
+// are served from this process through go-x mcpbridge.
 package claude
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aurimasniekis/go-x/claude/headless"
+	"github.com/aurimasniekis/go-x/claude/settings"
 	"github.com/aurimasniekis/go-x/hostexec"
 	"github.com/aurimasniekis/go-x/mcpbridge"
 
@@ -29,11 +37,17 @@ type Config struct {
 	// Host is where claude runs; nil is this machine.
 	Host *hostexec.Host
 	// WorkRoot is the directory, on Host, under which each session gets its
-	// own working directory.
+	// own working directory; empty means /work. It must be a real path.
 	WorkRoot string
-	// Env is extra environment for claude, such as the credential. Values
-	// are never logged.
-	Env map[string]string
+	// ConfigDir is the Claude Code configuration directory on Host
+	// (CLAUDE_CONFIG_DIR), shared by the sessions; empty means
+	// WorkRoot/.claude-config.
+	ConfigDir string
+	// Auth is the credential, passed in the process environment only.
+	Auth settings.Auth
+	// Profile is laid over the engine's own: the setup's MCP servers, their
+	// deny rules and secrets (tools.Set.Profile).
+	Profile settings.Profile
 	// MaxTurns bounds the model's tool-use steps in one brain turn; zero
 	// means 40.
 	MaxTurns int
@@ -43,12 +57,21 @@ type Config struct {
 }
 
 // Engine starts sessions. It implements brain.Engine.
-type Engine struct{ cfg Config }
+type Engine struct {
+	cfg Config
+	// mu guards the shared config directory and the hash of the files last
+	// written there.
+	mu      sync.Mutex
+	applied []byte
+}
 
 // New returns an Engine.
 func New(cfg Config) *Engine {
 	if cfg.WorkRoot == "" {
 		cfg.WorkRoot = "/work"
+	}
+	if cfg.ConfigDir == "" {
+		cfg.ConfigDir = path.Join(cfg.WorkRoot, ".claude-config")
 	}
 	if cfg.MaxTurns == 0 {
 		cfg.MaxTurns = 40
@@ -59,44 +82,20 @@ func New(cfg Config) *Engine {
 	return &Engine{cfg: cfg}
 }
 
-// The session's own user writes and reads its files: owner-only modes.
-
-func (e *Engine) mkdir(ctx context.Context, dir string) error {
-	if e.cfg.Host == nil {
-		return os.MkdirAll(dir, 0o700)
-	}
-	return e.cfg.Host.MkdirAll(ctx, dir, 0o700)
-}
-
-func (e *Engine) write(ctx context.Context, name string, data []byte) error {
-	if e.cfg.Host == nil {
-		return os.WriteFile(name, data, 0o600)
-	}
-	return e.cfg.Host.WriteFile(ctx, name, data, 0o600)
-}
-
 // Start starts a session, or resumes one when spec.Resume is set.
 func (e *Engine) Start(ctx context.Context, spec brain.StartSpec) (brain.Conversation, error) {
 	dir := path.Join(e.cfg.WorkRoot, safe(spec.Thread))
-	if err := e.mkdir(ctx, dir); err != nil {
-		return nil, fmt.Errorf("claude: work dir: %w", err)
-	}
-	for name, body := range spec.Skills {
-		p := path.Join(dir, ".claude", "skills", safe(name), "SKILL.md")
-		if err := e.mkdir(ctx, path.Dir(p)); err != nil {
-			return nil, fmt.Errorf("claude: skill %s: %w", name, err)
-		}
-		if err := e.write(ctx, p, []byte(body)); err != nil {
-			return nil, fmt.Errorf("claude: skill %s: %w", name, err)
-		}
+	launch, err := e.prepare(ctx, dir, spec)
+	if err != nil {
+		return nil, err
 	}
 	opts := []headless.Option{
 		headless.WithDir(dir),
 		headless.WithPermissionMode(headless.PermissionBypass),
-		headless.WithAppendSystemPrompt(spec.Prompt),
-		headless.WithSettingSources(headless.SourceProject), // skills in the work dir
 		headless.WithMaxTurns(e.cfg.MaxTurns),
 		headless.WithLogger(e.cfg.Log),
+		headless.WithoutEnv(launch.Unset...),
+		headless.WithArgs(launch.Args...), // after every flag headless builds
 	}
 	if e.cfg.Host != nil {
 		opts = append(opts, headless.WithHost(e.cfg.Host))
@@ -107,8 +106,10 @@ func (e *Engine) Start(ctx context.Context, spec brain.StartSpec) (brain.Convers
 	if spec.Resume != "" {
 		opts = append(opts, headless.WithResume(spec.Resume))
 	}
-	for k, v := range e.cfg.Env {
-		opts = append(opts, headless.WithEnv(k, v))
+	for _, env := range []map[string]string{launch.Env, launch.SecretEnv} {
+		for k, v := range env {
+			opts = append(opts, headless.WithEnv(k, v))
+		}
 	}
 	var bridges []*mcpbridge.Bridge
 	for name, srv := range spec.Servers {
@@ -124,6 +125,55 @@ func (e *Engine) Start(ctx context.Context, spec brain.StartSpec) (brain.Convers
 		return nil, fmt.Errorf("claude: start: %w", err)
 	}
 	return &Conv{s: s, bridges: bridges}, nil
+}
+
+// prepare renders the session's profile, writes its files and returns how to
+// launch claude. The config directory is shared: its files (session settings,
+// MCP configuration, prompt) are written only when they changed, one session
+// at a time. The project files (skills) go to the session's own directory.
+func (e *Engine) prepare(ctx context.Context, dir string, spec brain.StartSpec) (settings.Launch, error) {
+	files := map[string]settings.File{}
+	for name, body := range spec.Skills {
+		files["skills/"+safe(name)+"/SKILL.md"] = settings.File{Data: []byte(body)}
+	}
+	p := settings.MergeProfiles(settings.Profile{
+		Project:        &settings.ProjectScope{Scope: settings.Scope{Files: files}},
+		SettingSources: []settings.SettingSource{settings.SourceProject}, // skills in the work dir
+		SystemPrompt:   spec.Prompt,
+		StrictMCP:      true,
+		Auth:           e.cfg.Auth,
+	}, e.cfg.Profile)
+	b, err := p.Render(settings.Layout{ConfigDir: e.cfg.ConfigDir, WorkDir: dir})
+	if err != nil {
+		return settings.Launch{}, fmt.Errorf("claude: profile: %w", err)
+	}
+	opts := []settings.ApplyOption{settings.WithLogger(e.cfg.Log)}
+	if err := e.applyConfig(ctx, b.Config, opts); err != nil {
+		return settings.Launch{}, err
+	}
+	if err := settings.Apply(ctx, e.cfg.Host, dir, b.Project, opts...); err != nil {
+		return settings.Launch{}, fmt.Errorf("claude: work dir: %w", err)
+	}
+	return b.Launch, nil
+}
+
+func (e *Engine) applyConfig(ctx context.Context, t *settings.Tree, opts []settings.ApplyOption) error {
+	h := sha256.New()
+	for name, f := range t.All() {
+		_, _ = fmt.Fprintf(h, "%s\x00%o\x00%d\x00%d\x00", name, f.Mode, f.Apply, len(f.Data))
+		_, _ = h.Write(f.Data)
+	}
+	sum := h.Sum(nil)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if bytes.Equal(sum, e.applied) {
+		return nil
+	}
+	if err := settings.Apply(ctx, e.cfg.Host, e.cfg.ConfigDir, t, opts...); err != nil {
+		return fmt.Errorf("claude: config dir: %w", err)
+	}
+	e.applied = sum
+	return nil
 }
 
 // safe makes a name usable as one path element.
@@ -159,6 +209,7 @@ func (c *Conv) Turn(ctx context.Context, text string) (brain.TurnResult, error) 
 		switch m := m.(type) {
 		case *headless.SystemInit:
 			res.Model = m.Model
+			res.MCP = mcpProblems(m)
 		case *headless.AssistantMessage:
 			if m.ParentToolUseID != "" {
 				continue // a subagent's steps
@@ -199,6 +250,23 @@ func (c *Conv) Turn(ctx context.Context, text string) (brain.TurnResult, error) 
 	return res, nil
 }
 
+// mcpProblems lists the servers that failed or need a login, and any
+// configuration errors.
+func mcpProblems(m *headless.SystemInit) []string {
+	var out []string
+	for _, s := range m.MCPServers {
+		if s.Status == "failed" || s.Status == "needs-auth" {
+			out = append(out, s.Name+": "+s.Status)
+		}
+	}
+	switch e := strings.TrimSpace(string(m.MCPServerErrors)); e {
+	case "", "null", "[]", "{}":
+	default:
+		out = append(out, "config: "+cut(e))
+	}
+	return out
+}
+
 // resultText flattens a tool result (a string or text blocks), cut to a
 // size fit for an item.
 func resultText(raw json.RawMessage) string {
@@ -219,6 +287,11 @@ func resultText(raw json.RawMessage) string {
 			s = string(raw)
 		}
 	}
+	return cut(s)
+}
+
+// cut shortens s to a size fit for an item.
+func cut(s string) string {
 	const maxLen = 4000
 	if len(s) > maxLen {
 		s = s[:maxLen] + "…"

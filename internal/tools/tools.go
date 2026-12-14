@@ -1,0 +1,241 @@
+// Package tools is the setup's mcp section: the operator's MCP servers, by
+// name. Each Claude Code launch the service makes (brain sessions, and later
+// workers) names the servers it gets, and receives them through a go-x
+// claude/settings profile ("MCP servers" in docs/brain.md).
+//
+// Secrets are never part of the setup: a definition refers to them as ${NAME}
+// (or ${NAME:-default}), and their values come from the service's environment
+// when a launch's profile is built. Claude Code expands the references.
+package tools
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/aurimasniekis/go-x/claude/settings"
+	"gopkg.in/yaml.v3"
+)
+
+// Server is one MCP server: a Claude Code server definition and the tools no
+// session may call.
+type Server struct {
+	// Def is the definition as Claude Code reads it.
+	Def settings.MCPServer
+	// Deny lists tools of the server, by their own name (delete_item, not
+	// mcp__orbit__delete_item), that launches are denied.
+	Deny []string
+}
+
+// Set is the mcp section: servers by name.
+type Set map[string]Server
+
+const denyKey = "deny"
+
+// UnmarshalYAML reads a server: the definition's keys plus deny.
+func (s *Server) UnmarshalYAML(n *yaml.Node) error {
+	var m map[string]any
+	if err := n.Decode(&m); err != nil {
+		return err
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return fmt.Errorf("mcp server: %w", err)
+	}
+	return s.UnmarshalJSON(b)
+}
+
+// MarshalJSON writes the definition's keys plus deny.
+func (s Server) MarshalJSON() ([]byte, error) {
+	b, err := json.Marshal(s.Def)
+	if err != nil || len(s.Deny) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m[denyKey], err = json.Marshal(s.Deny); err != nil {
+		return nil, err
+	}
+	return json.Marshal(m)
+}
+
+// UnmarshalJSON reads what MarshalJSON writes.
+func (s *Server) UnmarshalJSON(b []byte) error {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return fmt.Errorf("mcp server: %w", err)
+	}
+	*s = Server{}
+	if raw, ok := m[denyKey]; ok {
+		if err := json.Unmarshal(raw, &s.Deny); err != nil {
+			return fmt.Errorf("mcp server: deny: %w", err)
+		}
+		delete(m, denyKey)
+	}
+	rest, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(rest, &s.Def)
+}
+
+// Names returns the server names, sorted.
+func (set Set) Names() []string {
+	return slices.Sorted(maps.Keys(set))
+}
+
+// Validate reports every problem: names and definitions Claude Code would
+// refuse, keys it does not know (a typo would otherwise be dropped), bad
+// deny entries and malformed secret references.
+func (set Set) Validate() error {
+	var errs []error
+	cfg := settings.MCPConfig{Servers: map[string]settings.MCPServer{}}
+	for _, name := range set.Names() {
+		s := set[name]
+		cfg.Servers[name] = s.Def
+		for _, k := range slices.Sorted(maps.Keys(s.Def.Extra)) {
+			errs = append(errs, fmt.Errorf("mcp: server %q: unknown key %q", name, k))
+		}
+		for _, tool := range s.Deny {
+			if _, err := settings.ParsePermissionRule(rule(name, tool)); err != nil || tool == "" {
+				errs = append(errs, fmt.Errorf("mcp: server %q: deny %q is not a tool name", name, tool))
+			}
+		}
+		for _, v := range s.texts() {
+			if bad := badRef(v); bad != "" {
+				errs = append(errs, fmt.Errorf("mcp: server %q: %q is not a ${NAME} or ${NAME:-default} reference", name, bad))
+			}
+		}
+	}
+	if err := cfg.Validate(); err != nil {
+		errs = append(errs, fmt.Errorf("mcp: %w", err))
+	}
+	return errors.Join(errs...)
+}
+
+// Check reports the names that are not in set, as used by section.
+func (set Set) Check(section string, names []string) error {
+	var errs []error
+	seen := map[string]bool{}
+	for _, n := range names {
+		if _, ok := set[n]; !ok {
+			errs = append(errs, fmt.Errorf("%s: mcp server %q is not in the mcp section", section, n))
+		}
+		if seen[n] {
+			errs = append(errs, fmt.Errorf("%s: mcp server %q is listed twice", section, n))
+		}
+		seen[n] = true
+	}
+	return errors.Join(errs...)
+}
+
+// Profile returns the part of a launch's profile that gives it the named
+// servers: their MCP configuration, strict, so that no other configuration
+// adds servers; deny rules for their deny lists, in the session settings;
+// and the values of the secrets they refer to, taken from getenv. A reference
+// without a value and without a default is an error naming the variable,
+// never its value.
+func (set Set) Profile(names []string, getenv func(string) string) (settings.Profile, error) {
+	p := settings.Profile{StrictMCP: true}
+	if err := set.Check("launch", names); err != nil {
+		return p, err
+	}
+	var deny []settings.PermissionRule
+	var errs []error
+	for _, name := range names {
+		s := set[name]
+		if p.MCP.Servers == nil {
+			p.MCP.Servers = map[string]settings.MCPServer{}
+		}
+		p.MCP.Servers[name] = s.Def
+		for _, tool := range s.Deny {
+			deny = append(deny, settings.PermissionRule(rule(name, tool)))
+		}
+		for _, r := range s.refs() {
+			v := getenv(r.name)
+			switch {
+			case v != "":
+				if p.SecretEnv == nil {
+					p.SecretEnv = settings.Secrets{}
+				}
+				p.SecretEnv[r.name] = v
+			case !r.hasDefault:
+				errs = append(errs, fmt.Errorf("mcp server %q needs %s in the environment", name, r.name))
+			}
+		}
+	}
+	if len(deny) > 0 {
+		p.Session = &settings.Settings{Permissions: &settings.Permissions{Deny: deny}}
+	}
+	return p, errors.Join(errs...)
+}
+
+func rule(server, tool string) string { return "mcp__" + server + "__" + tool }
+
+var (
+	ref     = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(:-[^}]*)?\}`)
+	wellRef = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*(:-[^}]*)?\}`)
+)
+
+// badRef returns the first "${" in v that does not start a well-formed
+// reference, up to its closing brace or the end, or "".
+func badRef(v string) string {
+	for i := strings.Index(v, "${"); i >= 0; {
+		if !wellRef.MatchString(v[i:]) {
+			rest := v[i:]
+			if j := strings.IndexByte(rest, '}'); j >= 0 {
+				return rest[:j+1]
+			}
+			return rest
+		}
+		next := strings.Index(v[i+2:], "${")
+		if next < 0 {
+			break
+		}
+		i += 2 + next
+	}
+	return ""
+}
+
+type secretRef struct {
+	name       string
+	hasDefault bool
+}
+
+// texts returns the values Claude Code expands references in.
+func (s Server) texts() []string {
+	d := s.Def
+	out := append([]string{d.Command, d.URL}, d.Args...)
+	for _, k := range slices.Sorted(maps.Keys(d.Env)) {
+		out = append(out, d.Env[k])
+	}
+	for _, k := range slices.Sorted(maps.Keys(d.Headers)) {
+		out = append(out, d.Headers[k])
+	}
+	return out
+}
+
+// refs returns the references in s, each name once; a name counts as having a
+// default only if every reference to it has one.
+func (s Server) refs() []secretRef {
+	all := map[string]bool{}
+	for _, v := range s.texts() {
+		for _, m := range ref.FindAllStringSubmatch(v, -1) {
+			def, seen := all[m[1]]
+			all[m[1]] = m[2] != "" && (!seen || def)
+		}
+	}
+	out := make([]secretRef, 0, len(all))
+	for n, d := range all {
+		out = append(out, secretRef{n, d})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
+	return out
+}

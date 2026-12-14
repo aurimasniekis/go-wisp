@@ -25,6 +25,7 @@ type fakeEngine struct {
 	scripts map[string]script // by envelope substring
 	starts  []StartSpec
 	turns   map[string][]string // thread -> envelopes
+	mcp     []string            // MCP servers every turn reports as not connected
 }
 
 func (f *fakeEngine) Start(ctx context.Context, spec StartSpec) (Conversation, error) {
@@ -63,7 +64,7 @@ func (c *fakeConv) Turn(ctx context.Context, text string) (TurnResult, error) {
 		}
 	}
 	c.f.mu.Unlock()
-	res := TurnResult{SessionID: "claude-" + c.spec.Thread, Model: "fake-model", CostUSD: 0.01}
+	res := TurnResult{SessionID: "claude-" + c.spec.Thread, Model: "fake-model", CostUSD: 0.01, MCP: c.f.mcp}
 	if sc == nil {
 		return res, nil
 	}
@@ -632,5 +633,22 @@ func TestNotesGoAtTurnEnd(t *testing.T) {
 	n := r.Notes()
 	if len(n) != 3 || n[0].Kind != front.NoteTell || n[1].Kind != front.NoteAsk || n[2].Text != "Prices may change." {
 		t.Fatalf("notes = %+v", n)
+	}
+}
+
+func TestMCPProblems(t *testing.T) {
+	r := newRig(t, Config{})
+	r.eng.mcp = []string{"orbit: failed"}
+	r.on("look", func(t *testing.T, n int, text string, call func(string, string, map[string]any) string) {
+		call("brain", "note", map[string]any{"kind": "tell", "text": "Could not reach the reminders."})
+	})
+	r.task(t, front.Task{Thread: "J1", New: true, Text: "look"})
+	probs := r.of("brain.problem")
+	if len(probs) != 1 {
+		t.Fatalf("problems = %+v", probs)
+	}
+	d := probs[0].Data.(map[string]any)
+	if got, _ := d["mcp"].([]string); len(got) != 1 || got[0] != "orbit: failed" || probs[0].Thread != "J1" {
+		t.Errorf("problem = %+v", probs[0])
 	}
 }

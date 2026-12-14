@@ -2,8 +2,8 @@ github.com/aurimasniekis/go-x/claude/headless v0.4.0 h1:/rEA/yKmyguA8cIVnQmq2tKs
 github.com/aurimasniekis/go-x/claude/headless v0.4.0/go.mod h1:YAsRi3hNKxMrZc90j2KLkVzNbrDIDtDbB2Hhj1MmF8Q=
 github.com/aurimasniekis/go-x/claude/hooks v0.1.0 h1:DVGKKUgOq0i2Lf09/z6mKMmmO7kU/+uSqFoK+2gKAvI=
 github.com/aurimasniekis/go-x/claude/hooks v0.1.0/go.mod h1:9hRwldKIMmRw6fqppxNOZ3cAFN7bCmG5z6C34dW1H1o=
-github.com/aurimasniekis/go-x/claude/settings v0.3.0 h1:hK7LqS+N9DSWsEzxmdYt1M8iwVtDggK/NR1GC5gD/3I=
-github.com/aurimasniekis/go-x/claude/settings v0.3.0/go.mod h1:oqY29UE484bQhOfWVAeilj3eR+aiidUoOEBCZ6rSgHg=
+github.com/aurimasniekis/go-x/claude/settings v0.4.0 h1:ySVdvni35lOEtLKzOpzbJYqYMWDKNGPeRNBtfgwScUY=
+github.com/aurimasniekis/go-x/claude/settings v0.4.0/go.mod h1:oqY29UE484bQhOfWVAeilj3eR+aiidUoOEBCZ6rSgHg=
 github.com/aurimasniekis/go-x/clock v0.1.1 h1:HVF7jt4fr1pIG0m5IPcZpwvBShqr/v56zviOgPkmui4=
 github.com/aurimasniekis/go-x/clock v0.1.1/go.mod h1:yM6V328sJZueHPVx2EF7lZJFhq6aRVZLs3nVioN78Y4=
 github.com/aurimasniekis/go-x/cron v0.1.0 h1:P0TaU6tJwFo95RXYDg4dAKdYYVg29qhgRlcNKBISO+Q=

@@ -76,7 +76,7 @@ func chatCmd(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 	ch.loc = loc
 	var brainNote string
 	if *withBrain && d.Brain.Image != "" {
-		eng, stop, err := startBrain(ctx, d.Brain)
+		eng, stop, err := startBrain(ctx, d)
 		if err != nil {
 			return fmt.Errorf("brain: %w (--brain=false talks to the Front alone)", err)
 		}
@@ -94,6 +94,9 @@ func chatCmd(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 		defer func() { cancel(); <-done }()
 		ch.h, ch.hub = h, h
 		brainNote = fmt.Sprintf(" The brain runs in %s.", d.Brain.Image)
+		if len(d.Brain.MCP) > 0 {
+			brainNote += fmt.Sprintf(" Its sessions get the MCP servers %s.", strings.Join(d.Brain.MCP, ", "))
+		}
 	} else {
 		f, err := front.New(fcfg)
 		if err != nil {

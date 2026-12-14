@@ -1,6 +1,6 @@
 // Package setup is the Front's and the brain's configuration as data:
-// sources, status, abilities, phrase lists, settings, the base personality,
-// the personas and the operators. A setup YAML file seeds an empty database once; after that
+// sources, status, abilities, phrase lists, settings, the operator's MCP
+// servers, the base personality, the personas and the operators. A setup YAML file seeds an empty database once; after that
 // the database is the source of truth ("Setup" in docs/front.md).
 package setup
 
@@ -17,6 +17,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
+	"github.com/aurimasniekis/go-wisp/internal/tools"
 	defaultpersona "github.com/aurimasniekis/go-wisp/personas/default"
 )
 
@@ -30,8 +31,10 @@ const DefaultPersona = "default"
 // section as a whole; the sections it leaves out keep the built-in ones.
 // Paths are relative to the file.
 type File struct {
-	Front    *front.Settings   `yaml:"front"`
-	Brain    *brain.Settings   `yaml:"brain"`
+	Front *front.Settings `yaml:"front"`
+	Brain *brain.Settings `yaml:"brain"`
+	// MCP is the operator's MCP servers, by name.
+	MCP      tools.Set         `yaml:"mcp"`
 	Operator *persona.Operator `yaml:"operator"`
 	// Personas are bundles to load, besides the built-in default.
 	Personas []PersonaRef `yaml:"personas"`
@@ -55,6 +58,7 @@ type PersonaRef struct {
 type Data struct {
 	Catalog front.Catalog
 	Brain   brain.Settings
+	MCP     tools.Set
 	Base    persona.Persona
 	// Personas are unmerged; the built-in default is always among them.
 	Personas  []persona.Persona
@@ -75,6 +79,7 @@ func Default() Data {
 		Catalog: front.Catalog{Settings: *f.Front, Sources: f.Sources, Status: f.Status,
 			Abilities: f.Abilities, Unsayable: f.Unsayable, Register: f.Register},
 		Brain:    *f.Brain,
+		MCP:      f.MCP,
 		Base:     persona.Base(),
 		Personas: []persona.Persona{p},
 	}
@@ -112,6 +117,9 @@ func (f File) over(d Data, dir string) (Data, error) {
 	}
 	if f.Brain != nil {
 		d.Brain = *f.Brain
+	}
+	if f.MCP != nil {
+		d.MCP = f.MCP
 	}
 	if f.Sources != nil {
 		c.Sources = f.Sources
@@ -165,7 +173,7 @@ func decode(b []byte, v any) error {
 
 // Validate reports every inconsistency in d.
 func (d *Data) Validate() error {
-	errs := []error{d.Catalog.Validate(), d.Brain.Validate()}
+	errs := []error{d.Catalog.Validate(), d.Brain.Validate(), d.MCP.Validate(), d.MCP.Check("brain", d.Brain.MCP)}
 	if err := d.Base.Validate(); err != nil {
 		errs = append(errs, fmt.Errorf("setup: base: %w", err))
 	}
