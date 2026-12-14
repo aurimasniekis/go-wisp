@@ -39,29 +39,49 @@ from it through openapi-typescript, and the UI calls the API with openapi-fetch.
 
 ## Accounts and sign-in
 
-Accounts follow go-x `examples/authwebapp`:
+Sign-in is go-x `auth/webapi` (JSON endpoints for the single-page app) over go-x `auth/sqlstore` (SQLite stores),
+mounted at `/api/v1/auth`:
 
 - **Password:** Argon2id, through `auth/password`.
-- **Second factor:** TOTP with recovery codes, through `auth/otp`.
-- **OIDC:** `auth/oidc`, with PKCE. An account is matched on issuer and subject, never by e-mail.
-- **Browser sessions:** `auth/session`, with a `__Host-` cookie, CSRF tokens and step-up for sensitive actions.
-- **API tokens:** `auth/token`, as `wisp_at_…` bearer tokens.
-- **Throttling and roles:** `ratelimit` backoff on sign-in, and roles through `auth/rbac`.
+- **Second factor:** TOTP with recovery codes, through `auth/otp`. TOTP secrets are sealed with the keyring
+  (purpose `totp`); recovery codes are stored as keyed digests, keyed by a random recovery key kept sealed in
+  `meta` (purpose `auth`), so a key rotation doesn't invalidate them.
+- **SSO:** OpenID Connect providers through `auth/oidc`, with PKCE. An identity is matched on issuer and subject,
+  never by e-mail. A first SSO sign-in creates an account only when the sign-in settings' JIT rules allow it
+  (e-mail domains, groups, Microsoft tenants, Google Workspace domains); with no rules, SSO works only for
+  identities already linked to an account. Linking an identity to an existing account needs a go-x addition
+  (requested).
+- **Browser sessions:** `auth/session`, with an HttpOnly cookie (`__Host-wisp_session` over https), a CSRF token
+  in `X-CSRF-Token`, same-origin checks, and step-up (`POST /auth/reauth`) for sensitive actions: changing a
+  password or the second factor, issuing a token, and managing accounts.
+- **API tokens:** `auth/token`, as `wisp_at_…` bearer tokens that each account issues for itself. A token's rights
+  are its scope capped by its owner's (`rbac.Cap`). Terraform (Terralink) uses one.
+- **Throttling:** `ratelimit` backoff on passwords and codes, per account and per network, kept in the database.
 
-The example renders HTML on the server. The UI needs the same flows as JSON endpoints, and every service needs
-the same SQLite stores, so both are requested from go-x:
+Every request to `/api/v1` needs a session or a token, `--dev` included: `--dev` only means loopback, a dev
+key-encryption key and the loopback alias of the public URL. The first account is made on the command line:
 
-- `auth/webapi`: JSON sign-in, 2FA, OIDC, sessions and tokens for single-page apps.
-- `auth/sqlstore`: SQLite stores for sessions, tokens, OIDC state and backoff.
+```
+wisp account add <username> [--name "…"] [--password-stdin]
+wisp account list | passwd <username> | reset-2fa <username> | delete <username>
+```
 
-Until they are released, the API works with tokens only, and `wisp serve --dev` serves the UI on loopback with a
-single built-in account:
+`wisp serve --public-url` is the origin the console is served from (default `http://<addr>`; `make serve-dev`
+passes Vite's). Unsafe requests must come from it, cookies are Secure when it is https, and SSO redirect URIs are
+`<public-url>/api/v1/auth/sso/<provider>/callback`.
 
-- **Token:** `WISP_API_TOKEN` (32 characters or more). Clients send it as `Authorization: Bearer …`, and the
-  changes it makes are recorded as by `token`.
-- **`--dev`:** the server listens on loopback only, requests from this machine need no token and act as `dev`,
-  and browser writes from another site are refused (`Sec-Fetch-Site`). A key-encryption key is kept in
-  `dev.kek` next to the database, so secrets work without setting one.
+**Configuration:**
+
+- `sso_provider` resources: `id`, `label`, `issuer`, `client_id`, `client_secret` (a `${NAME}` secret), `scopes`,
+  `groups_claim`.
+- The `sign_in` settings: `jit` (the rules above; absent means no account is created by SSO) and
+  `sso_second_factor` (an SSO sign-in of an account with TOTP on still asks for the code).
+
+A change to either rebuilds the sign-in API in place; sessions and tokens are in the database and carry on.
+
+**Permissions:** each `/api/v1` route needs `<area>:read` (GET) or `<area>:write` (anything else), the area being the
+path's first segment (`config`, `prompts`, `secrets`, `conversations`, `feedback`, `playground`, …). Tokens can be
+scoped to some of them. For now every account is an `admin`, who holds all of them.
 
 **Accounts are not operators.** An account signs in. An operator is someone the assistant talks to. An account
 can be linked to operators, and there are two roles:
@@ -69,10 +89,11 @@ can be linked to operators, and there are two roles:
 | Role | Can |
 |---|---|
 | `admin` | Everything: configuration, secrets, accounts, every operator's conversations. |
-| `operator` | Their own operators' conversations, brain sessions and feedback, and the playground for them. |
+| `operator` | Their own operators' conversations, brain sessions and feedback, and the playground for them. Not yet: every account is an admin until it comes. |
 
-Browser routes go through the session middleware (cookie, CSRF, same origin). `/api/v1` and Terralink also take
-bearer tokens, with no cookies and no CSRF. A token's rights are capped by its owner's (`rbac.Cap`).
+Browser requests go through the session middleware (cookie, CSRF, same origin). A request with an
+`Authorization: Bearer` header goes through the token middleware instead, with no cookies and no CSRF; Terralink
+takes tokens only.
 
 ## Secrets
 

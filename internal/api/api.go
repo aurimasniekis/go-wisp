@@ -6,10 +6,7 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"log/slog"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -26,6 +23,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/playground"
 	"github.com/aurimasniekis/go-wisp/internal/prompts"
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
+	"github.com/aurimasniekis/go-wisp/internal/signin"
 	"github.com/aurimasniekis/go-wisp/internal/store"
 )
 
@@ -50,12 +48,9 @@ type Deps struct {
 	Bus        *pubsub.Bus[changefeed.Change]
 	Log        *slog.Logger
 	Version    string
-	// Token is the API token clients send as a bearer token; empty refuses
-	// every request that Dev does not let in.
-	Token string
-	// Dev lets requests from the loopback interface in without a token, as
-	// the built-in "dev" account.
-	Dev bool
+	// SignIn authenticates every request (a session or an API token); nil
+	// refuses them all.
+	SignIn *signin.Service
 	// Kinds are the configuration kinds the API serves.
 	Kinds []string
 }
@@ -66,10 +61,12 @@ func Config(version string) huma.Config {
 	c.Servers = []*huma.Server{{URL: Prefix}}
 	c.DocsPath = ""
 	c.OpenAPIPath = "/openapi"
-	c.Info.Description = "The Wisp console's API. Clients send an API token (`Authorization: Bearer …`). " +
+	c.Info.Description = "The Wisp console's API. Clients send an API token (`Authorization: Bearer wisp_at_…`); " +
+		"the console sends its session cookie and an X-CSRF-Token (sign-in is under /auth). " +
 		"Writes take If-Match with the revision the client last saw (the ETag of a read)."
-	c.Components.SecuritySchemes = map[string]*huma.SecurityScheme{"bearer": {Type: "http", Scheme: "bearer"}}
-	c.Security = []map[string][]string{{"bearer": {}}}
+	c.Components.SecuritySchemes = map[string]*huma.SecurityScheme{"bearer": {Type: "http", Scheme: "bearer"},
+		"session": {Type: "apiKey", In: "cookie", Name: "wisp_session"}}
+	c.Security = []map[string][]string{{"bearer": {}}, {"session": {}}}
 	c.Components.Schemas = huma.NewMapRegistry("#/components/schemas/", humakit.NewSchemaNamer("github.com/aurimasniekis/go-wisp/internal/api"))
 	return c
 }
@@ -100,58 +97,25 @@ func register(a huma.API, d *Deps) {
 	registerConversations(a, d)
 	registerFeedback(a, d)
 	registerPlayground(a, d)
+	registerAccounts(a, d)
 }
 
 // --- authentication ---
 
-type actorKey struct{}
+// Actor returns who is calling: the account's username, with " (token)" for
+// an API token.
+func Actor(ctx context.Context) string { return signin.Actor(ctx) }
 
-// Actor returns who is calling: "token" or "dev".
-func Actor(ctx context.Context) string {
-	a, _ := ctx.Value(actorKey{}).(string)
-	return a
-}
+// errNoSignIn refuses every request of a server without sign-in.
+var errNoSignIn = apperr.New(apperr.CodeUnavailable, "sign-in is not set up")
 
-// Authenticate lets in requests with the API token, or from this machine in
-// dev mode, and records who is calling (Actor).
+// Authenticate lets in requests with a session or an API token whose
+// principal holds the area's permission (signin.AreaPermission).
 func (d *Deps) Authenticate(next http.Handler) http.Handler {
-	want := sha256.Sum256([]byte(d.Token))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		actor := ""
-		if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && d.Token != "" {
-			got := sha256.Sum256([]byte(tok))
-			if subtle.ConstantTimeCompare(got[:], want[:]) == 1 {
-				actor = "token"
-			}
-		} else if d.Dev && loopback(r) && sameSite(r) {
-			actor = "dev"
-		}
-		if actor == "" {
-			writeProblem(w, r, apperr.New(apperr.CodeUnauthenticated, "send an API token"))
-			return
-		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), actorKey{}, actor)))
-	})
-}
-
-func loopback(r *http.Request) bool {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return false
+	if d.SignIn == nil {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { writeProblem(w, r, errNoSignIn) })
 	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
-
-// sameSite refuses cross-site writes from a browser: another page on the
-// machine must not drive the dev account.
-func sameSite(r *http.Request) bool {
-	switch r.Method {
-	case http.MethodGet, http.MethodHead, http.MethodOptions:
-		return true
-	}
-	s := r.Header.Get("Sec-Fetch-Site")
-	return s == "" || s == "same-origin" || s == "none"
+	return d.SignIn.Guard(signin.AreaPermission(Prefix))(next)
 }
 
 func writeProblem(w http.ResponseWriter, r *http.Request, err error) {

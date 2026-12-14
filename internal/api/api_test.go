@@ -24,17 +24,18 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/prompts"
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/signin"
 	"github.com/aurimasniekis/go-wisp/internal/store"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/migrations"
 )
 
-const token = "test-token-0123456789abcdef0123456789"
-
 type client struct {
-	t   *testing.T
-	srv *httptest.Server
-	db  *store.DB
+	t     *testing.T
+	srv   *httptest.Server
+	db    *store.DB
+	token string // an API token of the account "tester"
+	sign  *signin.Service
 }
 
 func newServer(t *testing.T) *client {
@@ -59,11 +60,29 @@ func newServer(t *testing.T) *client {
 	}
 	bus := pubsub.New[changefeed.Change]()
 	feed := changefeed.NewRecorder(bus)
+	sign, err := signin.New(ctx, signin.Config{DB: db, Keyring: kr, PublicURL: "http://127.0.0.1", Prefix: api.Prefix + "/auth"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	acc, err := sign.Accounts.Create(ctx, "tester", "Tester", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sign.Grants(ctx); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := sign.IssueToken(ctx, acc.ID, "tests", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	h, _ := api.Handler(&api.Deps{DB: db, Config: config.New(db, feed, setup.Checker()), Prompts: prompts.New(db, feed),
-		Secrets: secrets.New(db, kr, feed), Feedback: feedback.NewStore(db, feed), Bus: bus, Version: "test", Token: token, Kinds: setup.Kinds})
-	srv := httptest.NewServer(h)
+		Secrets: secrets.New(db, kr, feed), Feedback: feedback.NewStore(db, feed), Bus: bus, Version: "test", SignIn: sign, Kinds: setup.Kinds})
+	mux := http.NewServeMux()
+	mux.Handle(api.Prefix+"/auth/", sign.Handler())
+	mux.Handle(api.Prefix+"/", h)
+	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &client{t: t, srv: srv, db: db}
+	return &client{t: t, srv: srv, db: db, token: tok, sign: sign}
 }
 
 // do sends a request with the token and returns the status, the ETag and
@@ -76,7 +95,7 @@ func (c *client) do(method, path string, body any, header ...string) (int, strin
 		r = bytes.NewReader(b)
 	}
 	req, _ := http.NewRequestWithContext(c.t.Context(), method, c.srv.URL+api.Prefix+path, r)
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", "Bearer "+c.token)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -106,7 +125,7 @@ func TestAuth(t *testing.T) {
 		t.Errorf("no token: %d %s", res.StatusCode, res.Header.Get("Content-Type"))
 	}
 	st, _, sys := c.do("GET", "/system", nil)
-	if st != 200 || sys["actor"] != "token" || sys["secrets"] != true {
+	if st != 200 || sys["actor"] != "tester (token)" || sys["secrets"] != true {
 		t.Errorf("system: %d %v", st, sys)
 	}
 }
@@ -131,7 +150,7 @@ func TestResources(t *testing.T) {
 		t.Errorf("stale: %d", st)
 	}
 	st, tag, got := c.do("PUT", "/config/operator/me", map[string]any{"doc": doc}, "If-Match", `"1"`)
-	if st != 200 || tag != `"2"` || got["doc"].(map[string]any)["call_as"] != "Sammy" || got["updated_by"] != "token" {
+	if st != 200 || tag != `"2"` || got["doc"].(map[string]any)["call_as"] != "Sammy" || got["updated_by"] != "tester (token)" {
 		t.Errorf("update: %d %s %v", st, tag, got)
 	}
 	// A change that breaks the setup is refused, with the reason.

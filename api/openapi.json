@@ -1,6 +1,87 @@
 {
   "components": {
     "schemas": {
+      "AccountsAccount": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/AccountsAccount.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "has_password": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "identities": {
+            "description": "How many SSO identities are linked",
+            "format": "int64",
+            "type": "integer"
+          },
+          "role": {
+            "type": "string"
+          },
+          "two_factor": {
+            "type": "boolean"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "display_name",
+          "role",
+          "has_password",
+          "two_factor",
+          "identities",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "AccountsIdentity": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issuer",
+          "subject",
+          "created_at"
+        ],
+        "type": "object"
+      },
       "ApperrFieldError": {
         "additionalProperties": false,
         "properties": {
@@ -455,6 +536,38 @@
         ],
         "type": "object"
       },
+      "CreateInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/CreateInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "display_name": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "password": {
+            "description": "Empty for an account that signs in through SSO only",
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "username": {
+            "maxLength": 63,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "username"
+        ],
+        "type": "object"
+      },
       "Diff": {
         "additionalProperties": false,
         "properties": {
@@ -698,6 +811,33 @@
         ],
         "type": "object"
       },
+      "ListAccount": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/ListAccount.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AccountsAccount"
+            },
+            "type": "array"
+          },
+          "next_before": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "ListConversation": {
         "additionalProperties": false,
         "properties": {
@@ -713,6 +853,33 @@
           "items": {
             "items": {
               "$ref": "#/components/schemas/Conversation"
+            },
+            "type": "array"
+          },
+          "next_before": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ListIdentity": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/ListIdentity.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AccountsIdentity"
             },
             "type": "array"
           },
@@ -909,6 +1076,29 @@
         "required": [
           "source",
           "active"
+        ],
+        "type": "object"
+      },
+      "PasswordInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/PasswordInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
         ],
         "type": "object"
       },
@@ -1531,6 +1721,28 @@
         },
         "type": "object"
       },
+      "RenameInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/RenameInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "display_name": {
+            "maxLength": 100,
+            "type": "string"
+          }
+        },
+        "required": [
+          "display_name"
+        ],
+        "type": "object"
+      },
       "RollbackInBody": {
         "additionalProperties": false,
         "properties": {
@@ -1960,16 +2172,396 @@
       "bearer": {
         "scheme": "bearer",
         "type": "http"
+      },
+      "session": {
+        "in": "cookie",
+        "name": "wisp_session",
+        "type": "apiKey"
       }
     }
   },
   "info": {
-    "description": "The Wisp console's API. Clients send an API token (`Authorization: Bearer …`). Writes take If-Match with the revision the client last saw (the ETag of a read).",
+    "description": "The Wisp console's API. Clients send an API token (`Authorization: Bearer wisp_at_…`); the console sends its session cookie and an X-CSRF-Token (sign-in is under /auth). Writes take If-Match with the revision the client last saw (the ETag of a read).",
     "title": "Wisp API",
     "version": "dev"
   },
   "openapi": "3.1.0",
   "paths": {
+    "/accounts": {
+      "get": {
+        "operationId": "list-accounts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListAccount"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Who may sign in to the console",
+        "tags": [
+          "Accounts"
+        ]
+      },
+      "post": {
+        "operationId": "create-account",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountsAccount"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Add an account (an administrator, for now); needs a recent sign-in",
+        "tags": [
+          "Accounts"
+        ]
+      }
+    },
+    "/accounts/{id}": {
+      "delete": {
+        "operationId": "delete-account",
+        "parameters": [
+          {
+            "description": "The account's id or username",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The account's id or username",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Remove an account with its sessions and tokens (never the last one); needs a recent sign-in with the second factor",
+        "tags": [
+          "Accounts"
+        ]
+      },
+      "get": {
+        "operationId": "get-account",
+        "parameters": [
+          {
+            "description": "The account's id or username",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The account's id or username",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountsAccount"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "An account",
+        "tags": [
+          "Accounts"
+        ]
+      },
+      "patch": {
+        "operationId": "rename-account",
+        "parameters": [
+          {
+            "description": "The account's id or username",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The account's id or username",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountsAccount"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Change an account's display name",
+        "tags": [
+          "Accounts"
+        ]
+      }
+    },
+    "/accounts/{id}/identities": {
+      "delete": {
+        "operationId": "unlink-account-identity",
+        "parameters": [
+          {
+            "description": "The account's id or username",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The account's id or username",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "issuer",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "subject",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Unlink an SSO identity from an account (not its only way to sign in); needs a recent sign-in",
+        "tags": [
+          "Accounts"
+        ]
+      },
+      "get": {
+        "operationId": "list-account-identities",
+        "parameters": [
+          {
+            "description": "The account's id or username",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The account's id or username",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListIdentity"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "An account's SSO identities",
+        "tags": [
+          "Accounts"
+        ]
+      }
+    },
+    "/accounts/{id}/password": {
+      "post": {
+        "operationId": "set-account-password",
+        "parameters": [
+          {
+            "description": "The account's id or username",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The account's id or username",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Set an account's password (its sessions end); needs a recent sign-in with the second factor",
+        "tags": [
+          "Accounts"
+        ]
+      }
+    },
+    "/accounts/{id}/reset-2fa": {
+      "post": {
+        "operationId": "reset-account-2fa",
+        "parameters": [
+          {
+            "description": "The account's id or username",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The account's id or username",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Turn an account's second factor off, for someone who lost it (its sessions end); needs a recent sign-in with the second factor",
+        "tags": [
+          "Accounts"
+        ]
+      }
+    },
     "/config/{kind}": {
       "get": {
         "operationId": "list-resources",
@@ -3612,6 +4204,9 @@
   "security": [
     {
       "bearer": []
+    },
+    {
+      "session": []
     }
   ],
   "servers": [

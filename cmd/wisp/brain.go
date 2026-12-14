@@ -16,11 +16,7 @@ import (
 // left next to the database), else from the environment alone. Values are
 // never printed or logged.
 func secretLookup(ctx context.Context, conn *store.DB, dbPath string) (assistant.Lookup, error) {
-	dev := filepath.Join(filepath.Dir(dbPath), "dev.kek")
-	if _, err := os.Stat(dev); err != nil {
-		dev = ""
-	}
-	kek, err := secrets.LoadKEK(dev)
+	kek, err := secrets.LoadKEK(devKEK(dbPath))
 	if err != nil {
 		if os.Getenv(secrets.EnvKEKFile) != "" || os.Getenv(secrets.EnvKEK) != "" {
 			return nil, err
@@ -33,6 +29,16 @@ func secretLookup(ctx context.Context, conn *store.DB, dbPath string) (assistant
 		return nil, err
 	}
 	return lookupFrom(ctx, secrets.New(conn, kr, nil)), nil
+}
+
+// devKEK returns the dev.kek wisp serve --dev keeps next to the database,
+// or "" when there is none.
+func devKEK(dbPath string) string {
+	dev := filepath.Join(filepath.Dir(dbPath), "dev.kek")
+	if _, err := os.Stat(dev); err != nil { //nolint:gosec // the operator's own --db flag, on their machine
+		return ""
+	}
+	return dev
 }
 
 // lookupFrom resolves secrets from st, else from the environment; st may be

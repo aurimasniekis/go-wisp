@@ -26,6 +26,16 @@ import (
 // Purpose is the keyring purpose of secret values.
 const Purpose keyring.Purpose = "secret"
 
+// The keyring's other purposes: sign-in (docs/console.md, "Accounts and
+// sign-in") digests session and API tokens, seals TOTP secrets, and seals its
+// own keys (the recovery-code key).
+const (
+	PurposeSession keyring.Purpose = "session"
+	PurposeToken   keyring.Purpose = "token"
+	PurposeTOTP    keyring.Purpose = "totp"
+	PurposeAuth    keyring.Purpose = "auth"
+)
+
 // MaxValue bounds a secret's value.
 const MaxValue = 64 << 10
 
@@ -64,13 +74,14 @@ func LoadKEK(devFile string) ([]byte, error) {
 	return nil, fmt.Errorf("secrets: no key-encryption key: set %s (a file, mode 0400) or %s", EnvKEKFile, EnvKEK)
 }
 
-// OpenKeyring loads the keyring from db with kek.
+// OpenKeyring loads the keyring from db with kek, making the keys of the
+// purposes it doesn't have yet.
 func OpenKeyring(ctx context.Context, db *store.DB, kek []byte) (*keyring.Keyring, error) {
 	w, err := keyring.NewLocalWrapper(kek)
 	if err != nil {
 		return nil, fmt.Errorf("secrets: %w", err)
 	}
-	kr, err := keyring.Load(ctx, sqlkeystore.New(db.DB), w, []keyring.Purpose{Purpose})
+	kr, err := keyring.Load(ctx, sqlkeystore.New(db.DB), w, []keyring.Purpose{Purpose, PurposeSession, PurposeToken, PurposeTOTP, PurposeAuth})
 	if err != nil {
 		return nil, fmt.Errorf("secrets: keyring: %w", err)
 	}

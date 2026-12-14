@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 
+	"github.com/aurimasniekis/go-x/auth/sqlstore"
 	"github.com/aurimasniekis/go-x/changefeed"
 	"github.com/aurimasniekis/go-x/sqlkeystore"
 	"github.com/aurimasniekis/go-x/sqlmigrate"
@@ -15,6 +16,7 @@ func Go() []sqlmigrate.Migration {
 	return []sqlmigrate.Migration{
 		{Version: 20261215000000001, Name: "changefeed", Func: run(changefeed.Schema)},
 		{Version: 20261215000000002, Name: "keyring", Func: run(sqlkeystore.Schema)},
+		{Version: 20261217000000001, Name: "auth", Func: run(sqlstore.Schema)},
 	}
 }
 

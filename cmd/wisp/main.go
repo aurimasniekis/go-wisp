@@ -28,6 +28,7 @@ Usage:
   wisp chat   [flags]          talk to the Front from the terminal
   wisp items  [flags]          print the stored items as JSON lines
   wisp serve  [flags]          run the console: the API and the web UI
+  wisp account <command>       console accounts: add the first one here
   wisp feedback <command>      read and resolve operators' feedback
   wisp openapi                 print the API's OpenAPI description
 
@@ -66,6 +67,8 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		return openapiCmd(out)
 	case "feedback":
 		return feedbackCmd(ctx, args[1:], out)
+	case "account":
+		return accountCmd(ctx, args[1:], in, out)
 	case "chat":
 		return chatCmd(ctx, args[1:], in, out)
 	case "items":

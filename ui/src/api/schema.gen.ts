@@ -4,6 +4,95 @@
  */
 
 export interface paths {
+    "/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who may sign in to the console */
+        get: operations["list-accounts"];
+        put?: never;
+        /** Add an account (an administrator, for now); needs a recent sign-in */
+        post: operations["create-account"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/accounts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An account */
+        get: operations["get-account"];
+        put?: never;
+        post?: never;
+        /** Remove an account with its sessions and tokens (never the last one); needs a recent sign-in with the second factor */
+        delete: operations["delete-account"];
+        options?: never;
+        head?: never;
+        /** Change an account's display name */
+        patch: operations["rename-account"];
+        trace?: never;
+    };
+    "/accounts/{id}/identities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An account's SSO identities */
+        get: operations["list-account-identities"];
+        put?: never;
+        post?: never;
+        /** Unlink an SSO identity from an account (not its only way to sign in); needs a recent sign-in */
+        delete: operations["unlink-account-identity"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/accounts/{id}/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set an account's password (its sessions end); needs a recent sign-in with the second factor */
+        post: operations["set-account-password"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/accounts/{id}/reset-2fa": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Turn an account's second factor off, for someone who lost it (its sessions end); needs a recent sign-in with the second factor */
+        post: operations["reset-account-2fa"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/config/{kind}": {
         parameters: {
             query?: never;
@@ -472,6 +561,36 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AccountsAccount: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/AccountsAccount.json
+             */
+            readonly $schema?: string;
+            /** Format: date-time */
+            created_at: string;
+            display_name: string;
+            has_password: boolean;
+            id: string;
+            /**
+             * Format: int64
+             * @description How many SSO identities are linked
+             */
+            identities: number;
+            role: string;
+            two_factor: boolean;
+            /** Format: date-time */
+            updated_at: string;
+            username: string;
+        };
+        AccountsIdentity: {
+            /** Format: date-time */
+            created_at: string;
+            email?: string;
+            issuer: string;
+            subject: string;
+        };
         ApperrFieldError: {
             field: string;
             message: string;
@@ -611,6 +730,18 @@ export interface components {
             /** Format: int64 */
             turns: number;
         };
+        CreateInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/CreateInBody.json
+             */
+            readonly $schema?: string;
+            display_name?: string;
+            /** @description Empty for an account that signs in through SSO only */
+            password?: string;
+            username: string;
+        };
         Diff: {
             /**
              * Format: uri
@@ -698,6 +829,16 @@ export interface components {
             /** @enum {string} */
             rating?: "good" | "bad" | "";
         };
+        ListAccount: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/ListAccount.json
+             */
+            readonly $schema?: string;
+            items: components["schemas"]["AccountsAccount"][];
+            next_before?: string;
+        };
         ListConversation: {
             /**
              * Format: uri
@@ -706,6 +847,16 @@ export interface components {
              */
             readonly $schema?: string;
             items: components["schemas"]["Conversation"][];
+            next_before?: string;
+        };
+        ListIdentity: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/ListIdentity.json
+             */
+            readonly $schema?: string;
+            items: components["schemas"]["AccountsIdentity"][];
             next_before?: string;
         };
         ListInfo: {
@@ -777,6 +928,15 @@ export interface components {
             readonly $schema?: string;
             active: boolean;
             source: string;
+        };
+        PasswordInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/PasswordInBody.json
+             */
+            readonly $schema?: string;
+            password: string;
         };
         PlaygroundDeliveryView: {
             bubble?: string;
@@ -1002,6 +1162,15 @@ export interface components {
             /** @description The value: required to create, a rotation to change; omit to keep it */
             value?: string;
         };
+        RenameInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/RenameInBody.json
+             */
+            readonly $schema?: string;
+            display_name: string;
+        };
         RollbackInBody: {
             /**
              * Format: uri
@@ -1166,6 +1335,295 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    "list-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListAccount"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "create-account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountsAccount"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "get-account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account's id or username */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountsAccount"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "delete-account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account's id or username */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "rename-account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account's id or username */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountsAccount"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "list-account-identities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account's id or username */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListIdentity"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "unlink-account-identity": {
+        parameters: {
+            query: {
+                issuer: string;
+                subject: string;
+            };
+            header?: never;
+            path: {
+                /** @description The account's id or username */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "set-account-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account's id or username */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordInBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "reset-account-2fa": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account's id or username */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
     "list-resources": {
         parameters: {
             query?: never;

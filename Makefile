@@ -25,7 +25,7 @@ HAS_COMPANION := $(wildcard companion/Cargo.toml)
 HAS_UI := $(wildcard ui/pnpm-lock.yaml)
 
 .PHONY: all tools build test test-go race vet lint golint lint-actions fmt fmt-check gen gen-check generate \
-	generate-check vuln leak-check companion-check ui-deps ui ui-check test-companion test-ui check release-snapshot brain-image clean serve serve-dev
+	generate-check vuln leak-check companion-check ui-deps ui ui-check test-companion test-ui check release-snapshot brain-image clean serve serve-dev account
 
 all: build
 
@@ -96,8 +96,8 @@ generate-check: gen-check
 
 # ---- Running the console locally ----
 # make serve builds the UI and wisp, seeds DB from SETUP when DB has no setup yet, and runs the console in
-# development mode on ADDR (no token from this machine; secrets use a dev key next to DB). SERVE_FLAGS adds
-# flags, such as SERVE_FLAGS=--terralink.
+# development mode on ADDR (loopback only; the key-encryption key is a dev key next to DB). Sign in with an account:
+# make the first one with make account USERNAME=you. SERVE_FLAGS adds flags, such as SERVE_FLAGS=--terralink.
 DB ?= data/wisp.db
 SETUP ?= $(if $(wildcard wisp.setup.yaml),wisp.setup.yaml,wisp.setup.example.yaml)
 ADDR ?= 127.0.0.1:8740
@@ -109,13 +109,18 @@ serve: ui build
 	$(BIN) serve --dev --db $(DB) --addr $(ADDR) --ui-dir ui/dist $(SERVE_FLAGS)
 
 # make serve-dev is make serve with the UI from Vite's dev server (hot reload) on http://localhost:5173, which proxies
-# /api to wisp on ADDR. wisp stops when the dev server does.
+# /api to wisp on ADDR (the console's public URL is then Vite's). wisp stops when the dev server does.
 serve-dev: ui-deps build
 	@mkdir -p $(dir $(DB))
 	$(BIN) seed --db $(DB) --setup $(SETUP)
-	@$(BIN) serve --dev --db $(DB) --addr $(ADDR) $(SERVE_FLAGS) & pid=$$!; \
+	@$(BIN) serve --dev --db $(DB) --addr $(ADDR) --public-url http://localhost:5173 $(SERVE_FLAGS) & pid=$$!; \
 	trap 'kill $$pid 2>/dev/null' EXIT INT TERM; \
 	cd ui && WISP_DEV_API_URL=http://$(ADDR) $(PNPM) run dev
+
+# make account USERNAME=you adds a console account to DB, asking for its password (serve's dev key must exist: run
+# make serve or serve-dev once first).
+account: build
+	$(BIN) account add $(USERNAME) --db $(DB)
 
 # ---- Companion (Rust) and UI (TypeScript) ----
 companion-check:

@@ -27,13 +27,11 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/prompts"
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/signin"
 	"github.com/aurimasniekis/go-wisp/internal/terralink"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/ui"
 )
-
-// EnvAPIToken is the API token clients send as a bearer token.
-const EnvAPIToken = "WISP_API_TOKEN" //nolint:gosec // the variable's name, not a credential
 
 // serveCmd runs the console: the API and the web UI (docs/console.md).
 func serveCmd(ctx context.Context, args []string, out io.Writer) error {
@@ -41,21 +39,19 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	fs.SetOutput(out)
 	dbPath := dbFlag(fs)
 	addr := fs.String("addr", "127.0.0.1:8740", "address to listen on")
-	dev := fs.Bool("dev", false, "development: requests from this machine need no token, and a key-encryption key is kept next to the database")
+	dev := fs.Bool("dev", false, "development: listen on this machine only, and keep a key-encryption key next to the database")
+	publicURL := fs.String("public-url", "", "the origin the console is served from (default http://<addr>); sign-in checks requests come from it")
 	uiDir := fs.String("ui-dir", "", "serve the web UI from this directory instead of the embedded build")
 	withTerralink := fs.Bool("terralink", false, "serve the Terralink Link, for managing the configuration with Terraform")
 	withPlayground := fs.Bool("playground", true, "serve the playground, which runs operators' assistants on demand (real model calls)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	token := os.Getenv(EnvAPIToken)
-	switch {
-	case token == "" && !*dev:
-		return fmt.Errorf("set %s (at least 32 characters) for API clients, or run with --dev on this machine", EnvAPIToken)
-	case token != "" && len(token) < 32:
-		return fmt.Errorf("%s is shorter than 32 characters", EnvAPIToken)
-	case *dev && !loopbackAddr(*addr):
+	if *dev && !loopbackAddr(*addr) {
 		return errors.New("--dev listens on this machine only: use a 127.0.0.1 or [::1] address")
+	}
+	if *publicURL == "" {
+		*publicURL = "http://" + *addr
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
@@ -71,21 +67,30 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	bus := pubsub.New[changefeed.Change]()
 	feed := changefeed.NewRecorder(bus)
 	d := &api.Deps{DB: conn, Config: config.New(conn, feed, setup.Checker()), Prompts: prompts.New(conn, feed),
-		Feedback: feedback.NewStore(conn, feed), Bus: bus, Log: log, Version: version, Token: token, Dev: *dev, Kinds: setup.Kinds}
+		Feedback: feedback.NewStore(conn, feed), Bus: bus, Log: log, Version: version, Kinds: setup.Kinds}
 
 	devKEK := ""
 	if *dev {
 		devKEK = filepath.Join(filepath.Dir(*dbPath), "dev.kek")
 	}
-	if kek, err := secrets.LoadKEK(devKEK); err != nil {
-		log.Warn("secrets are off", "why", err)
-	} else {
-		kr, err := secrets.OpenKeyring(ctx, conn, kek)
-		clear(kek)
-		if err != nil {
-			return err
-		}
-		d.Secrets = secrets.New(conn, kr, feed)
+	// Sign-in, secrets and API tokens all need the keyring.
+	kek, err := secrets.LoadKEK(devKEK)
+	if err != nil {
+		return err
+	}
+	kr, err := secrets.OpenKeyring(ctx, conn, kek)
+	clear(kek)
+	if err != nil {
+		return err
+	}
+	d.Secrets = secrets.New(conn, kr, feed)
+	if d.SignIn, err = signin.New(ctx, signin.Config{DB: conn, Keyring: kr, PublicURL: *publicURL, Prefix: api.Prefix + "/auth",
+		Dev: *dev, Log: log}); err != nil {
+		return err
+	}
+	go d.SignIn.Purge(ctx, 10*time.Minute)
+	if n, err := d.SignIn.Accounts.Count(ctx); err == nil && n == 0 {
+		log.Warn("there is no account yet: add one with wisp account add <username>")
 	}
 
 	if *withPlayground {
@@ -101,6 +106,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	mux := http.NewServeMux()
+	mux.Handle(api.Prefix+"/auth/", d.SignIn.Handler())
 	mux.Handle(api.Prefix+"/", apiHandler)
 	mux.Handle("/", site)
 	if *withTerralink {
@@ -108,7 +114,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		tl, err := terralink.Handler(f, api.Prefix, d.Authenticate)
+		tl, err := terralink.Handler(f, api.Prefix, d.SignIn.TokensOnly(signin.AreaPermission(api.Prefix)))
 		if err != nil {
 			return err
 		}
@@ -131,11 +137,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err := g.Listen(ctx); err != nil {
 		return err
 	}
-	how := "API clients send " + EnvAPIToken
-	if *dev {
-		how = "development mode: no token needed from this machine"
-	}
-	fmt.Fprintf(out, "wisp console on http://%s (%s)\n", g.Addr("console"), how)
+	fmt.Fprintf(out, "wisp console on http://%s (sign in at %s; API clients send an API token)\n", g.Addr("console"), *publicURL)
 	return g.Run(ctx)
 }
 

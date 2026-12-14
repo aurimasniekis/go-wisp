@@ -19,12 +19,11 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/prompts"
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/signin"
 	"github.com/aurimasniekis/go-wisp/internal/store"
 	"github.com/aurimasniekis/go-wisp/internal/terralink"
 	"github.com/aurimasniekis/go-wisp/migrations"
 )
-
-const token = "terralink-test-token-0123456789abcdef"
 
 func doc(t *testing.T, v any) string {
 	t.Helper()
@@ -58,8 +57,22 @@ func TestConformance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	auth := (&api.Deps{Token: token}).Authenticate
-	h, err := terralink.Handler(f, api.Prefix, auth)
+	sign, err := signin.New(ctx, signin.Config{DB: db, Keyring: kr, PublicURL: "http://127.0.0.1", Prefix: api.Prefix + "/auth"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	acc, err := sign.Accounts.Create(ctx, "terraform", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sign.Grants(ctx); err != nil {
+		t.Fatal(err)
+	}
+	token, err := sign.IssueToken(ctx, acc.ID, "terraform", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := terralink.Handler(f, api.Prefix, sign.TokensOnly(signin.AreaPermission(api.Prefix)))
 	if err != nil {
 		t.Fatal(err)
 	}

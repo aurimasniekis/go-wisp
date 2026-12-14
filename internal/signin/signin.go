@@ -1,0 +1,285 @@
+// Package signin is the console's sign-in (docs/console.md, "Accounts and
+// sign-in"): go-x auth/webapi over the accounts table and go-x auth/sqlstore,
+// with the keyring digesting session and API tokens and sealing TOTP secrets.
+// It serves the sign-in endpoints and guards the console's API.
+package signin
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/aurimasniekis/go-x/auth/password"
+	"github.com/aurimasniekis/go-x/auth/rbac"
+	"github.com/aurimasniekis/go-x/auth/session"
+	"github.com/aurimasniekis/go-x/auth/sqlstore"
+	"github.com/aurimasniekis/go-x/auth/token"
+	"github.com/aurimasniekis/go-x/auth/webapi"
+	"github.com/aurimasniekis/go-x/keyring"
+	"github.com/aurimasniekis/go-x/ratelimit"
+
+	"github.com/aurimasniekis/go-wisp/internal/accounts"
+	"github.com/aurimasniekis/go-wisp/internal/secrets"
+	"github.com/aurimasniekis/go-wisp/internal/store"
+)
+
+// TokenFormat is the API tokens' format: wisp_at_….
+var TokenFormat = token.MustFormat("wisp", "at")
+
+// Config configures the sign-in service.
+type Config struct {
+	DB      *store.DB
+	Keyring *keyring.Keyring
+	// PublicURL is the origin the console is served from.
+	PublicURL string
+	// Prefix is where the sign-in endpoints are mounted, such as
+	// "/api/v1/auth".
+	Prefix string
+	// Dev lets pages on a loopback alias of PublicURL in (localhost for
+	// 127.0.0.1).
+	Dev bool
+	Log *slog.Logger
+	// Now replaces time.Now (tests).
+	Now func() time.Time
+}
+
+// Service is the sign-in service. It is safe for concurrent use.
+type Service struct {
+	cfg      Config
+	Accounts *accounts.Store
+	Hasher   *password.Hasher
+	rbac     *rbac.Engine
+	sessions *session.Manager
+	tokens   *token.Manager[webapi.TokenScope]
+	backoff  *ratelimit.Backoff
+	recovery []byte
+	api      atomic.Pointer[webapi.API]
+}
+
+// New builds the service.
+func New(ctx context.Context, cfg Config) (*Service, error) {
+	if cfg.Log == nil {
+		cfg.Log = slog.New(slog.DiscardHandler)
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.Keyring == nil {
+		return nil, errors.New("signin: a keyring is needed (set a key-encryption key)")
+	}
+	if _, err := url.Parse(cfg.PublicURL); err != nil || cfg.PublicURL == "" {
+		return nil, fmt.Errorf("signin: public URL %q: %v", cfg.PublicURL, err)
+	}
+	s := &Service{cfg: cfg, Accounts: accounts.New(cfg.DB), Hasher: &password.Hasher{}}
+	var err error
+	if s.rbac, err = rbac.New(ctx, accounts.Policy, s.Accounts, rbac.WithLogger(cfg.Log)); err != nil {
+		return nil, fmt.Errorf("signin: rbac: %w", err)
+	}
+	if s.sessions, err = session.NewManager(sqlstore.Sessions(cfg.DB.DB), session.WithHasher(cfg.Keyring.Hasher(secrets.PurposeSession)),
+		session.WithClock(cfg.Now)); err != nil {
+		return nil, fmt.Errorf("signin: sessions: %w", err)
+	}
+	if s.tokens, err = token.NewManager[webapi.TokenScope](TokenFormat, sqlstore.Tokens[webapi.TokenScope](cfg.DB.DB),
+		token.WithHasher(cfg.Keyring.Hasher(secrets.PurposeToken)), token.WithClock(cfg.Now)); err != nil {
+		return nil, fmt.Errorf("signin: tokens: %w", err)
+	}
+	s.backoff = ratelimit.NewBackoff(sqlstore.Backoff(cfg.DB.DB), ratelimit.WithClock(cfg.Now))
+	if s.recovery, err = recoveryKey(ctx, cfg.DB, cfg.Keyring); err != nil {
+		return nil, err
+	}
+	if err := s.Reload(ctx); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// Reload rebuilds the sign-in API (after the sign-in settings changed) and
+// the account grants; sessions and tokens carry on.
+func (s *Service) Reload(ctx context.Context) error {
+	if err := s.rbac.Reload(ctx); err != nil {
+		return fmt.Errorf("signin: grants: %w", err)
+	}
+	u, _ := url.Parse(s.cfg.PublicURL)
+	opts := []webapi.Option{
+		webapi.WithPrefix(s.cfg.Prefix),
+		webapi.WithCookie(session.Cookie{Name: "wisp_session", Secure: u.Scheme == "https"}),
+		webapi.WithIssuer("Wisp"),
+		webapi.WithSealer(s.cfg.Keyring.Sealer(secrets.PurposeTOTP)),
+		webapi.WithThrottle(s.backoff),
+		webapi.WithClock(s.cfg.Now),
+		webapi.WithLogger(s.cfg.Log),
+		webapi.WithSSOPaths("/", "/sign-in"),
+		webapi.WithLoopbackAlias(s.cfg.Dev),
+	}
+	api, err := webapi.New(webapi.Config{PublicURL: s.cfg.PublicURL, Users: s.Accounts, Sessions: s.sessions, RBAC: s.rbac,
+		Domain: accounts.Domain, RecoveryKey: s.recovery, Hasher: s.Hasher, Tokens: s.tokens}, opts...)
+	if err != nil {
+		return fmt.Errorf("signin: %w", err)
+	}
+	s.api.Store(api)
+	return nil
+}
+
+// Grants reloads the account grants, after an account was added or removed.
+func (s *Service) Grants(ctx context.Context) error { return s.rbac.Reload(ctx) }
+
+// Handler serves the sign-in endpoints; mount it at Prefix+"/".
+func (s *Service) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.api.Load().Handler().ServeHTTP(w, r) })
+}
+
+// Guard authenticates a request to the console's API with a session cookie
+// or, when it has an Authorization header, an API token, and refuses it
+// unless the principal holds the permission perm returns for it.
+func (s *Service) Guard(perm func(*http.Request) rbac.Permission) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			api := s.api.Load()
+			chain := api.Browser()
+			if r.Header.Get("Authorization") != "" {
+				chain = api.Bearer()
+			}
+			chain(api.RequirePermission(perm(r))(next)).ServeHTTP(w, r)
+		})
+	}
+}
+
+// TokensOnly is Guard for routes only API clients call (Terralink): a request
+// without a token is refused.
+func (s *Service) TokensOnly(perm func(*http.Request) rbac.Permission) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			api := s.api.Load()
+			api.Bearer()(api.RequirePermission(perm(r))(next)).ServeHTTP(w, r)
+		})
+	}
+}
+
+// RequireRecent is the step-up guard for sensitive routes: a recent password
+// (and, with mfa, second factor) sign-in.
+func (s *Service) RequireRecent(mfa bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			s.api.Load().RequireRecent(mfa)(next).ServeHTTP(w, r)
+		})
+	}
+}
+
+// AreaPermission is the permission a request to the console's API needs:
+// <area>:read for GET and HEAD, <area>:write for the rest, the area being
+// the first path segment after prefix.
+func AreaPermission(prefix string) func(*http.Request) rbac.Permission {
+	return func(r *http.Request) rbac.Permission {
+		rest := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, prefix), "/")
+		area, _, _ := strings.Cut(rest, "/")
+		if area == "" {
+			area = "api"
+		}
+		action := "write"
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			action = "read"
+		}
+		return rbac.Permission{Object: area, Action: action}
+	}
+}
+
+// Actor names who is calling, for the changes it makes: the account's
+// username, and the token when it came with one.
+func Actor(ctx context.Context) string {
+	p, ok := webapi.PrincipalFrom(ctx)
+	if !ok {
+		return ""
+	}
+	if p.FromToken() {
+		return p.Username + " (token)"
+	}
+	return p.Username
+}
+
+// Purge deletes expired sessions, tokens, SSO flows and backoff states every
+// interval until ctx ends.
+func (s *Service) Purge(ctx context.Context, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if _, err := sqlstore.Purge(ctx, s.cfg.DB.DB, s.cfg.Now(), sqlstore.PurgeOptions{}); err != nil && ctx.Err() == nil {
+				s.cfg.Log.Warn("signin: purge", "err", err)
+			}
+		}
+	}
+}
+
+// IssueToken issues an API token for an account (the command line's way to
+// get one, for Terraform or a script): permissions nil means all the owner
+// holds, ttl 0 the default. The raw token is returned once.
+func (s *Service) IssueToken(ctx context.Context, accountID, name string, perms []rbac.Permission, ttl time.Duration) (string, error) {
+	if perms == nil {
+		perms = s.rbac.Permissions(accountID, accounts.Domain)
+	}
+	in := token.IssueInput[webapi.TokenScope]{Name: name, OwnerID: accountID, Scope: webapi.TokenScope{Permissions: perms}}
+	if ttl > 0 {
+		in.TTL = ttl
+	}
+	raw, _, err := s.tokens.Issue(ctx, in)
+	if err != nil {
+		return "", fmt.Errorf("signin: token: %w", err)
+	}
+	return raw, nil
+}
+
+// RevokeSessions ends every session of an account but the one with id
+// except (after an administrator reset its password or second factor, or
+// deleted it).
+func (s *Service) RevokeSessions(ctx context.Context, accountID, except string) error {
+	_, err := s.sessions.RevokeUser(ctx, accountID, except, "admin")
+	return err
+}
+
+const recoveryMeta = "auth.recovery_key"
+
+// recoveryKey returns the key of the recovery codes' digests: 32 random
+// bytes made once and kept in meta, sealed with the keyring.
+func recoveryKey(ctx context.Context, db *store.DB, kr *keyring.Keyring) ([]byte, error) {
+	aad := []byte("meta/" + recoveryMeta)
+	var v string
+	err := db.Read().QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, recoveryMeta).Scan(&v)
+	if err == nil {
+		sealed, err := base64.StdEncoding.DecodeString(v)
+		if err != nil {
+			return nil, fmt.Errorf("signin: recovery key: %w", err)
+		}
+		key, err := kr.Open(secrets.PurposeAuth, aad, sealed)
+		if err != nil {
+			return nil, fmt.Errorf("signin: recovery key: %w", err)
+		}
+		return key, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("signin: recovery key: %w", err)
+	}
+	key := make([]byte, 32)
+	_, _ = rand.Read(key)
+	sealed, err := kr.Seal(secrets.PurposeAuth, aad, key)
+	if err != nil {
+		return nil, fmt.Errorf("signin: recovery key: %w", err)
+	}
+	// Two processes racing keep the first key.
+	if _, err := db.Write().ExecContext(ctx, `INSERT INTO meta (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING`,
+		recoveryMeta, base64.StdEncoding.EncodeToString(sealed), time.Now().UnixMicro()); err != nil {
+		return nil, fmt.Errorf("signin: recovery key: %w", err)
+	}
+	return recoveryKey(ctx, db, kr)
+}
