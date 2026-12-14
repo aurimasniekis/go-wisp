@@ -46,6 +46,7 @@ const (
 	SettingsFront    = "front"
 	SettingsBrain    = "brain"
 	SettingsConvs    = "conversations"
+	SettingsVoice    = "voice"
 	PhrasesUnsayable = "unsayable"
 	PhrasesRegister  = "register"
 )
@@ -122,6 +123,7 @@ func Writes(d Data) []config.Write {
 	add(KindSettings, SettingsFront, 0, c.Settings)
 	add(KindSettings, SettingsBrain, 1, b)
 	add(KindSettings, SettingsConvs, 2, d.Conversations)
+	add(KindSettings, SettingsVoice, 3, d.Voice)
 	return ws
 }
 
@@ -219,6 +221,8 @@ func FromResources(ctx context.Context, q config.Querier) (Data, error) {
 				return json.Unmarshal(r.Doc, &d.Brain)
 			case SettingsConvs:
 				return json.Unmarshal(r.Doc, &d.Conversations)
+			case SettingsVoice:
+				return json.Unmarshal(r.Doc, &d.Voice)
 			default:
 				return errors.New("unknown settings document")
 			}
@@ -285,6 +289,28 @@ func Seed(ctx context.Context, st Stores, d Data, from string) (bool, error) {
 		return false, err
 	}
 	return true, Save(ctx, st, d, from)
+}
+
+// FillSettings writes the settings documents a database seeded before they
+// existed lacks, with their defaults; the others are left as they are.
+func FillSettings(ctx context.Context, st Stores) error {
+	for _, w := range Writes(Data{}) {
+		if w.Kind != KindSettings {
+			continue
+		}
+		_, err := st.Config.Get(ctx, w.Kind, w.ID)
+		if err == nil {
+			continue
+		}
+		if !errors.Is(err, apperr.ErrNotFound) {
+			return err
+		}
+		w.Create = true
+		if _, err := st.Config.Apply(ctx, "setup", w); err != nil && !errors.Is(err, apperr.ErrAlreadyExists) {
+			return fmt.Errorf("setup: fill settings %s: %w", w.ID, err)
+		}
+	}
+	return nil
 }
 
 // Save replaces the stored setup with d: every resource, and a new version

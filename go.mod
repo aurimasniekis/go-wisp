@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	github.com/aurimasniekis/go-x/apperr v0.2.0
+	github.com/aurimasniekis/go-x/audio v0.1.0
 	github.com/aurimasniekis/go-x/auth/oidc v0.2.0
 	github.com/aurimasniekis/go-x/auth/password v0.1.1
 	github.com/aurimasniekis/go-x/auth/rbac v0.1.0
@@ -22,9 +23,11 @@ require (
 	github.com/aurimasniekis/go-x/humakit v0.1.0
 	github.com/aurimasniekis/go-x/keyring v0.2.0
 	github.com/aurimasniekis/go-x/mcpbridge v0.1.0
+	github.com/aurimasniekis/go-x/objstore v0.1.1
 	github.com/aurimasniekis/go-x/pubsub v0.1.0
 	github.com/aurimasniekis/go-x/ratelimit v0.3.0
 	github.com/aurimasniekis/go-x/spa v0.2.0
+	github.com/aurimasniekis/go-x/speech v0.1.0
 	github.com/aurimasniekis/go-x/sqlitedb v0.2.0
 	github.com/aurimasniekis/go-x/sqlkeystore v0.1.0
 	github.com/aurimasniekis/go-x/sqlmigrate v0.2.0
@@ -43,8 +46,11 @@ require (
 require (
 	github.com/aurimasniekis/go-x/audit v0.3.0 // indirect
 	github.com/aurimasniekis/go-x/auth/otp v0.2.0 // indirect
+	github.com/aurimasniekis/go-x/backoff v0.1.0 // indirect
 	github.com/aurimasniekis/go-x/claude/hooks v0.1.0 // indirect
-	github.com/aurimasniekis/go-x/netpolicy v0.1.0 // indirect
+	github.com/aurimasniekis/go-x/netpolicy v0.2.0 // indirect
+	github.com/aurimasniekis/go-x/redact v0.1.0 // indirect
+	github.com/aurimasniekis/go-x/s3 v0.1.0 // indirect
 	github.com/bmatcuk/doublestar/v4 v4.6.1 // indirect
 	github.com/casbin/casbin/v2 v2.135.0 // indirect
 	github.com/casbin/govaluate v1.3.0 // indirect

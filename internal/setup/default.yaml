@@ -39,6 +39,12 @@ conversations:
   idle: 30m
   sources: {}
 
+# Text to speech and speech to text (docs/voice.md). Off until a provider is set:
+#   tts: {provider: elevenlabs, key: ${ELEVENLABS_API_KEY}, voice: <voice id>,
+#         model: eleven_v4_turbo, line_model: eleven_v4}
+#   stt: {provider: elevenlabs, key: ${ELEVENLABS_API_KEY}, live_model: scribe_v3_live, model: scribe_v2}
+voice: {}
+
 # The operator's MCP servers, by name (docs/brain.md, "MCP servers"). None built in.
 mcp: {}
 

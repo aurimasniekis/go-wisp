@@ -68,6 +68,7 @@ export const SETTINGS = [
   { id: 'front', title: 'Front', description: 'The fast talking model, routing, retries and where notes go.' },
   { id: 'brain', title: 'Brain', description: 'The brain\'s model, image, limits, question timeouts and MCP servers.' },
   { id: 'conversations', title: 'Conversations', description: 'When conversations end: the quiet gap, per source.' },
+  { id: 'voice', title: 'Voice', description: 'Text to speech and speech to text: providers, voice, models, and what she says when one is down.' },
 ] as const
 
 export type SettingsId = (typeof SETTINGS)[number]['id']

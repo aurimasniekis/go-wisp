@@ -20,6 +20,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/status"
 	"github.com/aurimasniekis/go-wisp/internal/tools"
+	"github.com/aurimasniekis/go-wisp/internal/voice"
 	defaultpersona "github.com/aurimasniekis/go-wisp/personas/default"
 )
 
@@ -39,7 +40,9 @@ type File struct {
 	MCP tools.Set `yaml:"mcp"`
 	// Conversations sets when conversations end.
 	Conversations *conversation.Settings `yaml:"conversations"`
-	Operator      *persona.Operator      `yaml:"operator"`
+	// Voice sets text to speech and speech to text (docs/voice.md).
+	Voice    *voice.Settings   `yaml:"voice"`
+	Operator *persona.Operator `yaml:"operator"`
 	// Personas are bundles to load, besides the built-in default.
 	Personas []PersonaRef `yaml:"personas"`
 	// Base is a base personality file; empty keeps the built-in one.
@@ -65,6 +68,7 @@ type Data struct {
 	MCP     tools.Set
 	// Conversations sets when conversations end.
 	Conversations conversation.Settings
+	Voice         voice.Settings
 	// BrainPrompt is the brain's instructions; empty means the built-in ones.
 	BrainPrompt string
 	// Prompts names the stored prompt versions the setup holds ("front@3"),
@@ -132,6 +136,9 @@ func (f File) over(d Data, dir string) (Data, error) {
 	if f.Conversations != nil {
 		d.Conversations = *f.Conversations
 	}
+	if f.Voice != nil {
+		d.Voice = *f.Voice
+	}
 	if f.MCP != nil {
 		d.MCP = f.MCP
 	}
@@ -188,7 +195,7 @@ func decode(b []byte, v any) error {
 // Validate reports every inconsistency in d.
 func (d *Data) Validate() error {
 	errs := []error{d.Catalog.Validate(), d.Brain.Validate(), d.MCP.Validate(), d.MCP.Check("brain", d.Brain.MCP),
-		d.Conversations.Validate(), status.Compile(d.Catalog.Status)}
+		d.Conversations.Validate(), d.Voice.Validate(), status.Compile(d.Catalog.Status)}
 	for src := range d.Conversations.Sources {
 		if _, ok := d.Catalog.Source(src); !ok {
 			errs = append(errs, fmt.Errorf("setup: conversations: unknown source %q", src))

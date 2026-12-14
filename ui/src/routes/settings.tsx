@@ -9,7 +9,7 @@ export const Route = createFileRoute('/settings')({ component: Settings })
 function Settings() {
   return (
     <>
-      <PageHeader title="Settings" description="The three settings documents: front, brain and conversations." hub="configuration" />
+      <PageHeader title="Settings" description="The settings documents: front, brain, conversations and voice." hub="configuration" />
       <Stack gap="md">
         {SETTINGS.map((s) => <SettingsDoc key={s.id} id={s.id} />)}
       </Stack>
