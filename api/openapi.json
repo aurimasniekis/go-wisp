@@ -386,6 +386,12 @@
           "playground": {
             "type": "boolean"
           },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/TraceItem"
+            },
+            "type": "array"
+          },
           "source": {
             "type": "string"
           },
@@ -401,6 +407,7 @@
           "items",
           "more",
           "feedback_items",
+          "sessions",
           "id",
           "operator",
           "origin",

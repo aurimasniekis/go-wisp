@@ -1,9 +1,13 @@
 import type { Item } from '@/api/client'
 import { fmtCost, fmtMs } from './format'
+import type { CodeLang } from './highlight'
 import { dataOf, str } from './timeline'
 
-/** A one-line title and an optional text for any item, for the timeline's compact rows. */
-export function describe(it: Item): { title: string; text?: string } {
+/**
+ * A one-line title and an optional text for any item, for the timeline's compact rows; `lang` highlights the text (the
+ * Front's and the brain's envelopes and outputs are tag-shaped).
+ */
+export function describe(it: Item): { title: string; text?: string; lang?: CodeLang } {
   const d = dataOf(it)
   switch (it.type) {
     case 'operator.message':
@@ -13,13 +17,13 @@ export function describe(it: Item): { title: string; text?: string } {
     case 'front.session':
       return { title: `Front session started: ${str(d.model)}${d.prompt_ref ? `, prompt ${str(d.prompt_ref)}` : ''}${d.persona ? `, persona ${str(d.persona)}` : ''}` }
     case 'front.turn':
-      return { title: 'Envelope', text: str(d.envelope) }
+      return { title: 'Envelope', text: str(d.envelope), lang: 'html' }
     case 'front.thinking':
     case 'brain.thinking':
       return { title: 'Thinking', text: str(d.text) }
     case 'front.output': {
       const parts = [`first text ${fmtMs(d.ttft_ms)}`, `total ${fmtMs(d.total_ms)}`, fmtCost(d.cost_usd as number)]
-      return { title: `Output · ${parts.join(' · ')}`, text: str(d.raw) }
+      return { title: `Output · ${parts.join(' · ')}`, text: str(d.raw), lang: 'html' }
     }
     case 'front.rejected':
       return { title: 'Answer sent back', text: Array.isArray(d.problems) ? d.problems.map(str).join('\n') : str(d.raw) }
@@ -51,7 +55,7 @@ export function describe(it: Item): { title: string; text?: string } {
     case 'brain.ask_end':
       return { title: `Question ${str(d.outcome)}`, text: [str(d.question), d.answer ? `Answer: ${str(d.answer)}` : ''].filter(Boolean).join('\n') }
     case 'brain.turn':
-      return { title: d.resumed ? 'Turn (resumed)' : 'Turn', text: str(d.envelope) }
+      return { title: d.resumed ? 'Turn (resumed)' : 'Turn', text: str(d.envelope), lang: 'html' }
     case 'brain.tool_call':
       return { title: toolName(str(d.name)), text: str(d.output) }
     case 'brain.turn_end': {

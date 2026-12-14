@@ -24,6 +24,7 @@
     "@mantine/hooks": "8.3.18",
     "@mantine/notifications": "8.3.18",
     "@tabler/icons-react": "3.49.0",
+    "@tanstack/highlight": "1.2.12",
     "@tanstack/react-form": "1.33.6",
     "@tanstack/react-query": "5.108.6",
     "@tanstack/react-router": "1.171.0",

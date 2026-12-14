@@ -527,7 +527,7 @@ func (s *Supervisor) newSession(thread, purpose, origin, ability, routineID stri
 	s.sessions[thread] = ss
 	s.order = append(s.order, thread)
 	s.emit(ss, "brain.session", map[string]any{"purpose": purpose, "origin": origin, "ability": ability,
-		"routine": routineID, "model": s.cfg.Model, "prompt_ref": s.cfg.PromptRef})
+		"routine": routineID, "model": s.cfg.Model, "prompt_ref": s.cfg.PromptRef, "prompt": s.prompt})
 	return ss
 }
 

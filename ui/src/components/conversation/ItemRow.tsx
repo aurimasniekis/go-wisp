@@ -1,7 +1,9 @@
-import { ActionIcon, Badge, Box, Code, Collapse, Group, ScrollArea, Stack, Text, Tooltip } from '@mantine/core'
+import { ActionIcon, Badge, Box, Collapse, Group, Stack, Text, Tooltip } from '@mantine/core'
 import { IconBraces, IconMessagePlus } from '@tabler/icons-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Item } from '@/api/client'
+import { CodeView } from '@/components/CodeView'
+import { prettyJSON } from '@/lib/highlight'
 import { FeedbackThread } from '@/components/feedback/FeedbackThread'
 import { fmtDateTime, fmtTime } from '@/lib/format'
 import { useConversationView } from './context'
@@ -9,11 +11,7 @@ import classes from './Timeline.module.css'
 
 /** The item's raw record, as stored. */
 export function RawData({ item }: { item: Item }) {
-  return (
-    <ScrollArea.Autosize mah={360} type="auto">
-      <Code block fz="xs">{JSON.stringify(item, null, 2)}</Code>
-    </ScrollArea.Autosize>
-  )
+  return <CodeView code={prettyJSON(item)} lang="json" label="Raw record" />
 }
 
 /**

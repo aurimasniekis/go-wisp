@@ -44,3 +44,65 @@ kbd,
     font-size: 16px !important;
   }
 }
+
+/* Highlighted code (components/CodeView, @tanstack/highlight token classes); the token colours follow the scheme. */
+.wisp-code {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-default-hover);
+  font-family: var(--wisp-mono);
+  font-size: var(--mantine-font-size-xs);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  --th-key: var(--mantine-color-cyan-8);
+  --th-str: var(--mantine-color-green-8);
+  --th-num: var(--mantine-color-orange-8);
+  --th-kw: var(--mantine-color-violet-8);
+  --th-fn: var(--mantine-color-blue-8);
+  --th-del: var(--mantine-color-red-8);
+}
+[data-mantine-color-scheme='dark'] .wisp-code {
+  --th-key: var(--mantine-color-cyan-4);
+  --th-str: var(--mantine-color-green-4);
+  --th-num: var(--mantine-color-orange-4);
+  --th-kw: var(--mantine-color-violet-3);
+  --th-fn: var(--mantine-color-blue-4);
+  --th-del: var(--mantine-color-red-4);
+}
+.wisp-code .th-property,
+.wisp-code .th-attr,
+.wisp-code .th-tag,
+.wisp-code .th-selector,
+.wisp-code .th-variable {
+  color: var(--th-key);
+}
+.wisp-code .th-string,
+.wisp-code .th-code-inline,
+.wisp-code .th-inserted {
+  color: var(--th-str);
+}
+.wisp-code .th-number,
+.wisp-code .th-literal,
+.wisp-code .th-type {
+  color: var(--th-num);
+}
+.wisp-code .th-heading,
+.wisp-code .th-keyword,
+.wisp-code .th-command {
+  color: var(--th-kw);
+  font-weight: 600;
+}
+.wisp-code .th-function,
+.wisp-code .th-link {
+  color: var(--th-fn);
+}
+.wisp-code .th-deleted {
+  color: var(--th-del);
+}
+.wisp-code .th-comment,
+.wisp-code .th-meta,
+.wisp-code .th-operator {
+  color: var(--mantine-color-dimmed);
+}

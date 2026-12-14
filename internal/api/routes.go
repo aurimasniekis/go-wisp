@@ -354,6 +354,10 @@ type ConversationDetail struct {
 	// More is set when the conversation has more items than were returned.
 	More     bool                `json:"more"`
 	Feedback []feedback.Feedback `json:"feedback_items"`
+	// Sessions are the front.session items the conversation's Front turns
+	// ran in, with the system prompt: a session spans many conversations,
+	// so they are not among its items.
+	Sessions []trace.Item `json:"sessions"`
 }
 
 const maxItems = 2000
@@ -411,6 +415,20 @@ func registerConversations(a huma.API, d *Deps) {
 			}
 			if out.Items == nil {
 				out.Items = []trace.Item{}
+			}
+			var spans []string
+			seen := map[string]bool{}
+			for _, it := range out.Items {
+				if it.Type == "front.turn" && it.Parent != "" && !seen[it.Parent] {
+					seen[it.Parent] = true
+					spans = append(spans, it.Parent)
+				}
+			}
+			if out.Sessions, err = trace.Spans(ctx, d.DB, spans, "front.session"); err != nil {
+				return nil, fail(err)
+			}
+			if out.Sessions == nil {
+				out.Sessions = []trace.Item{}
 			}
 			if out.Feedback, err = d.Feedback.List(ctx, feedback.Query{Conversation: c.ID, Limit: 500}); err != nil {
 				return nil, fail(err)

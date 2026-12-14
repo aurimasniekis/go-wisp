@@ -40,6 +40,11 @@ generated from Conventional Commits by the release workflow.
 - The playground's server side: `wisp serve` runs an operator's assistant on demand for the playground page,
   with or without the brain, streams every turn's deliveries and tasks to the page, and flags its conversations
   as playground ones. `wisp chat` and the playground take secrets from the secrets store, then the environment.
+- The conversation page shows what the models were sent: the system prompt of each Front and brain session behind
+  a toggle (the conversation API returns the Front sessions as `sessions`), with envelopes, outputs, tool calls and
+  raw records highlighted by `@tanstack/highlight`.
+- The playground starts with the first message or call, records every input in its run so a page that comes back
+  shows the whole run, and edits the status as a JSON object.
 - Terraform through Terralink: `wisp serve --terralink` publishes the `wisp` Link, with a resource type per
   configuration kind (`id`, a JSON `document`, `position`, `revision`), prompts and write-only secrets, checked by
   the Terralink conformance suite. A resource's document must carry the resource's own id.

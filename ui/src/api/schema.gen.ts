@@ -558,6 +558,7 @@ export interface components {
             /** @enum {string} */
             origin: "operator" | "call" | "brain" | "event" | "api";
             playground: boolean;
+            sessions: components["schemas"]["TraceItem"][];
             source?: string;
             /** Format: date-time */
             started_at: string;

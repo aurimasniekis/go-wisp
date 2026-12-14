@@ -30,7 +30,7 @@ function ConversationPage() {
   const [commenting, setCommenting] = useState<string | null>(null)
   const c = q.data
   const threads = useMemo(() => fb.data?.pages.flatMap((p) => p.items) ?? [], [fb.data])
-  const timeline = useMemo(() => buildTimeline(c?.items ?? []), [c?.items])
+  const timeline = useMemo(() => buildTimeline(c?.items ?? [], c?.sessions ?? []), [c?.items, c?.sessions])
 
   const view = useMemo<ConversationView>(() => {
     const byItem = new Map<string, Thread[]>()

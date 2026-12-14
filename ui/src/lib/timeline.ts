@@ -57,7 +57,11 @@ export type Entry = FrontTurn | BrainThread | Loose
 
 const NOTICES = new Set(['front.rejected', 'front.problem', 'runtime.guard'])
 
-export function buildTimeline(items: Item[]): Entry[] {
+/**
+ * `sessions` are the Front sessions the turns ran in (they belong to no one conversation, so they are not among the
+ * items): each goes before the first turn that ran in it.
+ */
+export function buildTimeline(items: Item[], sessions: Item[] = []): Entry[] {
   // Spans a brain.turn started, and spans the Front or the operator worked in.
   const brainSpans = new Map<string, string>()
   const frontSpans = new Set<string>()
@@ -126,7 +130,16 @@ export function buildTimeline(items: Item[]): Entry[] {
     }
     out.push({ kind: 'item', item: it })
   }
-  return out
+  if (!sessions.length) return out
+  const bySpan = new Map(sessions.map((s) => [s.span ?? '', s]))
+  const placed = new Set<string>()
+  return out.flatMap((e): Entry[] => {
+    const parent = e.kind === 'turn' ? e.turn?.parent : undefined
+    const s = parent ? bySpan.get(parent) : undefined
+    if (!s || !parent || placed.has(parent)) return [e]
+    placed.add(parent)
+    return [{ kind: 'item', item: s }, e]
+  })
 }
 
 /** The item's data as an object (items read back hold it as JSON). */

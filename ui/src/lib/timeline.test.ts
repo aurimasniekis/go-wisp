@@ -58,6 +58,16 @@ describe('buildTimeline', () => {
     expect(tl.flatMap(entryItems)).toHaveLength(items.length)
   })
 
+  it('puts each Front session before the first turn that ran in it', () => {
+    const s = item('front.session', { span: 'S', data: { prompt: 'You are the Front.' } })
+    const tl = buildTimeline([
+      item('operator.message', { span: 'A' }), item('front.turn', { span: 'A', parent: 'S' }),
+      item('operator.message', { span: 'B' }), item('front.turn', { span: 'B', parent: 'S' }),
+    ], [s])
+    expect(tl.map((e) => e.kind)).toEqual(['item', 'turn', 'turn'])
+    expect(tl[0]).toEqual({ kind: 'item', item: s })
+  })
+
   it('groups a turn whose front.turn item came after its message', () => {
     const tl = buildTimeline([item('operator.message', { span: 'X' }), item('front.problem', { span: 'X' })])
     expect(tl).toHaveLength(1)

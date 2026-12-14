@@ -214,10 +214,14 @@ func TestConversationsAndFeedback(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
+	// The Front session starts before any message: it belongs to no conversation, and the page gets it with the
+	// turns that ran in it.
+	tr.Emit(trace.Item{ID: trace.NewID(now), TS: now, Trace: "me", Span: "s1", Type: "front.session", Actor: trace.Actor{Kind: trace.ActorFront},
+		Data: map[string]any{"prompt": "You are the Front."}})
 	msg := trace.Item{ID: trace.NewID(now), TS: now, Trace: "me", Span: "t1", Type: "operator.message", Source: "telegram_chat",
 		Actor: trace.Actor{Kind: trace.ActorOperator}, Data: map[string]any{"text": "hello"}}
 	tr.Emit(msg)
-	tr.Emit(trace.Item{ID: trace.NewID(now), TS: now, Trace: "me", Span: "t1", Type: "front.turn", Actor: trace.Actor{Kind: trace.ActorFront}})
+	tr.Emit(trace.Item{ID: trace.NewID(now), TS: now, Trace: "me", Span: "t1", Parent: "s1", Type: "front.turn", Actor: trace.Actor{Kind: trace.ActorFront}})
 	tr.Close()
 	items.Close()
 
@@ -230,6 +234,9 @@ func TestConversationsAndFeedback(t *testing.T) {
 	st, _, full := c.do("GET", "/conversations/"+id, nil)
 	if st != 200 || len(full["items"].([]any)) != 2 || full["summary"].(map[string]any)["first"] != "hello" {
 		t.Fatalf("get: %d %v", st, full)
+	}
+	if s := full["sessions"].([]any); len(s) != 1 || s[0].(map[string]any)["data"].(map[string]any)["prompt"] != "You are the Front." {
+		t.Errorf("sessions: %v", full["sessions"])
 	}
 	itemID := full["items"].([]any)[1].(map[string]any)["id"].(string)
 	if st, _, _ := c.do("POST", "/feedback", map[string]any{"conversation": id}); st != http.StatusUnprocessableEntity {

@@ -2,6 +2,8 @@ import { Badge, Box, Button, Card, Collapse, Group, Stack, Text } from '@mantine
 import { IconAlertTriangle, IconBrain, IconChevronDown, IconChevronRight, IconMessages, IconTool } from '@tabler/icons-react'
 import { useState, type ReactNode } from 'react'
 import type { Item } from '@/api/client'
+import { CodeView } from '@/components/CodeView'
+import { prettyJSON } from '@/lib/highlight'
 import { fmtCost, fmtMs } from '@/lib/format'
 import { blockTitle, describe, toolName } from '@/lib/items'
 import { dataOf, isProblem, str, type BrainThread, type BrainTurn, type FrontTurn } from '@/lib/timeline'
@@ -9,16 +11,41 @@ import { useConversationView } from './context'
 import { ItemRow } from './ItemRow'
 import classes from './Timeline.module.css'
 
-/** A compact row: the item's title and text. */
+/** A compact row: the item's title and text, and a session's system prompt behind a toggle. */
 export function Line({ item }: { item: Item }) {
-  const { title, text } = describe(item)
+  const { title, text, lang } = describe(item)
   const bad = isProblem(item)
+  const prompt = str(dataOf(item).prompt)
   return (
     <ItemRow item={item} compact>
       <Text size="xs" fw={600} c={bad ? 'urgent.4' : 'dimmed'}>{title}</Text>
-      {text && <pre className={classes.pre}>{text}</pre>}
+      {text && (lang ? <CodeView code={text} lang={lang} /> : <pre className={classes.pre}>{text}</pre>)}
+      {prompt && <SystemPrompt prompt={prompt} />}
     </ItemRow>
   )
+}
+
+/** The system prompt a session ran with, as recorded when it started. */
+function SystemPrompt({ prompt }: { prompt: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Group><Toggle open={open} onClick={() => setOpen((o) => !o)}>System prompt ({prompt.length.toLocaleString()} characters)</Toggle></Group>
+      <Collapse in={open}>{open && <CodeView code={prompt} lang="markdown" mah="70vh" label="System prompt" />}</Collapse>
+    </>
+  )
+}
+
+/** A tool's output: pretty JSON when it is JSON, else as it came. */
+function ToolOutput({ text }: { text: string }) {
+  if (!text) return <pre className={classes.pre}>—</pre>
+  try {
+    const v: unknown = JSON.parse(text)
+    if (v && typeof v === 'object') return <CodeView code={prettyJSON(v)} lang="json" />
+  } catch {
+    // not JSON
+  }
+  return <pre className={classes.pre}>{text}</pre>
 }
 
 function Toggle({ open, onClick, children }: { open: boolean; onClick: () => void; children: ReactNode }) {
@@ -116,9 +143,9 @@ function ToolCall({ item }: { item: Item }) {
         {open && (
           <Stack gap={4} className={classes.rail} mt={4}>
             <Text size="xs" c="dimmed">Input</Text>
-            <pre className={classes.pre}>{JSON.stringify(d.input ?? {}, null, 2)}</pre>
+            <CodeView code={prettyJSON(d.input ?? {})} lang="json" />
             <Text size="xs" c={err ? 'urgent.4' : 'dimmed'}>Output</Text>
-            <pre className={classes.pre}>{str(d.output) || '—'}</pre>
+            <ToolOutput text={str(d.output)} />
           </Stack>
         )}
       </Collapse>

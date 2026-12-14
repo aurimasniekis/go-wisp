@@ -188,6 +188,10 @@ model call is needed.
 - **Conversations:** a list, filterable by operator, source, origin, date, feedback and problems.
 - **Conversation page:** a timeline of every item, nested by span: messages, Front turns with their envelope and
   output, tasks, brain sessions with their thinking and tool calls, notes, and deliveries.
+- **What the models were sent:** each Front session the conversation's turns ran in (a session spans many
+  conversations, so the API returns them beside the items, as `sessions`) and each brain session, with the system
+  prompt it was given behind a toggle. Envelopes, outputs, tool calls and raw records are highlighted
+  (`@tanstack/highlight`, as in go-spaceman): JSON for records, Markdown for prompts, tags for envelopes.
 
 ## Feedback
 
@@ -235,7 +239,8 @@ Real speech to text and text to speech come with the gateways, through go-x `spe
 
 **Controls:**
 
-- **Status:** place, activity, audio and quiet, which change how the Front routes and words things.
+- **Status:** a JSON object of the operator's status (field → value), with the setup's status fields listed for
+  reference. The Front refuses a field or value it does not know.
 - **Brain:** send a Pulse event, set a state, wake a session, and see the operator's brain sessions with their
   holds.
 
@@ -247,10 +252,13 @@ handles tasks the way `wisp chat --brain=false` does, printing them instead of r
 
 **How it runs:** `wisp serve` keeps at most one playground assistant per operator (`--playground=false` turns
 the playground off). `POST /api/v1/playground/{operator}/start` builds it from the stored setup, with or without
-the brain; starting it again after a configuration change picks the change up. The page sends messages, status
+the brain; starting it again after a configuration change picks the change up. The page starts it with the first
+message or call (with the brain if its switch is on), so pressing Start is only needed to drive the brain first. The page sends messages, status
 and calls (`/send`, `/status`, `/live`), drives the brain (`/brain/event`, `/brain/state`, `/brain/wake`,
-`/brain/sessions`), and follows `/api/v1/playground/{operator}/events`, a Server-Sent Events stream of every
-turn's deliveries, tasks and problems, including the turns the brain's notes cause. The playground's
+`/brain/sessions`), and follows `/api/v1/playground/{operator}/events`, a Server-Sent Events stream of everything
+in the run: what the page sent (messages, calls, status, brain events, states and wakes) and every turn's
+deliveries, tasks and problems, including the turns the brain's notes cause. The run keeps its last 500 events
+and the stream replays them, so a page that comes back shows the whole run again. The playground's
 conversations are tracked apart from real ones, so a real message never joins a playground conversation.
 `wisp chat` and the playground run the same assistant code; both take the brain's credential and the MCP
 servers' `${NAME}` values from the secrets store first, then from the environment.

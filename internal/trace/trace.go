@@ -209,6 +209,39 @@ func List(ctx context.Context, db *store.DB, q Query) ([]Item, error) {
 	return out, rows.Err()
 }
 
+// Spans returns the items of the given types in the given spans, in order;
+// a conversation's page uses it for the sessions its turns ran in, which
+// belong to no one conversation.
+func Spans(ctx context.Context, db *store.DB, spans []string, types ...string) ([]Item, error) {
+	if len(spans) == 0 {
+		return nil, nil
+	}
+	sj, err := json.Marshal(spans)
+	if err != nil {
+		return nil, err
+	}
+	tj, err := json.Marshal(types)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.Read().QueryContext(ctx, `SELECT id, ts, trace, span, parent, caused_by, actor, type, source, thread, conversation, data
+		FROM items WHERE span IN (SELECT value FROM json_each(?)) AND (json_array_length(?) = 0 OR type IN (SELECT value FROM json_each(?)))
+		ORDER BY id`, string(sj), string(tj), string(tj))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Item
+	for rows.Next() {
+		it, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
 func scan(rows *sql.Rows) (Item, error) {
 	var it Item
 	var ts int64
