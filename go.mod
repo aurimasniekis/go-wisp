@@ -9,10 +9,12 @@ require (
 	github.com/aurimasniekis/go-x/cron v0.1.0
 	github.com/aurimasniekis/go-x/hostexec v0.3.0
 	github.com/aurimasniekis/go-x/mcpbridge v0.1.0
+	github.com/aurimasniekis/go-x/sqlitedb v0.2.0
+	github.com/aurimasniekis/go-x/sqlmigrate v0.2.0
 	github.com/aurimasniekis/go-x/ulid v0.1.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	gopkg.in/yaml.v3 v3.0.1
-	modernc.org/sqlite v1.61.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
@@ -30,7 +32,7 @@ require (
 	golang.org/x/sync v0.24.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
-	modernc.org/libc v1.79.0 // indirect
+	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 )

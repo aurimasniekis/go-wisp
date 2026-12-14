@@ -55,7 +55,7 @@ func Save(ctx context.Context, db *store.DB, d Data, from string) error {
 		return fmt.Errorf("setup: %w", err)
 	}
 	sum := sha256.Sum256(whole)
-	return db.Tx(ctx, func(tx *sql.Tx) error {
+	return db.Tx(ctx, "setup.save", func(tx *store.Tx) error {
 		for _, q := range []string{`DELETE FROM operators`, `DELETE FROM personas`, `DELETE FROM setup`} {
 			if _, err := tx.ExecContext(ctx, q); err != nil {
 				return err
@@ -109,7 +109,7 @@ func Save(ctx context.Context, db *store.DB, d Data, from string) error {
 func Info(ctx context.Context, db *store.DB) (Seeded, error) {
 	var s Seeded
 	var v string
-	err := db.R.QueryRowContext(ctx, `SELECT value FROM setup WHERE key = 'seeded'`).Scan(&v)
+	err := db.Read().QueryRowContext(ctx, `SELECT value FROM setup WHERE key = 'seeded'`).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s, ErrNotSeeded
 	}
@@ -136,7 +136,7 @@ func Load(ctx context.Context, db *store.DB) (Data, error) {
 	later := map[string]bool{"brain": true, "mcp": true}
 	for key, v := range targets {
 		var raw string
-		err := db.R.QueryRowContext(ctx, `SELECT value FROM setup WHERE key = ?`, key).Scan(&raw)
+		err := db.Read().QueryRowContext(ctx, `SELECT value FROM setup WHERE key = ?`, key).Scan(&raw)
 		if later[key] && errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -177,7 +177,7 @@ func Load(ctx context.Context, db *store.DB) (Data, error) {
 }
 
 func rows(ctx context.Context, db *store.DB, q string, fn func(a, b string) error) error {
-	rs, err := db.R.QueryContext(ctx, q)
+	rs, err := db.Read().QueryContext(ctx, q)
 	if err != nil {
 		return err
 	}

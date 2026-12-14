@@ -194,7 +194,7 @@ func TestSeedAndLoad(t *testing.T) {
 
 	// A setup stored before the brain and mcp sections existed gets the
 	// built-in ones.
-	if _, err := db.W.ExecContext(t.Context(), `DELETE FROM setup WHERE key IN ('brain', 'mcp')`); err != nil {
+	if _, err := db.Write().ExecContext(t.Context(), `DELETE FROM setup WHERE key IN ('brain', 'mcp')`); err != nil {
 		t.Fatal(err)
 	}
 	if got, err = setup.Load(t.Context(), db); err != nil || got.Brain.Model != "sonnet" || len(got.MCP) != 0 {

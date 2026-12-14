@@ -157,7 +157,7 @@ func Insert(ctx context.Context, db *store.DB, it Item) error {
 			return fmt.Errorf("trace: item %s data: %w", it.Type, err)
 		}
 	}
-	_, err = db.W.ExecContext(ctx, `INSERT INTO items (id, ts, trace, span, parent, caused_by, actor, type, source, thread, data)
+	_, err = db.Write().ExecContext(ctx, `INSERT INTO items (id, ts, trace, span, parent, caused_by, actor, type, source, thread, data)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		it.ID, it.TS.UnixMilli(), it.Trace, it.Span, it.Parent, string(caused), string(actor), it.Type, it.Source, it.Thread, string(data))
 	return err
@@ -185,7 +185,7 @@ func List(ctx context.Context, db *store.DB, q Query) ([]Item, error) {
 	if q.Limit <= 0 {
 		q.Limit = 100
 	}
-	rows, err := db.R.QueryContext(ctx, `SELECT id, ts, trace, span, parent, caused_by, actor, type, source, thread, data
+	rows, err := db.Read().QueryContext(ctx, `SELECT id, ts, trace, span, parent, caused_by, actor, type, source, thread, data
 		FROM items WHERE (? = '' OR trace = ?) AND id > ? ORDER BY id LIMIT ?`, q.Trace, q.Trace, q.After, q.Limit)
 	if err != nil {
 		return nil, err

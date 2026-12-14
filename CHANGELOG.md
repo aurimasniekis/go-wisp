@@ -21,6 +21,8 @@ generated from Conventional Commits by the release workflow.
   container image (`make brain-image`), with `/event`, `/state`, `/wake` and `/sessions` to drive the brain by
   hand.
 - `operator.zone`: the operator's time zone; the Front and the brain show times in it.
+- The database is opened with go-x `sqlitedb` and migrated with go-x `sqlmigrate`. Databases made before this
+  change must be made again (`wisp seed`).
 - The setup's `mcp` section: the operator's MCP servers, with secrets referred to as `${NAME}` and taken from
   wisp's environment, and per-server deny lists. `brain.mcp` names the servers brain sessions get; each launch
   receives them through a go-x `claude/settings` profile, which now configures the whole brain launch (prompt,
