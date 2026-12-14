@@ -22,9 +22,11 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/api"
 	"github.com/aurimasniekis/go-wisp/internal/config"
 	"github.com/aurimasniekis/go-wisp/internal/feedback"
+	"github.com/aurimasniekis/go-wisp/internal/playground"
 	"github.com/aurimasniekis/go-wisp/internal/prompts"
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/ui"
 )
 
@@ -39,6 +41,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	addr := fs.String("addr", "127.0.0.1:8740", "address to listen on")
 	dev := fs.Bool("dev", false, "development: requests from this machine need no token, and a key-encryption key is kept next to the database")
 	uiDir := fs.String("ui-dir", "", "serve the web UI from this directory instead of the embedded build")
+	withPlayground := fs.Bool("playground", true, "serve the playground, which runs operators' assistants on demand (real model calls)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -82,6 +85,12 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		d.Secrets = secrets.New(conn, kr, feed)
 	}
 
+	if *withPlayground {
+		items := trace.NewDBSink(conn, log)
+		defer items.Close()
+		d.Playground = playground.New(playground.Config{DB: conn, Items: items, Lookup: lookupFrom(ctx, d.Secrets), Log: log})
+		defer func() { _ = d.Playground.Close() }()
+	}
 	apiHandler, _ := api.Handler(d)
 	site, err := webUI(*uiDir)
 	if err != nil {

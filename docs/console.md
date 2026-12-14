@@ -244,6 +244,16 @@ and commented on as above.
 Brain sessions in the playground use the operator's real MCP servers. The page says so. A "brain off" switch
 handles tasks the way `wisp chat --brain=false` does, printing them instead of running them.
 
+**How it runs:** `wisp serve` keeps at most one playground assistant per operator (`--playground=false` turns
+the playground off). `POST /api/v1/playground/{operator}/start` builds it from the stored setup, with or without
+the brain; starting it again after a configuration change picks the change up. The page sends messages, status
+and calls (`/send`, `/status`, `/live`), drives the brain (`/brain/event`, `/brain/state`, `/brain/wake`,
+`/brain/sessions`), and follows `/api/v1/playground/{operator}/events`, a Server-Sent Events stream of every
+turn's deliveries, tasks and problems, including the turns the brain's notes cause. The playground's
+conversations are tracked apart from real ones, so a real message never joins a playground conversation.
+`wisp chat` and the playground run the same assistant code; both take the brain's credential and the MCP
+servers' `${NAME}` values from the secrets store first, then from the environment.
+
 ## Terraform
 
 Terraform manages the configuration through Terralink (`terraform-provider-terralink`, SDK `v0.2.0`), as go-orbit

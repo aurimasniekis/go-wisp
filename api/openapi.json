@@ -17,6 +17,201 @@
         ],
         "type": "object"
       },
+      "BrainQuestion": {
+        "additionalProperties": false,
+        "properties": {
+          "asked": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "default": {
+            "type": "string"
+          },
+          "expires": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "urgency": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "urgency",
+          "asked",
+          "expires",
+          "note"
+        ],
+        "type": "object"
+      },
+      "BrainSessionView": {
+        "additionalProperties": false,
+        "properties": {
+          "ability": {
+            "type": "string"
+          },
+          "claude_id": {
+            "type": "string"
+          },
+          "cost_usd": {
+            "format": "double",
+            "type": "number"
+          },
+          "error": {
+            "type": "string"
+          },
+          "notes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "question": {
+            "$ref": "#/components/schemas/BrainQuestion"
+          },
+          "routine": {
+            "type": "string"
+          },
+          "started": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "subs": {
+            "items": {
+              "$ref": "#/components/schemas/BrainSub"
+            },
+            "type": "array"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "thread": {
+            "type": "string"
+          },
+          "timers": {
+            "items": {
+              "$ref": "#/components/schemas/BrainTimer"
+            },
+            "type": "array"
+          },
+          "turns": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "watches": {
+            "items": {
+              "$ref": "#/components/schemas/BrainWatch"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "thread",
+          "purpose",
+          "origin",
+          "started",
+          "state",
+          "turns",
+          "notes",
+          "cost_usd"
+        ],
+        "type": "object"
+      },
+      "BrainSub": {
+        "additionalProperties": false,
+        "properties": {
+          "filter": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "id": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "once": {
+            "type": "boolean"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "subject",
+          "note",
+          "once"
+        ],
+        "type": "object"
+      },
+      "BrainTimer": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "cron": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "note"
+        ],
+        "type": "object"
+      },
+      "BrainWatch": {
+        "additionalProperties": false,
+        "properties": {
+          "cond": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "once": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "cond",
+          "note",
+          "once"
+        ],
+        "type": "object"
+      },
       "ConfigResource": {
         "additionalProperties": false,
         "properties": {
@@ -311,6 +506,32 @@
         ],
         "type": "object"
       },
+      "EventInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/EventInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "data": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "subject": {
+            "description": "Such as evt.home.door.opened",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject"
+        ],
+        "type": "object"
+      },
       "Feedback": {
         "additionalProperties": false,
         "properties": {
@@ -497,6 +718,33 @@
         ],
         "type": "object"
       },
+      "ListInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/ListInfo.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlaygroundInfo"
+            },
+            "type": "array"
+          },
+          "next_before": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "ListPrompt": {
         "additionalProperties": false,
         "properties": {
@@ -578,6 +826,33 @@
         ],
         "type": "object"
       },
+      "ListSessionView": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/ListSessionView.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BrainSessionView"
+            },
+            "type": "array"
+          },
+          "next_before": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "ListThread": {
         "additionalProperties": false,
         "properties": {
@@ -602,6 +877,231 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "LiveInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/LiveInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "active"
+        ],
+        "type": "object"
+      },
+      "PlaygroundDeliveryView": {
+        "additionalProperties": false,
+        "properties": {
+          "bubble": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "reply",
+              "send",
+              "call"
+            ],
+            "type": "string"
+          },
+          "note": {
+            "type": "boolean"
+          },
+          "re": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "target",
+          "note",
+          "text"
+        ],
+        "type": "object"
+      },
+      "PlaygroundEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/PlaygroundEvent.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "cause": {
+            "description": "What started the turn: the page, or the brain's notes",
+            "enum": [
+              "message",
+              "status",
+              "live",
+              "note"
+            ],
+            "type": "string"
+          },
+          "deliveries": {
+            "items": {
+              "$ref": "#/components/schemas/PlaygroundDeliveryView"
+            },
+            "type": "array"
+          },
+          "error": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "turn",
+              "error"
+            ],
+            "type": "string"
+          },
+          "problems": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/PlaygroundTaskView"
+            },
+            "type": "array"
+          },
+          "turn": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "at",
+          "kind",
+          "cause",
+          "deliveries",
+          "tasks",
+          "problems"
+        ],
+        "type": "object"
+      },
+      "PlaygroundInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/PlaygroundInfo.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "brain": {
+            "description": "Whether the brain runs; without it tasks are only shown",
+            "type": "boolean"
+          },
+          "live": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "mcp": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "operator": {
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "states": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "status": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "operator",
+          "brain",
+          "started_at",
+          "sources",
+          "status",
+          "live",
+          "states"
+        ],
+        "type": "object"
+      },
+      "PlaygroundTaskView": {
+        "additionalProperties": false,
+        "properties": {
+          "ability": {
+            "type": "string"
+          },
+          "new": {
+            "type": "boolean"
+          },
+          "ran": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          },
+          "thread": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "thread",
+          "new",
+          "text",
+          "ran"
         ],
         "type": "object"
       },
@@ -912,6 +1412,40 @@
         ],
         "type": "object"
       },
+      "SendInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/SendInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "stt_conf": {
+            "description": "Speech-to-text confidence, for spoken sources",
+            "format": "double",
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "text": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "text"
+        ],
+        "type": "object"
+      },
       "SetupSeeded": {
         "additionalProperties": false,
         "properties": {
@@ -930,6 +1464,79 @@
           "at",
           "from",
           "hash"
+        ],
+        "type": "object"
+      },
+      "StartInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/StartInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "brain": {
+            "description": "Run the brain (its sessions use the operator's real MCP servers)",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "brain"
+        ],
+        "type": "object"
+      },
+      "StateInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/StateInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "name": {
+            "description": "Such as home.away",
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ],
+        "type": "object"
+      },
+      "StatusInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/StatusInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "status": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The whole status: place, activity, audio, quiet, ...",
+            "type": "object"
+          }
+        },
+        "required": [
+          "status"
         ],
         "type": "object"
       },
@@ -1127,6 +1734,31 @@
           "trace",
           "actor",
           "type"
+        ],
+        "type": "object"
+      },
+      "WakeInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/WakeInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "thread": {
+            "description": "A session's thread; empty starts a new session if a routine takes it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
         ],
         "type": "object"
       }
@@ -1720,6 +2352,448 @@
         "summary": "Move a comment's state, or change its resolution or labels",
         "tags": [
           "Feedback"
+        ]
+      }
+    },
+    "/playground": {
+      "get": {
+        "operationId": "list-playgrounds",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListInfo"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "The running playgrounds",
+        "tags": [
+          "Playground"
+        ]
+      }
+    },
+    "/playground/{operator}/brain/event": {
+      "post": {
+        "operationId": "playground-event",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Send the brain a Pulse event",
+        "tags": [
+          "Playground"
+        ]
+      }
+    },
+    "/playground/{operator}/brain/sessions": {
+      "get": {
+        "operationId": "playground-sessions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListSessionView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "The brain's sessions with their holds",
+        "tags": [
+          "Playground"
+        ]
+      }
+    },
+    "/playground/{operator}/brain/state": {
+      "post": {
+        "operationId": "playground-state",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StateInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Change a Pulse state for the brain",
+        "tags": [
+          "Playground"
+        ]
+      }
+    },
+    "/playground/{operator}/brain/wake": {
+      "post": {
+        "operationId": "playground-wake",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WakeInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Send the brain an outside system's message",
+        "tags": [
+          "Playground"
+        ]
+      }
+    },
+    "/playground/{operator}/live": {
+      "post": {
+        "operationId": "playground-live",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaygroundEvent"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Start or end a call on a live source",
+        "tags": [
+          "Playground"
+        ]
+      }
+    },
+    "/playground/{operator}/send": {
+      "post": {
+        "operationId": "playground-send",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaygroundEvent"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Say something on a source; the answer is the turn's event (it also goes to the event stream)",
+        "tags": [
+          "Playground"
+        ]
+      }
+    },
+    "/playground/{operator}/start": {
+      "post": {
+        "operationId": "start-playground",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaygroundInfo"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Start an operator's playground with the stored setup, or return the running one",
+        "tags": [
+          "Playground"
+        ]
+      }
+    },
+    "/playground/{operator}/status": {
+      "post": {
+        "operationId": "playground-status",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatusInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaygroundEvent"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Replace the operator's status",
+        "tags": [
+          "Playground"
+        ]
+      }
+    },
+    "/playground/{operator}/stop": {
+      "post": {
+        "operationId": "stop-playground",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Stop an operator's playground",
+        "tags": [
+          "Playground"
         ]
       }
     },

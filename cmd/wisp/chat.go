@@ -14,12 +14,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aurimasniekis/go-wisp/internal/assistant"
 	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/conversation"
 	"github.com/aurimasniekis/go-wisp/internal/front"
-	"github.com/aurimasniekis/go-wisp/internal/front/claude"
-	"github.com/aurimasniekis/go-wisp/internal/hub"
-	"github.com/aurimasniekis/go-wisp/internal/prompts"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
@@ -58,13 +56,6 @@ func chatCmd(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 	if err != nil {
 		return err
 	}
-	c, p, o, err := d.For(*operatorID)
-	if err != nil {
-		return err
-	}
-	if _, ok := c.Source(*source); !ok {
-		return fmt.Errorf("unknown source %q", *source)
-	}
 	items := trace.NewDBSink(conn, nil)
 	defer items.Close()
 	sink, err := conversation.New(ctx, conversation.Config{DB: conn, Next: items, Settings: d.Conversations})
@@ -75,46 +66,27 @@ func chatCmd(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 	sweepCtx, stopSweep := context.WithCancel(ctx)
 	defer stopSweep()
 	go sink.Run(sweepCtx, time.Minute)
-	fcfg := front.Config{Catalog: c, Persona: p, Operator: o, Sink: sink,
-		Start: claude.Starter(claude.Config{Bare: c.Settings.Bare, MaxBudgetUSD: c.Settings.MaxBudgetUSD})}
-	ch := &chat{c: c, out: out, source: *source, status: front.Status{}, states: map[string]string{}}
-
-	loc, err := o.Location()
+	ch := &chat{out: out, source: *source, status: front.Status{}, states: map[string]string{}}
+	lookup, err := secretLookup(ctx, conn, *db)
 	if err != nil {
 		return err
 	}
-	ch.loc = loc
-	var brainNote string
-	if *withBrain && d.Brain.Image != "" {
-		eng, stop, err := startBrain(ctx, d)
-		if err != nil {
-			return fmt.Errorf("brain: %w (--brain=false talks to the Front alone)", err)
-		}
-		defer func() { _ = stop() }()
-		h, err := hub.New(hub.Config{Front: fcfg, Deliver: ch.deliver,
-			Brain: brain.Config{Engine: eng, Model: d.Brain.Model, Location: loc, TurnTimeout: d.Brain.TurnTimeout,
-				AskWait: d.Brain.AskWait, Routines: d.Brain.Routines, Prompt: d.BrainPrompt, PromptRef: d.Prompts[prompts.Brain]}})
-		if err != nil {
-			return err
-		}
-		defer func() { _ = h.Close() }()
-		runCtx, cancel := context.WithCancel(ctx)
-		done := make(chan struct{})
-		go func() { defer close(done); h.Run(runCtx) }()
-		defer func() { cancel(); <-done }()
-		ch.h, ch.hub = h, h
+	a, err := assistant.Start(ctx, d, assistant.Options{Operator: *operatorID, Sink: sink, Brain: *withBrain, Deliver: ch.deliver, Lookup: lookup})
+	if err != nil {
+		return fmt.Errorf("%w (--brain=false talks to the Front alone)", err)
+	}
+	defer func() { _ = a.Close() }()
+	if _, ok := a.Catalog.Source(*source); !ok {
+		return fmt.Errorf("unknown source %q", *source)
+	}
+	ch.h, ch.brain, ch.c, ch.loc = a, a.Brain(), a.Catalog, a.Location
+	p, o := a.Persona, a.Operator
+	brainNote := " The brain is off (--brain=false, or no image in the setup): tasks are only printed."
+	if ch.brain != nil {
 		brainNote = fmt.Sprintf(" The brain runs in %s.", d.Brain.Image)
 		if len(d.Brain.MCP) > 0 {
 			brainNote += fmt.Sprintf(" Its sessions get the MCP servers %s.", strings.Join(d.Brain.MCP, ", "))
 		}
-	} else {
-		f, err := front.New(fcfg)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = f.Close() }()
-		ch.h = f
-		brainNote = " The brain is off (--brain=false, or no image in the setup): tasks are only printed."
 	}
 
 	ch.printf("%s, talking to %s as %s on %s.%s /help for commands.\n", p.Name, o.CallAs, o.ID, *source, brainNote)
@@ -142,7 +114,7 @@ type handler interface {
 
 type chat struct {
 	h      handler
-	hub    *hub.Hub // nil without the brain
+	brain  *brain.Supervisor // nil without the brain
 	c      front.Catalog
 	source string
 	status front.Status
@@ -224,7 +196,7 @@ func (ch *chat) line(ctx context.Context, line string) (bool, error) {
 		}
 		return false, ch.turn(ctx, front.Input{Live: map[string]bool{words[0]: words[1] == "on"}})
 	case "/event", "/state", "/wake", "/sessions":
-		if ch.hub == nil {
+		if ch.brain == nil {
 			return false, fmt.Errorf("%s needs the brain", cmd)
 		}
 		return false, ch.brainCmd(cmd, rest, words)
@@ -290,7 +262,7 @@ func (ch *chat) print(out front.Output) {
 // brainCmd fires a Pulse event, a state change or an outside message by
 // hand, or lists the brain's sessions.
 func (ch *chat) brainCmd(cmd, rest string, words []string) error {
-	b := ch.hub.Brain()
+	b := ch.brain
 	switch cmd {
 	case "/event":
 		subject, raw, _ := strings.Cut(strings.TrimSpace(rest), " ")

@@ -37,6 +37,9 @@ generated from Conventional Commits by the release workflow.
   described in `api/openapi.json`, and the web UI. Clients send `WISP_API_TOKEN`; `--dev` lets this machine in
   without one until sign-in arrives. `wisp feedback list|show|resolve|ack` reads operators' feedback back, with
   the conversation it is about, to improve the prompts.
+- The playground's server side: `wisp serve` runs an operator's assistant on demand for the playground page,
+  with or without the brain, streams every turn's deliveries and tasks to the page, and flags its conversations
+  as playground ones. `wisp chat` and the playground take secrets from the secrets store, then the environment.
 - `operator.zone`: the operator's time zone; the Front and the brain show times in it.
 - The database is opened with go-x `sqlitedb` and migrated with go-x `sqlmigrate`. Databases made before this
   change must be made again (`wisp seed`).

@@ -178,7 +178,7 @@ func New(ctx context.Context, cfg Config) (*Tracker, error) {
 
 func (t *Tracker) load(ctx context.Context) error {
 	rows, err := t.cfg.DB.Read().QueryContext(ctx, `SELECT id, operator, origin, source, started_at, last_at, follows, live, summary
-		FROM conversations WHERE ended_at IS NULL`)
+		FROM conversations WHERE ended_at IS NULL AND playground = ?`, t.cfg.Playground)
 	if err != nil {
 		return fmt.Errorf("conversation: load: %w", err)
 	}
@@ -202,7 +202,8 @@ func (t *Tracker) load(ctx context.Context) error {
 	}
 	// The threads of open conversations.
 	trows, err := t.cfg.DB.Read().QueryContext(ctx, `SELECT i.thread, i.conversation, MAX(i.id) FROM items i
-		JOIN conversations c ON c.id = i.conversation AND c.ended_at IS NULL WHERE i.thread != '' GROUP BY i.thread`)
+		JOIN conversations c ON c.id = i.conversation AND c.ended_at IS NULL AND c.playground = ? WHERE i.thread != '' GROUP BY i.thread`,
+		t.cfg.Playground)
 	if err != nil {
 		return fmt.Errorf("conversation: load threads: %w", err)
 	}

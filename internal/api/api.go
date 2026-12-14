@@ -23,6 +23,7 @@ import (
 
 	"github.com/aurimasniekis/go-wisp/internal/config"
 	"github.com/aurimasniekis/go-wisp/internal/feedback"
+	"github.com/aurimasniekis/go-wisp/internal/playground"
 	"github.com/aurimasniekis/go-wisp/internal/prompts"
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
 	"github.com/aurimasniekis/go-wisp/internal/store"
@@ -43,9 +44,12 @@ type Deps struct {
 	Prompts  *prompts.Store
 	Secrets  *secrets.Store // nil without a key-encryption key
 	Feedback *feedback.Store
-	Bus      *pubsub.Bus[changefeed.Change]
-	Log      *slog.Logger
-	Version  string
+	// Playground runs operators' assistants for the playground page; nil
+	// turns it off.
+	Playground *playground.Manager
+	Bus        *pubsub.Bus[changefeed.Change]
+	Log        *slog.Logger
+	Version    string
 	// Token is the API token clients send as a bearer token; empty refuses
 	// every request that Dev does not let in.
 	Token string
@@ -76,6 +80,7 @@ func Handler(d *Deps) (http.Handler, huma.API) {
 	a := humago.NewWithPrefix(mux, Prefix, Config(d.Version))
 	register(a, d)
 	mux.Handle("GET "+Prefix+"/watch", changefeed.Handler(d.DB.Read(), d.Bus))
+	mux.HandleFunc("GET "+Prefix+"/playground/{operator}/events", d.playgroundEvents)
 	return d.authenticate(mux), a
 }
 
@@ -94,6 +99,7 @@ func register(a huma.API, d *Deps) {
 	registerSecrets(a, d)
 	registerConversations(a, d)
 	registerFeedback(a, d)
+	registerPlayground(a, d)
 }
 
 // --- authentication ---
