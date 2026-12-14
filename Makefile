@@ -124,6 +124,8 @@ ifeq ($(HAS_UI),)
 	@echo "ui-check: skipped (no ui/pnpm-lock.yaml yet)"
 else
 	cd ui && $(PNPM) install --frozen-lockfile
+	cd ui && $(PNPM) run gen:api
+	@git diff --exit-code -- ui/src/api/schema.gen.ts || { echo "ui-check: ui/src/api/schema.gen.ts is out of date with api/openapi.json; run pnpm gen:api in ui and commit it"; exit 1; }
 	cd ui && $(PNPM) run typecheck && $(PNPM) run lint && $(PNPM) run test && $(PNPM) run build
 endif
 

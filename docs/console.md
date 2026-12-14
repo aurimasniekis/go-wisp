@@ -55,7 +55,13 @@ the same SQLite stores, so both are requested from go-x:
 - `auth/sqlstore`: SQLite stores for sessions, tokens, OIDC state and backoff.
 
 Until they are released, the API works with tokens only, and `wisp serve --dev` serves the UI on loopback with a
-single built-in account.
+single built-in account:
+
+- **Token:** `WISP_API_TOKEN` (32 characters or more). Clients send it as `Authorization: Bearer …`, and the
+  changes it makes are recorded as by `token`.
+- **`--dev`:** the server listens on loopback only, requests from this machine need no token and act as `dev`,
+  and browser writes from another site are refused (`Sec-Fetch-Site`). A key-encryption key is kept in
+  `dev.kek` next to the database, so secrets work without setting one.
 
 **Accounts are not operators.** An account signs in. An operator is someone the assistant talks to. An account
 can be linked to operators, and there are two roles:

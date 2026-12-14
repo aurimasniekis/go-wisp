@@ -27,6 +27,9 @@ Usage:
   wisp import [flags]          replace the stored setup with a setup file
   wisp chat   [flags]          talk to the Front from the terminal
   wisp items  [flags]          print the stored items as JSON lines
+  wisp serve  [flags]          run the console: the API and the web UI
+  wisp feedback <command>      read and resolve operators' feedback
+  wisp openapi                 print the API's OpenAPI description
 
 Run "wisp <command> -h" for a command's flags.
 `
@@ -57,6 +60,12 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		return setupCmd(ctx, args[1:], out, false)
 	case "import":
 		return setupCmd(ctx, args[1:], out, true)
+	case "serve":
+		return serveCmd(ctx, args[1:], out)
+	case "openapi":
+		return openapiCmd(out)
+	case "feedback":
+		return feedbackCmd(ctx, args[1:], out)
 	case "chat":
 		return chatCmd(ctx, args[1:], in, out)
 	case "items":

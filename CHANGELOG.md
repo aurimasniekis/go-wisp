@@ -32,6 +32,11 @@ generated from Conventional Commits by the release workflow.
   started them; a note after its conversation ended starts one that follows it. Text conversations end after a
   quiet gap (`conversations` in the setup, 30 minutes by default), calls when the call ends. Session items
   name the prompt version they ran with.
+- `wisp serve`: the console's API (`/api/v1`: configuration resources, prompts with drafts, publishing, rollback
+  and diff, write-only secrets, conversations with their items, feedback, and the change feed at `/api/v1/watch`),
+  described in `api/openapi.json`, and the web UI. Clients send `WISP_API_TOKEN`; `--dev` lets this machine in
+  without one until sign-in arrives. `wisp feedback list|show|resolve|ack` reads operators' feedback back, with
+  the conversation it is about, to improve the prompts.
 - `operator.zone`: the operator's time zone; the Front and the brain show times in it.
 - The database is opened with go-x `sqlitedb` and migrated with go-x `sqlmigrate`. Databases made before this
   change must be made again (`wisp seed`).
