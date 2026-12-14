@@ -233,10 +233,15 @@ func (s *Supervisor) onWorker(ev worker.Event) {
 		if in.ExitCode != nil {
 			data["exit_code"] = *in.ExitCode
 		}
+	case worker.EventTakeover:
+		data["by"] = in.TakenBy
 	}
 	var text string
 	switch ev.Kind {
 	case worker.EventTurn:
+		if in.TakenBy != "" {
+			break // the person at the terminal goes on; the handback wakes the session
+		}
 		text = fmt.Sprintf("Worker %s ended turn %d and waits for its next message. Read its screen (worker_read), then send the next step (worker_send), or stop it (worker_stop) when the job is done and tell the operator the result.", in.ID, in.Turn)
 	case worker.EventBlocked:
 		if in.Blocked == "auth" {
@@ -249,6 +254,8 @@ func (s *Supervisor) onWorker(ev worker.Event) {
 		text = fmt.Sprintf("Worker %s asks permission (request %s) for %s. Ask the operator in plain words what it wants to do and why (ask, urgency high, no default); when their answer wakes you, call decide_permission. Nobody answering by %s denies it.", in.ID, ev.Permission.ID, ev.Permission.Summary, by)
 	case worker.EventFinished:
 		text = fmt.Sprintf("Worker %s ended (%s). Check the result and tell the operator.", in.ID, in.Reason)
+	case worker.EventHandback:
+		text = fmt.Sprintf("The operator worked in worker %s's terminal themselves and handed it back. Read its screen (worker_read) to see what changed, then carry on, or stop it if the job is done.", in.ID)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

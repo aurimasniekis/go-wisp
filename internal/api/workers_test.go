@@ -219,3 +219,40 @@ func TestWorkersOff(t *testing.T) {
 		t.Fatalf("list without workers: %d", code)
 	}
 }
+
+func TestWorkerTakeover(t *testing.T) {
+	m, fake := newWorkers(t)
+	c := newServerWith(t, func(d *api.Deps) { d.Workers = m })
+	in, err := m.Start(t.Context(), worker.Spec{Operator: "me", Thread: "t-1", Goal: "fix the build"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := c.do(http.MethodPost, "/workers/"+in.ID+"/input", map[string]any{"data": "x"}); code != http.StatusPreconditionFailed {
+		t.Fatalf("input without a takeover: %d", code)
+	}
+	code, _, out := c.do(http.MethodPost, "/workers/"+in.ID+"/takeover", nil)
+	if code != http.StatusOK || out["taken_by"] == nil || out["taken_by"] == "" {
+		t.Fatalf("takeover: %d %v", code, out)
+	}
+	if code, _, _ := c.do(http.MethodPost, "/workers/"+in.ID+"/takeover", nil); code != http.StatusConflict {
+		t.Fatalf("a second takeover: %d", code)
+	}
+	if code, _, out := c.do(http.MethodPost, "/workers/"+in.ID+"/input", map[string]any{"data": "git status\r"}); code != http.StatusNoContent {
+		t.Fatalf("input: %d %v", code, out)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		typed, _ := fake.Typed(in.ID)
+		if strings.Contains(string(typed), "git status\r") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("typed %q", typed)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	code, _, out = c.do(http.MethodPost, "/workers/"+in.ID+"/handback", nil)
+	if code != http.StatusOK || out["taken_by"] != nil {
+		t.Fatalf("handback: %d %v", code, out)
+	}
+}

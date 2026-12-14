@@ -19,11 +19,15 @@ import (
 
 var errNoAudit = apperr.New(apperr.CodeUnavailable, "the audit log is off on this server")
 
+// unaudited are writes too frequent to record one by one: keystrokes into
+// a taken-over terminal (the takeover and handback are recorded).
+var unaudited = map[string]bool{"worker-input": true}
+
 // auditWrites records every API request but GET and HEAD, as
 // "api.<operation id>", once it is answered.
 func (d *Deps) auditWrites(ctx huma.Context, next func(huma.Context)) {
 	next(ctx)
-	if d.Audit == nil || ctx.Method() == http.MethodGet || ctx.Method() == http.MethodHead {
+	if d.Audit == nil || ctx.Method() == http.MethodGet || ctx.Method() == http.MethodHead || unaudited[ctx.Operation().OperationID] {
 		return
 	}
 	r, _ := humago.Unwrap(ctx)

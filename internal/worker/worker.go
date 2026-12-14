@@ -59,6 +59,8 @@ const (
 	EventPermission = "permission" // it asks to use a tool
 	EventDecided    = "decided"    // a permission was answered
 	EventFinished   = "finished"   // the program ended
+	EventTakeover   = "takeover"   // a person took the terminal over
+	EventHandback   = "handback"   // they handed it back
 )
 
 // Errors.
@@ -66,6 +68,12 @@ var (
 	ErrNotFound = errors.New("worker: no such worker")
 	ErrFinished = errors.New("worker: the worker has finished")
 	ErrNoPerm   = errors.New("worker: no such permission request")
+	// ErrTakenOver refuses what would type into a terminal a person has
+	// taken over, or a second takeover.
+	ErrTakenOver = errors.New("worker: a person has taken the terminal over")
+	// ErrNotTaken refuses input or a handback without a takeover by the
+	// same person.
+	ErrNotTaken = errors.New("worker: the terminal is not taken over by you")
 )
 
 // Spec starts a worker.
@@ -113,6 +121,9 @@ type Info struct {
 	Pending []Permission `json:"pending,omitempty"`
 	// Rules are the permission rules granted for the rest of the job.
 	Rules []string `json:"rules,omitempty"`
+	// TakenBy is who has taken the terminal over; the brain does not type
+	// into it meanwhile.
+	TakenBy string `json:"taken_by,omitempty"`
 }
 
 // Live reports whether the worker still runs.
@@ -204,6 +215,10 @@ type job struct {
 	stopping bool
 	// rec is the recording's writer while it records.
 	rec *recording.Writer
+	// take is a person's attachment while they have the terminal, and
+	// takeIdle hands it back after TakeoverIdle without input.
+	take     *core.Stream
+	takeIdle *time.Timer
 }
 
 type request struct {
@@ -297,6 +312,7 @@ func (m *Manager) load() error {
 		if json.Unmarshal(b, &in) != nil || in.ID != e.Name() {
 			continue
 		}
+		in.TakenBy = "" // no takeover outlives the process
 		if in.Ended == nil {
 			now := m.cfg.Now().UTC()
 			in.Ended, in.Reason, in.Phase, in.Pending = &now, "lost", PhaseFinished, nil
@@ -756,11 +772,114 @@ func (m *Manager) finish(id string, end *core.TerminalEnd, reason string) {
 		}
 	}
 	j.pending = map[string]*request{}
+	take := m.release(j)
 	snap := j.snapshot()
 	m.mu.Unlock()
+	if take != nil {
+		_ = take.Close()
+	}
 	m.hooks.Unregister(id)
 	m.save(snap)
 	m.emit(Event{Kind: EventFinished, Worker: snap})
+}
+
+// TakeoverIdle is how long a takeover lasts without input before the
+// terminal is handed back.
+const TakeoverIdle = 10 * time.Minute
+
+// TakeOver attaches a person (by) to a live worker's terminal: Input then
+// types into it, and the brain does not (Send is refused) until HandBack,
+// the worker's end, or TakeoverIdle without input. The output goes on in
+// the recording.
+func (m *Manager) TakeOver(ctx context.Context, id, by string) (Info, error) {
+	j, err := m.live(id)
+	if err != nil {
+		return Info{}, err
+	}
+	m.mu.Lock()
+	if j.info.TakenBy != "" {
+		m.mu.Unlock()
+		return Info{}, ErrTakenOver
+	}
+	j.info.TakenBy = by // claimed before attaching, so two takeovers can't race
+	m.mu.Unlock()
+	st, err := j.sess.Takeover(ctx)
+	if err != nil {
+		m.mu.Lock()
+		j.info.TakenBy = ""
+		m.mu.Unlock()
+		if errors.Is(err, interactive.ErrFinished) {
+			return Info{}, ErrFinished
+		}
+		return Info{}, fmt.Errorf("worker: takeover: %w", err)
+	}
+	go func() { // the output is in the recording; drain this copy
+		for {
+			if _, err := st.Next(m.ctx); err != nil {
+				return
+			}
+		}
+	}()
+	m.mu.Lock()
+	j.take = st
+	j.takeIdle = time.AfterFunc(TakeoverIdle, func() { _, _ = m.HandBack(id, by) })
+	snap := j.snapshot()
+	m.mu.Unlock()
+	m.save(snap)
+	m.emit(Event{Kind: EventTakeover, Worker: snap})
+	return snap, nil
+}
+
+// Input types data (keystrokes, as a terminal sends them) into a terminal
+// by has taken over.
+func (m *Manager) Input(id, by, data string) error {
+	j, err := m.live(id)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	st := j.take
+	if st == nil || j.info.TakenBy != by {
+		m.mu.Unlock()
+		return ErrNotTaken
+	}
+	j.takeIdle.Reset(TakeoverIdle)
+	m.mu.Unlock()
+	if _, err := st.Write([]byte(data)); err != nil {
+		return fmt.Errorf("worker: input: %w", err)
+	}
+	return nil
+}
+
+// HandBack ends by's takeover; the brain may type again.
+func (m *Manager) HandBack(id, by string) (Info, error) {
+	m.mu.Lock()
+	j := m.workers[id]
+	if j == nil {
+		m.mu.Unlock()
+		return Info{}, ErrNotFound
+	}
+	if j.take == nil || j.info.TakenBy != by {
+		m.mu.Unlock()
+		return Info{}, ErrNotTaken
+	}
+	take := m.release(j)
+	snap := j.snapshot()
+	m.mu.Unlock()
+	_ = take.Close()
+	m.save(snap)
+	m.emit(Event{Kind: EventHandback, Worker: snap})
+	return snap, nil
+}
+
+// release ends j's takeover and returns its stream to close. m.mu is held.
+func (m *Manager) release(j *job) *core.Stream {
+	st := j.take
+	if j.takeIdle != nil {
+		j.takeIdle.Stop()
+	}
+	j.take, j.takeIdle, j.info.TakenBy = nil, nil, ""
+	return st
 }
 
 // Screen returns the text on the worker's screen, with history lines of
@@ -786,6 +905,12 @@ func (m *Manager) Send(ctx context.Context, id, text string) error {
 	j, err := m.live(id)
 	if err != nil {
 		return err
+	}
+	m.mu.Lock()
+	taken := j.info.TakenBy != ""
+	m.mu.Unlock()
+	if taken {
+		return ErrTakenOver
 	}
 	if _, err := j.sess.Send(ctx, text, interactive.GateQueued); err != nil {
 		return fmt.Errorf("worker: send: %w", err)

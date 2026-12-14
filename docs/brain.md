@@ -362,17 +362,31 @@ Every worker's terminal is recorded whole, from start to exit, the way SpaceMan 
   play/pause, speed and a seek slider (idle stretches shortened), and offers an asciicast v3 download
   (`recording.ExportAsciicast`).
 - **Console.** The worker's page draws the terminal with `ghostty-web` (Ghostty's VT parser as WebAssembly), the
-  same renderer as SpaceMan: watch-only (no keystrokes leave the page), the font fitted to the 200 columns.
+  same renderer as SpaceMan: watch-only unless you have taken it over (below), the font fitted to the 200 columns.
   SpaceMan's fix carries over: write a full reset (`ESC c`) before disposing a terminal, or the next one hangs.
 - **Where it shows.** The worker's items (`brain.worker`) link to the recording, and the conversation that
   started it shows the worker inline: live while it runs, replay after.
 - **Keeping.** Recordings are capped at 256 MiB each (`term/recording` writes a `trunc` record when one stops);
-  area `workers`. Pruning them with their conversation is later.
+  area `workers`. They go with their conversation (`keep` in the conversations settings, see
+  [console.md](console.md#conversations)), with the worker's settings and working directory.
 - **API.** `GET /api/v1/workers` and `/workers/{id}` describe workers; the recording endpoints are above, and
   `/recording/asciicast` is the download.
 
+### Takeover
+
+An admin can take a live worker's terminal over from its page (`POST /workers/{id}/takeover`): serve attaches as a
+person (`interactive.Session.Takeover`, at the terminal's own size), and what they type in the page goes to
+`POST /workers/{id}/input` (keystrokes gathered for 25 ms, sent in order) and into the terminal. The output keeps
+coming through the recording.
+
+- **The brain steps back.** While a person has the terminal, `worker_send` is refused, and a turn's end does not
+  wake the session. The takeover is a `brain.worker` item (`takeover`, by whom).
+- **Handing back** (`POST /workers/{id}/handback`, the worker's end, or 10 minutes without input) wakes the session
+  to read the screen and carry on.
+- One person at a time; the worker's page shows who has it. Takeovers and handbacks are audited; the keystrokes
+  are not.
+
 ## Later
 
-- **Workers:** an operator's takeover of a worker's terminal from the console.
 - **Pulse over NATS:** a direct NATS subscription through the operator's grants, instead of polling, once Pulse
   issues NATS credentials for them.

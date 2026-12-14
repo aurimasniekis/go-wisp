@@ -95,6 +95,45 @@ func registerWorkers(a huma.API, d *Deps) {
 			}
 			return &body[Worker]{Worker(w)}, nil
 		})
+	huma.Register(a, op("take-over-worker", http.MethodPost, "/workers/{id}/takeover",
+		"Take a live worker's terminal over: your input is typed into it, and the brain does not type until you hand it back (or after 10 minutes without input)", tag),
+		func(ctx context.Context, in *idIn) (*body[Worker], error) {
+			m, err := mgr()
+			if err != nil {
+				return nil, err
+			}
+			w, err := m.TakeOver(ctx, in.ID, Actor(ctx))
+			if err != nil {
+				return nil, fail(workerErr(err))
+			}
+			return &body[Worker]{Worker(w)}, nil
+		})
+	type inputIn struct {
+		ID   string `path:"id" doc:"The worker id"`
+		Body struct {
+			Data string `json:"data" minLength:"1" maxLength:"65536" doc:"What to type, as a terminal sends it (escape sequences for keys)"`
+		}
+	}
+	huma.Register(a, op("worker-input", http.MethodPost, "/workers/{id}/input", "Type into a worker's terminal you have taken over", tag),
+		func(ctx context.Context, in *inputIn) (*struct{}, error) {
+			m, err := mgr()
+			if err != nil {
+				return nil, err
+			}
+			return nil, fail(workerErr(m.Input(in.ID, Actor(ctx), in.Body.Data)))
+		})
+	huma.Register(a, op("hand-back-worker", http.MethodPost, "/workers/{id}/handback", "Hand a worker's terminal back to the brain", tag),
+		func(ctx context.Context, in *idIn) (*body[Worker], error) {
+			m, err := mgr()
+			if err != nil {
+				return nil, err
+			}
+			w, err := m.HandBack(in.ID, Actor(ctx))
+			if err != nil {
+				return nil, fail(workerErr(err))
+			}
+			return &body[Worker]{Worker(w)}, nil
+		})
 	type recIn struct {
 		ID    string `path:"id" doc:"The worker id"`
 		After uint64 `query:"after" doc:"Only records with a sequence number above this"`
@@ -132,8 +171,17 @@ func registerWorkers(a huma.API, d *Deps) {
 }
 
 func workerErr(err error) error {
-	if errors.Is(err, worker.ErrNotFound) {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, worker.ErrNotFound):
 		return apperr.New(apperr.CodeNotFound, "no such worker")
+	case errors.Is(err, worker.ErrFinished):
+		return apperr.New(apperr.CodeConflict, "the worker has finished")
+	case errors.Is(err, worker.ErrTakenOver):
+		return apperr.New(apperr.CodeConflict, "someone has taken the terminal over")
+	case errors.Is(err, worker.ErrNotTaken):
+		return apperr.New(apperr.CodePrecondition, "you have not taken the terminal over")
 	}
 	return err
 }

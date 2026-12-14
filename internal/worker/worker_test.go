@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -441,5 +442,56 @@ func TestForget(t *testing.T) {
 	}
 	if _, err := os.Stat(other.Dir); err != nil {
 		t.Errorf("another thread's directory: %v", err)
+	}
+}
+
+// TestTakeover: a person types into the terminal; the brain cannot send
+// meanwhile; a handback lets it again; the worker's end releases it.
+func TestTakeover(t *testing.T) {
+	r := newRig(t, nil)
+	ctx := t.Context()
+	in, err := r.m.Start(ctx, Spec{Operator: "op", Thread: "t-1", Goal: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Input(in.ID, "sam", "x"); err != ErrNotTaken {
+		t.Fatalf("input before a takeover: %v", err)
+	}
+	got, err := r.m.TakeOver(ctx, in.ID, "sam")
+	if err != nil || got.TakenBy != "sam" {
+		t.Fatalf("takeover: %+v %v", got, err)
+	}
+	r.waitEvent(EventTakeover)
+	if _, err := r.m.TakeOver(ctx, in.ID, "kim"); err != ErrTakenOver {
+		t.Errorf("a second takeover: %v", err)
+	}
+	if err := r.m.Send(ctx, in.ID, "next step"); err != ErrTakenOver {
+		t.Errorf("the brain sending while taken over: %v", err)
+	}
+	if err := r.m.Input(in.ID, "kim", "x"); err != ErrNotTaken {
+		t.Errorf("input by someone else: %v", err)
+	}
+	if err := r.m.Input(in.ID, "sam", "ls\r"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the typed input", func() bool {
+		typed, _ := r.fake.Typed(in.ID)
+		return strings.Contains(string(typed), "ls\r")
+	})
+	back, err := r.m.HandBack(in.ID, "sam")
+	if err != nil || back.TakenBy != "" {
+		t.Fatalf("handback: %+v %v", back, err)
+	}
+	r.waitEvent(EventHandback)
+	if err := r.m.Send(ctx, in.ID, "next step"); errors.Is(err, ErrTakenOver) {
+		t.Errorf("send after the handback: %v", err)
+	}
+	// The end of the worker releases a takeover.
+	if _, err := r.m.TakeOver(ctx, in.ID, "sam"); err != nil {
+		t.Fatal(err)
+	}
+	stopped, err := r.m.Stop(ctx, in.ID)
+	if err != nil || stopped.TakenBy != "" {
+		t.Fatalf("stopped while taken over: %+v %v", stopped, err)
 	}
 }

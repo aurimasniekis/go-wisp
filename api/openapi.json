@@ -1097,6 +1097,30 @@
         ],
         "type": "object"
       },
+      "InputInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/InputInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "data": {
+            "description": "What to type, as a terminal sends it (escape sequences for keys)",
+            "maxLength": 65536,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "type": "object"
+      },
       "ListAccount": {
         "additionalProperties": false,
         "properties": {
@@ -3410,6 +3434,9 @@
           },
           "started": {
             "format": "date-time",
+            "type": "string"
+          },
+          "taken_by": {
             "type": "string"
           },
           "thread": {
@@ -6414,6 +6441,95 @@
         ]
       }
     },
+    "/workers/{id}/handback": {
+      "post": {
+        "operationId": "hand-back-worker",
+        "parameters": [
+          {
+            "description": "The worker id, w-…",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The worker id, w-…",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Worker"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Hand a worker's terminal back to the brain",
+        "tags": [
+          "Workers"
+        ]
+      }
+    },
+    "/workers/{id}/input": {
+      "post": {
+        "operationId": "worker-input",
+        "parameters": [
+          {
+            "description": "The worker id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The worker id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InputInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Type into a worker's terminal you have taken over",
+        "tags": [
+          "Workers"
+        ]
+      }
+    },
     "/workers/{id}/recording": {
       "get": {
         "operationId": "get-worker-recording",
@@ -6476,6 +6592,49 @@
           }
         },
         "summary": "A worker's terminal recording, in pages of records",
+        "tags": [
+          "Workers"
+        ]
+      }
+    },
+    "/workers/{id}/takeover": {
+      "post": {
+        "operationId": "take-over-worker",
+        "parameters": [
+          {
+            "description": "The worker id, w-…",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The worker id, w-…",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Worker"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Take a live worker's terminal over: your input is typed into it, and the brain does not type until you hand it back (or after 10 minutes without input)",
         "tags": [
           "Workers"
         ]

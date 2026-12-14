@@ -8,6 +8,8 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Worker takeover ([docs/brain.md](docs/brain.md#takeover)): an admin types into a live worker's terminal from its
+  page; the brain stops typing and waking on its turns until it is handed back, then reads the screen and carries on.
 - Conversation retention ([docs/console.md](docs/console.md#conversations)): `keep` in the conversations settings
   deletes ended conversations (but not those with feedback) with their items every hour, and the finished
   workers of threads left empty, with their recordings and directories.

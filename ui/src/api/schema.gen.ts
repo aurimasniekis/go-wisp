@@ -881,6 +881,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workers/{id}/handback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hand a worker's terminal back to the brain */
+        post: operations["hand-back-worker"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workers/{id}/input": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Type into a worker's terminal you have taken over */
+        post: operations["worker-input"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workers/{id}/recording": {
         parameters: {
             query?: never;
@@ -892,6 +926,23 @@ export interface paths {
         get: operations["get-worker-recording"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workers/{id}/takeover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take a live worker's terminal over: your input is typed into it, and the brain does not type until you hand it back (or after 10 minutes without input) */
+        post: operations["take-over-worker"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1271,6 +1322,16 @@ export interface components {
             parent?: string;
             /** @enum {string} */
             rating?: "good" | "bad" | "";
+        };
+        InputInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/InputInBody.json
+             */
+            readonly $schema?: string;
+            /** @description What to type, as a terminal sends it (escape sequences for keys) */
+            data: string;
         };
         ListAccount: {
             /**
@@ -2110,6 +2171,7 @@ export interface components {
             session?: string;
             /** Format: date-time */
             started: string;
+            taken_by?: string;
             thread: string;
             title?: string;
             /** Format: int64 */
@@ -4146,6 +4208,72 @@ export interface operations {
             };
         };
     };
+    "hand-back-worker": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The worker id, w-… */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Worker"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "worker-input": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The worker id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InputInBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
     "get-worker-recording": {
         parameters: {
             query?: {
@@ -4169,6 +4297,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RecordingPage"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "take-over-worker": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The worker id, w-… */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Worker"];
                 };
             };
             /** @description Error */

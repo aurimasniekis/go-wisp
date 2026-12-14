@@ -75,10 +75,10 @@ function useTabVisible(): boolean {
 
 type LiveState = 'connecting' | 'live' | 'ended'
 
-function StatusBadges({ sum, live }: { sum: RecordingSummary; live?: LiveState }) {
+function StatusBadges({ sum, live, typing }: { sum: RecordingSummary; live?: LiveState; typing?: boolean }) {
   return (
     <Group gap={6}>
-      {live === 'live' && <Badge color="location" variant="dot">Live · watch-only</Badge>}
+      {live === 'live' && <Badge color={typing ? 'time' : 'location'} variant="dot">{typing ? 'Live · you have the terminal' : 'Live · watch-only'}</Badge>}
       {live === 'connecting' && <Badge color="time" variant="light">Connecting…</Badge>}
       {live === 'ended' && !sum.closed && <Badge color="gray" variant="light">Stream ended</Badge>}
       {sum.cols > 0 && <Badge color="gray" variant="outline">{sum.cols}×{sum.rows}</Badge>}
@@ -116,8 +116,22 @@ function TermBox({ box, inner, label, maxHeight }: { box: React.RefObject<HTMLDi
  * A running worker's terminal, watch-only: the end of its recording first, then live output, over server-sent events.
  * Reconnecting starts again from the end. onEnd is called once the worker's program has ended.
  */
-function LiveTerminal({ id, maxHeight, onEnd }: { id: string; maxHeight: string; onEnd?: () => void }) {
+function LiveTerminal({ id, maxHeight, onEnd, onInput }: { id: string; maxHeight: string; onEnd?: () => void; onInput?: (data: string) => void }) {
   const { ref, box, term, error } = useTerminal()
+  const typing = onInput !== undefined
+  const input = useRef(onInput)
+  input.current = onInput
+  // A takeover: what is typed goes to the worker; its echo comes back through the recording.
+  useEffect(() => {
+    if (!term || !typing) return
+    term.options.disableStdin = false
+    const sub = term.onData((d) => input.current?.(d))
+    term.focus()
+    return () => {
+      sub.dispose()
+      term.options.disableStdin = true
+    }
+  }, [term, typing])
   const [sum, setSum] = useState<RecordingSummary>(emptySummary)
   const [state, setState] = useState<LiveState>('connecting')
   const visible = useTabVisible()
@@ -149,9 +163,9 @@ function LiveTerminal({ id, maxHeight, onEnd }: { id: string; maxHeight: string;
   }, [term, id, visible])
   return (
     <Stack gap="xs">
-      <StatusBadges sum={sum} live={state} />
+      <StatusBadges sum={sum} live={state} typing={typing} />
       {error && <Text c="urgent.4" size="sm">The terminal did not load: {error}</Text>}
-      <TermBox box={box} inner={ref} label="Worker terminal (watch-only)" maxHeight={maxHeight} />
+      <TermBox box={box} inner={ref} label={typing ? 'Worker terminal (you are typing)' : 'Worker terminal (watch-only)'} maxHeight={maxHeight} />
     </Stack>
   )
 }
@@ -285,6 +299,6 @@ function ReplayTerminal({ id, maxHeight }: { id: string; maxHeight: string }) {
 }
 
 /** A worker's terminal: live while it runs, a replay of its recording after. */
-export function TerminalView({ id, live, maxHeight = '70vh', onEnd }: { id: string; live: boolean; maxHeight?: string; onEnd?: () => void }) {
-  return live ? <LiveTerminal id={id} maxHeight={maxHeight} onEnd={onEnd} /> : <ReplayTerminal id={id} maxHeight={maxHeight} />
+export function TerminalView({ id, live, maxHeight = '70vh', onEnd, onInput }: { id: string; live: boolean; maxHeight?: string; onEnd?: () => void; onInput?: (data: string) => void }) {
+  return live ? <LiveTerminal id={id} maxHeight={maxHeight} onEnd={onEnd} onInput={onInput} /> : <ReplayTerminal id={id} maxHeight={maxHeight} />
 }
