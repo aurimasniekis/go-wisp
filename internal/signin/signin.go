@@ -234,6 +234,43 @@ func (s *Service) Purge(ctx context.Context, interval time.Duration) {
 	}
 }
 
+// FollowAccounts reloads the grants whenever the accounts table changes,
+// checking every interval until ctx ends: wisp account add (another process)
+// writes to the database directly, and the account must work without a
+// restart. Changes made through the API reload the grants at once.
+func (s *Service) FollowAccounts(ctx context.Context, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	last, _ := s.accountsVersion(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			v, err := s.accountsVersion(ctx)
+			if err != nil || v == last {
+				continue
+			}
+			if err := s.Grants(ctx); err != nil {
+				if ctx.Err() == nil {
+					s.cfg.Log.Warn("signin: reload grants", "err", err)
+				}
+				continue
+			}
+			last = v
+		}
+	}
+}
+
+// accountsVersion sums up the accounts table: it changes when an account is
+// added, removed or changed.
+func (s *Service) accountsVersion(ctx context.Context) (string, error) {
+	var v string
+	err := s.cfg.DB.Read().QueryRowContext(ctx,
+		`SELECT count(*) || '/' || coalesce(max(updated_at), '') || '/' || coalesce(group_concat(id || role), '') FROM accounts`).Scan(&v)
+	return v, err
+}
+
 // IssueToken issues an API token for an account (the command line's way to
 // get one, for Terraform or a script): permissions nil means all the owner
 // holds, ttl 0 the default. The raw token is returned once.

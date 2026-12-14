@@ -89,6 +89,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	go d.SignIn.Purge(ctx, 10*time.Minute)
+	go d.SignIn.FollowAccounts(ctx, 2*time.Second)
 	if n, err := d.SignIn.Accounts.Count(ctx); err == nil && n == 0 {
 		log.Warn("there is no account yet: add one with wisp account add <username>")
 	}

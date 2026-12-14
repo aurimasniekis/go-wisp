@@ -19,6 +19,8 @@ describe('sign-in', () => {
     const router = renderAt('/prompts')
     await vi.waitFor(() => expect(router.state.location.pathname).toBe('/sign-in'))
     expect(router.state.location.search).toEqual({ return_to: '/prompts' })
+    // Nothing but the session document is asked for before sign-in.
+    expect(calls.map((c) => `${c.method} ${c.path}`).filter((c) => c !== 'GET /auth/me')).toEqual([])
     fireEvent.change(await screen.findByLabelText(/User name/), { target: { value: 'sam' } })
     fireEvent.change(screen.getByLabelText(/Password/), { target: { value: 'a long password' } })
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))

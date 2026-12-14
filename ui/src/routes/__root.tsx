@@ -16,13 +16,15 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
  * Without one, or with the second factor still to enter, the browser goes to sign-in and comes back afterwards.
  */
 function Root() {
-  const path = useRouterState({ select: (s) => s.location.pathname })
+  // The rendered location, not the next one: during a navigation the location is already the next page's while the
+  // outlet still renders this one, which must not escape the gate on its way to sign-in.
+  const path = useRouterState({ select: (s) => (s.resolvedLocation ?? s.location).pathname })
   return isPublicPath(path) ? <Outlet /> : <Gate />
 }
 
 function Gate() {
   const me = useMe()
-  const href = useRouterState({ select: (s) => s.location.href })
+  const href = useRouterState({ select: (s) => (s.resolvedLocation ?? s.location).href })
   if (me.isPending) {
     return (
       <Center mih="100vh">

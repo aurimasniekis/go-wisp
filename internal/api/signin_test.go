@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"testing"
+	"time"
 
 	"github.com/aurimasniekis/go-x/auth/rbac"
 
+	"github.com/aurimasniekis/go-wisp/internal/accounts"
 	"github.com/aurimasniekis/go-wisp/internal/api"
 )
 
@@ -136,5 +138,33 @@ func TestSignIn(t *testing.T) {
 	}
 	if st, _ := b.do("GET", "/system", nil); st != http.StatusUnauthorized {
 		t.Errorf("the API after signing out: %d", st)
+	}
+}
+
+// An account another process adds (wisp account add) works without a restart.
+func TestFollowAccounts(t *testing.T) {
+	t.Parallel()
+	c := newServer(t)
+	ctx := t.Context()
+	go c.sign.FollowAccounts(ctx, 10*time.Millisecond)
+	acc, err := accounts.New(c.db).Create(ctx, "cli", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := c.sign.IssueToken(ctx, acc.ID, "probe", []rbac.Permission{{Object: "system", Action: "read"}}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc := &client{t: t, srv: c.srv, db: c.db, token: tok}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		st, _, _ := cc.do("GET", "/system", nil)
+		if st == http.StatusOK {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the new account's token is still refused: %d", st)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
