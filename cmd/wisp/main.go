@@ -30,6 +30,7 @@ Usage:
   wisp serve  [flags]          run the console: the API and the web UI
   wisp account <command>       console accounts: add the first one here
   wisp feedback <command>      read and resolve operators' feedback
+  wisp telegram <command>      the Telegram libraries and the account's login
   wisp openapi                 print the API's OpenAPI description
 
 Run "wisp <command> -h" for a command's flags.
@@ -73,6 +74,8 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		return chatCmd(ctx, args[1:], in, out)
 	case "items":
 		return itemsCmd(ctx, args[1:], out)
+	case "telegram":
+		return telegramCmd(ctx, args[1:], in, out)
 	case "hook": // run by workers' Claude Code, not by hand
 		return hookCmd(ctx, in, out)
 	case "help", "-h", "--help":

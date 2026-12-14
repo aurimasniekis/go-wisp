@@ -299,6 +299,30 @@
         ],
         "type": "object"
       },
+      "CodeInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/CodeInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "code": {
+            "description": "The code Telegram sent",
+            "maxLength": 16,
+            "minLength": 3,
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
       "ConfigResource": {
         "additionalProperties": false,
         "properties": {
@@ -1286,6 +1310,30 @@
         ],
         "type": "object"
       },
+      "PasswordInBody1": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/PasswordInBody1.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "password": {
+            "description": "The account's two-step verification password; never stored",
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "type": "object"
+      },
       "PatchInBody": {
         "additionalProperties": false,
         "properties": {
@@ -1306,6 +1354,30 @@
         },
         "required": [
           "category"
+        ],
+        "type": "object"
+      },
+      "PhoneInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/PhoneInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "phone": {
+            "description": "The account's phone number, with the country code",
+            "maxLength": 20,
+            "minLength": 5,
+            "type": "string"
+          }
+        },
+        "required": [
+          "phone"
         ],
         "type": "object"
       },
@@ -2428,6 +2500,93 @@
         "required": [
           "name",
           "text"
+        ],
+        "type": "object"
+      },
+      "TelegramMe": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "TelegramStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/TelegramStatus.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "calls": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "hint": {
+            "type": "string"
+          },
+          "me": {
+            "$ref": "#/components/schemas/TelegramMe"
+          },
+          "ntgcalls": {
+            "type": "string"
+          },
+          "operators": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "problems": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "off",
+              "no_libraries",
+              "not_configured",
+              "failed",
+              "starting",
+              "phone",
+              "code",
+              "password",
+              "unsupported",
+              "ready",
+              "logging_out",
+              "closed"
+            ],
+            "type": "string"
+          },
+          "tdlib": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "state",
+          "calls"
         ],
         "type": "object"
       },
@@ -4947,6 +5106,191 @@
         "summary": "The server and its setup",
         "tags": [
           "System"
+        ]
+      }
+    },
+    "/telegram": {
+      "get": {
+        "operationId": "get-telegram",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramStatus"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "The Telegram gateway: the account's login state, the libraries, and the operators found",
+        "tags": [
+          "Telegram"
+        ]
+      }
+    },
+    "/telegram/code": {
+      "post": {
+        "operationId": "telegram-code",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramStatus"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Answer the login with the code Telegram sent",
+        "tags": [
+          "Telegram"
+        ]
+      }
+    },
+    "/telegram/login": {
+      "post": {
+        "operationId": "telegram-login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhoneInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramStatus"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Start logging the account in: Telegram sends a code to its other sessions or by SMS",
+        "tags": [
+          "Telegram"
+        ]
+      }
+    },
+    "/telegram/logout": {
+      "post": {
+        "operationId": "telegram-logout",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramStatus"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Log the account out: its Telegram session ends, and a new login starts",
+        "tags": [
+          "Telegram"
+        ]
+      }
+    },
+    "/telegram/password": {
+      "post": {
+        "operationId": "telegram-password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordInBody1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramStatus"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Answer the login with the two-step verification password",
+        "tags": [
+          "Telegram"
         ]
       }
     },

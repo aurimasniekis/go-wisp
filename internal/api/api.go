@@ -27,6 +27,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
 	"github.com/aurimasniekis/go-wisp/internal/signin"
 	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/telegram"
 	"github.com/aurimasniekis/go-wisp/internal/voice"
 	"github.com/aurimasniekis/go-wisp/internal/worker"
 )
@@ -64,6 +65,8 @@ type Deps struct {
 	Health *obs.Health
 	// Workers are the brain's workers; nil turns them off.
 	Workers *worker.Manager
+	// Telegram is the Telegram gateway; nil turns its endpoints off.
+	Telegram *telegram.Service
 }
 
 // Config is the OpenAPI description's configuration.
@@ -114,6 +117,7 @@ func register(a huma.API, d *Deps) {
 	registerAccounts(a, d)
 	registerVoice(a, d)
 	registerWorkers(a, d)
+	registerTelegram(a, d)
 }
 
 // --- authentication ---

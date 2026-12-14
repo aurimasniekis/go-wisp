@@ -24,6 +24,14 @@ generated from Conventional Commits by the release workflow.
   `metrics:read`, or unauthenticated on `--metrics-addr`.
 - Telegram's native libraries: pinned, SHA-256-checked TDLib 1.8.61 and NTgCalls 3.0.7, and their bindings over
   purego (`internal/telegram/{libs,td,ntg}`), with an ABI test against a C stand-in.
+- The Telegram gateway ([docs/gateways.md](docs/gateways.md)): live assistants per operator in `wisp serve`
+  (`internal/live`), and her Telegram user account (`internal/telegram`): operators' chat messages in and replies
+  out; calls from operators answered with live speech to text, spoken replies and talking over her; outgoing
+  calls with a ring timeout that falls back to the chat; the speech-down line and hang-up in calls; everyone else
+  ignored and recorded. The login (phone, code, two-step password) is on the console's Telegram page, the API
+  (`/api/v1/telegram`, area `telegram`, with step-up) and `wisp telegram login`; `wisp telegram libs
+  install|status` fetches the libraries. A `telegram` health check follows the account. Voice notes are answered
+  in the chat until go-x has an Ogg Opus codec.
 
 - Sign-in: console accounts with passwords, TOTP and recovery codes, browser sessions with CSRF protection and
   step-up, and `wisp_at_…` API tokens per account (go-x `auth/webapi` and `auth/sqlstore`). Every API request needs

@@ -15,6 +15,7 @@ import (
 	"github.com/aurimasniekis/go-x/apperr"
 
 	"github.com/aurimasniekis/go-wisp/internal/assistant"
+	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/conversation"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
@@ -39,7 +40,9 @@ type Config struct {
 	Lookup assistant.Lookup
 	// Start replaces assistant.Start (tests).
 	Start func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error)
-	Log   *slog.Logger
+	// Workers gives the brain's sessions workers; nil gives them none.
+	Workers brain.Workers
+	Log     *slog.Logger
 }
 
 // Manager keeps every operator's live assistant.
@@ -108,7 +111,8 @@ func (m *Manager) Start(ctx context.Context) error {
 func (m *Manager) startLocked(ctx context.Context, d setup.Data, operator string) error {
 	r := &run{live: map[string]bool{}}
 	a, err := m.cfg.Start(context.WithoutCancel(ctx), d, assistant.Options{Operator: operator, Sink: m.tracker, Brain: true,
-		Deliver: func(out front.Output) { m.route(context.Background(), operator, out) }, Lookup: m.cfg.Lookup, Log: m.cfg.Log})
+		Deliver: func(out front.Output) { m.route(context.Background(), operator, out) }, Lookup: m.cfg.Lookup, Workers: m.cfg.Workers,
+		Log: m.cfg.Log})
 	if err != nil {
 		return err
 	}

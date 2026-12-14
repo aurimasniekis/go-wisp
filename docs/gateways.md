@@ -1,6 +1,6 @@
 # Gateways
 
-Status: design, 2026-12-14.
+Status: built, 2026-12-14 (voice notes and video wait for go-x `audio/oggopus` and the avatar).
 
 A gateway connects a channel (Telegram, the web, the desktop, the API) to the operators' assistants. It turns
 what arrives into Front input (messages, live sources) and carries the Front's deliveries back. The first
@@ -60,14 +60,23 @@ stays in go-wisp.
 2. Log in from the console's Telegram page, or `wisp telegram login`: phone number, the code Telegram sends,
    and the two-step password if there is one. The API is `GET /telegram`, `POST /telegram/login {phone}`,
    `/code {code}`, `/password {password}`, `/logout` (area `telegram`; login steps need a recent sign-in).
-3. TDLib keeps the session in `<data>/telegram` (its database, encrypted with a key from the keyring). Later
-   starts skip the login. The directory is a logged-in session: keep it private.
+3. TDLib keeps the session in `<data>/telegram` (its database, encrypted with a random key that is kept sealed
+   by the keyring's `telegram` purpose in `<data>/telegram/key.sealed`). Later starts skip the login. The
+   directory is a logged-in session: keep it private. `wisp telegram login` needs `wisp serve` stopped: TDLib's
+   database is one process's at a time.
+
+The gateway's state (`GET /telegram`, the console page, and the `telegram` health check) is the login's
+(`starting`, `phone`, `code`, `password`, `ready`, …) or why there is no account: `off` (not enabled),
+`not_configured` (no api_id or api_hash), `no_libraries` (run `wisp telegram libs install`) or `failed`. The
+health check is degraded in every state but `off` and `ready`. A change to the telegram settings or a secret
+restarts the account; a change to the operators rebuilds the live assistants and resolves their accounts again.
 
 ### Who the persona talks to
 
 Each operator has a `telegram` field: a user id, `@username` or `+phone`, resolved to a user id after login and
 matched on the id from then on. The settings' `allow` lists other people the account may answer (none by
-default; they are not operators, so for now their messages are only recorded).
+default; they are not operators, so for now their messages are only recorded, as `telegram.ignored` with the
+reason). Operators that could not be found are listed on the console page.
 
 - A message or call from anyone else is ignored and logged with the sender's id. She never messages or calls
   anyone on her own except operators, and never joins a group call unless told to.
@@ -79,24 +88,41 @@ default; they are not operators, so for now their messages are only recorded).
 | Source | In | Out |
 |---|---|---|
 | `telegram_chat` | text messages (and the captions of files) | text messages, Markdown rendered with TDLib's parser |
-| `telegram_voice` | voice notes, transcribed ([voice.md](voice.md)) | voice notes, plus the text |
+| `telegram_voice` | voice notes, transcribed ([voice.md](voice.md)): not yet, see below | voice notes, plus the text: not yet, see below |
 | `telegram_call` | the call's speech, transcribed live | speech in the call |
 | `telegram_video_call` | as `telegram_call` | as `telegram_call`; the video is a still picture until the avatar exists |
 
-- **Incoming call** from an operator: accepted at once. The source becomes live (`Input.Live`), and the
-  persona greets after `greet_after` (2.5 s) unless the operator speaks first.
+- **Incoming call** from an operator: accepted at once (declined while another call with the same operator is
+  going, or when NTgCalls is not loaded). The source becomes live (`Input.Live`), and the persona greets after
+  `greet_after` (2.5 s) unless the operator speaks first.
+- **In the call:** the operator's audio (48 kHz, 10 ms frames) goes to the live recognizer in 100 ms batches;
+  each final utterance is a `speech.heard` item and a message on `telegram_call`. Replies are spoken (stored
+  voice lines first, [voice.md](voice.md)) and played in 10 ms frames, silence in between. When the operator
+  starts speaking, what is playing stops (a `barge_in` call item).
+- **Speech down:** with speech to text or text to speech down when the call connects or during it, the call
+  plays that side's system line and hangs up after `down_hangup`, unless the side works again by then
+  ([voice.md](voice.md), "When speech fails"). A reply that can't be spoken goes to the chat.
 - **Outgoing call** (a `call` delivery via `telegram_call`): the account calls the operator; when the call
   connects, the delivery's text is the opening line. Unanswered after `ring_timeout` (45 s), the text goes to the
   chat instead.
 - **Hanging up:** either side; the source stops being live and the conversation notes it. A call that fails
   to connect becomes a problem item.
 - **Files** (photos, documents) are recorded and their captions passed on; reading them comes later.
+- **Voice notes** wait for an Ogg Opus decoder and encoder (go-x `audio/oggopus`). Until then a voice note in
+  is answered in the chat ("I can't listen to voice notes yet…", or the `stt_down` line when speech to text is
+  down) with a `telegram.problem` item, and a voice note out fails, so the live assistant sends its text
+  companion (`telegram_chat`) instead.
+- **Video calls** are taken as voice calls; `telegram_video_call` deliveries go to the call like
+  `telegram_call`'s.
 
 ### Items
 
-`telegram.message` (in or out, chat, the Telegram message id, kind: text, voice, file), `telegram.call` (state
-changes: ringing, accepted, connected, ended with the reason and duration), `telegram.ignored` (a message or call
-from someone not allowed), and `telegram.problem`. Speech items are in [voice.md](voice.md).
+`telegram.message` (in or out, the Telegram message id, kind: text, voice, file, and the length; never the
+text, which the turn's own items have), `telegram.call` (states: ringing, accepted, declined, connected,
+degraded with the side and the hang-up delay, recovered, barge_in, ended with the reason and duration),
+`telegram.ignored` (a message or call from someone who is not an operator, in the `telegram` trace), and
+`telegram.problem`. Items about an operator go in the operator's live conversation. Speech items are in
+[voice.md](voice.md).
 
 ### Settings
 
@@ -108,7 +134,7 @@ telegram:
   allow: []                        # other people she may answer: ids, @usernames, +phones
   greet_after: 2.5s
   ring_timeout: 45s
-  video: {width: 720, height: 1280, fps: 15}
+  test_dc: false                   # Telegram's test servers (a test account)
 ```
 
 and on each operator `telegram: "@username"`.

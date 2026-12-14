@@ -149,6 +149,7 @@ type Metrics struct {
 	speechChars    *prometheus.CounterVec
 	speechAudio    *prometheus.CounterVec
 	voiceLines     *prometheus.CounterVec
+	items          *itemFamilies
 }
 
 // NewMetrics returns the metrics, with the health families fed by h.
@@ -169,8 +170,10 @@ func NewMetrics(version, revision string, h *Health) (*Metrics, error) {
 			Help: "Audio sent to speech to text (billed)."}, []string{"provider"}),
 		voiceLines: prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: Namespace, Name: "voice_lines_total",
 			Help: "Lines spoken: a stored take reused (hit) or made by the provider (miss)."}, []string{"result"}),
+		items: newItemFamilies(),
 	}
-	if err := m.Register(m.speechRequests, m.speechLatency, m.speechChars, m.speechAudio, m.voiceLines); err != nil {
+	if err := m.Register(append([]prometheus.Collector{m.speechRequests, m.speechLatency, m.speechChars, m.speechAudio, m.voiceLines},
+		m.items.collectors()...)...); err != nil {
 		return nil, err
 	}
 	if h != nil {

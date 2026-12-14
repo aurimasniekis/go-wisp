@@ -1,0 +1,319 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/aurimasniekis/go-x/changefeed"
+	"github.com/aurimasniekis/go-x/health"
+	"github.com/aurimasniekis/go-x/keyring"
+	"github.com/aurimasniekis/go-x/pubsub"
+	"golang.org/x/term"
+
+	"github.com/aurimasniekis/go-wisp/internal/assistant"
+	"github.com/aurimasniekis/go-wisp/internal/brain"
+	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/live"
+	"github.com/aurimasniekis/go-wisp/internal/persona"
+	"github.com/aurimasniekis/go-wisp/internal/playground"
+	"github.com/aurimasniekis/go-wisp/internal/secrets"
+	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/telegram"
+	"github.com/aurimasniekis/go-wisp/internal/telegram/libs"
+	"github.com/aurimasniekis/go-wisp/internal/telegram/td"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
+	"github.com/aurimasniekis/go-wisp/internal/voice"
+)
+
+const telegramUsage = `wisp telegram: the Telegram gateway (docs/gateways.md).
+
+Usage:
+  wisp telegram libs install   download the pinned TDLib and NTgCalls for this platform
+  wisp telegram libs status    show the libraries found
+  wisp telegram login          log the account in from the terminal (when wisp serve
+                               is not running; the console's Telegram page does it too)
+
+Flags: --db (as wisp serve), --lib-dir (default <data>/lib, or $WISP_LIB_DIR).
+`
+
+// telegramCmd installs the libraries and logs the account in.
+func telegramCmd(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		_, err := fmt.Fprint(out, telegramUsage)
+		return err
+	}
+	sub, rest := args[0], args[1:]
+	if sub == "libs" {
+		if len(rest) == 0 {
+			return fmt.Errorf("wisp telegram libs: install or status\n\n%s", telegramUsage)
+		}
+		sub, rest = "libs "+rest[0], rest[1:]
+	}
+	fs := flag.NewFlagSet("telegram "+sub, flag.ContinueOnError)
+	fs.SetOutput(out)
+	dbPath := dbFlag(fs)
+	libDir := libDirFlag(fs)
+	if err := fs.Parse(rest); err != nil {
+		return err
+	}
+	dir := *libDir
+	if dir == "" {
+		dir = libs.DefaultDir(filepath.Dir(*dbPath))
+	}
+	switch sub {
+	case "libs install":
+		fmt.Fprintf(out, "installing TDLib %s and NTgCalls %s in %s…\n", libs.TDLibVersion, libs.NTgCallsVersion, dir)
+		p, err := libs.Install(ctx, dir, nil)
+		if err != nil {
+			return err
+		}
+		return printLibs(out, p)
+	case "libs status":
+		p, err := libs.Find(dir)
+		if err != nil {
+			return err
+		}
+		return printLibs(out, p)
+	case "login":
+		return telegramLogin(ctx, *dbPath, dir, in, out)
+	}
+	return fmt.Errorf("unknown command %q\n\n%s", sub, telegramUsage)
+}
+
+func libDirFlag(fs *flag.FlagSet) *string {
+	return fs.String("lib-dir", os.Getenv("WISP_LIB_DIR"), "the Telegram libraries' directory ($WISP_LIB_DIR; default <data>/lib)")
+}
+
+func printLibs(out io.Writer, p libs.Paths) error {
+	calls := p.NTgCalls
+	if calls == "" {
+		calls = "none for this platform: calls are off"
+	}
+	_, err := fmt.Fprintf(out, "tdjson:   %s\nntgcalls: %s\n", p.TDJSON, calls)
+	return err
+}
+
+// telegramLogin logs the account in from the terminal: wisp serve must not
+// be running, as TDLib's database is one process's at a time.
+func telegramLogin(ctx context.Context, dbPath, libDir string, in io.Reader, out io.Writer) error {
+	conn, err := openDB(ctx, dbPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	kr, err := openKeyring(ctx, conn, dbPath)
+	if err != nil {
+		return err
+	}
+	sec := secrets.New(conn, kr, nil)
+	svc := telegram.NewService(telegramConfig(conn, filepath.Dir(dbPath), libDir, lookupFrom(ctx, sec), kr, nil, nil,
+		slog.New(slog.DiscardHandler)))
+	if err := svc.Start(ctx); err != nil {
+		return err
+	}
+	defer svc.Close()
+	lines := bufio.NewReader(in)
+	ask := func(prompt string, secret bool) (string, error) {
+		fmt.Fprint(out, prompt)
+		if f, ok := in.(*os.File); ok && secret && term.IsTerminal(int(f.Fd())) {
+			b, err := term.ReadPassword(int(f.Fd()))
+			fmt.Fprintln(out)
+			return string(b), err
+		}
+		s, err := lines.ReadString('\n')
+		if err != nil && s == "" {
+			return "", err
+		}
+		return strings.TrimSpace(s), nil
+	}
+	last := ""
+	for {
+		st := svc.Status()
+		if st.State != last {
+			last = st.State
+			var err error
+			switch st.State {
+			case telegram.StateOff, telegram.StateNotConfigured, telegram.StateNoLibraries, telegram.StateFailed, telegram.StateUnsupported:
+				return fmt.Errorf("telegram is %s: %s", st.State, st.Hint)
+			case telegram.StatePhone:
+				var phone string
+				if phone, err = ask("Phone number (with the country code): ", false); err == nil {
+					err = svc.Phone(ctx, phone)
+				}
+			case telegram.StateCode:
+				var code string
+				if code, err = ask("The code Telegram sent: ", false); err == nil {
+					err = svc.Code(ctx, code)
+				}
+			case telegram.StatePassword:
+				hint := ""
+				if st.Hint != "" {
+					hint = " (hint: " + st.Hint + ")"
+				}
+				var pw string
+				if pw, err = ask("Two-step password"+hint+": ", true); err == nil {
+					err = svc.Password(ctx, pw)
+				}
+			case telegram.StateReady:
+				if st.Me != nil {
+					fmt.Fprintf(out, "logged in as %s (id %d)\n", st.Me.Name, st.Me.ID)
+				} else {
+					fmt.Fprintln(out, "logged in")
+				}
+				return nil
+			}
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					return errors.New("the login was not finished")
+				}
+				fmt.Fprintln(out, "telegram:", err)
+				last = "" // ask again
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// openKeyring opens the keyring as serve does, with the dev key-encryption
+// key next to the database when there is one.
+func openKeyring(ctx context.Context, conn *store.DB, dbPath string) (*keyring.Keyring, error) {
+	kek, err := secrets.LoadKEK(devKEK(dbPath))
+	if err != nil {
+		return nil, err
+	}
+	defer clear(kek)
+	return secrets.OpenKeyring(ctx, conn, kek)
+}
+
+// telegramConfig is the Telegram service's configuration over the stored
+// setup.
+func telegramConfig(conn *store.DB, dataDir, libDir string, lookup assistant.Lookup, kr *keyring.Keyring, a telegram.Assistants,
+	vh *voice.Holder, log *slog.Logger) telegram.ServiceConfig {
+	aad := []byte("telegram:database-key")
+	if a == nil {
+		a = noAssistants{}
+	}
+	return telegram.ServiceConfig{DataDir: dataDir, LibDir: libDir, Lookup: lookup, Assistants: a, Voice: vh, Version: version, Log: log,
+		Settings: func(ctx context.Context) (telegram.Settings, error) {
+			d, err := setup.Load(ctx, conn)
+			return d.Telegram, err
+		},
+		Seal: func(b []byte) ([]byte, error) { return kr.Seal(secrets.PurposeTelegram, aad, b) },
+		Open: func(b []byte) ([]byte, error) { return kr.Open(secrets.PurposeTelegram, aad, b) },
+		Lib:  func(path string) (td.Lib, error) { return td.Load(path) },
+	}
+}
+
+// noAssistants are for the terminal login, which answers no one.
+type noAssistants struct{}
+
+func (noAssistants) Operators() []persona.Operator { return nil }
+func (noAssistants) Message(context.Context, string, front.Msg) (front.Output, error) {
+	return front.Output{}, errors.New("no assistants")
+}
+func (noAssistants) SetLive(context.Context, string, string, bool) (front.Output, error) {
+	return front.Output{}, errors.New("no assistants")
+}
+func (noAssistants) Emit(trace.Item) {}
+
+// telegramParts are what startTelegram needs.
+type telegramParts struct {
+	DB      *store.DB
+	DataDir string
+	LibDir  string
+	Lookup  assistant.Lookup
+	Keyring *keyring.Keyring
+	Voice   *voice.Holder
+	Workers brain.Workers
+	Items   trace.Sink
+	Bus     *pubsub.Bus[changefeed.Change]
+	Log     *slog.Logger
+}
+
+// startTelegram starts the live assistants and the gateway when Telegram is
+// enabled, and follows the setup: a telegram settings or secret change
+// restarts the account; an operators' change rebuilds the assistants and
+// finds the accounts again. stop ends them and waits.
+func startTelegram(ctx context.Context, p telegramParts) (svc *telegram.Service, stop func()) {
+	conn, log, bus := p.DB, p.Log, p.Bus
+	lm := live.New(live.Config{DB: conn, Items: p.Items, Lookup: p.Lookup, Workers: p.Workers, Log: log})
+	svc = telegram.NewService(telegramConfig(conn, p.DataDir, p.LibDir, p.Lookup, p.Keyring, lm, p.Voice, log))
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	started := false
+	start := func() {
+		d, err := setup.Load(ctx, conn)
+		if err != nil {
+			log.Warn("telegram: load the setup", "err", err)
+			return
+		}
+		if d.Telegram.Enabled && !started {
+			started = true
+			if err := lm.Start(ctx); err != nil {
+				log.Warn("live: start", "err", err)
+			}
+		}
+		if err := svc.Reload(ctx); err != nil {
+			log.Warn("telegram: start", "err", err)
+		}
+		if g := svc.Gateway(); g != nil {
+			lm.AddGateway(g)
+		}
+		st := svc.Status()
+		log.Info("telegram", "state", st.State, "calls", st.Calls)
+	}
+	go func() {
+		defer close(done)
+		sub := bus.Subscribe(64)
+		defer sub.Close()
+		start()
+		var restart, changed <-chan time.Time
+		for {
+			select {
+			case <-ctx.Done():
+				svc.Close()
+				_ = lm.Close()
+				return
+			case c := <-sub.C():
+				switch {
+				case c.Type == "secret" || c.Type == setup.KindSettings && c.ID == setup.SettingsTelegram:
+					restart = time.After(time.Second)
+				case playground.Affects(c, setup.Kinds):
+					changed = time.After(2 * time.Second)
+				}
+			case <-restart:
+				restart = nil
+				start()
+			case <-changed:
+				changed = nil
+				lm.Changed(ctx)
+				svc.Changed(ctx)
+			}
+		}
+	}()
+	return svc, func() { cancel(); <-done }
+}
+
+// telegramCheck is the gateway's health check.
+func telegramCheck(svc *telegram.Service) health.Check {
+	return health.Check{Name: "telegram", Func: func(context.Context) error {
+		if err := svc.Healthy(); err != nil {
+			return health.Degrade(svc.Status().State, err)
+		}
+		return nil
+	}}
+}

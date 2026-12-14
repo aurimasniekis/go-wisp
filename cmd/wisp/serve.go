@@ -46,6 +46,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	withTerralink := fs.Bool("terralink", false, "serve the Terralink Link, for managing the configuration with Terraform")
 	withPlayground := fs.Bool("playground", true, "serve the playground, which runs operators' assistants on demand (real model calls)")
 	wf := workerFlags(fs)
+	libDir := libDirFlag(fs)
 	metricsAddr := fs.String("metrics-addr", "", "also serve the Prometheus metrics on this address, without authentication (for a local scraper)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -113,6 +114,16 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if d.Workers != nil {
 		defer d.Workers.Close()
+	}
+	// The live assistants answer operators on Telegram, when it is enabled.
+	liveItems := trace.NewDBSink(conn, log)
+	defer liveItems.Close()
+	tg, stopTelegram := startTelegram(ctx, telegramParts{DB: conn, DataDir: dataDir, LibDir: *libDir, Lookup: lookupFrom(ctx, d.Secrets),
+		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Items: metrics.Items(liveItems), Bus: bus, Log: log})
+	defer stopTelegram()
+	d.Telegram = tg
+	if err := hl.Checker.Add(telegramCheck(tg)); err != nil {
+		return err
 	}
 	go keepVoice(ctx, vp.Holder, bus, log)
 	go hl.Run(ctx, 15*time.Second)
