@@ -18,6 +18,8 @@ describe('nav', () => {
     const operator = { roles: ['operator'] }
     expect(visibleNav(operator).some((n) => n.to === '/audit')).toBe(false)
     expect(visibleHubs(operator).find((h) => h.key === 'access')?.tabs.map((t) => t.to)).toEqual(['/tokens'])
+    expect(visibleHubs(operator).some((h) => h.key === 'configuration')).toBe(false)
+    expect(visibleNav(operator).map((n) => n.to)).toEqual(['/', '/conversations', '/feedback', '/playground', '/brain', '/workers'])
     expect(visibleNav({ roles: ['admin'] }).some((n) => n.to === '/audit')).toBe(true)
   })
 

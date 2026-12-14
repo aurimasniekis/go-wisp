@@ -386,6 +386,11 @@ func registerConversations(a huma.API, d *Deps) {
 				pg := in.Playground == "true"
 				q.Playground = &pg
 			}
+			acc, err := d.access(ctx)
+			if err != nil {
+				return nil, err
+			}
+			q.Operators = only(acc)
 			cs, err := conversation.List(ctx, d.DB, q)
 			if err != nil {
 				return nil, fail(err)
@@ -401,9 +406,9 @@ func registerConversations(a huma.API, d *Deps) {
 	}
 	huma.Register(a, op("get-conversation", http.MethodGet, "/conversations/{id}", "A conversation with its items and feedback", "Conversations"),
 		func(ctx context.Context, in *getIn) (*body[ConversationDetail], error) {
-			c, err := conversation.Get(ctx, d.DB, in.ID)
+			c, err := d.seeConversation(ctx, in.ID)
 			if err != nil {
-				return nil, fail(err)
+				return nil, err
 			}
 			items, err := trace.List(ctx, d.DB, trace.Query{Conversation: c.ID, Limit: maxItems + 1})
 			if err != nil {
@@ -458,6 +463,11 @@ func registerFeedback(a huma.API, d *Deps) {
 			if in.State == "unresolved" {
 				q.State, q.Unresolved = "", true
 			}
+			acc, err := d.access(ctx)
+			if err != nil {
+				return nil, err
+			}
+			q.Operators = only(acc)
 			fs, err := d.Feedback.List(ctx, q)
 			if err != nil {
 				return nil, fail(err)
@@ -477,6 +487,9 @@ func registerFeedback(a huma.API, d *Deps) {
 		})
 	huma.Register(a, op("add-feedback", http.MethodPost, "/feedback", "Comment on a conversation or one of its items, or reply to a comment", "Feedback"),
 		func(ctx context.Context, in *body[feedback.New]) (*tagged[feedback.Feedback], error) {
+			if _, err := d.seeConversation(ctx, in.Body.Conversation); err != nil {
+				return nil, err
+			}
 			f, err := d.Feedback.Add(ctx, Actor(ctx), in.Body)
 			if err != nil {
 				return nil, fail(err)
@@ -493,6 +506,13 @@ func registerFeedback(a huma.API, d *Deps) {
 			rev, err := requireRevision(in.IfMatch)
 			if err != nil {
 				return nil, err
+			}
+			cur, err := d.Feedback.Get(ctx, in.ID)
+			if err != nil {
+				return nil, fail(err)
+			}
+			if _, err := d.seeConversation(ctx, cur.Conversation); err != nil {
+				return nil, fail(errNotYours("feedback", in.ID))
 			}
 			f, err := d.Feedback.Update(ctx, in.ID, rev, in.Body)
 			if err != nil {

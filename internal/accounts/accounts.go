@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,14 +27,33 @@ import (
 // Domain is the rbac domain of the console's accounts.
 const Domain = "wisp"
 
-// RoleAdmin may do everything. It is the only role for now.
-const RoleAdmin rbac.Role = "admin"
+// The console's roles: an admin may do everything; an operator account sees
+// its own operators' conversations, feedback, playground and workers (the
+// API narrows each to the account's operators).
+const (
+	RoleAdmin    rbac.Role = "admin"
+	RoleOperator rbac.Role = "operator"
+)
 
 // Policy is the console's roles and their permissions.
 var Policy = rbac.Policy{
-	Roles: map[rbac.Role][]rbac.Permission{RoleAdmin: {{Object: rbac.Wildcard, Action: rbac.Wildcard}}},
-	Order: []rbac.Role{RoleAdmin},
+	Roles: map[rbac.Role][]rbac.Permission{
+		RoleAdmin: {{Object: rbac.Wildcard, Action: rbac.Wildcard}},
+		RoleOperator: {
+			{Object: "system", Action: "read"},
+			{Object: "conversations", Action: "read"},
+			{Object: "feedback", Action: "read"}, {Object: "feedback", Action: "write"},
+			{Object: "playground", Action: "read"}, {Object: "playground", Action: "write"},
+			{Object: "workers", Action: "read"},
+			{Object: "audio", Action: "read"},
+			{Object: "watch", Action: "read"}, // ids and types only, for live updates
+		},
+	},
+	Order: []rbac.Role{RoleAdmin, RoleOperator},
 }
+
+// ValidRole reports whether r is one of the roles.
+func ValidRole(r string) bool { _, ok := Policy.Roles[rbac.Role(r)]; return ok }
 
 var usernameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
 
@@ -46,15 +66,17 @@ func ValidUsername(u string) bool { return usernameRE.MatchString(u) }
 
 // Account is an account as the console shows it: never its credentials.
 type Account struct {
-	ID          string    `json:"id"`
-	Username    string    `json:"username"`
-	DisplayName string    `json:"display_name"`
-	Role        string    `json:"role"`
-	HasPassword bool      `json:"has_password"`
-	TwoFactor   bool      `json:"two_factor"`
-	Identities  int       `json:"identities" doc:"How many SSO identities are linked"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID          string `json:"id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	Role        string `json:"role"`
+	HasPassword bool   `json:"has_password"`
+	TwoFactor   bool   `json:"two_factor"`
+	Identities  int    `json:"identities" doc:"How many SSO identities are linked"`
+	// Operators are the operators an operator account sees.
+	Operators []string  `json:"operators"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // Identity is an SSO identity linked to an account.
@@ -157,8 +179,18 @@ func (s *Store) CreateFederated(ctx context.Context, c oidc.Claims) (webapi.User
 		}
 		now := s.now()
 		u = webapi.User{ID: trace.NewID(now), Username: name, DisplayName: c.Name}
+		// Least privilege: an operator account with no operators, until an
+		// admin links some. Only the very first account is an admin.
+		role := RoleOperator
+		var admins int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM accounts WHERE role = ?`, string(RoleAdmin)).Scan(&admins); err != nil {
+			return err
+		}
+		if admins == 0 {
+			role = RoleAdmin
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO accounts (id, username, display_name, role, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?)`, u.ID, u.Username, u.DisplayName, string(RoleAdmin), now.UnixMicro(), now.UnixMicro()); err != nil {
+			VALUES (?, ?, ?, ?, ?, ?)`, u.ID, u.Username, u.DisplayName, string(role), now.UnixMicro(), now.UnixMicro()); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO account_identities (issuer, subject, account_id, email, created_at) VALUES (?, ?, ?, ?, ?)`,
@@ -363,9 +395,128 @@ func (s *Store) List(ctx context.Context) ([]Account, error) {
 			return nil, err
 		}
 		a.CreatedAt, a.UpdatedAt = time.UnixMicro(created), time.UnixMicro(updated)
+		a.Operators = []string{}
 		out = append(out, a)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	links, err := s.links(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if ops := links[out[i].ID]; ops != nil {
+			out[i].Operators = ops
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) links(ctx context.Context) (map[string][]string, error) {
+	rows, err := s.db.Read().QueryContext(ctx, `SELECT account_id, operator FROM account_operators ORDER BY account_id, operator`)
+	if err != nil {
+		return nil, fmt.Errorf("accounts: operators: %w", err)
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var id, op string
+		if err := rows.Scan(&id, &op); err != nil {
+			return nil, err
+		}
+		out[id] = append(out[id], op)
+	}
 	return out, rows.Err()
+}
+
+// Access is what an account may see: every operator, or the listed ones.
+type Access struct {
+	All       bool
+	Operators []string
+}
+
+// Sees reports whether the access covers an operator.
+func (a Access) Sees(operator string) bool { return a.All || slices.Contains(a.Operators, operator) }
+
+// AccessOf returns an account's access, by id: an admin sees every operator,
+// an operator account its linked ones, an unknown account none.
+func (s *Store) AccessOf(ctx context.Context, id string) (Access, error) {
+	var role string
+	err := s.db.Read().QueryRowContext(ctx, `SELECT role FROM accounts WHERE id = ?`, id).Scan(&role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Access{}, nil
+	}
+	if err != nil {
+		return Access{}, fmt.Errorf("accounts: access: %w", err)
+	}
+	if rbac.Role(role) == RoleAdmin {
+		return Access{All: true}, nil
+	}
+	rows, err := s.db.Read().QueryContext(ctx, `SELECT operator FROM account_operators WHERE account_id = ? ORDER BY operator`, id)
+	if err != nil {
+		return Access{}, fmt.Errorf("accounts: access: %w", err)
+	}
+	defer rows.Close()
+	a := Access{Operators: []string{}}
+	for rows.Next() {
+		var op string
+		if err := rows.Scan(&op); err != nil {
+			return Access{}, err
+		}
+		a.Operators = append(a.Operators, op)
+	}
+	return a, rows.Err()
+}
+
+// SetAccess sets an account's role and linked operators. The last admin
+// keeps the admin role.
+func (s *Store) SetAccess(ctx context.Context, id, role string, operators []string) error {
+	if !ValidRole(role) {
+		return apperr.New(apperr.CodeInvalid, "role %q: admin or operator", role)
+	}
+	return s.db.Tx(ctx, "accounts.access", func(tx *store.Tx) error {
+		var cur string
+		err := tx.QueryRowContext(ctx, `SELECT role FROM accounts WHERE id = ?`, id).Scan(&cur)
+		if errors.Is(err, sql.ErrNoRows) {
+			return apperr.New(apperr.CodeNotFound, "no account %q", id)
+		}
+		if err != nil {
+			return err
+		}
+		if cur == string(RoleAdmin) && role != string(RoleAdmin) {
+			if err := otherAdmin(ctx, tx, id); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET role = ?, updated_at = ? WHERE id = ?`, role, s.now().UnixMicro(), id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM account_operators WHERE account_id = ?`, id); err != nil {
+			return err
+		}
+		for _, op := range operators {
+			if op = strings.TrimSpace(op); op == "" {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO account_operators (account_id, operator) VALUES (?, ?)`, id, op); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// otherAdmin refuses when id is the only admin.
+func otherAdmin(ctx context.Context, tx *store.Tx, id string) error {
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM accounts WHERE id <> ? AND role = ?`, id, string(RoleAdmin)).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		return apperr.New(apperr.CodeConflict, "this is the last admin: make another account an admin first")
+	}
+	return nil
 }
 
 // Get returns one account, by id or username.
@@ -438,6 +589,12 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 		}
 		if n == 0 {
 			return apperr.New(apperr.CodeConflict, "this is the last account: add another one first")
+		}
+		var role string
+		if err := tx.QueryRowContext(ctx, `SELECT role FROM accounts WHERE id = ?`, id).Scan(&role); err == nil && role == string(RoleAdmin) {
+			if err := otherAdmin(ctx, tx, id); err != nil {
+				return err
+			}
 		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM accounts WHERE id = ?`, id)
 		if err != nil {

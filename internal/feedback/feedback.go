@@ -247,6 +247,9 @@ type Query struct {
 	// Before returns only comments with a smaller id (paging).
 	Before string
 	Limit  int
+	// Operators limits to comments on these operators' conversations when
+	// not nil (an empty list selects none).
+	Operators []string
 }
 
 // List returns top-level comments matching q, newest first, without
@@ -267,6 +270,16 @@ func (s *Store) List(ctx context.Context, q Query) ([]Feedback, error) {
 	}
 	if q.Before != "" {
 		where, args = append(where, "id < ?"), append(args, q.Before)
+	}
+	if q.Operators != nil {
+		if len(q.Operators) == 0 {
+			return []Feedback{}, nil
+		}
+		where = append(where, "conversation_id IN (SELECT id FROM conversations WHERE operator IN ("+
+			strings.TrimSuffix(strings.Repeat("?, ", len(q.Operators)), ", ")+"))")
+		for _, o := range q.Operators {
+			args = append(args, o)
+		}
 	}
 	return s.query(ctx, `SELECT `+cols+` FROM feedback WHERE `+strings.Join(where, " AND ")+` ORDER BY id DESC LIMIT ?`,
 		append(args, q.Limit)...)

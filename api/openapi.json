@@ -1,6 +1,41 @@
 {
   "components": {
     "schemas": {
+      "AccessInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/AccessInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "operators": {
+            "description": "The operators an operator account sees",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "role": {
+            "description": "admin: everything; operator: only the operators listed",
+            "enum": [
+              "admin",
+              "operator"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "operators"
+        ],
+        "type": "object"
+      },
       "AccountsAccount": {
         "additionalProperties": false,
         "properties": {
@@ -31,6 +66,12 @@
             "format": "int64",
             "type": "integer"
           },
+          "operators": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "role": {
             "type": "string"
           },
@@ -53,6 +94,7 @@
           "has_password",
           "two_factor",
           "identities",
+          "operators",
           "created_at",
           "updated_at"
         ],
@@ -3246,6 +3288,59 @@
           }
         },
         "summary": "Change an account's display name",
+        "tags": [
+          "Accounts"
+        ]
+      }
+    },
+    "/accounts/{id}/access": {
+      "put": {
+        "operationId": "set-account-access",
+        "parameters": [
+          {
+            "description": "The account's id or username",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The account's id or username",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountsAccount"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Set an account's role and the operators it sees (the last admin stays one); needs a recent sign-in with the second factor",
         "tags": [
           "Accounts"
         ]

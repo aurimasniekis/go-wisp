@@ -41,6 +41,23 @@ export interface paths {
         patch: operations["rename-account"];
         trace?: never;
     };
+    "/accounts/{id}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set an account's role and the operators it sees (the last admin stays one); needs a recent sign-in with the second factor */
+        put: operations["set-account-access"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/accounts/{id}/identities": {
         parameters: {
             query?: never;
@@ -800,6 +817,21 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AccessInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/AccessInBody.json
+             */
+            readonly $schema?: string;
+            /** @description The operators an operator account sees */
+            operators: string[];
+            /**
+             * @description admin: everything; operator: only the operators listed
+             * @enum {string}
+             */
+            role: "admin" | "operator";
+        };
         AccountsAccount: {
             /**
              * Format: uri
@@ -817,6 +849,7 @@ export interface components {
              * @description How many SSO identities are linked
              */
             identities: number;
+            operators: string[];
             role: string;
             two_factor: boolean;
             /** Format: date-time */
@@ -2016,6 +2049,42 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["RenameInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountsAccount"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "set-account-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account's id or username */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessInBody"];
             };
         };
         responses: {

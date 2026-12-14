@@ -1,4 +1,4 @@
-import { ActionIcon, Badge, Button, Checkbox, Divider, Drawer, Group, Modal, PasswordInput, Stack, Table, Text, TextInput, Tooltip } from '@mantine/core'
+import { ActionIcon, Badge, Button, Checkbox, Divider, Drawer, Group, Modal, MultiSelect, PasswordInput, SegmentedControl, Stack, Table, Text, TextInput, Tooltip } from '@mantine/core'
 import { IconPlus, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
@@ -40,7 +40,15 @@ function Accounts() {
         </Stack>
       ),
     },
-    { header: 'Role', accessorKey: 'role', size: 90, cell: (c) => <Badge variant="light">{c.getValue<string>()}</Badge> },
+    {
+      header: 'Role', accessorKey: 'role', size: 140,
+      cell: (c) => (
+        <Group gap={4}>
+          <Badge variant="light" color={c.getValue() === 'admin' ? undefined : 'gray'}>{c.getValue<string>()}</Badge>
+          {c.getValue() === 'operator' && <Text size="xs" c="dimmed">{c.row.original.operators.join(', ') || 'no operators'}</Text>}
+        </Group>
+      ),
+    },
     {
       id: 'signin', header: 'Signs in with', size: 170, accessorFn: (a) => [a.has_password ? 'password' : '', a.identities ? 'SSO' : ''].filter(Boolean).join(' + '),
       cell: (c) => <Text size="xs">{c.getValue<string>() || '—'}</Text>,
@@ -174,6 +182,9 @@ function AccountDetail({ id, onDeleted }: { id: string; onDeleted: () => void })
       </form>
       <ProblemAlert error={rename.error} />
 
+      <Divider label="Access" labelPosition="left" />
+      <AccessEditor key={`${a.id}:${a.role}:${a.operators.join()}`} account={a} onSaved={() => void refresh()} />
+
       <Divider label="Password" labelPosition="left" />
       {self ? (
         <Text size="sm" c="dimmed">Change your own password on your account page.</Text>
@@ -242,6 +253,38 @@ function AccountDetail({ id, onDeleted }: { id: string; onDeleted: () => void })
         <Text size="sm">They are signed out everywhere and their API tokens stop working.</Text>
         <ProblemAlert error={remove.error} />
       </ConfirmModal>
+    </Stack>
+  )
+}
+
+/** An account's role and, for an operator account, the operators it sees. */
+function AccessEditor({ account, onSaved }: { account: Schemas['AccountsAccount']; onSaved: () => void }) {
+  const [role, setRole] = useState(account.role)
+  const [ops, setOps] = useState<string[]>(account.operators)
+  const operators = useQuery({
+    queryKey: ['config', 'operator'],
+    queryFn: async ({ signal }) => unwrap(await api.GET('/config/{kind}', { params: { path: { kind: 'operator' } }, signal })).items,
+  })
+  const save = useMutation({
+    mutationFn: () => withStepUp(async () => unwrap(await api.PUT('/accounts/{id}/access', {
+      params: { path: { id: account.id } }, body: { role: role as 'admin' | 'operator', operators: role === 'operator' ? ops : [] },
+    }))),
+    onSuccess: () => { notifyOk('Access saved'); onSaved() },
+  })
+  const changed = role !== account.role || (role === 'operator' && [...ops].sort().join() !== [...account.operators].sort().join())
+  return (
+    <Stack gap="xs">
+      <SegmentedControl value={role} onChange={setRole} data={[{ value: 'admin', label: 'Admin' }, { value: 'operator', label: 'Operator' }]} />
+      <Text size="xs" c="dimmed">
+        {role === 'admin'
+          ? 'Everything: configuration, secrets, accounts and every operator\'s conversations.'
+          : 'Only these operators\' conversations, feedback, playground and workers.'}
+      </Text>
+      {role === 'operator' && (
+        <MultiSelect label="Operators" placeholder="Pick operators" data={(operators.data ?? []).map((o) => o.id)} value={ops} onChange={setOps} searchable />
+      )}
+      <Group><Button variant="default" size="xs" loading={save.isPending} disabled={!changed} onClick={() => save.mutate()}>Save access</Button></Group>
+      <ProblemAlert error={save.error} />
     </Stack>
   )
 }

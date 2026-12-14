@@ -33,11 +33,21 @@ func (d *Deps) run(operator string) (*playground.Run, error) {
 func registerPlayground(a huma.API, d *Deps) {
 	tag := "Playground"
 	huma.Register(a, op("list-playgrounds", http.MethodGet, "/playground", "The running playgrounds", tag),
-		func(_ context.Context, _ *struct{}) (*body[list[playground.Info]], error) {
+		func(ctx context.Context, _ *struct{}) (*body[list[playground.Info]], error) {
+			out := list[playground.Info]{Items: []playground.Info{}}
 			if d.Playground == nil {
-				return &body[list[playground.Info]]{list[playground.Info]{Items: []playground.Info{}}}, nil
+				return &body[list[playground.Info]]{out}, nil
 			}
-			return &body[list[playground.Info]]{list[playground.Info]{Items: d.Playground.List()}}, nil
+			acc, err := d.access(ctx)
+			if err != nil {
+				return nil, err
+			}
+			for _, p := range d.Playground.List() {
+				if acc.Sees(p.Operator) {
+					out.Items = append(out.Items, p)
+				}
+			}
+			return &body[list[playground.Info]]{out}, nil
 		})
 	type startIn struct {
 		Operator string `path:"operator"`

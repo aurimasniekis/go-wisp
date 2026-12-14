@@ -41,6 +41,9 @@ type Query struct {
 	// WithFeedback limits to conversations with open feedback.
 	WithFeedback bool
 	Playground   *bool
+	// Operators limits to these operators' conversations when not nil (an
+	// empty list selects none).
+	Operators []string
 	// Before returns only conversations started before this id (paging).
 	Before string
 	Limit  int
@@ -75,6 +78,17 @@ func List(ctx context.Context, db *store.DB, q Query) ([]Conversation, error) {
 	add := func(cond string, v ...any) { where, args = append(where, cond), append(args, v...) }
 	if q.Operator != "" {
 		add("c.operator = ?", q.Operator)
+	}
+	if q.Operators != nil {
+		if len(q.Operators) == 0 {
+			return []Conversation{}, nil
+		}
+		ph := strings.TrimSuffix(strings.Repeat("?, ", len(q.Operators)), ", ")
+		args2 := make([]any, len(q.Operators))
+		for i, o := range q.Operators {
+			args2[i] = o
+		}
+		add("c.operator IN ("+ph+")", args2...)
 	}
 	if q.Source != "" {
 		add("c.source = ?", q.Source)

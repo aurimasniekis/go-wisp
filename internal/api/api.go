@@ -95,7 +95,7 @@ func Handler(d *Deps) (http.Handler, huma.API) {
 	mux.HandleFunc("GET "+Prefix+"/audio/{id}", d.audio)
 	mux.HandleFunc("GET "+Prefix+"/workers/{id}/recording/stream", d.workerStream)
 	mux.HandleFunc("GET "+Prefix+"/workers/{id}/recording/asciicast", d.workerAsciicast)
-	return d.Authenticate(mux), a
+	return d.Authenticate(d.scoped(mux)), a
 }
 
 // Describe returns the API's OpenAPI description without serving it.

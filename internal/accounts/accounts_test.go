@@ -74,6 +74,21 @@ func TestAdmin(t *testing.T) {
 	if err != nil || u.Username != "sam-2" {
 		t.Fatalf("federated: %+v %v", u, err)
 	}
+	if fa, _ := s.Get(ctx, u.ID); fa.Role != "operator" || len(fa.Operators) != 0 {
+		t.Errorf("an SSO account starts as an operator account with no operators: %+v", fa)
+	}
+	if acc, _ := s.AccessOf(ctx, u.ID); acc.All || acc.Sees("me") {
+		t.Errorf("its access: %+v", acc)
+	}
+	if err := s.SetAccess(ctx, u.ID, "operator", []string{"me", "me", " "}); err != nil {
+		t.Fatal(err)
+	}
+	if acc, _ := s.AccessOf(ctx, u.ID); !acc.Sees("me") || len(acc.Operators) != 1 {
+		t.Errorf("linked: %+v", acc)
+	}
+	if err := s.SetAccess(ctx, u.ID, "root", nil); apperr.CodeOf(err) != apperr.CodeInvalid {
+		t.Errorf("an unknown role: %v", err)
+	}
 	again, err := s.CreateFederated(ctx, c)
 	if err != nil || again.ID != u.ID {
 		t.Errorf("the same identity again: %+v %v", again, err)

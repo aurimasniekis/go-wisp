@@ -63,14 +63,20 @@ func registerWorkers(a huma.API, d *Deps) {
 		Operator string `query:"operator" doc:"Only this operator's workers"`
 	}
 	huma.Register(a, op("list-workers", http.MethodGet, "/workers", "The brain's workers, newest first", tag),
-		func(_ context.Context, in *listIn) (*body[list[Worker]], error) {
+		func(ctx context.Context, in *listIn) (*body[list[Worker]], error) {
 			m, err := mgr()
+			if err != nil {
+				return nil, err
+			}
+			acc, err := d.access(ctx)
 			if err != nil {
 				return nil, err
 			}
 			out := list[Worker]{Items: []Worker{}}
 			for _, w := range m.List(in.Operator) {
-				out.Items = append(out.Items, Worker(w))
+				if acc.Sees(w.Operator) {
+					out.Items = append(out.Items, Worker(w))
+				}
 			}
 			return &body[list[Worker]]{out}, nil
 		})

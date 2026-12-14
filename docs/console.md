@@ -114,7 +114,7 @@ passwords working, and the `signin.sso` health check says why.
 
 **Permissions:** each `/api/v1` route needs `<area>:read` (GET) or `<area>:write` (anything else), the area being the
 path's first segment (`config`, `prompts`, `secrets`, `conversations`, `feedback`, `playground`, …). Tokens can be
-scoped to some of them. For now every account is an `admin`, who holds all of them.
+scoped to some of them. An `admin` holds all of them; an `operator` account holds the few in the table below.
 
 **Accounts are not operators.** An account signs in. An operator is someone the assistant talks to. An account
 can be linked to operators, and there are two roles:
@@ -122,7 +122,17 @@ can be linked to operators, and there are two roles:
 | Role | Can |
 |---|---|
 | `admin` | Everything: configuration, secrets, accounts, every operator's conversations. |
-| `operator` | Their own operators' conversations, brain sessions and feedback, and the playground for them. Not yet: every account is an admin until it comes. |
+| `operator` | Their operators' conversations (`conversations:read`), feedback on them (`feedback:read`/`write`), their playgrounds (`playground:read`/`write`), their workers and recordings (`workers:read`), stored audio (`audio:read`), the overview (`system:read`) and live updates (`watch:read`). |
+
+An admin sets an account's role and operators on the Accounts page, or with `PUT /api/v1/accounts/{id}/access
+{"role": "operator", "operators": ["me"]}` (a step-up, like the other account changes). The links are kept in
+`account_operators`. Accounts made on the Accounts page or with `wisp account` are admins; an account that a
+first SSO sign-in creates is an operator account with no operators (it sees nothing until an admin links some),
+unless there is no admin yet. The last admin can't be made an operator or deleted.
+
+What an operator account may not see reads as missing: lists leave other operators out, and a conversation,
+feedback comment, playground or worker of another operator is `404`, as if it didn't exist. The console hides
+the pages the role can't use (configuration, secrets, accounts, SSO providers, voice, Telegram, health, audit).
 
 Browser requests go through the session middleware (cookie, CSRF, same origin). A request with an
 `Authorization: Bearer` header goes through the token middleware instead, with no cookies and no CSRF; Terralink

@@ -8,6 +8,10 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- The `operator` role ([docs/console.md](docs/console.md#accounts-and-sign-in)): an account linked to operators
+  sees only their conversations, feedback, playgrounds and workers; others read as `404`. Set with
+  `PUT /api/v1/accounts/{id}/access` or the role and operators on the Accounts page (a step-up). The last admin
+  stays one.
 - Voice ([docs/voice.md](docs/voice.md)): the `voice` settings (text-to-speech and speech-to-text providers,
   voice, models, fallback), a voice-line store that reuses every line said before (matched by its words and
   audio tags, several takes, categories, plays), stored audio (content-addressed under `<data>/audio`, served at

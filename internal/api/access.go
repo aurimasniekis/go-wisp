@@ -1,0 +1,103 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"strings"
+
+	"github.com/aurimasniekis/go-x/apperr"
+	"github.com/aurimasniekis/go-x/auth/webapi"
+
+	"github.com/aurimasniekis/go-wisp/internal/accounts"
+	"github.com/aurimasniekis/go-wisp/internal/conversation"
+)
+
+// access is what the caller may see: an admin every operator, an operator
+// account its own (docs/console.md, "Accounts and sign-in"). The area
+// permissions decide what the caller may do; this narrows it to operators.
+func (d *Deps) access(ctx context.Context) (accounts.Access, error) {
+	if d.SignIn == nil {
+		return accounts.Access{}, fail(errNoSignIn)
+	}
+	p, ok := webapi.PrincipalFrom(ctx)
+	if !ok {
+		return accounts.Access{}, nil
+	}
+	a, err := d.SignIn.Accounts.AccessOf(ctx, p.UserID)
+	return a, fail(err)
+}
+
+// only is the operator filter for queries: nil for every operator.
+func only(a accounts.Access) []string {
+	if a.All {
+		return nil
+	}
+	return a.Operators
+}
+
+// errNotYours hides what the caller may not see, as if it did not exist.
+func errNotYours(what, id string) error {
+	return apperr.New(apperr.CodeNotFound, "%s %q not found", what, id)
+}
+
+// seeConversation returns a conversation the caller may see.
+func (d *Deps) seeConversation(ctx context.Context, id string) (conversation.Conversation, error) {
+	c, err := conversation.Get(ctx, d.DB, id)
+	if err != nil {
+		return c, fail(err)
+	}
+	a, err := d.access(ctx)
+	if err != nil {
+		return c, err
+	}
+	if !a.Sees(c.Operator) {
+		return conversation.Conversation{}, fail(errNotYours("conversation", id))
+	}
+	return c, nil
+}
+
+// scoped refuses requests under /playground/{operator}/ and /workers/{id}
+// for operators the caller may not see. It runs after Authenticate.
+func (d *Deps) scoped(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		operator, what, id, ok := d.operatorOf(r.URL.Path)
+		if ok {
+			a, err := d.access(r.Context())
+			if err != nil {
+				writeProblem(w, r, err)
+				return
+			}
+			if !a.Sees(operator) {
+				writeProblem(w, r, errNotYours(what, id))
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// operatorOf finds the operator a path is about, if any.
+func (d *Deps) operatorOf(path string) (operator, what, id string, ok bool) {
+	rest, found := strings.CutPrefix(path, Prefix+"/")
+	if !found {
+		return "", "", "", false
+	}
+	parts := strings.SplitN(rest, "/", 3)
+	if len(parts) < 2 || parts[1] == "" {
+		return "", "", "", false
+	}
+	switch parts[0] {
+	case "playground":
+		return parts[1], "operator", parts[1], true
+	case "workers":
+		if d.Workers == nil {
+			return "", "", "", false
+		}
+		info, err := d.Workers.Get(parts[1])
+		if err != nil {
+			return "", "", "", false // the handler says it is not found
+		}
+		return info.Operator, "worker", parts[1], true
+	}
+	return "", "", "", false
+}

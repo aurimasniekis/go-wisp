@@ -149,6 +149,34 @@ func registerAccounts(a huma.API, d *Deps) {
 			}
 			return nil, fail(d.endSessions(ctx, acc.ID))
 		})
+	type accessIn struct {
+		ID   string `path:"id" doc:"The account's id or username"`
+		Body struct {
+			Role      string   `json:"role" enum:"admin,operator" doc:"admin: everything; operator: only the operators listed"`
+			Operators []string `json:"operators" maxItems:"100" doc:"The operators an operator account sees"`
+		}
+	}
+	huma.Register(a, sensitive(op("set-account-access", http.MethodPut, "/accounts/{id}/access",
+		"Set an account's role and the operators it sees (the last admin stays one); needs a recent sign-in with the second factor", tag), true),
+		func(ctx context.Context, in *accessIn) (*body[accounts.Account], error) {
+			acc, err := d.account(ctx, in.ID)
+			if err != nil {
+				return nil, err
+			}
+			for _, o := range in.Body.Operators {
+				if _, err := d.Config.Get(ctx, "operator", o); err != nil {
+					return nil, apperr.New(apperr.CodeInvalid, "no operator %q", o)
+				}
+			}
+			if err := d.SignIn.Accounts.SetAccess(ctx, acc.ID, in.Body.Role, in.Body.Operators); err != nil {
+				return nil, fail(err)
+			}
+			if err := d.SignIn.Grants(ctx); err != nil {
+				return nil, fail(err)
+			}
+			acc, err = d.account(ctx, acc.ID)
+			return &body[accounts.Account]{acc}, err
+		})
 	huma.Register(a, sensitive(op("delete-account", http.MethodDelete, "/accounts/{id}",
 		"Remove an account with its sessions and tokens (never the last one); needs a recent sign-in with the second factor", tag), true),
 		func(ctx context.Context, in *AccountPath) (*struct{}, error) {
