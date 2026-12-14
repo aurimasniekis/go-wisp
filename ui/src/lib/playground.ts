@@ -32,6 +32,8 @@ export interface PaneLine {
   /** The delivery answers a brain note rather than a message. */
   note?: boolean
   sttConf?: number
+  /** Shown as sent, until the run's record of it comes back. */
+  pending?: boolean
 }
 
 export interface PgState {
@@ -48,7 +50,6 @@ export const initialPg: PgState = { seen: {}, panes: {}, events: [], ended: fals
 
 export type PgAction =
   | { type: 'sent'; source: string; text: string; sttConf?: number; at: string; key: string }
-  | { type: 'system'; source: string; text: string; at: string; key: string }
   | { type: 'event'; ev: PgEvent }
   | { type: 'ended' }
   | { type: 'reset' }
@@ -62,13 +63,23 @@ export function pgReducer(s: PgState, a: PgAction): PgState {
     case 'ended':
       return { ...s, ended: true }
     case 'sent':
-      return { ...s, panes: push(s.panes, a.source, { key: a.key, at: a.at, from: 'operator', text: a.text, sttConf: a.sttConf }) }
-    case 'system':
-      return { ...s, panes: push(s.panes, a.source, { key: a.key, at: a.at, from: 'system', text: a.text }) }
+      return { ...s, panes: push(s.panes, a.source, { key: a.key, at: a.at, from: 'operator', text: a.text, sttConf: a.sttConf, pending: true }) }
     case 'event': {
       const ev = a.ev
       if (s.seen[ev.seq]) return s
       let panes = s.panes
+      // The run records what the page sent, so a page that comes back shows it again; a line shown as sent is
+      // replaced where it stands.
+      if (ev.message) {
+        const m = ev.message
+        const line: PaneLine = { key: `e${ev.seq}.in`, at: m.at, from: 'operator', text: m.text, sttConf: m.stt_conf || undefined }
+        const lines = panes[m.source] ?? []
+        const i = lines.findIndex((l) => l.pending && l.text === m.text)
+        panes = i < 0 ? push(panes, m.source, line) : { ...panes, [m.source]: lines.map((l, j) => (j === i ? line : l)) }
+      }
+      if (ev.live) {
+        panes = push(panes, ev.live.source, { key: `e${ev.seq}.live`, at: ev.at, from: 'system', text: ev.live.active ? 'Call started' : 'Call ended' })
+      }
       ev.deliveries.forEach((d, i) => {
         panes = push(panes, d.target, { key: `e${ev.seq}.${i}`, at: ev.at, from: 'assistant', text: d.text, kind: d.kind, bubble: d.bubble, note: d.note })
       })

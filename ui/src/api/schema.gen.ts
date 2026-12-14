@@ -743,6 +743,18 @@ export interface components {
             active: boolean;
             source: string;
         };
+        PlaygroundBrainInputView: {
+            data?: {
+                [key: string]: unknown;
+            };
+            error?: string;
+            from?: string;
+            name?: string;
+            subject?: string;
+            text?: string;
+            thread?: string;
+            value?: string;
+        };
         PlaygroundDeliveryView: {
             bubble?: string;
             /** @enum {string} */
@@ -761,18 +773,31 @@ export interface components {
             readonly $schema?: string;
             /** Format: date-time */
             at: string;
+            /** @description What was sent to the brain: an event, a state change or a wake */
+            brain?: components["schemas"]["PlaygroundBrainInputView"];
             /**
-             * @description What started the turn: the page, or the brain's notes
+             * @description What started it: the page, or the brain's notes
              * @enum {string}
              */
-            cause: "message" | "status" | "live" | "note";
+            cause: "message" | "status" | "live" | "note" | "event" | "state" | "wake";
             deliveries: components["schemas"]["PlaygroundDeliveryView"][];
             error?: string;
-            /** @enum {string} */
-            kind: "turn" | "error";
+            /**
+             * @description input: sent to the brain, with no Front turn
+             * @enum {string}
+             */
+            kind: "turn" | "error" | "input";
+            /** @description The call that started or ended, when that started the turn */
+            live?: components["schemas"]["PlaygroundLiveView"];
+            /** @description The operator's message, when a message started the turn */
+            message?: components["schemas"]["PlaygroundMessageView"];
             problems: string[];
             /** Format: int64 */
             seq: number;
+            /** @description The status set, when that started the turn */
+            status?: {
+                [key: string]: string;
+            };
             tasks: components["schemas"]["PlaygroundTaskView"][];
             turn?: string;
         };
@@ -797,6 +822,18 @@ export interface components {
             status: {
                 [key: string]: string;
             };
+        };
+        PlaygroundLiveView: {
+            active: boolean;
+            source: string;
+        };
+        PlaygroundMessageView: {
+            /** Format: date-time */
+            at: string;
+            source: string;
+            /** Format: double */
+            stt_conf?: number;
+            text: string;
         };
         PlaygroundTaskView: {
             ability?: string;

@@ -206,18 +206,57 @@ func (r *Run) info() Info {
 
 // --- events ---
 
-// Event is something the page shows: what a turn delivered, the tasks it
-// started (shown only, without the brain) and its problems.
+// Event is something the page shows: what the page sent (every input is
+// recorded, so a page that comes back shows it all again), what a turn
+// delivered, the tasks it started (shown only, without the brain) and its
+// problems.
 type Event struct {
-	Seq      int64          `json:"seq"`
-	At       time.Time      `json:"at"`
-	Kind     string         `json:"kind" enum:"turn,error"`
-	Turn     string         `json:"turn,omitempty"`
-	Cause    string         `json:"cause" enum:"message,status,live,note" doc:"What started the turn: the page, or the brain's notes"`
-	Delivery []DeliveryView `json:"deliveries"`
-	Tasks    []TaskView     `json:"tasks"`
-	Problems []string       `json:"problems"`
-	Error    string         `json:"error,omitempty"`
+	Seq      int64             `json:"seq"`
+	At       time.Time         `json:"at"`
+	Kind     string            `json:"kind" enum:"turn,error,input" doc:"input: sent to the brain, with no Front turn"`
+	Turn     string            `json:"turn,omitempty"`
+	Cause    string            `json:"cause" enum:"message,status,live,note,event,state,wake" doc:"What started it: the page, or the brain's notes"`
+	Message  *MessageView      `json:"message,omitempty" doc:"The operator's message, when a message started the turn"`
+	Live     *LiveView         `json:"live,omitempty" doc:"The call that started or ended, when that started the turn"`
+	Status   map[string]string `json:"status,omitempty" doc:"The status set, when that started the turn"`
+	Brain    *BrainInputView   `json:"brain,omitempty" doc:"What was sent to the brain: an event, a state change or a wake"`
+	Delivery []DeliveryView    `json:"deliveries"`
+	Tasks    []TaskView        `json:"tasks"`
+	Problems []string          `json:"problems"`
+	Error    string            `json:"error,omitempty"`
+}
+
+// MessageView is what the operator said, so a page that comes back shows it
+// again.
+type MessageView struct {
+	At      time.Time `json:"at"`
+	Source  string    `json:"source"`
+	Text    string    `json:"text"`
+	STTConf float64   `json:"stt_conf,omitempty"`
+}
+
+// LiveView is a call starting or ending on a live source.
+type LiveView struct {
+	Source string `json:"source"`
+	Active bool   `json:"active"`
+}
+
+// BrainInputView is an event, a state change or a wake the page sent to
+// the brain.
+type BrainInputView struct {
+	Subject string         `json:"subject,omitempty"`
+	Data    map[string]any `json:"data,omitempty"`
+	Name    string         `json:"name,omitempty"`
+	From    string         `json:"from,omitempty"`
+	Value   string         `json:"value,omitempty"`
+	Thread  string         `json:"thread,omitempty"`
+	Text    string         `json:"text,omitempty"`
+	Error   string         `json:"error,omitempty"`
+}
+
+// input records what the page sent to the brain.
+func (r *Run) input(cause string, in BrainInputView) {
+	r.event(cause, front.Output{}, nil, func(ev *Event) { ev.Kind, ev.Brain = "input", &in })
 }
 
 // DeliveryView is a delivery as the page shows it.
@@ -241,9 +280,12 @@ type TaskView struct {
 	Ran bool `json:"ran"`
 }
 
-func (r *Run) event(cause string, out front.Output, err error) Event {
+func (r *Run) event(cause string, out front.Output, err error, with func(*Event)) Event {
 	ev := Event{At: time.Now(), Kind: "turn", Turn: out.Turn, Cause: cause, Delivery: []DeliveryView{}, Tasks: []TaskView{},
 		Problems: append([]string{}, out.Problems...)}
+	if with != nil {
+		with(&ev)
+	}
 	if err != nil {
 		ev.Kind, ev.Error = "error", err.Error()
 	}
@@ -269,7 +311,7 @@ func (r *Run) event(cause string, out front.Output, err error) Event {
 }
 
 // delivered takes the output of the turns the brain's notes cause.
-func (r *Run) delivered(out front.Output) { r.event("note", out, nil) }
+func (r *Run) delivered(out front.Output) { r.event("note", out, nil, nil) }
 
 // Events returns the events after seq, and a channel closed when there are
 // more; a nil channel means the run has stopped.
@@ -289,11 +331,11 @@ func (r *Run) Events(after int64) ([]Event, <-chan struct{}) {
 
 var ids ulid.Generator
 
-func (r *Run) handle(ctx context.Context, cause string, in front.Input) (Event, error) {
+func (r *Run) handle(ctx context.Context, cause string, in front.Input, with func(*Event)) (Event, error) {
 	r.turn.Lock()
 	defer r.turn.Unlock()
 	out, err := r.a.Handle(ctx, in)
-	return r.event(cause, out, err), err
+	return r.event(cause, out, err, with), err
 }
 
 // Send is the operator saying something on a source.
@@ -301,7 +343,9 @@ func (r *Run) Send(ctx context.Context, source, text string, sttConf float64) (E
 	if _, ok := r.a.Catalog.Source(source); !ok {
 		return Event{}, apperr.New(apperr.CodeInvalid, "unknown source %q", source)
 	}
-	return r.handle(ctx, "message", front.Input{Msgs: []front.Msg{{ID: "pg-" + ids.New().String(), Source: source, Text: text, STTConf: sttConf}}})
+	m := MessageView{At: time.Now(), Source: source, Text: text, STTConf: sttConf}
+	return r.handle(ctx, "message", front.Input{Msgs: []front.Msg{{ID: "pg-" + ids.New().String(), Source: source, Text: text, STTConf: sttConf}}},
+		func(ev *Event) { ev.Message = &m })
 }
 
 // SetStatus replaces the operator's status.
@@ -312,7 +356,7 @@ func (r *Run) SetStatus(ctx context.Context, st front.Status) (Event, error) {
 	r.mu.Lock()
 	r.st = st
 	r.mu.Unlock()
-	return r.handle(ctx, "status", front.Input{Status: st})
+	return r.handle(ctx, "status", front.Input{Status: st}, func(ev *Event) { ev.Status = st })
 }
 
 // SetLive starts or ends a call on a live source.
@@ -324,7 +368,7 @@ func (r *Run) SetLive(ctx context.Context, source string, active bool) (Event, e
 	r.mu.Lock()
 	r.live[source] = active
 	r.mu.Unlock()
-	return r.handle(ctx, "live", front.Input{Live: map[string]bool{source: active}})
+	return r.handle(ctx, "live", front.Input{Live: map[string]bool{source: active}}, func(ev *Event) { ev.Live = &LiveView{Source: source, Active: active} })
 }
 
 func (r *Run) brainOrErr() (*brain.Supervisor, error) {
@@ -342,6 +386,7 @@ func (r *Run) Event(subject string, data map[string]any) error {
 		return err
 	}
 	b.OnEvent(brain.Event{ID: "pg-" + ids.New().String(), Subject: subject, At: time.Now(), Data: data})
+	r.input("event", BrainInputView{Subject: subject, Data: data})
 	return nil
 }
 
@@ -356,6 +401,7 @@ func (r *Run) State(name, value string) error {
 	r.sts[name] = value
 	r.mu.Unlock()
 	b.OnState(brain.State{Name: name, Value: old}, brain.State{Name: name, Value: value, Since: time.Now()})
+	r.input("state", BrainInputView{Name: name, From: old, Value: value})
 	return nil
 }
 
@@ -365,7 +411,13 @@ func (r *Run) Wake(thread, text string) error {
 	if err != nil {
 		return err
 	}
-	return b.Wake(brain.Wake{Thread: thread, Text: text, Origin: brain.OriginAPI})
+	err = b.Wake(brain.Wake{Thread: thread, Text: text, Origin: brain.OriginAPI})
+	in := BrainInputView{Thread: thread, Text: text}
+	if err != nil {
+		in.Error = err.Error()
+	}
+	r.input("wake", in)
+	return err
 }
 
 // Sessions returns the brain's sessions; none without the brain.

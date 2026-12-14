@@ -83,8 +83,7 @@ export function SourcePane({ operator, source, summary, style, lines, live, busy
       setBusy(true)
       return unwrap(await api.POST('/playground/{operator}/live', { params: { path: { operator } }, body: { source, active } }))
     },
-    onSuccess: (ev, active) => {
-      dispatch({ type: 'system', source, text: active ? 'Call started' : 'Call ended', at: new Date().toISOString(), key: `c${Date.now()}` })
+    onSuccess: (ev) => {
       dispatch({ type: 'event', ev })
       void qc.invalidateQueries({ queryKey: ['playground'] })
     },

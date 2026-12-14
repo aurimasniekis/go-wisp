@@ -167,30 +167,50 @@ export function BrainControls({ info }: { info: PgInfo }) {
   )
 }
 
-/** Each turn's tasks, problems and errors, newest first. */
+/** What one event was started by: the page's input, said briefly. */
+function eventInput(e: PgEvent): string {
+  if (e.message) return `${e.message.source}: ${e.message.text}`
+  if (e.live) return `${e.live.source}: call ${e.live.active ? 'started' : 'ended'}`
+  if (e.status) {
+    const set = Object.entries(e.status).filter(([, v]) => v)
+    return set.length ? `status ${set.map(([k, v]) => `${k}=${v}`).join(', ')}` : 'status cleared'
+  }
+  const b = e.brain
+  if (!b) return ''
+  if (e.cause === 'event') return `${b.subject}${b.data && Object.keys(b.data).length ? ` ${JSON.stringify(b.data)}` : ''}`
+  if (e.cause === 'state') return `${b.name}: ${b.from || '(unset)'} → ${b.value}`
+  return `${b.thread ? `session ${shortId(b.thread, 6)}` : 'new session'}: ${b.text}`
+}
+
+/** Everything that happened in the run, newest first: what the page sent, each turn's tasks, problems and errors. */
 export function EventLog({ events }: { events: PgEvent[] }) {
-  const shown = [...events].reverse().slice(0, 50)
+  const shown = [...events].reverse().slice(0, 100)
   return (
     <Card p="sm">
-      <Title order={6} mb="xs">Turns</Title>
-      {shown.length === 0 && <Text size="sm" c="dimmed">No turns yet.</Text>}
+      <Title order={6} mb="xs">Log</Title>
+      {shown.length === 0 && <Text size="sm" c="dimmed">Nothing yet.</Text>}
       <Stack gap={6}>
-        {shown.map((e) => (
-          <Stack key={e.seq} gap={2} pb={4} style={{ borderBottom: '1px solid var(--mantine-color-default-border)' }}>
-            <Group gap={6}>
-              <Text size="xs" c="dimmed" className="mono">#{e.seq} {fmtTime(e.at)}</Text>
-              <Badge size="xs" variant="default">{e.cause}</Badge>
-              {e.kind === 'error' && <Badge size="xs" color="urgent">error</Badge>}
-              <Text size="xs" c="dimmed">{e.deliveries.length} deliver{e.deliveries.length === 1 ? 'y' : 'ies'}</Text>
-            </Group>
-            {e.tasks.map((t, i) => (
-              <Text key={i} size="xs"><Badge size="xs" color="mcp" mr={4}>{t.new ? `new task${t.ability ? ` · ${t.ability}` : ''}` : 'task'}</Badge>{t.text}
-                <Text span size="xs" c="dimmed"> {t.ran ? '(the brain took it)' : '(shown only: brain off)'}</Text></Text>
-            ))}
-            {e.problems.map((p, i) => <Text key={i} size="xs" c="urgent.4">{p}</Text>)}
-            {e.error && <Text size="xs" c="urgent.4" className="mono">{e.error}</Text>}
-          </Stack>
-        ))}
+        {shown.map((e) => {
+          const input = eventInput(e)
+          return (
+            <Stack key={e.seq} gap={2} pb={4} style={{ borderBottom: '1px solid var(--mantine-color-default-border)' }}>
+              <Group gap={6}>
+                <Text size="xs" c="dimmed" className="mono">#{e.seq} {fmtTime(e.at)}</Text>
+                <Badge size="xs" variant="default">{e.cause}</Badge>
+                {e.kind === 'input' && <Badge size="xs" color="mcp" variant="light">to the brain</Badge>}
+                {e.kind === 'error' && <Badge size="xs" color="urgent">error</Badge>}
+                {e.kind !== 'input' && <Text size="xs" c="dimmed">{e.deliveries.length} deliver{e.deliveries.length === 1 ? 'y' : 'ies'}</Text>}
+              </Group>
+              {input && <Text size="xs" className="mono" lineClamp={3}>{input}</Text>}
+              {e.tasks.map((t, i) => (
+                <Text key={i} size="xs"><Badge size="xs" color="mcp" mr={4}>{t.new ? `new task${t.ability ? ` · ${t.ability}` : ''}` : 'task'}</Badge>{t.text}
+                  <Text span size="xs" c="dimmed"> {t.ran ? '(the brain took it)' : '(shown only: brain off)'}</Text></Text>
+              ))}
+              {e.problems.map((p, i) => <Text key={i} size="xs" c="urgent.4">{p}</Text>)}
+              {(e.error || e.brain?.error) && <Text size="xs" c="urgent.4" className="mono">{e.error || e.brain?.error}</Text>}
+            </Stack>
+          )
+        })}
       </Stack>
     </Card>
   )

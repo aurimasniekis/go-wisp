@@ -905,6 +905,37 @@
         ],
         "type": "object"
       },
+      "PlaygroundBrainInputView": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "error": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "thread": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "PlaygroundDeliveryView": {
         "additionalProperties": false,
         "properties": {
@@ -956,13 +987,20 @@
             "format": "date-time",
             "type": "string"
           },
+          "brain": {
+            "$ref": "#/components/schemas/PlaygroundBrainInputView",
+            "description": "What was sent to the brain: an event, a state change or a wake"
+          },
           "cause": {
-            "description": "What started the turn: the page, or the brain's notes",
+            "description": "What started it: the page, or the brain's notes",
             "enum": [
               "message",
               "status",
               "live",
-              "note"
+              "note",
+              "event",
+              "state",
+              "wake"
             ],
             "type": "string"
           },
@@ -976,11 +1014,21 @@
             "type": "string"
           },
           "kind": {
+            "description": "input: sent to the brain, with no Front turn",
             "enum": [
               "turn",
-              "error"
+              "error",
+              "input"
             ],
             "type": "string"
+          },
+          "live": {
+            "$ref": "#/components/schemas/PlaygroundLiveView",
+            "description": "The call that started or ended, when that started the turn"
+          },
+          "message": {
+            "$ref": "#/components/schemas/PlaygroundMessageView",
+            "description": "The operator's message, when a message started the turn"
           },
           "problems": {
             "items": {
@@ -991,6 +1039,13 @@
           "seq": {
             "format": "int64",
             "type": "integer"
+          },
+          "status": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The status set, when that started the turn",
+            "type": "object"
           },
           "tasks": {
             "items": {
@@ -1075,6 +1130,47 @@
           "status",
           "live",
           "states"
+        ],
+        "type": "object"
+      },
+      "PlaygroundLiveView": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "active"
+        ],
+        "type": "object"
+      },
+      "PlaygroundMessageView": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "stt_conf": {
+            "format": "double",
+            "type": "number"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "source",
+          "text"
         ],
         "type": "object"
       },

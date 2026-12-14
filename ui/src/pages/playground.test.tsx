@@ -33,6 +33,7 @@ beforeEach(() => {
     'GET /feedback': { items: [] },
     'POST /playground/me/send': (c) => ({
       seq: 1, at: '2026-01-01T10:01:00Z', kind: 'turn', cause: 'message', problems: [],
+      message: { at: '2026-01-01T10:00:58Z', source: 'web_chat', text: (c.body as { text: string }).text },
       deliveries: [{ kind: 'reply', target: 'web_chat', text: `You said: ${(c.body as { text: string }).text}`, note: false }],
       tasks: [{ thread: 't1', new: true, ability: 'reminders', text: 'Set a reminder', ran: false }],
     }),
@@ -87,6 +88,27 @@ describe('playground', () => {
     const call = await screen.findByRole('region', { name: 'Source phone_call' })
     expect(within(call).getByRole('button', { name: 'Start call' })).toBeInTheDocument()
     expect(within(call).getByLabelText('Message on phone_call')).toBeDisabled()
+  })
+
+  it('shows the whole run again when the page comes back, from the stream', async () => {
+    renderAt('/playground')
+    await screen.findByRole('region', { name: 'Source web_chat' })
+    const es = FakeEventSource.last('/playground/me/events')!
+    es.open()
+    es.emit('playground', { seq: 1, at: '2026-01-01T10:01:00Z', kind: 'turn', cause: 'message', problems: [], tasks: [],
+      message: { at: '2026-01-01T10:00:58Z', source: 'web_chat', text: 'are you there?' },
+      deliveries: [{ kind: 'reply', target: 'web_chat', text: 'Here.', note: false }] })
+    es.emit('playground', { seq: 2, at: '2026-01-01T10:02:00Z', kind: 'input', cause: 'state', problems: [], tasks: [], deliveries: [],
+      brain: { name: 'home.away', from: '', value: 'true' } })
+    es.emit('playground', { seq: 3, at: '2026-01-01T10:03:00Z', kind: 'turn', cause: 'live', problems: [], tasks: [], deliveries: [],
+      live: { source: 'phone_call', active: true } })
+    const chat = screen.getByRole('region', { name: 'Source web_chat' })
+    expect(await within(chat).findByText('are you there?')).toBeInTheDocument()
+    expect(within(chat).getByText('Here.')).toBeInTheDocument()
+    expect(screen.getByText('web_chat: are you there?')).toBeInTheDocument()
+    expect(screen.getByText('home.away: (unset) → true')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: /phone_call/ }))
+    expect(await screen.findByText('Call started')).toBeInTheDocument()
   })
 
   it('offers to start a playground that is not running', async () => {

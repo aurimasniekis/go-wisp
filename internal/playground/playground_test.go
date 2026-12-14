@@ -79,6 +79,9 @@ func TestPlayground(t *testing.T) {
 	if err != nil || len(ev.Delivery) != 1 || ev.Delivery[0].Text != "Sure, at five." || len(ev.Tasks) != 1 || ev.Tasks[0].Ran {
 		t.Fatalf("send: %+v %v", ev, err)
 	}
+	if ev.Message == nil || ev.Message.Source != "web_chat" || ev.Message.Text != "remind me at five" {
+		t.Errorf("the event does not carry the operator's message: %+v", ev.Message)
+	}
 	if err := r.Event("evt.x", nil); apperr.CodeOf(err) != apperr.CodeConflict {
 		t.Errorf("brain event with the brain off: %v", err)
 	}

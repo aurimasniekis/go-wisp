@@ -26,6 +26,18 @@ describe('playground', () => {
     expect(lastSeq(s)).toBe(1)
   })
 
+  it('replaces a message shown as sent with the record of it, where it stands', () => {
+    let s = pgReducer(initialPg, { type: 'sent', source: 'chat', text: 'first', at: 't1', key: 'k1' })
+    s = pgReducer(s, { type: 'event', ev: { ...ev(1, [{ kind: 'send', target: 'chat', text: 'a note', note: true }]), cause: 'note' } })
+    s = pgReducer(s, { type: 'event', ev: { ...ev(2, [{ kind: 'reply', target: 'chat', text: 'reply', note: false }]),
+      message: { at: 't0', source: 'chat', text: 'first' } } })
+    expect(s.panes.chat.map((l) => [l.from, l.text, !!l.pending])).toEqual([
+      ['operator', 'first', false], ['assistant', 'a note', false], ['assistant', 'reply', false]])
+    // A page that comes back has no lines of its own: the record adds the message.
+    const back = pgReducer(initialPg, { type: 'event', ev: { ...ev(2), message: { at: 't0', source: 'chat', text: 'first' } } })
+    expect(back.panes.chat.map((l) => l.text)).toEqual(['first'])
+  })
+
   it('keeps events in order whichever arrives first', () => {
     let s = pgReducer(initialPg, { type: 'event', ev: ev(2) })
     s = pgReducer(s, { type: 'event', ev: ev(1) })
