@@ -36,6 +36,7 @@ const AREAS: { area: string; label: string }[] = [
   { area: 'health', label: 'Health' },
   { area: 'metrics', label: 'Metrics (Prometheus)' },
   { area: 'workers', label: 'Workers (their terminals and recordings)' },
+  { area: 'telegram', label: 'Telegram (the account and its login)' },
 ]
 
 /** Terraform's provider: the Terralink endpoints and their discovery document. */

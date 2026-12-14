@@ -20,6 +20,15 @@ export function describe(it: Item): { title: string; text?: string; lang?: CodeL
       return { title: `Spoken${d.cached ? ' (stored voice line)' : ''} · ${str(d.provider)}${d.voice ? ` · voice ${str(d.voice)}` : ''}${typeof d.took_ms === 'number' ? ` · ${fmtMs(d.took_ms)}` : ''}`, text: str(d.text) }
     case 'speech.problem':
       return { title: `Speech problem · ${str(d.side) === 'tts' ? 'text to speech' : 'speech to text'}${d.provider ? ` · ${str(d.provider)}` : ''}`, text: `${str(d.error)}${d.action ? ` (${str(d.action)})` : ''}` }
+    case 'telegram.message':
+      return { title: `Telegram ${str(d.direction) === 'out' ? 'sent' : 'received'} ${str(d.kind) || 'message'}${typeof d.chars === 'number' ? ` · ${d.chars} characters` : ''}${typeof d.duration_s === 'number' ? ` · ${d.duration_s} s` : ''}` }
+    case 'telegram.call':
+      return { title: `Call ${str(d.direction) === 'out' ? 'out' : 'in'}: ${str(d.state).replace('_', ' ')}${d.side ? ` (${str(d.side) === 'tts' ? 'text to speech' : 'speech to text'})` : ''}${typeof d.duration_s === 'number' && d.duration_s > 0 ? ` · ${d.duration_s} s` : ''}`, text: str(d.reason) || str(d.opening) || undefined }
+    case 'telegram.ignored':
+      return { title: `Telegram: ignored a ${str(d.kind) || 'message'} from user ${str(d.user)}`, text: str(d.why) }
+    case 'telegram.problem':
+    case 'gateway.problem':
+      return { title: `Gateway problem${d.what ? `: ${str(d.what)}` : d.target ? ` → ${str(d.target)}` : ''}`, text: str(d.error) }
     case 'front.session':
       return { title: `Front session started: ${str(d.model)}${d.prompt_ref ? `, prompt ${str(d.prompt_ref)}` : ''}${d.persona ? `, persona ${str(d.persona)}` : ''}` }
     case 'front.turn':

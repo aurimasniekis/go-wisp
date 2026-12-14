@@ -32,6 +32,7 @@ import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SourcesRouteImport } from './routes/sources'
 import { Route as StatusRouteImport } from './routes/status'
+import { Route as TelegramRouteImport } from './routes/telegram'
 import { Route as TokensRouteImport } from './routes/tokens'
 import { Route as VoiceRouteImport } from './routes/voice'
 import { Route as ConversationsIndexRouteImport } from './routes/conversations.index'
@@ -156,6 +157,11 @@ const StatusRoute = StatusRouteImport.update({
   path: '/status',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TelegramRoute = TelegramRouteImport.update({
+  id: '/telegram',
+  path: '/telegram',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TokensRoute = TokensRouteImport.update({
   id: '/tokens',
   path: '/tokens',
@@ -222,6 +228,7 @@ export interface FileRoutesByFullPath {
   '/sign-in': typeof SignInRoute
   '/sources': typeof SourcesRoute
   '/status': typeof StatusRoute
+  '/telegram': typeof TelegramRoute
   '/tokens': typeof TokensRoute
   '/voice': typeof VoiceRoute
   '/conversations/$conversationId': typeof ConversationsConversationIdRoute
@@ -255,6 +262,7 @@ export interface FileRoutesByTo {
   '/sign-in': typeof SignInRoute
   '/sources': typeof SourcesRoute
   '/status': typeof StatusRoute
+  '/telegram': typeof TelegramRoute
   '/tokens': typeof TokensRoute
   '/voice': typeof VoiceRoute
   '/conversations/$conversationId': typeof ConversationsConversationIdRoute
@@ -289,6 +297,7 @@ export interface FileRoutesById {
   '/sign-in': typeof SignInRoute
   '/sources': typeof SourcesRoute
   '/status': typeof StatusRoute
+  '/telegram': typeof TelegramRoute
   '/tokens': typeof TokensRoute
   '/voice': typeof VoiceRoute
   '/conversations/$conversationId': typeof ConversationsConversationIdRoute
@@ -324,6 +333,7 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sources'
     | '/status'
+    | '/telegram'
     | '/tokens'
     | '/voice'
     | '/conversations/$conversationId'
@@ -357,6 +367,7 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sources'
     | '/status'
+    | '/telegram'
     | '/tokens'
     | '/voice'
     | '/conversations/$conversationId'
@@ -390,6 +401,7 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sources'
     | '/status'
+    | '/telegram'
     | '/tokens'
     | '/voice'
     | '/conversations/$conversationId'
@@ -424,6 +436,7 @@ export interface RootRouteChildren {
   SignInRoute: typeof SignInRoute
   SourcesRoute: typeof SourcesRoute
   StatusRoute: typeof StatusRoute
+  TelegramRoute: typeof TelegramRoute
   TokensRoute: typeof TokensRoute
   VoiceRoute: typeof VoiceRoute
   ConversationsConversationIdRoute: typeof ConversationsConversationIdRoute
@@ -597,6 +610,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StatusRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/telegram': {
+      id: '/telegram'
+      path: '/telegram'
+      fullPath: '/telegram'
+      preLoaderRoute: typeof TelegramRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/tokens': {
       id: '/tokens'
       path: '/tokens'
@@ -680,6 +700,7 @@ const rootRouteChildren: RootRouteChildren = {
   SignInRoute: SignInRoute,
   SourcesRoute: SourcesRoute,
   StatusRoute: StatusRoute,
+  TelegramRoute: TelegramRoute,
   TokensRoute: TokensRoute,
   VoiceRoute: VoiceRoute,
   ConversationsConversationIdRoute: ConversationsConversationIdRoute,
