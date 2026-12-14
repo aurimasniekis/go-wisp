@@ -20,6 +20,7 @@ import { Route as BrainSettingsRouteImport } from './routes/brain-settings'
 import { Route as ConfigurationRouteImport } from './routes/configuration'
 import { Route as FeedbackRouteImport } from './routes/feedback'
 import { Route as FrontRouteImport } from './routes/front'
+import { Route as HealthRouteImport } from './routes/health'
 import { Route as McpServersRouteImport } from './routes/mcp-servers'
 import { Route as OperatorsRouteImport } from './routes/operators'
 import { Route as PersonasRouteImport } from './routes/personas'
@@ -32,6 +33,7 @@ import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SourcesRouteImport } from './routes/sources'
 import { Route as StatusRouteImport } from './routes/status'
 import { Route as TokensRouteImport } from './routes/tokens'
+import { Route as VoiceRouteImport } from './routes/voice'
 import { Route as ConversationsIndexRouteImport } from './routes/conversations.index'
 import { Route as ConversationsConversationIdRouteImport } from './routes/conversations.$conversationId'
 import { Route as PromptsIndexRouteImport } from './routes/prompts.index'
@@ -90,6 +92,11 @@ const FeedbackRoute = FeedbackRouteImport.update({
 const FrontRoute = FrontRouteImport.update({
   id: '/front',
   path: '/front',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HealthRoute = HealthRouteImport.update({
+  id: '/health',
+  path: '/health',
   getParentRoute: () => rootRouteImport,
 } as any)
 const McpServersRoute = McpServersRouteImport.update({
@@ -152,6 +159,11 @@ const TokensRoute = TokensRouteImport.update({
   path: '/tokens',
   getParentRoute: () => rootRouteImport,
 } as any)
+const VoiceRoute = VoiceRouteImport.update({
+  id: '/voice',
+  path: '/voice',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ConversationsIndexRoute = ConversationsIndexRouteImport.update({
   id: '/conversations/',
   path: '/conversations/',
@@ -186,6 +198,7 @@ export interface FileRoutesByFullPath {
   '/configuration': typeof ConfigurationRoute
   '/feedback': typeof FeedbackRoute
   '/front': typeof FrontRoute
+  '/health': typeof HealthRoute
   '/mcp-servers': typeof McpServersRoute
   '/operators': typeof OperatorsRoute
   '/personas': typeof PersonasRoute
@@ -198,6 +211,7 @@ export interface FileRoutesByFullPath {
   '/sources': typeof SourcesRoute
   '/status': typeof StatusRoute
   '/tokens': typeof TokensRoute
+  '/voice': typeof VoiceRoute
   '/conversations/$conversationId': typeof ConversationsConversationIdRoute
   '/prompts/$promptId': typeof PromptsPromptIdRoute
   '/conversations/': typeof ConversationsIndexRoute
@@ -215,6 +229,7 @@ export interface FileRoutesByTo {
   '/configuration': typeof ConfigurationRoute
   '/feedback': typeof FeedbackRoute
   '/front': typeof FrontRoute
+  '/health': typeof HealthRoute
   '/mcp-servers': typeof McpServersRoute
   '/operators': typeof OperatorsRoute
   '/personas': typeof PersonasRoute
@@ -227,6 +242,7 @@ export interface FileRoutesByTo {
   '/sources': typeof SourcesRoute
   '/status': typeof StatusRoute
   '/tokens': typeof TokensRoute
+  '/voice': typeof VoiceRoute
   '/conversations/$conversationId': typeof ConversationsConversationIdRoute
   '/prompts/$promptId': typeof PromptsPromptIdRoute
   '/conversations': typeof ConversationsIndexRoute
@@ -245,6 +261,7 @@ export interface FileRoutesById {
   '/configuration': typeof ConfigurationRoute
   '/feedback': typeof FeedbackRoute
   '/front': typeof FrontRoute
+  '/health': typeof HealthRoute
   '/mcp-servers': typeof McpServersRoute
   '/operators': typeof OperatorsRoute
   '/personas': typeof PersonasRoute
@@ -257,6 +274,7 @@ export interface FileRoutesById {
   '/sources': typeof SourcesRoute
   '/status': typeof StatusRoute
   '/tokens': typeof TokensRoute
+  '/voice': typeof VoiceRoute
   '/conversations/$conversationId': typeof ConversationsConversationIdRoute
   '/prompts/$promptId': typeof PromptsPromptIdRoute
   '/conversations/': typeof ConversationsIndexRoute
@@ -276,6 +294,7 @@ export interface FileRouteTypes {
     | '/configuration'
     | '/feedback'
     | '/front'
+    | '/health'
     | '/mcp-servers'
     | '/operators'
     | '/personas'
@@ -288,6 +307,7 @@ export interface FileRouteTypes {
     | '/sources'
     | '/status'
     | '/tokens'
+    | '/voice'
     | '/conversations/$conversationId'
     | '/prompts/$promptId'
     | '/conversations/'
@@ -305,6 +325,7 @@ export interface FileRouteTypes {
     | '/configuration'
     | '/feedback'
     | '/front'
+    | '/health'
     | '/mcp-servers'
     | '/operators'
     | '/personas'
@@ -317,6 +338,7 @@ export interface FileRouteTypes {
     | '/sources'
     | '/status'
     | '/tokens'
+    | '/voice'
     | '/conversations/$conversationId'
     | '/prompts/$promptId'
     | '/conversations'
@@ -334,6 +356,7 @@ export interface FileRouteTypes {
     | '/configuration'
     | '/feedback'
     | '/front'
+    | '/health'
     | '/mcp-servers'
     | '/operators'
     | '/personas'
@@ -346,6 +369,7 @@ export interface FileRouteTypes {
     | '/sources'
     | '/status'
     | '/tokens'
+    | '/voice'
     | '/conversations/$conversationId'
     | '/prompts/$promptId'
     | '/conversations/'
@@ -364,6 +388,7 @@ export interface RootRouteChildren {
   ConfigurationRoute: typeof ConfigurationRoute
   FeedbackRoute: typeof FeedbackRoute
   FrontRoute: typeof FrontRoute
+  HealthRoute: typeof HealthRoute
   McpServersRoute: typeof McpServersRoute
   OperatorsRoute: typeof OperatorsRoute
   PersonasRoute: typeof PersonasRoute
@@ -376,6 +401,7 @@ export interface RootRouteChildren {
   SourcesRoute: typeof SourcesRoute
   StatusRoute: typeof StatusRoute
   TokensRoute: typeof TokensRoute
+  VoiceRoute: typeof VoiceRoute
   ConversationsConversationIdRoute: typeof ConversationsConversationIdRoute
   PromptsPromptIdRoute: typeof PromptsPromptIdRoute
   ConversationsIndexRoute: typeof ConversationsIndexRoute
@@ -459,6 +485,13 @@ declare module '@tanstack/react-router' {
       path: '/front'
       fullPath: '/front'
       preLoaderRoute: typeof FrontRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/health': {
+      id: '/health'
+      path: '/health'
+      fullPath: '/health'
+      preLoaderRoute: typeof HealthRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/mcp-servers': {
@@ -545,6 +578,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TokensRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/voice': {
+      id: '/voice'
+      path: '/voice'
+      fullPath: '/voice'
+      preLoaderRoute: typeof VoiceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/conversations/': {
       id: '/conversations/'
       path: '/conversations'
@@ -588,6 +628,7 @@ const rootRouteChildren: RootRouteChildren = {
   ConfigurationRoute: ConfigurationRoute,
   FeedbackRoute: FeedbackRoute,
   FrontRoute: FrontRoute,
+  HealthRoute: HealthRoute,
   McpServersRoute: McpServersRoute,
   OperatorsRoute: OperatorsRoute,
   PersonasRoute: PersonasRoute,
@@ -600,6 +641,7 @@ const rootRouteChildren: RootRouteChildren = {
   SourcesRoute: SourcesRoute,
   StatusRoute: StatusRoute,
   TokensRoute: TokensRoute,
+  VoiceRoute: VoiceRoute,
   ConversationsConversationIdRoute: ConversationsConversationIdRoute,
   PromptsPromptIdRoute: PromptsPromptIdRoute,
   ConversationsIndexRoute: ConversationsIndexRoute,

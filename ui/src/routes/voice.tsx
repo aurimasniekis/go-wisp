@@ -1,0 +1,156 @@
+import { ActionIcon, Alert, Badge, Button, Card, Group, SimpleGrid, Stack, Text, Textarea, TextInput, Tooltip } from '@mantine/core'
+import { IconMicrophone, IconTrash, IconVolume } from '@tabler/icons-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { createFileRoute, Link } from '@tanstack/react-router'
+import { useState } from 'react'
+import { api, check, unwrap, type Schemas } from '@/api/client'
+import { AudioClip } from '@/components/AudioClip'
+import { ConfirmModal } from '@/components/ConfirmModal'
+import { DataTable, type ColumnDef } from '@/components/DataTable'
+import { ErrorAlert } from '@/components/ErrorAlert'
+import { PageHeader } from '@/components/PageHeader'
+import { fmtAgo, fmtDateTime } from '@/lib/format'
+import { notifyOk } from '@/lib/notify'
+
+export const Route = createFileRoute('/voice')({ component: Voice })
+
+type Line = Schemas['VoiceLine']
+type Side = Schemas['VoiceSide']
+
+const statusKey = ['voice', 'status']
+const linesKey = (q: string) => ['voice', 'lines', q]
+
+const COLOR: Record<string, string> = { ok: 'location', degraded: 'yellow', down: 'urgent', unavailable: 'urgent', off: 'gray' }
+
+function SideCard({ title, side, providers }: { title: string; side: Side; providers: string[] }) {
+  return (
+    <Card p="sm">
+      <Group justify="space-between" mb={4}>
+        <Text fw={600} size="sm">{title}</Text>
+        <Badge variant="light" color={COLOR[side.state] ?? 'gray'}>{side.state}</Badge>
+      </Group>
+      <Text size="xs" c="dimmed">{side.provider ? `provider ${side.provider} · ` : ''}since {fmtAgo(side.since)}</Text>
+      {side.error && <Text size="xs" c={side.state === 'off' ? 'dimmed' : 'urgent.4'} mt={4}>{side.error}</Text>}
+      <Text size="xs" c="dimmed" mt={4}>In this build: {providers.length ? providers.join(', ') : 'no providers yet'}</Text>
+    </Card>
+  )
+}
+
+/** Text to speech and speech to text (docs/voice.md): their health, the system lines, and every stored voice line. */
+function Voice() {
+  const qc = useQueryClient()
+  const st = useQuery({ queryKey: statusKey, queryFn: async ({ signal }) => unwrap(await api.GET('/voice/status', { signal })), refetchInterval: 15_000 })
+  const [q, setQ] = useState('')
+  const lines = useQuery({ queryKey: linesKey(q), queryFn: async ({ signal }) => unwrap(await api.GET('/voice/lines', { params: { query: { q: q || undefined } }, signal })).items })
+  const [text, setText] = useState('')
+  const [said, setSaid] = useState<{ audio: string; cached: boolean } | null>(null)
+  const speak = useMutation({
+    mutationFn: async () => unwrap(await api.POST('/voice/speak', { body: { text } })),
+    onSuccess: (r) => {
+      setSaid({ audio: r.audio, cached: r.cached })
+      void qc.invalidateQueries({ queryKey: ['voice'] })
+    },
+  })
+  const record = useMutation({
+    mutationFn: async () => unwrap(await api.POST('/voice/system-lines')),
+    onSuccess: (r) => {
+      notifyOk(r.recorded ? `Recorded ${r.recorded} system line${r.recorded === 1 ? '' : 's'}` : 'The system lines are already recorded')
+      void qc.invalidateQueries({ queryKey: ['voice'] })
+    },
+  })
+  const [deleting, setDeleting] = useState<Line | null>(null)
+  const del = useMutation({
+    mutationFn: async (id: string) => check(await api.DELETE('/voice/lines/{id}', { params: { path: { id } } })),
+    onSuccess: () => {
+      setDeleting(null)
+      void qc.invalidateQueries({ queryKey: ['voice'] })
+    },
+  })
+  const columns: ColumnDef<Line>[] = [
+    {
+      header: 'Line', accessorKey: 'text',
+      cell: (c) => (
+        <Stack gap={2}>
+          <Text size="sm">{c.row.original.text}</Text>
+          <AudioClip id={c.row.original.audio_id} label={c.row.original.text} />
+        </Stack>
+      ),
+    },
+    {
+      id: 'category', header: 'Category', size: 110, accessorFn: (l) => l.name || l.category || '',
+      cell: (c) => c.getValue<string>() ? <Badge variant="light" color={c.row.original.name ? 'mcp' : 'gray'}>{c.getValue<string>()}</Badge> : <Text size="xs" c="dimmed">—</Text>,
+    },
+    { header: 'Voice', accessorKey: 'voice', size: 120, cell: (c) => <Text size="xs" className="mono">{c.getValue<string>()}</Text> },
+    { id: 'made', header: 'Made with', size: 140, accessorFn: (l) => [l.provider, l.model].filter(Boolean).join(' · '), cell: (c) => <Text size="xs">{c.getValue<string>() || '—'}</Text> },
+    { header: 'Length', accessorKey: 'duration_ms', size: 70, cell: (c) => <Text size="xs">{(c.getValue<number>() / 1000).toFixed(1)} s</Text> },
+    {
+      header: 'Plays', accessorKey: 'plays', size: 80,
+      cell: (c) => <Tooltip label={c.row.original.last_played_at ? `last ${fmtDateTime(c.row.original.last_played_at)}` : 'never replayed'}><Text size="xs">{c.getValue<number>()}</Text></Tooltip>,
+    },
+    { header: 'Made', accessorKey: 'created_at', size: 100, cell: (c) => <Tooltip label={fmtDateTime(c.getValue<string>())}><Text size="xs" c="dimmed">{fmtAgo(c.getValue<string>())}</Text></Tooltip> },
+    {
+      id: 'actions', header: '', size: 50, enableSorting: false,
+      cell: (c) => (
+        <Tooltip label="Delete this take: the line is made again the next time it is said">
+          <ActionIcon variant="subtle" color="urgent" aria-label={`Delete ${c.row.original.text}`} onClick={() => setDeleting(c.row.original)}><IconTrash size={14} /></ActionIcon>
+        </Tooltip>
+      ),
+    },
+  ]
+  const s = st.data
+  return (
+    <>
+      <PageHeader title="Voice" description={<>Text to speech and speech to text. Every line she says is stored and replayed when she says it again. Providers, voice and models are in the <Link to="/settings">voice settings</Link>.</>} />
+      <ErrorAlert error={st.error ?? lines.error} />
+      {s && (
+        <Stack mb="md">
+          <SimpleGrid cols={{ base: 1, sm: 2 }}>
+            <SideCard title="Text to speech" side={s.tts} providers={s.providers.tts} />
+            <SideCard title="Speech to text" side={s.stt} providers={s.providers.stt} />
+          </SimpleGrid>
+          <Card p="sm">
+            <Group justify="space-between" mb="xs">
+              <Text fw={600} size="sm">System lines</Text>
+              <Button size="xs" variant="default" leftSection={<IconMicrophone size={14} />} loading={record.isPending} onClick={() => record.mutate()}>Record missing</Button>
+            </Group>
+            <Text size="xs" c="dimmed" mb="xs">What she says on a call when one side is down, before hanging up. Until recorded, a short tone plays instead.</Text>
+            <ErrorAlert error={record.error} />
+            <Stack gap="xs">
+              {s.system_lines.map((l) => (
+                <Group key={l.name} align="flex-start" wrap="nowrap">
+                  <Badge variant="light" color="mcp" w={90}>{l.name}</Badge>
+                  <Stack gap={2} style={{ flex: 1 }}>
+                    <Text size="sm">{l.text}</Text>
+                    {l.audio ? <AudioClip id={l.audio} label={l.text} /> : <Text size="xs" c="dimmed">not recorded: a tone plays</Text>}
+                  </Stack>
+                </Group>
+              ))}
+            </Stack>
+          </Card>
+          <Card p="sm">
+            <Text fw={600} size="sm" mb="xs">Try a line</Text>
+            <Group align="flex-end">
+              <Textarea style={{ flex: 1 }} autosize minRows={1} maxRows={4} value={text} onChange={(e) => setText(e.currentTarget.value)}
+                placeholder="[laughs] The build is green." aria-label="Line to speak" />
+              <Button leftSection={<IconVolume size={14} />} disabled={!text.trim()} loading={speak.isPending} onClick={() => speak.mutate()}>Speak</Button>
+            </Group>
+            <ErrorAlert error={speak.error} />
+            {said && <Group gap="xs" mt="xs"><AudioClip id={said.audio} label={text} /><Badge variant="light">{said.cached ? 'stored line' : 'new'}</Badge></Group>}
+          </Card>
+        </Stack>
+      )}
+      {s && s.tts.state === 'off' && <Alert color="gray" mb="md">Text to speech is off: set a provider in the voice settings.</Alert>}
+      <Group mb="xs">
+        <TextInput placeholder="Search lines" value={q} onChange={(e) => setQ(e.currentTarget.value)} aria-label="Search lines" w={280} />
+        {lines.data && <Text size="xs" c="dimmed">{lines.data.length} line{lines.data.length === 1 ? '' : 's'}</Text>}
+      </Group>
+      <DataTable view="voice-lines" data={lines.data ?? []} columns={columns} getRowId={(l) => l.id}
+        empty="No voice lines yet: they are stored the first time she says them." />
+      <ConfirmModal opened={!!deleting} title="Delete this take?" confirmLabel="Delete" color="urgent" loading={del.isPending}
+        onClose={() => setDeleting(null)} onConfirm={() => deleting && del.mutate(deleting.id)}>
+        <Text size="sm">“{deleting?.text}” will be made again the next time she says it.</Text>
+        <ErrorAlert error={del.error} />
+      </ConfirmModal>
+    </>
+  )
+}
