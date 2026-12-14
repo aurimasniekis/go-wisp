@@ -222,6 +222,7 @@ export function BrainControls({ info }: { info: PgInfo }) {
 
 /** What one event was started by: the page's input, said briefly. */
 function eventInput(e: PgEvent): string {
+  if (e.kind === 'system') return `restarted: ${e.note ?? ''}`
   if (e.message) return `${e.message.source}: ${e.message.text}`
   if (e.live) return `${e.live.source}: call ${e.live.active ? 'started' : 'ended'}`
   if (e.status) {
@@ -252,7 +253,7 @@ export function EventLog({ events }: { events: PgEvent[] }) {
                 <Badge size="xs" variant="default">{e.cause}</Badge>
                 {e.kind === 'input' && <Badge size="xs" color="mcp" variant="light">input</Badge>}
                 {e.kind === 'error' && <Badge size="xs" color="urgent">error</Badge>}
-                {e.kind !== 'input' && <Text size="xs" c="dimmed">{e.deliveries.length} deliver{e.deliveries.length === 1 ? 'y' : 'ies'}</Text>}
+                {(e.kind === 'turn' || e.kind === 'error') && <Text size="xs" c="dimmed">{e.deliveries.length} deliver{e.deliveries.length === 1 ? 'y' : 'ies'}</Text>}
               </Group>
               {input && <Text size="xs" className="mono" lineClamp={3}>{input}</Text>}
               {e.tasks.map((t, i) => (

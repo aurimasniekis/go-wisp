@@ -46,12 +46,21 @@ func registerPlayground(a huma.API, d *Deps) {
 		}
 	}
 	huma.Register(a, op("start-playground", http.MethodPost, "/playground/{operator}/start",
-		"Start an operator's playground with the stored setup, or return the running one", tag),
+		"Start an operator's playground with the stored setup, or return the running one; asking for the brain on or off restarts it", tag),
 		func(ctx context.Context, in *startIn) (*body[playground.Info], error) {
 			if d.Playground == nil {
 				return nil, fail(errNoPlayground)
 			}
 			info, err := d.Playground.Start(ctx, in.Operator, in.Body.Brain)
+			return &body[playground.Info]{info}, fail(err)
+		})
+	huma.Register(a, op("restart-playground", http.MethodPost, "/playground/{operator}/restart",
+		"Rebuild an operator's playground from the stored setup; the Front starts a new session", tag),
+		func(ctx context.Context, in *OperatorPath) (*body[playground.Info], error) {
+			if d.Playground == nil {
+				return nil, fail(errNoPlayground)
+			}
+			info, err := d.Playground.Restart(ctx, in.Operator, "restarted from the page")
 			return &body[playground.Info]{info}, fail(err)
 		})
 	huma.Register(a, op("stop-playground", http.MethodPost, "/playground/{operator}/stop", "Stop an operator's playground", tag),
@@ -181,11 +190,12 @@ func turnErr(err error) error {
 // playgroundEvents streams a playground's events as Server-Sent Events,
 // after the after query parameter or Last-Event-ID.
 func (d *Deps) playgroundEvents(w http.ResponseWriter, r *http.Request) {
-	run, err := d.run(r.PathValue("operator"))
-	if err != nil {
-		writeProblem(w, r, apperr.New(apperr.CodeNotFound, "no playground runs for %q", r.PathValue("operator")))
+	if d.Playground == nil {
+		writeProblem(w, r, errNoPlayground)
 		return
 	}
+	operator := r.PathValue("operator")
+	var err error
 	after := int64(0)
 	pos := r.URL.Query().Get("after")
 	if pos == "" {
@@ -205,7 +215,7 @@ func (d *Deps) playgroundEvents(w http.ResponseWriter, r *http.Request) {
 	hb := time.NewTicker(20 * time.Second)
 	defer hb.Stop()
 	for {
-		evs, more := run.Events(after)
+		evs, more := d.Playground.Events(operator, after)
 		for _, ev := range evs {
 			if err := sw.Event("playground", strconv.FormatInt(ev.Seq, 10), ev); err != nil {
 				return
@@ -213,7 +223,7 @@ func (d *Deps) playgroundEvents(w http.ResponseWriter, r *http.Request) {
 			after = ev.Seq
 		}
 		if more == nil {
-			_ = sw.Event(sse.EndEvent, "", map[string]string{"reason": "stopped"})
+			_ = sw.Event(sse.EndEvent, "", map[string]string{"reason": "shut down"})
 			return
 		}
 		select {

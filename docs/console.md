@@ -252,15 +252,19 @@ and commented on as above.
 Brain sessions in the playground use the operator's real MCP servers. The page says so. A "brain off" switch
 handles tasks the way `wisp chat --brain=false` does, printing them instead of running them.
 
-**How it runs:** `wisp serve` keeps at most one playground assistant per operator (`--playground=false` turns
-the playground off). `POST /api/v1/playground/{operator}/start` builds it from the stored setup, with or without
-the brain; starting it again after a configuration change picks the change up. The page starts it with the first
-message or call (with the brain if its switch is on), so pressing Start is only needed to drive the brain first. The page sends messages, status
+**How it runs:** `wisp serve` keeps one playground assistant running per operator (`--playground=false` turns the
+playground off). It starts them all when it starts, so the page is ready and the Front's session is warm before
+the first message. When the configuration changes (a resource, a published prompt or a secret), it rebuilds them
+from the stored setup once the changes settle; the status set directly and the states set from the page carry
+over, and the chat shows the restart. The Brain switch restarts the operator's playground with or without the
+brain (`POST …/start` with `brain`), and Restart rebuilds it by hand (`POST …/restart`); there is no Start or Stop
+on the page. The page sends messages, status
 and calls (`/send`, `/status`, `/live`), sends states and events (`/state`, `/event`), drives the brain
 (`/brain/wake`, `/brain/sessions`), and follows `/api/v1/playground/{operator}/events`, a Server-Sent Events stream of everything
 in the run: what the page sent (messages, calls, status, brain events, states and wakes) and every turn's
-deliveries, tasks and problems, including the turns the brain's notes cause. The run keeps its last 500 events
-and the stream replays them, so a page that comes back shows the whole run again. The playground's
+deliveries, tasks and problems, including the turns the brain's notes cause, and each restart. The stream is the
+operator's, not one run's: it keeps the last 500 events across restarts and replays them, so a page that comes back
+shows everything again. The playground's
 conversations are tracked apart from real ones, so a real message never joins a playground conversation.
 `wisp chat` and the playground run the same assistant code; both take the brain's credential and the MCP
 servers' `${NAME}` values from the secrets store first, then from the environment.

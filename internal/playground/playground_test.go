@@ -3,6 +3,7 @@ package playground_test
 import (
 	"context"
 	"errors"
+	"github.com/aurimasniekis/go-x/changefeed"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -106,15 +107,33 @@ func TestPlayground(t *testing.T) {
 	if _, err := r.SetStatus(ctx, front.Status{"activity": "idle"}); apperr.CodeOf(err) != apperr.CodeInvalid {
 		t.Errorf("setting a computed field: %v", err)
 	}
-	evs, more := r.Events(0)
+	evs, more := m.Events("me", 0)
 	if len(evs) != 3 || evs[1].Kind != "input" || evs[2].Input == nil || evs[2].Input.Value != "true" || more == nil {
 		t.Errorf("events: %+v", evs)
+	}
+
+	// A restart keeps the log (with a note why) and the states set; the computed status follows them.
+	if _, err := m.Restart(ctx, "me", "the configuration changed"); err != nil {
+		t.Fatal(err)
+	}
+	evs, _ = m.Events("me", 3)
+	if len(evs) != 1 || evs[0].Seq != 4 || evs[0].Kind != "system" || evs[0].Note != "the configuration changed" {
+		t.Errorf("after a restart: %+v", evs)
+	}
+	if l := m.List(); len(l) != 1 || l[0].Computed["activity"] != "driving" || l[0].States["car.driving"] != "true" {
+		t.Errorf("states after a restart: %+v", l)
 	}
 	if err := m.Stop("me"); err != nil {
 		t.Fatal(err)
 	}
-	if _, more := r.Events(1); more != nil {
-		t.Error("a stopped run still says more may come")
+	if _, more := m.Events("me", 4); more == nil {
+		t.Error("a stopped run ended the operator's stream")
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, more := m.Events("me", 4); more != nil {
+		t.Error("a closed manager still says more may come")
 	}
 	items.Close()
 
@@ -137,4 +156,22 @@ func TestPlayground(t *testing.T) {
 	}
 	real.Close()
 	real2.Close()
+}
+
+func TestAffects(t *testing.T) {
+	kinds := []string{"source", "settings"}
+	for _, c := range []struct {
+		ch   changefeed.Change
+		want bool
+	}{
+		{changefeed.Change{Type: "source", Action: changefeed.Updated}, true},
+		{changefeed.Change{Type: "prompt", Action: "published"}, true},
+		{changefeed.Change{Type: "prompt", Action: "draft_saved"}, false},
+		{changefeed.Change{Type: "secret", Action: changefeed.Updated}, true},
+		{changefeed.Change{Type: "feedback", Action: changefeed.Created}, false},
+	} {
+		if got := playground.Affects(c.ch, kinds); got != c.want {
+			t.Errorf("%+v: %v, want %v", c.ch, got, c.want)
+		}
+	}
 }

@@ -51,7 +51,6 @@ describe('playground', () => {
     const chat = await screen.findByRole('region', { name: 'Source web_chat' })
     expect(screen.queryByRole('region', { name: 'Source voice_note' })).not.toBeInTheDocument()
     expect(screen.getByRole('tab', { name: /voice_note/ })).toBeInTheDocument()
-    expect(screen.getByText(/Every turn is a real model call/)).toBeInTheDocument()
 
     // The stream for this run.
     const es = FakeEventSource.last('/playground/me/events')!
@@ -111,6 +110,30 @@ describe('playground', () => {
     expect(await screen.findByText('Call started')).toBeInTheDocument()
   })
 
+  it('shows a restart in the chat and the log, and the brain switch restarts with the brain', async () => {
+    const calls = mockApi({
+      'GET /config/operator': { items: [resource('operator', 'me', { id: 'me' })] },
+      'GET /config/source': { items: [resource('source', 'web_chat', { channel: 'web' })] },
+      'GET /config/status_field': { items: [] },
+      'GET /playground': { items: [{ ...info, sources: ['web_chat'] }] },
+      'GET /conversations': { items: [] },
+      'GET /feedback': { items: [] },
+      'POST /playground/me/start': () => ({ ...info, brain: true, sources: ['web_chat'] }),
+    })
+    renderAt('/playground')
+    const chat = await screen.findByRole('region', { name: 'Source web_chat' })
+    const es = FakeEventSource.last('/playground/me/events')!
+    es.open()
+    es.emit('playground', { seq: 1, at: '2026-01-01T10:01:00Z', kind: 'turn', cause: 'message', problems: [], tasks: [],
+      message: { at: '2026-01-01T10:00:58Z', source: 'web_chat', text: 'hi' }, deliveries: [] })
+    es.emit('playground', { seq: 2, at: '2026-01-01T10:02:00Z', kind: 'system', cause: 'restart', note: 'the configuration changed',
+      problems: [], tasks: [], deliveries: [] })
+    expect(await within(chat).findByText('Restarted: the configuration changed')).toBeInTheDocument()
+    expect(screen.getByText('restarted: the configuration changed')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('switch', { name: /Brain/ }))
+    await vi.waitFor(() => expect(calls.find((c) => c.path === '/playground/me/start')?.body).toEqual({ brain: true }))
+  })
+
   it('sends states for the computed status, with the brain off, and shows it', async () => {
     let computed = {}
     const calls = mockApi({
@@ -134,7 +157,7 @@ describe('playground', () => {
     expect(calls.find((c) => c.path === '/playground/me/state')!.body).toEqual({ name: 'car.driving', value: true })
   })
 
-  it('starts the playground with the first message', async () => {
+  it('starts a playground that is not running with the first message', async () => {
     let running = false
     const calls = mockApi({
       'GET /config/operator': { items: [resource('operator', 'me', { id: 'me' })] },
@@ -154,7 +177,7 @@ describe('playground', () => {
       }),
     })
     renderAt('/playground')
-    expect(await screen.findByText(/your first message starts it/)).toBeInTheDocument()
+    expect(await screen.findByText('not running')).toBeInTheDocument()
     const chat = await screen.findByRole('region', { name: 'Source web_chat' })
     fireEvent.change(within(chat).getByLabelText('Message on web_chat'), { target: { value: 'hi' } })
     fireEvent.click(within(chat).getByRole('button', { name: 'Send on web_chat' }))

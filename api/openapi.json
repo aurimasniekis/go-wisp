@@ -964,7 +964,7 @@
             "type": "string"
           },
           "cause": {
-            "description": "What started it: the page, or the brain's notes",
+            "description": "What started it: the page, the brain's notes, or a restart",
             "enum": [
               "message",
               "status",
@@ -972,7 +972,8 @@
               "note",
               "event",
               "state",
-              "wake"
+              "wake",
+              "restart"
             ],
             "type": "string"
           },
@@ -990,11 +991,12 @@
             "description": "An event, a state change or a wake the page sent"
           },
           "kind": {
-            "description": "input: an event, a state change or a wake, with no Front turn of its own",
+            "description": "input: an event, a state change or a wake, with no Front turn of its own; system: the playground restarted",
             "enum": [
               "turn",
               "error",
-              "input"
+              "input",
+              "system"
             ],
             "type": "string"
           },
@@ -1005,6 +1007,10 @@
           "message": {
             "$ref": "#/components/schemas/PlaygroundMessageView",
             "description": "The operator's message, when a message started the turn"
+          },
+          "note": {
+            "description": "Why the playground restarted",
+            "type": "string"
           },
           "problems": {
             "items": {
@@ -2700,6 +2706,47 @@
         ]
       }
     },
+    "/playground/{operator}/restart": {
+      "post": {
+        "operationId": "restart-playground",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaygroundInfo"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Rebuild an operator's playground from the stored setup; the Front starts a new session",
+        "tags": [
+          "Playground"
+        ]
+      }
+    },
     "/playground/{operator}/send": {
       "post": {
         "operationId": "playground-send",
@@ -2796,7 +2843,7 @@
             "description": "Error"
           }
         },
-        "summary": "Start an operator's playground with the stored setup, or return the running one",
+        "summary": "Start an operator's playground with the stored setup, or return the running one; asking for the brain on or off restarts it",
         "tags": [
           "Playground"
         ]

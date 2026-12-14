@@ -9,11 +9,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/aurimasniekis/go-x/apperr"
+	"github.com/aurimasniekis/go-x/changefeed"
 	"github.com/aurimasniekis/go-x/ulid"
 
 	"github.com/aurimasniekis/go-wisp/internal/assistant"
@@ -37,11 +39,62 @@ type Config struct {
 	Log   *slog.Logger
 }
 
-// Manager runs at most one playground assistant per operator.
+// Manager keeps one playground assistant running per operator: started with
+// wisp serve (StartAll), rebuilt when the configuration changes (Reload),
+// with the operator's event log kept across restarts.
 type Manager struct {
-	cfg  Config
+	cfg    Config
+	mu     sync.Mutex
+	runs   map[string]*Run
+	logs   map[string]*opLog
+	brains map[string]bool // whether each operator's run should have the brain
+	closed bool
+}
+
+// opLog is an operator's events, kept across restarts: the page follows one
+// stream whatever the run.
+type opLog struct {
 	mu   sync.Mutex
-	runs map[string]*Run
+	evs  []Event
+	seq  int64
+	wake chan struct{}
+}
+
+func (l *opLog) add(ev Event) Event {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.seq++
+	ev.Seq = l.seq
+	l.evs = append(l.evs, ev)
+	if len(l.evs) > 500 {
+		l.evs = l.evs[len(l.evs)-500:]
+	}
+	if l.wake != nil {
+		close(l.wake)
+		l.wake = make(chan struct{})
+	}
+	return ev
+}
+
+func (l *opLog) after(after int64) ([]Event, <-chan struct{}) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []Event
+	for _, ev := range l.evs {
+		if ev.Seq > after {
+			out = append(out, ev)
+		}
+	}
+	return out, l.wake
+}
+
+func (l *opLog) close() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.wake != nil {
+		close(l.wake)
+		l.wake = nil
+	}
 }
 
 // New returns a Manager.
@@ -52,7 +105,7 @@ func New(cfg Config) *Manager {
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
-	return &Manager{cfg: cfg, runs: map[string]*Run{}}
+	return &Manager{cfg: cfg, runs: map[string]*Run{}, logs: map[string]*opLog{}, brains: map[string]bool{}}
 }
 
 // Info describes a running playground.
@@ -86,46 +139,173 @@ type Run struct {
 	st   front.Status
 	live map[string]bool
 	sts  map[string]string // Pulse states set from the page
-	evs  []Event
-	seq  int64
-	wake chan struct{}
+	log  *opLog
 }
 
-// Start starts an operator's playground, or returns the running one. The
-// stored setup is read now: start it again to pick up changes.
+// Start starts an operator's playground, or returns the running one; a run
+// with the brain on when off was asked (or the other way) is restarted.
 func (m *Manager) Start(ctx context.Context, operator string, withBrain bool) (Info, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if r := m.runs[operator]; r != nil {
+	if operator == "" {
+		d, err := setup.Load(ctx, m.cfg.DB)
+		if err != nil {
+			return Info{}, err
+		}
+		if len(d.Operators) == 0 {
+			return Info{}, apperr.New(apperr.CodeInvalid, "there is no operator")
+		}
+		operator = d.Operators[0].ID
+	}
+	if r := m.runs[operator]; r != nil && m.brains[operator] == withBrain {
 		return r.info(), nil
+	}
+	m.brains[operator] = withBrain
+	why := "the brain was switched " + map[bool]string{true: "on", false: "off"}[withBrain]
+	if m.runs[operator] == nil {
+		why = ""
+	}
+	r, err := m.restart(ctx, operator, why)
+	if err != nil {
+		return Info{}, err
+	}
+	return r.info(), nil
+}
+
+// StartAll starts a playground for every operator in the setup, so the page
+// is ready (and the Front's session warm) before the first message.
+func (m *Manager) StartAll(ctx context.Context) error {
+	d, err := setup.Load(ctx, m.cfg.DB)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, o := range d.Operators {
+		m.mu.Lock()
+		if m.runs[o.ID] == nil && !m.closed {
+			_, err = m.restart(ctx, o.ID, "")
+			errs = append(errs, err)
+		}
+		m.mu.Unlock()
+	}
+	return errors.Join(errs...)
+}
+
+// Reload rebuilds every running playground from the stored setup, keeping
+// each operator's log, status and states; the Front starts a new session.
+func (m *Manager) Reload(ctx context.Context, why string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var errs []error
+	for _, op := range slices.Sorted(maps.Keys(m.runs)) {
+		if _, err := m.restart(ctx, op, why); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Restart rebuilds one operator's playground.
+func (m *Manager) Restart(ctx context.Context, operator, why string) (Info, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, err := m.restart(ctx, operator, why)
+	if err != nil {
+		return Info{}, err
+	}
+	return r.info(), nil
+}
+
+// Affects reports whether a change means the playgrounds should be rebuilt:
+// a configuration resource of one of kinds, a published prompt or a secret.
+func Affects(c changefeed.Change, kinds []string) bool {
+	switch c.Type {
+	case "prompt":
+		return c.Action == "published" || c.Action == changefeed.Created
+	case "secret":
+		return true
+	default:
+		return slices.Contains(kinds, c.Type)
+	}
+}
+
+func (m *Manager) logFor(operator string) *opLog {
+	l := m.logs[operator]
+	if l == nil {
+		l = &opLog{wake: make(chan struct{})}
+		m.logs[operator] = l
+	}
+	return l
+}
+
+// Events returns an operator's events after seq, and a channel closed when
+// there are more; a nil channel means the playground is shut down.
+func (m *Manager) Events(operator string, after int64) ([]Event, <-chan struct{}) {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil, nil
+	}
+	l := m.logFor(operator)
+	m.mu.Unlock()
+	return l.after(after)
+}
+
+// restart replaces an operator's run (or starts the first) with one built
+// from the stored setup; the caller holds m.mu. The status set directly and
+// the states set from the page carry over; calls end.
+func (m *Manager) restart(ctx context.Context, operator, why string) (*Run, error) {
+	if m.closed {
+		return nil, apperr.New(apperr.CodeUnavailable, "the playground is shut down")
+	}
+	prev := m.runs[operator]
+	if prev != nil {
+		delete(m.runs, operator)
+		if err := prev.close(); err != nil {
+			m.cfg.Log.Warn("playground: stop", "operator", operator, "err", err)
+		}
 	}
 	d, err := setup.Load(ctx, m.cfg.DB)
 	if err != nil {
-		return Info{}, err
-	}
-	if operator == "" && len(d.Operators) > 0 {
-		operator = d.Operators[0].ID
-		if r := m.runs[operator]; r != nil {
-			return r.info(), nil
-		}
+		return nil, err
 	}
 	tr, err := conversation.New(ctx, conversation.Config{DB: m.cfg.DB, Next: m.cfg.Items, Settings: d.Conversations, Playground: true, Log: m.cfg.Log})
 	if err != nil {
-		return Info{}, err
+		return nil, err
 	}
-	r := &Run{tracker: tr, started: time.Now(), live: map[string]bool{}, sts: map[string]string{}, wake: make(chan struct{}), st: front.Status{}}
-	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: tr, Brain: withBrain, Deliver: r.delivered,
+	l := m.logFor(operator)
+	r := &Run{tracker: tr, started: time.Now(), live: map[string]bool{}, sts: map[string]string{}, st: front.Status{}, log: l}
+	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: tr, Brain: m.brains[operator], Deliver: r.delivered,
 		Lookup: m.cfg.Lookup, Log: m.cfg.Log})
 	if err != nil {
 		tr.Close()
-		return Info{}, apperr.Wrap(apperr.CodeInvalid, err, "the playground for %q did not start: %v", or(operator, "the first operator"), err)
+		l.add(Event{At: time.Now(), Kind: "system", Cause: "restart", Note: "did not start: " + err.Error(), Delivery: []DeliveryView{}, Tasks: []TaskView{}, Problems: []string{}})
+		return nil, apperr.Wrap(apperr.CodeInvalid, err, "the playground for %q did not start: %v", operator, err)
 	}
 	r.a, r.brain = a, a.Brain() != nil
 	runCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
 	r.stop = stop
 	go tr.Run(runCtx, time.Minute)
-	m.runs[a.Operator.ID] = r
-	return r.info(), nil
+	m.runs[operator] = r
+	if prev != nil {
+		prev.mu.Lock()
+		st, sts := maps.Clone(prev.st), maps.Clone(prev.sts)
+		prev.mu.Unlock()
+		for name, text := range sts {
+			if err := a.State(ctx, name, status.Parse(text), time.Now()); err == nil {
+				r.sts[name] = text
+			}
+		}
+		if len(st) > 0 {
+			if _, err := a.Handle(ctx, front.Input{Status: st}); err == nil {
+				r.st = st
+			}
+		}
+	}
+	if why != "" {
+		l.add(Event{At: time.Now(), Kind: "system", Cause: "restart", Note: why, Delivery: []DeliveryView{}, Tasks: []TaskView{}, Problems: []string{}})
+	}
+	return r, nil
 }
 
 // Get returns an operator's running playground.
@@ -162,15 +342,18 @@ func (m *Manager) Stop(operator string) error {
 	return r.close()
 }
 
-// Close stops every playground.
+// Close stops every playground and ends the event streams.
 func (m *Manager) Close() error {
 	m.mu.Lock()
-	runs := m.runs
-	m.runs = map[string]*Run{}
+	runs, logs := m.runs, m.logs
+	m.runs, m.logs, m.closed = map[string]*Run{}, map[string]*opLog{}, true
 	m.mu.Unlock()
 	var errs []error
 	for _, r := range runs {
 		errs = append(errs, r.close())
+	}
+	for _, l := range logs {
+		l.close()
 	}
 	return errors.Join(errs...)
 }
@@ -179,10 +362,6 @@ func (r *Run) close() error {
 	r.stop()
 	err := r.a.Close()
 	r.tracker.Close()
-	r.mu.Lock()
-	close(r.wake)
-	r.wake = nil
-	r.mu.Unlock()
 	return err
 }
 
@@ -221,9 +400,10 @@ func (r *Run) info() Info {
 type Event struct {
 	Seq      int64             `json:"seq"`
 	At       time.Time         `json:"at"`
-	Kind     string            `json:"kind" enum:"turn,error,input" doc:"input: an event, a state change or a wake, with no Front turn of its own"`
+	Kind     string            `json:"kind" enum:"turn,error,input,system" doc:"input: an event, a state change or a wake, with no Front turn of its own; system: the playground restarted"`
 	Turn     string            `json:"turn,omitempty"`
-	Cause    string            `json:"cause" enum:"message,status,live,note,event,state,wake" doc:"What started it: the page, or the brain's notes"`
+	Cause    string            `json:"cause" enum:"message,status,live,note,event,state,wake,restart" doc:"What started it: the page, the brain's notes, or a restart"`
+	Note     string            `json:"note,omitempty" doc:"Why the playground restarted"`
 	Message  *MessageView      `json:"message,omitempty" doc:"The operator's message, when a message started the turn"`
 	Live     *LiveView         `json:"live,omitempty" doc:"The call that started or ended, when that started the turn"`
 	Status   map[string]string `json:"status,omitempty" doc:"The status set, when that started the turn"`
@@ -303,37 +483,11 @@ func (r *Run) event(cause string, out front.Output, err error, with func(*Event)
 	for _, t := range out.Tasks {
 		ev.Tasks = append(ev.Tasks, TaskView{Thread: t.Thread, New: t.New, Ability: t.Ability, Text: t.Text, Ran: r.brain})
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.seq++
-	ev.Seq = r.seq
-	r.evs = append(r.evs, ev)
-	if len(r.evs) > 500 {
-		r.evs = r.evs[len(r.evs)-500:]
-	}
-	if r.wake != nil {
-		close(r.wake)
-		r.wake = make(chan struct{})
-	}
-	return ev
+	return r.log.add(ev)
 }
 
 // delivered takes the output of the turns the brain's notes cause.
 func (r *Run) delivered(out front.Output) { r.event("note", out, nil, nil) }
-
-// Events returns the events after seq, and a channel closed when there are
-// more; a nil channel means the run has stopped.
-func (r *Run) Events(after int64) ([]Event, <-chan struct{}) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var out []Event
-	for _, ev := range r.evs {
-		if ev.Seq > after {
-			out = append(out, ev)
-		}
-	}
-	return out, r.wake
-}
 
 // --- what the page sends ---
 
@@ -445,11 +599,4 @@ func (r *Run) Sessions() []brain.SessionView {
 		return []brain.SessionView{}
 	}
 	return b.Sessions()
-}
-
-func or(s, def string) string {
-	if s == "" {
-		return def
-	}
-	return s
 }

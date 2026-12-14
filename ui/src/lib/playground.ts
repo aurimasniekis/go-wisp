@@ -77,6 +77,12 @@ export function pgReducer(s: PgState, a: PgAction): PgState {
         const i = lines.findIndex((l) => l.pending && l.text === m.text)
         panes = i < 0 ? push(panes, m.source, line) : { ...panes, [m.source]: lines.map((l, j) => (j === i ? line : l)) }
       }
+      // A restart shows in every chat with lines: the Front's next reply starts a new session.
+      if (ev.kind === 'system') {
+        for (const src of Object.keys(panes)) {
+          panes = push(panes, src, { key: `e${ev.seq}.sys.${src}`, at: ev.at, from: 'system', text: `Restarted: ${ev.note ?? 'the playground restarted'}` })
+        }
+      }
       if (ev.live) {
         panes = push(panes, ev.live.source, { key: `e${ev.seq}.live`, at: ev.at, from: 'system', text: ev.live.active ? 'Call started' : 'Call ended' })
       }

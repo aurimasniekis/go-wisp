@@ -194,6 +194,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/playground/{operator}/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rebuild an operator's playground from the stored setup; the Front starts a new session */
+        post: operations["restart-playground"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/playground/{operator}/send": {
         parameters: {
             query?: never;
@@ -220,7 +237,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start an operator's playground with the stored setup, or return the running one */
+        /** Start an operator's playground with the stored setup, or return the running one; asking for the brain on or off restarts it */
         post: operations["start-playground"];
         delete?: never;
         options?: never;
@@ -763,23 +780,25 @@ export interface components {
             /** Format: date-time */
             at: string;
             /**
-             * @description What started it: the page, or the brain's notes
+             * @description What started it: the page, the brain's notes, or a restart
              * @enum {string}
              */
-            cause: "message" | "status" | "live" | "note" | "event" | "state" | "wake";
+            cause: "message" | "status" | "live" | "note" | "event" | "state" | "wake" | "restart";
             deliveries: components["schemas"]["PlaygroundDeliveryView"][];
             error?: string;
             /** @description An event, a state change or a wake the page sent */
             input?: components["schemas"]["PlaygroundInputView"];
             /**
-             * @description input: an event, a state change or a wake, with no Front turn of its own
+             * @description input: an event, a state change or a wake, with no Front turn of its own; system: the playground restarted
              * @enum {string}
              */
-            kind: "turn" | "error" | "input";
+            kind: "turn" | "error" | "input" | "system";
             /** @description The call that started or ended, when that started the turn */
             live?: components["schemas"]["PlaygroundLiveView"];
             /** @description The operator's message, when a message started the turn */
             message?: components["schemas"]["PlaygroundMessageView"];
+            /** @description Why the playground restarted */
+            note?: string;
             problems: string[];
             /** Format: int64 */
             seq: number;
@@ -1572,6 +1591,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlaygroundEvent"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "restart-playground": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaygroundInfo"];
                 };
             };
             /** @description Error */

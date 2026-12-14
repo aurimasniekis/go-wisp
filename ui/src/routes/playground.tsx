@@ -1,9 +1,9 @@
-import { Alert, Badge, Button, Card, Grid, Group, Select, Skeleton, Stack, Switch, Tabs, Text } from '@mantine/core'
-import { IconAlertTriangle, IconPlayerPlay, IconPlayerStop, IconRefresh } from '@tabler/icons-react'
+import { Alert, Badge, Button, Card, Grid, Group, Select, Skeleton, Stack, Switch, Tabs, Text, Tooltip } from '@mantine/core'
+import { IconRefresh } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
-import { api, check, unwrap } from '@/api/client'
+import { api, unwrap } from '@/api/client'
 import { useResources } from '@/api/queries'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
@@ -23,30 +23,24 @@ function Playground() {
   // Refetched now and then: a computed status field may change with the time.
   const runs = useQuery({ queryKey: ['playground'], refetchInterval: 15_000, queryFn: async ({ signal }) => unwrap(await api.GET('/playground', { signal })).items })
   const [picked, setPicked] = useState<string | null>(null)
-  const [brain, setBrain] = useState(false)
   const [busy, setBusy] = useState(false)
   const operator = picked ?? operators.data?.[0]?.id ?? null
   const info = runs.data?.find((r) => r.operator === operator)
-  const { state, dispatch, stream } = usePlaygroundRun(operator, info?.started_at ?? null)
+  // The stream is the operator's: it outlives restarts (a configuration change rebuilds the run).
+  const { state, dispatch, stream } = usePlaygroundRun(operator)
 
+  // wisp serve keeps a playground running per operator; asking for the brain on or off restarts it with or without.
   const start = useMutation({
-    mutationFn: async () => unwrap(await api.POST('/playground/{operator}/start', { params: { path: { operator: operator! } }, body: { brain } })),
+    mutationFn: async (brain: boolean) => unwrap(await api.POST('/playground/{operator}/start', { params: { path: { operator: operator! } }, body: { brain } })),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['playground'] }),
   })
-  // The first message (or call) starts the playground: no need to press Start.
+  // Only when it is not running (it failed to start, or was stopped through the API).
   const ensure = async () => {
-    if (!info) await start.mutateAsync()
+    if (!info) await start.mutateAsync(false)
   }
-  const stop = useMutation({
-    mutationFn: async () => check(await api.POST('/playground/{operator}/stop', { params: { path: { operator: operator! } } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['playground'] }),
-  })
   const restart = useMutation({
-    mutationFn: async () => {
-      check(await api.POST('/playground/{operator}/stop', { params: { path: { operator: operator! } } }))
-      return unwrap(await api.POST('/playground/{operator}/start', { params: { path: { operator: operator! } }, body: { brain } }))
-    },
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['playground'] }),
+    mutationFn: async () => unwrap(await api.POST('/playground/{operator}/restart', { params: { path: { operator: operator! } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['playground'] }),
   })
   const docs = new Map((sources.data ?? []).map((s) => [s.id, (s.doc ?? {}) as Record<string, unknown>]))
   // One chat at a time: the picked source's, with unread counts on the others (a brain note may land anywhere).
@@ -61,7 +55,7 @@ function Playground() {
   useEffect(() => {
     if (source) setRead((r) => (r[source] === shown ? r : { ...r, [source]: shown }))
   }, [source, shown])
-  useEffect(() => setRead({}), [info?.started_at])
+  useEffect(() => setRead({}), [operator])
 
   return (
     <>
@@ -71,31 +65,20 @@ function Playground() {
           <Group gap="sm" align="flex-end">
             <Select label="Operator" w={180} data={(operators.data ?? []).map((o) => o.id)} value={operator} allowDeselect={false}
               onChange={(v) => { setPicked(v); start.reset() }} />
-            <Switch label="Brain" checked={info ? info.brain : brain} disabled={!!info} onChange={(e) => setBrain(e.currentTarget.checked)}
-              description={info ? 'Restart to change' : brain ? 'Runs tasks' : 'Shows tasks only'} />
+            <Switch label="Brain" checked={!!info?.brain} disabled={start.isPending || restart.isPending}
+              onChange={(e) => start.mutate(e.currentTarget.checked)}
+              description={info?.brain ? `Runs tasks with the real MCP servers${info.mcp?.length ? ` (${info.mcp.join(', ')})` : ''}` : 'Shows tasks only'} />
           </Group>
           <Group gap="xs">
-            {info ? (
-              <>
-                <Badge color="location" variant="dot">running since {fmtAgo(info.started_at)}</Badge>
-                <Badge color={stream === 'live' ? 'location' : stream === 'ended' ? 'gray' : 'time'} variant="light">stream {stream}</Badge>
-                <Button variant="default" leftSection={<IconRefresh size={14} />} loading={restart.isPending} disabled={busy}
-                  onClick={() => { setBrain(info.brain); restart.mutate() }}>Restart</Button>
-                <Button color="urgent" variant="light" leftSection={<IconPlayerStop size={14} />} loading={stop.isPending} onClick={() => stop.mutate()}>Stop</Button>
-              </>
-            ) : (
-              <Button leftSection={<IconPlayerPlay size={14} />} disabled={!operator} loading={start.isPending} onClick={() => start.mutate()}>Start</Button>
-            )}
+            {info ? <Badge color="location" variant="dot">ready since {fmtAgo(info.started_at)}</Badge> : <Badge color="gray">not running</Badge>}
+            <Badge color={stream === 'live' ? 'location' : stream === 'ended' ? 'gray' : 'time'} variant="light">stream {stream}</Badge>
+            <Tooltip label="Rebuild from the stored setup: the Front starts a new session">
+              <Button variant="default" leftSection={<IconRefresh size={14} />} loading={restart.isPending || start.isPending} disabled={busy || !operator}
+                onClick={() => (info ? restart.mutate() : start.mutate(false))}>Restart</Button>
+            </Tooltip>
           </Group>
         </Group>
-        <Alert mt="sm" color="time" icon={<IconAlertTriangle size={16} />} p="xs">
-          <Text size="xs">
-            Every turn is a real model call and costs money. {(info ? info.brain : brain) ? (
-              <>With the brain on, its sessions use the operator&apos;s <b>real MCP servers</b>{info?.mcp?.length ? <> ({info.mcp.join(', ')})</> : null}: what it does there really happens.</>
-            ) : 'With the brain off, tasks are shown instead of run.'} Starting reads the stored setup; restart after a configuration change.
-          </Text>
-        </Alert>
-        <ProblemAlert error={start.error ?? stop.error ?? restart.error} />
+        <ProblemAlert error={start.error ?? restart.error} />
         <ErrorAlert error={runs.error ?? operators.error} />
       </Card>
 
@@ -105,8 +88,7 @@ function Playground() {
         <Grid gutter="md">
           <Grid.Col span={{ base: 12, xl: info ? 8 : 12 }}>
             {state.ended && <Alert color="gray" mb="sm">This run has stopped.</Alert>}
-            {!info && <Text c="dimmed" size="xs" mb="xs">Not running: your first message starts it{brain ? ', with the brain' : ''}.</Text>}
-            <Tabs value={source} onChange={setChosen} variant="pills" mb="sm" keepMounted={false}>
+            <Tabs value={source} onChange={setChosen} mb="sm" keepMounted={false}>
               <Tabs.List aria-label="Sources">
                 {srcs.map((s) => {
                   const unread = s === source ? 0 : count(s) - (read[s] ?? 0)

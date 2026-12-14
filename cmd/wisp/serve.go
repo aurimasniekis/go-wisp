@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/aurimasniekis/go-x/changefeed"
 	"github.com/aurimasniekis/go-x/httpmw"
@@ -92,6 +93,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		defer items.Close()
 		d.Playground = playground.New(playground.Config{DB: conn, Items: items, Lookup: lookupFrom(ctx, d.Secrets), Log: log})
 		defer func() { _ = d.Playground.Close() }()
+		go keepPlaygrounds(ctx, d.Playground, bus, log)
 	}
 	apiHandler, _ := api.Handler(d)
 	site, err := webUI(*uiDir)
@@ -178,4 +180,31 @@ func webUI(dir string) (http.Handler, error) {
 	}
 	return spa.New(files, spa.WithAPIPrefix("/api/"), spa.WithImmutablePrefix("/assets/"), spa.WithETag(),
 		spa.WithNotBuilt(notBuilt))
+}
+
+// keepPlaygrounds starts every operator's playground, so the page is ready
+// before the first message, and rebuilds them after a configuration change
+// (once the changes settle for a moment).
+func keepPlaygrounds(ctx context.Context, m *playground.Manager, bus *pubsub.Bus[changefeed.Change], log *slog.Logger) {
+	sub := bus.Subscribe(64)
+	defer sub.Close()
+	if err := m.StartAll(ctx); err != nil {
+		log.Warn("playground: start", "err", err)
+	}
+	var settle <-chan time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case c := <-sub.C():
+			if playground.Affects(c, setup.Kinds) {
+				settle = time.After(2 * time.Second)
+			}
+		case <-settle:
+			settle = nil
+			if err := m.Reload(ctx, "the configuration changed"); err != nil {
+				log.Warn("playground: reload", "err", err)
+			}
+		}
+	}
 }
