@@ -162,6 +162,9 @@ func registerAccounts(a huma.API, d *Deps) {
 			if err := d.endSessions(ctx, acc.ID); err != nil {
 				return nil, fail(err)
 			}
+			if err := d.SignIn.RevokeTokens(ctx, acc.ID); err != nil {
+				return nil, fail(err)
+			}
 			return nil, fail(d.SignIn.Grants(ctx))
 		})
 	huma.Register(a, op("list-account-identities", http.MethodGet, "/accounts/{id}/identities", "An account's SSO identities", tag),

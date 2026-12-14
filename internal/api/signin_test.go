@@ -115,6 +115,22 @@ func TestSignIn(t *testing.T) {
 		t.Errorf("a config:read token listing accounts: %d", st)
 	}
 
+	// Deleting an account revokes its tokens.
+	kimTok, err := c.sign.IssueToken(ctx, kim["id"].(string), "kim's", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kc := &client{t: t, srv: c.srv, db: c.db, token: kimTok}
+	if st, _, _ := kc.do("GET", "/system", nil); st != 200 {
+		t.Errorf("kim's token: %d", st)
+	}
+	if st, p := b.do("DELETE", "/accounts/kim", nil); st != http.StatusNoContent {
+		t.Errorf("delete kim: %d %v", st, p)
+	}
+	if st, _, _ := kc.do("GET", "/system", nil); st != http.StatusUnauthorized {
+		t.Errorf("a deleted account's token: %d", st)
+	}
+
 	if st, _ := b.do("POST", "/auth/logout", nil); st != http.StatusNoContent {
 		t.Errorf("sign out: %d", st)
 	}

@@ -164,14 +164,26 @@ func (s *Service) TokensOnly(perm func(*http.Request) rbac.Permission) func(http
 	}
 }
 
-// RequireRecent is the step-up guard for sensitive routes: a recent password
-// (and, with mfa, second factor) sign-in.
+// RequireRecent is the step-up guard for sensitive routes: a recent sign-in,
+// and with mfa a recent second factor too when the caller's account has one
+// (an account without one could otherwise never pass).
 func (s *Service) RequireRecent(mfa bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			s.api.Load().RequireRecent(mfa)(next).ServeHTTP(w, r)
+			s.api.Load().RequireRecent(mfa && s.hasSecondFactor(r.Context()))(next).ServeHTTP(w, r)
 		})
 	}
+}
+
+// hasSecondFactor reports whether the signed-in account has TOTP on; when it
+// cannot tell, it says yes, so the stricter guard applies.
+func (s *Service) hasSecondFactor(ctx context.Context) bool {
+	p, ok := webapi.PrincipalFrom(ctx)
+	if !ok {
+		return true
+	}
+	u, err := s.Accounts.UserByID(ctx, p.UserID)
+	return err != nil || u.TOTPEnabled
 }
 
 // AreaPermission is the permission a request to the console's API needs:
@@ -246,6 +258,20 @@ func (s *Service) IssueToken(ctx context.Context, accountID, name string, perms 
 func (s *Service) RevokeSessions(ctx context.Context, accountID, except string) error {
 	_, err := s.sessions.RevokeUser(ctx, accountID, except, "admin")
 	return err
+}
+
+// RevokeTokens revokes every API token of an account (when it is deleted).
+func (s *Service) RevokeTokens(ctx context.Context, accountID string) error {
+	recs, err := s.tokens.List(ctx, token.Filter{OwnerID: accountID})
+	if err != nil {
+		return err
+	}
+	for _, r := range recs {
+		if err := s.tokens.Revoke(ctx, r.ID); err != nil && !errors.Is(err, token.ErrNotFound) {
+			return err
+		}
+	}
+	return nil
 }
 
 const recoveryMeta = "auth.recovery_key"
