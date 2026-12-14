@@ -1,0 +1,329 @@
+// Package live runs the operators' live assistants (docs/gateways.md, "Live
+// assistants"): one per operator, with the stored setup, fed by the gateways
+// and delivering through them.
+package live
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/aurimasniekis/go-x/apperr"
+
+	"github.com/aurimasniekis/go-wisp/internal/assistant"
+	"github.com/aurimasniekis/go-wisp/internal/conversation"
+	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/persona"
+	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
+)
+
+// Gateway carries deliveries out on one channel.
+type Gateway interface {
+	// Channel is the sources' channel it serves ("telegram").
+	Channel() string
+	// Deliver sends one delivery to the operator; turn is the turn's span.
+	Deliver(ctx context.Context, op persona.Operator, d front.Delivery, turn string) error
+}
+
+// Config configures a Manager.
+type Config struct {
+	DB *store.DB
+	// Items is the item sink the conversation tracker writes to.
+	Items  trace.Sink
+	Lookup assistant.Lookup
+	// Start replaces assistant.Start (tests).
+	Start func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error)
+	Log   *slog.Logger
+}
+
+// Manager keeps every operator's live assistant.
+type Manager struct {
+	cfg     Config
+	tracker *conversation.Tracker
+
+	mu       sync.Mutex
+	runs     map[string]*run
+	gateways map[string]Gateway
+	changed  bool
+	closed   bool
+}
+
+type run struct {
+	a    *assistant.Assistant
+	turn sync.Mutex
+	live map[string]bool
+}
+
+// New returns a Manager; Start starts the assistants.
+func New(cfg Config) *Manager {
+	if cfg.Start == nil {
+		cfg.Start = assistant.Start
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.New(slog.DiscardHandler)
+	}
+	if cfg.Items == nil {
+		cfg.Items = trace.Discard
+	}
+	return &Manager{cfg: cfg, runs: map[string]*run{}, gateways: map[string]Gateway{}}
+}
+
+// AddGateway routes deliveries on g's channel to g.
+func (m *Manager) AddGateway(g Gateway) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.gateways[g.Channel()] = g
+}
+
+// Start starts an assistant for every operator in the stored setup; the
+// conversation tracker runs until ctx ends.
+func (m *Manager) Start(ctx context.Context) error {
+	d, err := setup.Load(ctx, m.cfg.DB)
+	if err != nil {
+		return err
+	}
+	tr, err := conversation.New(ctx, conversation.Config{DB: m.cfg.DB, Next: m.cfg.Items, Settings: d.Conversations, Log: m.cfg.Log})
+	if err != nil {
+		return err
+	}
+	m.tracker = tr
+	go tr.Run(ctx, time.Minute)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var errs []error
+	for _, o := range d.Operators {
+		if err := m.startLocked(ctx, d, o.ID); err != nil {
+			errs = append(errs, fmt.Errorf("live: operator %s: %w", o.ID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (m *Manager) startLocked(ctx context.Context, d setup.Data, operator string) error {
+	r := &run{live: map[string]bool{}}
+	a, err := m.cfg.Start(context.WithoutCancel(ctx), d, assistant.Options{Operator: operator, Sink: m.tracker, Brain: true,
+		Deliver: func(out front.Output) { m.route(context.Background(), operator, out) }, Lookup: m.cfg.Lookup, Log: m.cfg.Log})
+	if err != nil {
+		return err
+	}
+	r.a = a
+	m.runs[operator] = r
+	return nil
+}
+
+// Operators returns the running operators, by id.
+func (m *Manager) Operators() []persona.Operator {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]persona.Operator, 0, len(m.runs))
+	for _, r := range m.runs {
+		out = append(out, r.a.Operator)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func (m *Manager) get(operator string) (*run, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil, apperr.New(apperr.CodeUnavailable, "the live assistants are shut down")
+	}
+	r, ok := m.runs[operator]
+	if !ok {
+		return nil, apperr.New(apperr.CodeNotFound, "no live assistant for operator %q", operator)
+	}
+	return r, nil
+}
+
+// Source returns an operator's source.
+func (m *Manager) Source(operator, source string) (front.Source, bool) {
+	r, err := m.get(operator)
+	if err != nil {
+		return front.Source{}, false
+	}
+	return r.a.Catalog.Source(source)
+}
+
+// Message is the operator saying something on a source; the output's
+// deliveries have gone to the gateways when it returns.
+func (m *Manager) Message(ctx context.Context, operator string, msg front.Msg) (front.Output, error) {
+	return m.handle(ctx, operator, front.Input{Msgs: []front.Msg{msg}})
+}
+
+// SetLive starts or ends a live source (a call).
+func (m *Manager) SetLive(ctx context.Context, operator, source string, active bool) (front.Output, error) {
+	r, err := m.get(operator)
+	if err != nil {
+		return front.Output{}, err
+	}
+	r.turn.Lock()
+	if active {
+		r.live[source] = true
+	} else {
+		delete(r.live, source)
+	}
+	r.turn.Unlock()
+	out, err := m.handle(ctx, operator, front.Input{Live: map[string]bool{source: active}})
+	if !active {
+		m.rebuildIfChanged(ctx)
+	}
+	return out, err
+}
+
+// Live says whether an operator has a live source going.
+func (m *Manager) Live(operator string) bool {
+	r, err := m.get(operator)
+	if err != nil {
+		return false
+	}
+	r.turn.Lock()
+	defer r.turn.Unlock()
+	return len(r.live) > 0
+}
+
+func (m *Manager) handle(ctx context.Context, operator string, in front.Input) (front.Output, error) {
+	r, err := m.get(operator)
+	if err != nil {
+		return front.Output{}, err
+	}
+	r.turn.Lock()
+	out, err := r.a.Handle(ctx, in)
+	r.turn.Unlock()
+	if err != nil {
+		return out, err
+	}
+	m.route(ctx, operator, out)
+	return out, nil
+}
+
+// route sends each delivery through its channel's gateway, or the source's
+// text companion's when that one is missing or fails.
+func (m *Manager) route(ctx context.Context, operator string, out front.Output) {
+	r, err := m.get(operator)
+	if err != nil {
+		m.cfg.Log.Warn("live: deliver", "operator", operator, "err", err)
+		return
+	}
+	for _, d := range out.Deliveries {
+		err := m.deliver(ctx, r, d, out.Turn)
+		if err == nil {
+			continue
+		}
+		m.problem(r, out.Turn, d, err)
+		src, ok := r.a.Catalog.Source(d.Target)
+		if !ok || src.Companion == "" || src.Companion == d.Target {
+			continue
+		}
+		alt := d
+		alt.Target = src.Companion
+		if err := m.deliver(ctx, r, alt, out.Turn); err != nil {
+			m.problem(r, out.Turn, alt, err)
+		}
+	}
+}
+
+var errNoGateway = errors.New("no gateway runs for this channel")
+
+func (m *Manager) deliver(ctx context.Context, r *run, d front.Delivery, turn string) error {
+	src, ok := r.a.Catalog.Source(d.Target)
+	if !ok {
+		return fmt.Errorf("unknown source %q", d.Target)
+	}
+	m.mu.Lock()
+	g := m.gateways[src.Channel]
+	m.mu.Unlock()
+	if g == nil {
+		return fmt.Errorf("%w (%s)", errNoGateway, src.Channel)
+	}
+	return g.Deliver(ctx, r.a.Operator, d, turn)
+}
+
+func (m *Manager) problem(r *run, turn string, d front.Delivery, err error) {
+	now := time.Now()
+	m.tracker.Emit(trace.Item{ID: trace.NewID(now), TS: now, Trace: r.a.Operator.ID, Span: turn, Source: d.Target,
+		Actor: trace.Actor{Kind: trace.ActorRuntime, ID: "live"}, Type: "gateway.problem",
+		Data: map[string]any{"target": d.Target, "kind": d.Kind, "error": err.Error()}})
+	m.cfg.Log.Warn("live: delivery failed", "operator", r.a.Operator.ID, "target", d.Target, "err", err)
+}
+
+// Emit records an item in the live conversations (the gateways' own
+// items).
+func (m *Manager) Emit(it trace.Item) {
+	if m.tracker != nil {
+		m.tracker.Emit(it)
+	}
+}
+
+// Changed marks the setup changed: each assistant is rebuilt now, or when
+// its call ends.
+func (m *Manager) Changed(ctx context.Context) {
+	m.mu.Lock()
+	m.changed = true
+	m.mu.Unlock()
+	m.rebuildIfChanged(ctx)
+}
+
+func (m *Manager) rebuildIfChanged(ctx context.Context) {
+	m.mu.Lock()
+	if !m.changed || m.closed {
+		m.mu.Unlock()
+		return
+	}
+	busy := false
+	for _, r := range m.runs {
+		r.turn.Lock()
+		if len(r.live) > 0 {
+			busy = true
+		}
+		r.turn.Unlock()
+	}
+	if busy {
+		m.mu.Unlock()
+		return
+	}
+	m.changed = false
+	old := m.runs
+	m.runs = map[string]*run{}
+	m.mu.Unlock()
+	for id, r := range old {
+		if err := r.a.Close(); err != nil {
+			m.cfg.Log.Warn("live: stop", "operator", id, "err", err)
+		}
+	}
+	d, err := setup.Load(ctx, m.cfg.DB)
+	if err != nil {
+		m.cfg.Log.Warn("live: load the setup", "err", err)
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, o := range d.Operators {
+		if err := m.startLocked(ctx, d, o.ID); err != nil {
+			m.cfg.Log.Warn("live: start", "operator", o.ID, "err", err)
+		}
+	}
+}
+
+// Close stops every assistant.
+func (m *Manager) Close() error {
+	m.mu.Lock()
+	m.closed = true
+	runs := m.runs
+	m.runs = map[string]*run{}
+	m.mu.Unlock()
+	var errs []error
+	for _, r := range runs {
+		errs = append(errs, r.a.Close())
+	}
+	if m.tracker != nil {
+		m.tracker.Close()
+	}
+	return errors.Join(errs...)
+}
