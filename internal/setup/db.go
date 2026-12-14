@@ -47,6 +47,7 @@ const (
 	SettingsBrain    = "brain"
 	SettingsConvs    = "conversations"
 	SettingsVoice    = "voice"
+	SettingsTelegram = "telegram"
 	PhrasesUnsayable = "unsayable"
 	PhrasesRegister  = "register"
 )
@@ -124,6 +125,7 @@ func Writes(d Data) []config.Write {
 	add(KindSettings, SettingsBrain, 1, b)
 	add(KindSettings, SettingsConvs, 2, d.Conversations)
 	add(KindSettings, SettingsVoice, 3, d.Voice)
+	add(KindSettings, SettingsTelegram, 4, d.Telegram)
 	return ws
 }
 
@@ -223,6 +225,8 @@ func FromResources(ctx context.Context, q config.Querier) (Data, error) {
 				return json.Unmarshal(r.Doc, &d.Conversations)
 			case SettingsVoice:
 				return json.Unmarshal(r.Doc, &d.Voice)
+			case SettingsTelegram:
+				return json.Unmarshal(r.Doc, &d.Telegram)
 			default:
 				return errors.New("unknown settings document")
 			}

@@ -19,6 +19,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/status"
+	"github.com/aurimasniekis/go-wisp/internal/telegram"
 	"github.com/aurimasniekis/go-wisp/internal/tools"
 	"github.com/aurimasniekis/go-wisp/internal/voice"
 	defaultpersona "github.com/aurimasniekis/go-wisp/personas/default"
@@ -41,8 +42,10 @@ type File struct {
 	// Conversations sets when conversations end.
 	Conversations *conversation.Settings `yaml:"conversations"`
 	// Voice sets text to speech and speech to text (docs/voice.md).
-	Voice    *voice.Settings   `yaml:"voice"`
-	Operator *persona.Operator `yaml:"operator"`
+	Voice *voice.Settings `yaml:"voice"`
+	// Telegram is the Telegram gateway (docs/gateways.md).
+	Telegram *telegram.Settings `yaml:"telegram"`
+	Operator *persona.Operator  `yaml:"operator"`
 	// Personas are bundles to load, besides the built-in default.
 	Personas []PersonaRef `yaml:"personas"`
 	// Base is a base personality file; empty keeps the built-in one.
@@ -69,6 +72,7 @@ type Data struct {
 	// Conversations sets when conversations end.
 	Conversations conversation.Settings
 	Voice         voice.Settings
+	Telegram      telegram.Settings
 	// BrainPrompt is the brain's instructions; empty means the built-in ones.
 	BrainPrompt string
 	// Prompts names the stored prompt versions the setup holds ("front@3"),
@@ -139,6 +143,9 @@ func (f File) over(d Data, dir string) (Data, error) {
 	if f.Voice != nil {
 		d.Voice = *f.Voice
 	}
+	if f.Telegram != nil {
+		d.Telegram = *f.Telegram
+	}
 	if f.MCP != nil {
 		d.MCP = f.MCP
 	}
@@ -195,7 +202,7 @@ func decode(b []byte, v any) error {
 // Validate reports every inconsistency in d.
 func (d *Data) Validate() error {
 	errs := []error{d.Catalog.Validate(), d.Brain.Validate(), d.MCP.Validate(), d.MCP.Check("brain", d.Brain.MCP),
-		d.Conversations.Validate(), d.Voice.Validate(), status.Compile(d.Catalog.Status)}
+		d.Conversations.Validate(), d.Voice.Validate(), d.Telegram.Validate(), status.Compile(d.Catalog.Status)}
 	for src := range d.Conversations.Sources {
 		if _, ok := d.Catalog.Source(src); !ok {
 			errs = append(errs, fmt.Errorf("setup: conversations: unknown source %q", src))
@@ -225,6 +232,11 @@ func (d *Data) Validate() error {
 		o := &d.Operators[i]
 		if o.Persona == "" {
 			o.Persona = DefaultPersona
+		}
+		if o.Telegram != "" {
+			if _, err := telegram.ParsePeer(o.Telegram); err != nil {
+				errs = append(errs, fmt.Errorf("setup: operator %s: telegram: %w", o.ID, err))
+			}
 		}
 		if err := o.Validate(); err != nil {
 			errs = append(errs, fmt.Errorf("setup: %w", err))

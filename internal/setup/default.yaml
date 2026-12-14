@@ -45,6 +45,12 @@ conversations:
 #   stt: {provider: elevenlabs, key: ${ELEVENLABS_API_KEY}, live_model: scribe_v3_live, model: scribe_v2}
 voice: {}
 
+# The Telegram gateway (docs/gateways.md): a user account. Off until enabled:
+#   enabled: true, api_id: <from my.telegram.org>, api_hash: ${TG_API_HASH}
+# and each operator's telegram: "@username" (or a user id, or +phone).
+telegram:
+  enabled: false
+
 # The operator's MCP servers, by name (docs/brain.md, "MCP servers"). None built in.
 mcp: {}
 

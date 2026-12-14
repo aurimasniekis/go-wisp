@@ -122,6 +122,9 @@ type Operator struct {
 	// Zone is their time zone, an IANA name such as Europe/Vilnius; UTC
 	// when empty. Times shown to the Front and the brain are in it.
 	Zone string `yaml:"zone" json:"zone,omitempty"`
+	// Telegram is their Telegram account: a user id, @username or +phone
+	// (docs/gateways.md). The persona answers and calls only operators.
+	Telegram string `yaml:"telegram,omitempty" json:"telegram,omitempty"`
 }
 
 // Location returns the operator's time zone.
