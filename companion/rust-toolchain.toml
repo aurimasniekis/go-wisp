@@ -1,0 +1,6 @@
+# The Rust toolchain for the desktop companion. rustup installs it on first use
+# in this directory.
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

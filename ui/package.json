@@ -1,0 +1,8 @@
+{
+  "name": "wisp-ui",
+  "private": true,
+  "packageManager": "pnpm@11.23.0",
+  "engines": {
+    "node": ">=24"
+  }
+}
