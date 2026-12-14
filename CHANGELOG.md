@@ -8,6 +8,8 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Linking SSO identities to your own account on the account page, and any number of SSO providers, each with
+  its own redirect URI (go-x `auth/webapi` v0.2.1).
 - The Brain page: the live assistants' brain sessions with their holds, questions and workers, a wake for
   admins, and every brain session's history from its items (`GET /brain/live`, `GET /brain/sessions`,
   `POST /brain/wake`).

@@ -201,7 +201,7 @@ func registerAccounts(a huma.API, d *Deps) {
 			if err != nil {
 				return nil, err
 			}
-			ids, err := d.SignIn.Accounts.Identities(ctx, acc.ID)
+			ids, err := d.SignIn.Accounts.AccountIdentities(ctx, acc.ID)
 			return &body[list[accounts.Identity]]{list[accounts.Identity]{Items: ids}}, fail(err)
 		})
 	type unlinkIn struct {

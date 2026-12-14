@@ -615,8 +615,8 @@ func (s *Store) Count(ctx context.Context) (int, error) {
 	return n, err
 }
 
-// Identities returns an account's SSO identities.
-func (s *Store) Identities(ctx context.Context, id string) ([]Identity, error) {
+// AccountIdentities returns an account's SSO identities, for administrators.
+func (s *Store) AccountIdentities(ctx context.Context, id string) ([]Identity, error) {
 	rows, err := s.db.Read().QueryContext(ctx, `SELECT issuer, subject, email, created_at FROM account_identities WHERE account_id = ? ORDER BY created_at`, id)
 	if err != nil {
 		return nil, fmt.Errorf("accounts: identities: %w", err)
@@ -635,8 +635,76 @@ func (s *Store) Identities(ctx context.Context, id string) ([]Identity, error) {
 	return out, rows.Err()
 }
 
+// --- webapi.IdentityLinker: a signed-in user's own identities ---
+
+// Identities returns the user's SSO identities, oldest first.
+func (s *Store) Identities(ctx context.Context, userID string) ([]webapi.Identity, error) {
+	list, err := s.AccountIdentities(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]webapi.Identity, 0, len(list))
+	for _, i := range list {
+		out = append(out, webapi.Identity{Issuer: i.Issuer, Subject: i.Subject, LinkedAt: i.CreatedAt})
+	}
+	return out, nil
+}
+
+// LinkIdentity links (issuer, subject) to the user: idempotent for the same
+// user, webapi.ErrIdentityLinked when another user holds it.
+func (s *Store) LinkIdentity(ctx context.Context, userID, issuer, subject string) error {
+	return s.db.Tx(ctx, "accounts.link", func(tx *store.Tx) error {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM accounts WHERE id = ?`, userID).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("account %q: %w", userID, webapi.ErrNotFound)
+		}
+		var owner string
+		err := tx.QueryRowContext(ctx, `SELECT account_id FROM account_identities WHERE issuer = ? AND subject = ?`, issuer, subject).Scan(&owner)
+		switch {
+		case err == nil && owner == userID:
+			return nil
+		case err == nil:
+			return webapi.ErrIdentityLinked
+		case !errors.Is(err, sql.ErrNoRows):
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO account_identities (issuer, subject, account_id, email, created_at) VALUES (?, ?, ?, '', ?)`,
+			issuer, subject, userID, s.now().UnixMicro())
+		return err
+	})
+}
+
+// UnlinkIdentity removes (issuer, subject) from the user: idempotent, and
+// webapi.ErrLastSignInMethod when it is a passwordless user's only identity.
+// SQLite runs one write transaction at a time, so the check and the delete
+// are one step.
+func (s *Store) UnlinkIdentity(ctx context.Context, userID, issuer, subject string) error {
+	return s.db.Tx(ctx, "accounts.unlink-own", func(tx *store.Tx) error {
+		var hasPassword bool
+		var held, others int
+		err := tx.QueryRowContext(ctx, `SELECT password_hash <> '',
+			(SELECT count(*) FROM account_identities WHERE account_id = a.id AND issuer = ? AND subject = ?),
+			(SELECT count(*) FROM account_identities WHERE account_id = a.id AND NOT (issuer = ? AND subject = ?))
+			FROM accounts a WHERE a.id = ?`, issuer, subject, issuer, subject, userID).Scan(&hasPassword, &held, &others)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && held == 0 {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !hasPassword && others == 0 {
+			return webapi.ErrLastSignInMethod
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM account_identities WHERE account_id = ? AND issuer = ? AND subject = ?`, userID, issuer, subject)
+		return err
+	})
+}
+
 // Unlink removes an SSO identity from an account, unless it is the account's
-// only way to sign in.
+// only way to sign in (an administrator's change).
 func (s *Store) Unlink(ctx context.Context, id, issuer, subject string) error {
 	return s.db.Tx(ctx, "accounts.unlink", func(tx *store.Tx) error {
 		var hasPassword bool

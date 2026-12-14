@@ -54,11 +54,6 @@ type JIT struct {
 
 var providerID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
-// MaxSSOProviders is how many providers work at once: go-x auth/webapi
-// v0.1.0 sends every flow the same redirect URI (a go-x task asks for one
-// per provider).
-const MaxSSOProviders = 1
-
 // Validate checks a provider.
 func (p SSOProvider) Validate() error {
 	var errs []error
@@ -107,10 +102,6 @@ func ValidateSSO(ps []SSOProvider, _ Settings) error {
 		}
 		seen[p.ID] = true
 	}
-	if len(ps) > MaxSSOProviders {
-		errs = append(errs, fmt.Errorf("sso_provider: %d providers, but only %d works for now (go-x auth/webapi sends every provider the same redirect URI)",
-			len(ps), MaxSSOProviders))
-	}
 	return errors.Join(errs...)
 }
 
@@ -148,8 +139,9 @@ func (s *Service) ssoOptions(sso SSO, lookup func(string) string) ([]webapi.Opti
 			ClientID: p.ClientID, ClientSecret: secret, Scopes: p.Scopes, GroupsClaim: p.GroupsClaim,
 			AllowPrivateNetwork: loopbackHost(u.Hostname()), Version: version(p, secret)}})
 	}
-	redirect := strings.TrimRight(s.cfg.PublicURL, "/") + s.cfg.Prefix + "/sso/" + sso.Providers[0].ID + "/callback"
-	client := oidc.NewClient(sqlstore.OIDCStates(s.cfg.DB.DB), append([]oidc.Option{oidc.WithRedirectURI(redirect),
+	// webapi sends each provider its own redirect URI,
+	// <public URL><prefix>/sso/<id>/callback, so the client needs none.
+	client := oidc.NewClient(sqlstore.OIDCStates(s.cfg.DB.DB), append([]oidc.Option{
 		oidc.WithSealer(s.cfg.Keyring.Sealer(secrets.PurposeAuth)), oidc.WithClock(s.cfg.Now), oidc.WithLogger(s.cfg.Log),
 		// https only, but for a provider on this machine.
 		oidc.WithNetPolicy(netpolicy.Policy{AllowHTTP: loopbackHost})},

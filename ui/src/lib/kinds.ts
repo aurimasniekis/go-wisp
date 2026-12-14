@@ -58,7 +58,7 @@ export const KINDS: Record<string, KindInfo> = {
   },
   sso_provider: {
     kind: 'sso_provider', title: 'SSO providers', noun: 'SSO provider', path: '/sso-providers',
-    description: 'OpenID Connect providers for console sign-in. Register <public-url>/api/v1/auth/sso/<id>/callback at the provider; one provider works for now.',
+    description: 'OpenID Connect providers for console sign-in. Register <public-url>/api/v1/auth/sso/<id>/callback at each provider.',
     template: (id) => ({ id, label: '', issuer: 'https://', client_id: '', client_secret: '${' + id.toUpperCase().replace(/[^A-Z0-9]/g, '_') + '_CLIENT_SECRET}' }),
     summary: (d) => [str(d.label) || str(d.id), str(d.issuer)].filter(Boolean).join(' · '),
   },

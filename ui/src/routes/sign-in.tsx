@@ -53,8 +53,9 @@ function SignIn() {
 
   const signedIn = !!me.data?.authenticated && !me.data.limited
   useEffect(() => {
-    if (signedIn) router.history.replace(next)
-  }, [signedIn, next, router])
+    // A link flow that failed comes back here: the account page says why.
+    if (signedIn) router.history.replace(sso_error ? `/account?sso_error=${encodeURIComponent(sso_error)}` : next)
+  }, [signedIn, next, router, sso_error])
   const secondStep = !!me.data?.authenticated && me.data.limited
 
   const step = async (fn: () => Promise<Me>) => {

@@ -40,8 +40,8 @@ func TestValidateSSO(t *testing.T) {
 	}
 	two := ok
 	two.ID = "other"
-	if err := ValidateSSO([]SSOProvider{ok, two}, Settings{}); err == nil {
-		t.Error("two providers: no error")
+	if err := ValidateSSO([]SSOProvider{ok, two}, Settings{}); err != nil {
+		t.Errorf("two providers: %v", err)
 	}
 	if err := ValidateSSO([]SSOProvider{ok, ok}, Settings{}); err == nil {
 		t.Error("a provider twice: no error")
@@ -85,9 +85,11 @@ func me(t *testing.T, s *Service) []map[string]string {
 }
 
 func TestSSOProviders(t *testing.T) {
-	idp := oidctest.New(t)
-	sso := &SSO{Providers: []SSOProvider{{ID: "corp", Label: "Corp", Issuer: idp.Issuer(), ClientID: idp.ClientID(),
-		ClientSecret: "${CORP_SECRET}"}}, Settings: Settings{JIT: &JIT{EmailDomains: []string{"example.com"}}}}
+	idp, idp2 := oidctest.New(t), oidctest.New(t)
+	sso := &SSO{Providers: []SSOProvider{
+		{ID: "corp", Label: "Corp", Issuer: idp.Issuer(), ClientID: idp.ClientID(), ClientSecret: "${CORP_SECRET}"},
+		{ID: "home", Label: "Home", Issuer: idp2.Issuer(), ClientID: idp2.ClientID()},
+	}, Settings: Settings{JIT: &JIT{EmailDomains: []string{"example.com"}}}}
 	lookup := map[string]string{}
 	s := newService(t, sso, lookup)
 	s.oidcOpts = []oidc.Option{oidc.WithNetPolicy(idp.NetPolicy())}
@@ -104,20 +106,23 @@ func TestSSOProviders(t *testing.T) {
 	if err := s.Reload(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if p := me(t, s); len(p) != 1 || p[0]["id"] != "corp" || p[0]["label"] != "Corp" || s.SSOProblem() != "" {
+	if p := me(t, s); len(p) != 2 || p[0]["id"] != "corp" || p[0]["label"] != "Corp" || p[1]["id"] != "home" || s.SSOProblem() != "" {
 		t.Fatalf("providers %v, problem %q", p, s.SSOProblem())
 	}
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://wisp.example.com/api/v1/auth/sso/corp/start", nil))
-	if w.Code != http.StatusSeeOther {
-		t.Fatalf("start: %d %s", w.Code, w.Body)
-	}
-	loc, err := url.Parse(w.Header().Get("Location"))
-	if err != nil || !strings.HasPrefix(loc.String(), idp.Issuer()) {
-		t.Fatalf("start went to %q", w.Header().Get("Location"))
-	}
-	if got := loc.Query().Get("redirect_uri"); got != "https://wisp.example.com/api/v1/auth/sso/corp/callback" {
-		t.Fatalf("redirect_uri %q", got)
+	// Each provider gets its own redirect URI.
+	for id, issuer := range map[string]string{"corp": idp.Issuer(), "home": idp2.Issuer()} {
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://wisp.example.com/api/v1/auth/sso/"+id+"/start", nil))
+		if w.Code != http.StatusSeeOther {
+			t.Fatalf("start %s: %d %s", id, w.Code, w.Body)
+		}
+		loc, err := url.Parse(w.Header().Get("Location"))
+		if err != nil || !strings.HasPrefix(loc.String(), issuer) {
+			t.Fatalf("start %s went to %q", id, w.Header().Get("Location"))
+		}
+		if got := loc.Query().Get("redirect_uri"); got != "https://wisp.example.com/api/v1/auth/sso/"+id+"/callback" {
+			t.Fatalf("%s: redirect_uri %q", id, got)
+		}
 	}
 
 	// Removing the providers turns SSO off again.

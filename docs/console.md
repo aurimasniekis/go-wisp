@@ -49,8 +49,10 @@ mounted at `/api/v1/auth`:
 - **SSO:** OpenID Connect providers through `auth/oidc`, with PKCE. An identity is matched on issuer and subject,
   never by e-mail. A first SSO sign-in creates an account only when the sign-in settings' JIT rules allow it
   (e-mail domains, groups, Microsoft tenants, Google Workspace domains); with no rules, SSO works only for
-  identities already linked to an account. Linking an identity to an existing account needs a go-x addition
-  (requested).
+  identities already linked to an account. A signed-in user links an identity from each provider to their own
+  account on the account page (`POST /api/v1/auth/sso/<id>/link`, a step-up; the provider asks them to sign in
+  again), and unlinks one there; an identity held by another account is refused (`sso_error=linked_elsewhere`),
+  and the last way to sign in can't be unlinked. Administrators can unlink identities on the Accounts page.
 - **Browser sessions:** `auth/session`, with an HttpOnly cookie (`__Host-wisp_session` over https), a CSRF token
   in `X-CSRF-Token`, same-origin checks, and step-up (`POST /auth/reauth`) for sensitive actions: changing a
   password or the second factor, issuing a token, and managing accounts.
@@ -91,8 +93,7 @@ passes Vite's). Unsafe requests must come from it, cookies are Secure when it is
 **Configuration:**
 
 - `sso_provider` resources: `id`, `label`, `issuer`, `client_id`, `client_secret` (a `${NAME}` secret), `scopes`,
-  `groups_claim`. **One provider for now:** go-x `auth/webapi` v0.1.0 sends every provider the same redirect
-  URI, so a second one is refused until it sends each its own (requested).
+  `groups_claim`. Any number of providers: register `<public-url>/api/v1/auth/sso/<id>/callback` at each.
 - The `sign_in` settings: `jit` (`email_domains`, `groups`, `tenants`, `hosted_domains`,
   `require_verified_email`; absent means no account is created by SSO) and `sso_second_factor` (an SSO sign-in
   of an account with TOTP on still asks for the code).
@@ -508,8 +509,7 @@ same host or network.
 4. **The UI:** the shell and theme, conversations and feedback, the configuration and access pages, then the
    playground.
 5. **Sign-in** with go-x `auth/webapi` and `auth/sqlstore`: accounts, sessions, second factor and tokens are
-   built, and so are SSO providers and the `sign_in` settings (one provider until go-x sends each its own
-   redirect URI); linking an SSO identity to an existing account waits for go-x.
+   built, and so are SSO providers, the `sign_in` settings and linking SSO identities to your own account.
 6. **Terralink.**
 
 Requested from go-x so far:

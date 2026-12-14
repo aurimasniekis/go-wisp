@@ -39,6 +39,16 @@ export interface SessionInfo {
   user_agent?: string
 }
 
+/** An SSO identity linked to the signed-in account (GET /auth/identities). */
+export interface IdentityInfo {
+  id: string
+  issuer: string
+  provider: string
+  /** The provider's label; empty when no configured provider matches. */
+  label: string
+  linked_at: string
+}
+
 export interface TokenInfo {
   id: string
   name: string
@@ -94,6 +104,11 @@ export const auth = {
   /** permissions omitted: everything the account holds; expires_in in seconds, 0 for the default (30 days). */
   issueToken: (b: { name: string; permissions?: Permission[]; expires_in?: number }) => call<IssuedToken>('POST', '/tokens', b),
   revokeToken: (id: string) => call<void>('DELETE', `/tokens/${encodeURIComponent(id)}`),
+  identities: () => call<{ identities: IdentityInfo[] }>('GET', '/identities').then((r) => r.identities),
+  /** Starts linking a provider identity: the answer is the provider's URL, to navigate to. */
+  link: (provider: string, next: string) =>
+    call<{ url: string }>('POST', `/sso/${encodeURIComponent(provider)}/link?next=${encodeURIComponent(next)}`),
+  unlink: (id: string) => call<void>('DELETE', `/identities/${encodeURIComponent(id)}`),
 }
 
 /** Where an SSO button goes: the provider, then back to next. */
@@ -108,4 +123,5 @@ export const SSO_ERRORS: Record<string, string> = {
   unavailable: 'The provider could not be reached. Try again later.',
   not_allowed: 'This identity has no account here, and the sign-in settings do not create one.',
   rate_limited: 'Too many sign-in attempts from this network. Wait a moment and try again.',
+  linked_elsewhere: 'That identity is already linked to another account, so it was not linked to yours.',
 }

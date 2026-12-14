@@ -47,6 +47,13 @@ func TestConformance(t *testing.T) {
 	})
 }
 
+func TestIdentityConformance(t *testing.T) {
+	webapitest.RunIdentities(t, func(t *testing.T) webapitest.IdentitySeeder {
+		db := open(t)
+		return seeder{Store: accounts.New(db), db: db, t: t}
+	})
+}
+
 func TestAdmin(t *testing.T) {
 	ctx := t.Context()
 	s := accounts.New(open(t))
@@ -96,7 +103,7 @@ func TestAdmin(t *testing.T) {
 	if err := s.Unlink(ctx, u.ID, c.Issuer, c.Subject); apperr.CodeOf(err) != apperr.CodeConflict {
 		t.Errorf("unlinking an SSO-only account's identity: %v", err)
 	}
-	if ids, _ := s.Identities(ctx, u.ID); len(ids) != 1 || ids[0].Email != "Sam@example.com" {
+	if ids, _ := s.AccountIdentities(ctx, u.ID); len(ids) != 1 || ids[0].Email != "Sam@example.com" {
 		t.Errorf("identities: %+v", ids)
 	}
 	if err := s.Delete(ctx, u.ID); err != nil {
