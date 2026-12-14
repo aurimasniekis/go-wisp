@@ -378,6 +378,27 @@ func (s *Service) Hear(ctx context.Context, t Target, pcm audio.PCM) (Heard, err
 	return h, nil
 }
 
+// HeardLive records a live recognizer's final utterance (a call) as
+// speech.heard; like Hear, no audio is kept.
+func (s *Service) HeardLive(t Target, text, language string, took time.Duration) {
+	s.obs.Request("stt", s.live.Name(), "ok", took)
+	s.emit(t, "speech.heard", map[string]any{"text": text, "language": language, "provider": s.live.Name(), "mode": "live",
+		"took_ms": took.Milliseconds()})
+}
+
+// Problem records a speech problem found outside the service (a call's
+// recognizer failing mid-call).
+func (s *Service) Problem(t Target, side string, err error, action string) {
+	by := s.ttsBy
+	if side == "stt" {
+		by = s.recBy
+		s.stt.fail(by, err)
+	} else {
+		s.tts.fail(by, err)
+	}
+	s.problem(t, side, by, err, action)
+}
+
 func (s *Service) transcribe(ctx context.Context, pcm audio.PCM) (speech.Transcript, string, bool, error) {
 	rctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	tr, err := s.rec.Transcribe(rctx, pcm)

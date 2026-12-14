@@ -1,0 +1,548 @@
+package telegram
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/aurimasniekis/go-x/audio"
+	"github.com/aurimasniekis/go-x/speech"
+	"github.com/aurimasniekis/go-x/speech/speechtest"
+
+	"github.com/aurimasniekis/go-wisp/internal/audiostore"
+	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/persona"
+	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/telegram/ntg"
+	"github.com/aurimasniekis/go-wisp/internal/telegram/td"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
+	"github.com/aurimasniekis/go-wisp/internal/voice"
+	"github.com/aurimasniekis/go-wisp/migrations"
+)
+
+const (
+	samUser   int64 = 1001
+	stranger  int64 = 2002
+	testCall  int32 = 7
+	waitLimit       = 5 * time.Second
+)
+
+// --- fakes ---
+
+type fakeClient struct {
+	mu        sync.Mutex
+	sent      []string
+	created   []int64
+	accepted  []int32
+	discarded []int32
+	signals   int
+}
+
+func (f *fakeClient) SendText(_ context.Context, user int64, text string) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if user != samUser {
+		return 0, errors.New("wrong user")
+	}
+	f.sent = append(f.sent, text)
+	return int64(len(f.sent)), nil
+}
+
+func (f *fakeClient) Resolve(_ context.Context, p Peer) (int64, error) {
+	switch p.Username {
+	case "sam_example":
+		return samUser, nil
+	case "friend_one":
+		return 3003, nil
+	}
+	return 0, errors.New("no such user")
+}
+
+func (f *fakeClient) CreateCall(_ context.Context, user int64) (int32, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.created = append(f.created, user)
+	return testCall, nil
+}
+
+func (f *fakeClient) AcceptCall(_ context.Context, id int32) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.accepted = append(f.accepted, id)
+	return nil
+}
+
+func (f *fakeClient) DiscardCall(_ context.Context, id int32, _ td.Discard) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.discarded = append(f.discarded, id)
+	return nil
+}
+
+func (f *fakeClient) SendCallSignalingData(context.Context, int32, []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.signals++
+	return nil
+}
+
+func (f *fakeClient) snapshot() fakeClient {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return fakeClient{sent: append([]string(nil), f.sent...), created: append([]int64(nil), f.created...),
+		accepted: append([]int32(nil), f.accepted...), discarded: append([]int32(nil), f.discarded...), signals: f.signals}
+}
+
+type fakeMedia struct {
+	mu      sync.Mutex
+	ev      MediaEvents
+	ready   bool
+	sent    int
+	loud    int // frames that were not silence
+	closed  bool
+	signals int
+}
+
+func (m *fakeMedia) Connect(td.Ready, bool) error {
+	m.mu.Lock()
+	m.ready = true
+	m.mu.Unlock()
+	return nil
+}
+func (m *fakeMedia) Signal([]byte) error { m.mu.Lock(); m.signals++; m.mu.Unlock(); return nil }
+func (m *fakeMedia) Close() error        { m.mu.Lock(); m.closed = true; m.mu.Unlock(); return nil }
+func (m *fakeMedia) Send(f []int16) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(f) != FrameSize {
+		return fmt.Errorf("frame of %d samples", len(f))
+	}
+	m.sent++
+	for _, s := range f {
+		if s != 0 {
+			m.loud++
+			break
+		}
+	}
+	return nil
+}
+
+func (m *fakeMedia) loudFrames() int { m.mu.Lock(); defer m.mu.Unlock(); return m.loud }
+
+type fakeCalls struct {
+	mu    sync.Mutex
+	media *fakeMedia
+}
+
+func (f *fakeCalls) Protocol() td.CallProtocol { return td.CallProtocol{MinLayer: 92, MaxLayer: 92} }
+func (f *fakeCalls) Open(_ int64, ev MediaEvents) (Media, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.media = &fakeMedia{ev: ev}
+	return f.media, nil
+}
+
+func (f *fakeCalls) get() *fakeMedia { f.mu.Lock(); defer f.mu.Unlock(); return f.media }
+
+// assistants answers every message on a source with a reply on it, through
+// the gateway, as the live assistants would.
+type assistants struct {
+	mu    sync.Mutex
+	g     *Gateway
+	msgs  []front.Msg
+	live  []bool
+	items []trace.Item
+	reply func(m front.Msg) string
+}
+
+func (a *assistants) Operators() []persona.Operator {
+	return []persona.Operator{{ID: "me", Name: "Sam", Telegram: "@sam_example"}, {ID: "other", Name: "Other"}}
+}
+
+func (a *assistants) Message(ctx context.Context, op string, m front.Msg) (front.Output, error) {
+	a.mu.Lock()
+	a.msgs = append(a.msgs, m)
+	reply := a.reply
+	a.mu.Unlock()
+	if reply == nil {
+		return front.Output{}, nil
+	}
+	d := front.Delivery{Kind: front.KindReply, Target: m.Source, Text: reply(m)}
+	if err := a.g.Deliver(ctx, a.Operators()[0], d, "turn-x"); err != nil {
+		// The live assistants would use the companion.
+		d.Target = SourceChat
+		return front.Output{}, a.g.Deliver(ctx, a.Operators()[0], d, "turn-x")
+	}
+	return front.Output{Turn: "turn-x", Deliveries: []front.Delivery{d}}, nil
+}
+
+func (a *assistants) SetLive(_ context.Context, _, _ string, active bool) (front.Output, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.live = append(a.live, active)
+	return front.Output{}, nil
+}
+
+func (a *assistants) Emit(it trace.Item) { a.mu.Lock(); a.items = append(a.items, it); a.mu.Unlock() }
+
+func (a *assistants) itemsOf(typ string) []trace.Item {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []trace.Item
+	for _, it := range a.items {
+		if it.Type == typ {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+func (a *assistants) messages() []front.Msg {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]front.Msg(nil), a.msgs...)
+}
+
+func (a *assistants) lives() []bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]bool(nil), a.live...)
+}
+
+func data(it trace.Item) map[string]any { m, _ := it.Data.(map[string]any); return m }
+
+// --- the voice service ---
+
+type noTranscriber struct{}
+
+func (noTranscriber) Transcribe(context.Context, audio.PCM) (speech.Transcript, error) {
+	return speech.Transcript{}, errors.New("not used")
+}
+
+var providers struct {
+	once  sync.Once
+	mu    sync.Mutex
+	synth *speechtest.Synthesizer
+	rec   *speechtest.Recognizer
+}
+
+func voiceFor(t *testing.T, s voice.Settings, synth *speechtest.Synthesizer, rec *speechtest.Recognizer) *voice.Holder {
+	t.Helper()
+	providers.once.Do(func() {
+		voice.RegisterTTS("tgtest", voice.TTSProvider{Line: func(voice.TTS, string) (speech.Synthesizer, error) {
+			providers.mu.Lock()
+			defer providers.mu.Unlock()
+			return providers.synth, nil
+		}})
+		voice.RegisterSTT("tgtest", voice.STTProvider{
+			Recording: func(voice.STT, string) (speech.Transcriber, error) { return noTranscriber{}, nil },
+			Live: func(voice.STT, string) (speech.Recognizer, error) {
+				providers.mu.Lock()
+				defer providers.mu.Unlock()
+				return providers.rec, nil
+			}})
+	})
+	providers.mu.Lock()
+	providers.synth, providers.rec = synth, rec
+	providers.mu.Unlock()
+	db, err := store.Open(t.Context(), store.Options{Path: filepath.Join(t.TempDir(), "wisp.db"), Migrations: migrations.Main(), Extra: migrations.Go()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	as, err := audiostore.New(db, filepath.Join(t.TempDir(), "audio"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := voice.New(voice.Config{Settings: s, Lookup: func(string) string { return "k" }, Audio: as, Lines: voice.NewLines(db)})
+	h := voice.NewHolder(func(context.Context) (*voice.Service, error) { return svc, nil })
+	if err := h.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func ttsOnly() voice.Settings {
+	return voice.Settings{TTS: voice.TTS{Provider: "tgtest", Key: "${K}", Voice: "v"}, DownHangup: 50 * time.Millisecond}
+}
+
+func both() voice.Settings {
+	s := ttsOnly()
+	s.STT = voice.STT{Provider: "tgtest", Key: "${K}"}
+	return s
+}
+
+type fixture struct {
+	g      *Gateway
+	client *fakeClient
+	calls  *fakeCalls
+	a      *assistants
+}
+
+func newGateway(t *testing.T, vs *voice.Holder) *fixture {
+	t.Helper()
+	f := &fixture{client: &fakeClient{}, calls: &fakeCalls{}, a: &assistants{}}
+	f.g = NewGateway(GatewayConfig{Settings: Settings{GreetAfter: 50 * time.Millisecond, RingTimeout: 100 * time.Millisecond, Allow: []string{"@friend_one"}},
+		Client: f.client, Calls: f.calls, Assistants: f.a, Voice: vs})
+	f.a.g = f.g
+	t.Cleanup(f.g.Close)
+	if err := f.g.Resolve(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func update(typ string, v any) td.Update {
+	b, _ := json.Marshal(v)
+	return td.Update{Type: typ, Raw: b}
+}
+
+func textMessage(id, from int64, text string) td.Update {
+	return update("updateNewMessage", map[string]any{"message": map[string]any{"id": id, "chat_id": from,
+		"sender_id": map[string]any{"@type": "messageSenderUser", "user_id": from},
+		"content":   map[string]any{"@type": "messageText", "text": map[string]any{"text": text}}}})
+}
+
+func callUpdate(id int32, user int64, outgoing bool, state any) td.Update {
+	return update("updateCall", map[string]any{"call": map[string]any{"id": id, "user_id": user, "is_outgoing": outgoing, "state": state}})
+}
+
+var ready = map[string]any{"@type": "callStateReady", "protocol": map[string]any{"@type": "callProtocol", "min_layer": 92, "max_layer": 92,
+	"library_versions": []string{"13.0.0"}}, "servers": []any{map[string]any{"id": "1", "ip_address": "192.0.2.1", "port": 443,
+	"type": map[string]any{"@type": "callServerTypeTelegramReflector", "peer_tag": "AAE=", "is_tcp": false}}}, "encryption_key": "AAEC", "emojis": []string{}, "allow_p2p": true, "config": "{}"}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(waitLimit)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// --- tests ---
+
+func TestChat(t *testing.T) {
+	f := newGateway(t, voiceFor(t, ttsOnly(), &speechtest.Synthesizer{}, nil))
+	f.a.reply = func(m front.Msg) string { return "You said: " + m.Text }
+	ctx := t.Context()
+
+	f.g.Handle(ctx, textMessage(11, samUser, "hello"))
+	f.g.Handle(ctx, textMessage(12, stranger, "buy now"))
+	eventually(t, "the reply", func() bool { return len(f.client.snapshot().sent) == 1 })
+	if s := f.client.snapshot().sent; s[0] != "You said: hello" {
+		t.Fatalf("sent %q", s)
+	}
+	if m := f.a.messages(); len(m) != 1 || m[0].Source != SourceChat || m[0].ID != "tg-11" {
+		t.Fatalf("messages %+v", m)
+	}
+	if ig := f.a.itemsOf("telegram.ignored"); len(ig) != 1 || data(ig[0])["user"] != stranger || ig[0].Trace != "telegram" {
+		t.Fatalf("ignored %+v", ig)
+	}
+	var in, out int
+	for _, it := range f.a.itemsOf("telegram.message") {
+		switch data(it)["direction"] {
+		case "in":
+			in++
+		case "out":
+			out++
+			if it.Span != "turn-x" {
+				t.Errorf("the reply's item is outside its turn: %+v", it)
+			}
+		}
+	}
+	if in != 1 || out != 1 {
+		t.Fatalf("message items in %d, out %d", in, out)
+	}
+	// Voice notes can't go out yet: the live assistants fall back to the chat.
+	if err := f.g.Deliver(ctx, f.a.Operators()[0], front.Delivery{Target: SourceVoice, Text: "x"}, ""); !errors.Is(err, ErrNoVoiceNotes) {
+		t.Fatalf("voice note: %v", err)
+	}
+	if err := f.g.Deliver(ctx, f.a.Operators()[1], front.Delivery{Target: SourceChat, Text: "x"}, ""); !errors.Is(err, ErrNotResolved) {
+		t.Fatalf("unresolved operator: %v", err)
+	}
+}
+
+func TestVoiceNoteIn(t *testing.T) {
+	f := newGateway(t, voiceFor(t, ttsOnly(), &speechtest.Synthesizer{}, nil))
+	f.g.Handle(t.Context(), update("updateNewMessage", map[string]any{"message": map[string]any{"id": 21, "chat_id": samUser,
+		"sender_id": map[string]any{"@type": "messageSenderUser", "user_id": samUser},
+		"content":   map[string]any{"@type": "messageVoiceNote", "voice_note": map[string]any{"duration": 3}}}}))
+	eventually(t, "the answer in the chat", func() bool { return len(f.client.snapshot().sent) == 1 })
+	if s := f.client.snapshot().sent[0]; !strings.Contains(s, "voice notes") {
+		t.Fatalf("sent %q", s)
+	}
+	if len(f.a.itemsOf("telegram.problem")) != 1 {
+		t.Fatal("no problem item")
+	}
+}
+
+// connect walks an incoming call through TDLib's states to connected.
+func (f *fixture) connect(t *testing.T) *fakeMedia {
+	t.Helper()
+	ctx := t.Context()
+	f.g.Handle(ctx, callUpdate(testCall, samUser, false, map[string]any{"@type": "callStatePending"}))
+	if a := f.client.snapshot().accepted; len(a) != 1 {
+		t.Fatalf("accepted %v", a)
+	}
+	f.g.Handle(ctx, callUpdate(testCall, samUser, false, ready))
+	m := f.calls.get()
+	if m == nil || !m.ready {
+		t.Fatal("the media did not connect")
+	}
+	f.g.Handle(ctx, update("updateNewCallSignalingData", map[string]any{"call_id": testCall, "data": "AAE="}))
+	m.ev.Signal([]byte{1})
+	m.ev.State(ntg.Connected)
+	return m
+}
+
+func (f *fixture) callStates() []string {
+	var out []string
+	for _, it := range f.a.itemsOf("telegram.call") {
+		out = append(out, fmt.Sprint(data(it)["state"]))
+	}
+	return out
+}
+
+func TestCallWithoutSpeechToText(t *testing.T) {
+	f := newGateway(t, voiceFor(t, ttsOnly(), &speechtest.Synthesizer{}, nil))
+	m := f.connect(t)
+	// The system line (a tone: never recorded) plays, then the call ends.
+	eventually(t, "the system line", func() bool { return m.loudFrames() > 0 })
+	eventually(t, "the hang-up", func() bool { st := f.callStates(); return len(st) > 0 && st[len(st)-1] == "ended" })
+	if d := f.client.snapshot().discarded; len(d) != 1 {
+		t.Fatalf("discarded %v", d)
+	}
+	states := f.callStates()
+	if strings.Join(states, ",") != "ringing,accepted,connected,degraded,ended" {
+		t.Fatalf("call states %v", states)
+	}
+	ended := f.a.itemsOf("telegram.call")[len(states)-1]
+	if data(ended)["reason"] != "speech to text is down" {
+		t.Fatalf("ended %+v", data(ended))
+	}
+	if len(f.a.messages()) != 0 || len(f.a.lives()) != 0 {
+		t.Fatal("the assistant was involved in a call it can't hear")
+	}
+	eventually(t, "the media closed", func() bool { m.mu.Lock(); defer m.mu.Unlock(); return m.closed })
+	if f.client.snapshot().signals == 0 || m.signals == 0 {
+		t.Fatal("signalling did not pass")
+	}
+}
+
+func TestCallConversation(t *testing.T) {
+	rec := speechtest.NewRecognizer("tgtest", speechtest.Session{Steps: []speechtest.Step{
+		{Event: speech.Event{Kind: speech.SpeechStarted}, AfterWrites: 1},
+		{Event: speech.Event{Kind: speech.Final, Text: "is it raining"}, AfterWrites: 2},
+	}})
+	synth := &speechtest.Synthesizer{Rate: 16000}
+	f := newGateway(t, voiceFor(t, both(), synth, rec))
+	f.a.reply = func(front.Msg) string { return "No, dry all day." }
+	m := f.connect(t)
+	for range 3 * recognizerBatch {
+		m.ev.Frames(make([]int16, FrameSize))
+	}
+	eventually(t, "the spoken reply", func() bool { return m.loudFrames() > 0 })
+	msgs := f.a.messages()
+	if len(msgs) != 1 || msgs[0].Source != SourceCall || msgs[0].Text != "is it raining" {
+		t.Fatalf("messages %+v", msgs)
+	}
+	if got := synth.Texts(); len(got) != 1 || got[0] != "No, dry all day." {
+		t.Fatalf("spoke %q", got)
+	}
+	if l := f.a.lives(); len(l) != 1 || !l[0] {
+		t.Fatalf("live %v", l)
+	}
+	if h := f.a.itemsOf("speech.heard"); len(h) != 1 || h[0].Source != SourceCall || data(h[0])["mode"] != "live" {
+		t.Fatalf("heard %+v", h)
+	}
+	if s := f.a.itemsOf("speech.spoken"); len(s) != 1 || s[0].Span != "turn-x" || data(s[0])["audio"] == "" {
+		t.Fatalf("spoken %+v", s)
+	}
+	// The operator hangs up.
+	f.g.Handle(t.Context(), callUpdate(testCall, samUser, false, map[string]any{"@type": "callStateDiscarded",
+		"reason": map[string]any{"@type": "callDiscardReasonHungUp"}}))
+	eventually(t, "not live", func() bool { l := f.a.lives(); return len(l) == 2 && !l[1] })
+	if st := f.callStates(); st[len(st)-1] != "ended" {
+		t.Fatalf("states %v", st)
+	}
+	// Another call can come in now.
+	if _, busy := f.g.byOp["me"]; busy {
+		t.Fatal("the call is still registered")
+	}
+}
+
+func TestCallTextToSpeechDown(t *testing.T) {
+	rec := speechtest.NewRecognizer("tgtest", speechtest.Session{Steps: []speechtest.Step{
+		{Event: speech.Event{Kind: speech.Final, Text: "hello"}, AfterWrites: 1},
+	}})
+	synth := &speechtest.Synthesizer{Err: speech.ErrUnauthorized}
+	f := newGateway(t, voiceFor(t, both(), synth, rec))
+	f.a.reply = func(front.Msg) string { return "Hi Sam." }
+	m := f.connect(t)
+	for range 2 * recognizerBatch {
+		m.ev.Frames(make([]int16, FrameSize))
+	}
+	// The reply can't be spoken: it goes to the chat; the system line plays; the call ends.
+	eventually(t, "the reply in the chat", func() bool { s := f.client.snapshot().sent; return len(s) == 1 && s[0] == "Hi Sam." })
+	eventually(t, "the hang-up", func() bool { st := f.callStates(); return len(st) > 0 && st[len(st)-1] == "ended" })
+	found := false
+	for _, it := range f.a.itemsOf("telegram.call") {
+		if data(it)["state"] == "degraded" && data(it)["side"] == "tts" {
+			found = true
+		}
+	}
+	if !found || m.loudFrames() == 0 {
+		t.Fatalf("no tts_down line: %v", f.callStates())
+	}
+}
+
+func TestStrangerCallAndBusy(t *testing.T) {
+	f := newGateway(t, voiceFor(t, both(), &speechtest.Synthesizer{}, speechtest.NewRecognizer("tgtest")))
+	f.g.Handle(t.Context(), callUpdate(9, stranger, false, map[string]any{"@type": "callStatePending"}))
+	if d := f.client.snapshot().discarded; len(d) != 1 || d[0] != 9 {
+		t.Fatalf("discarded %v", d)
+	}
+	if len(f.a.itemsOf("telegram.ignored")) != 1 {
+		t.Fatal("not recorded as ignored")
+	}
+}
+
+func TestDialUnanswered(t *testing.T) {
+	f := newGateway(t, voiceFor(t, both(), &speechtest.Synthesizer{}, speechtest.NewRecognizer("tgtest")))
+	op := f.a.Operators()[0]
+	if err := f.g.Deliver(t.Context(), op, front.Delivery{Kind: front.KindCall, Target: SourceCall, Text: "The backup failed."}, "t1"); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.client.snapshot().created; len(c) != 1 || c[0] != samUser {
+		t.Fatalf("created %v", c)
+	}
+	eventually(t, "the line in the chat", func() bool { s := f.client.snapshot().sent; return len(s) == 1 && s[0] == "The backup failed." })
+	if st := f.callStates(); strings.Join(st, ",") != "ringing,ended" {
+		t.Fatalf("states %v", st)
+	}
+	// A reply on the call source with no call going fails (the companion takes it).
+	if err := f.g.Deliver(t.Context(), op, front.Delivery{Kind: front.KindReply, Target: SourceCall, Text: "x"}, ""); !errors.Is(err, ErrNoCall) {
+		t.Fatalf("reply without a call: %v", err)
+	}
+}
+
+func TestCallsOff(t *testing.T) {
+	f := newGateway(t, voiceFor(t, both(), &speechtest.Synthesizer{}, nil))
+	f.g.cfg.Calls = nil
+	f.g.Handle(t.Context(), callUpdate(testCall, samUser, false, map[string]any{"@type": "callStatePending"}))
+	if d := f.client.snapshot().discarded; len(d) != 1 {
+		t.Fatalf("discarded %v", d)
+	}
+	if st := f.callStates(); len(st) != 1 || st[0] != "declined" {
+		t.Fatalf("states %v", st)
+	}
+}

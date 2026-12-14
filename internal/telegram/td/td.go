@@ -177,7 +177,11 @@ func (c *Client) Close(ctx context.Context) error {
 	}
 	c.mu.Unlock()
 	closedCh := c.queue.watch("authorizationStateClosed")
-	c.lib.Send(c.id, `{"@type":"close"}`)
+	select {
+	case <-closedCh: // TDLib closed it already (a log-out)
+	default:
+		c.lib.Send(c.id, `{"@type":"close"}`)
+	}
 	var err error
 	select {
 	case <-closedCh:
@@ -328,10 +332,11 @@ type queue struct {
 	ready   chan struct{}
 	done    bool
 	watches map[string][]chan struct{}
+	seen    map[string]bool // the authorization states seen
 }
 
 func newQueue() *queue {
-	return &queue{ready: make(chan struct{}, 1), watches: map[string][]chan struct{}{}}
+	return &queue{ready: make(chan struct{}, 1), watches: map[string][]chan struct{}{}, seen: map[string]bool{}}
 }
 
 func (q *queue) push(u Update) {
@@ -347,6 +352,7 @@ func (q *queue) push(u Update) {
 				close(ch)
 			}
 			delete(q.watches, s.State.Type)
+			q.seen[s.State.Type] = true
 		}
 	}
 	q.items = append(q.items, u)
@@ -358,11 +364,17 @@ func (q *queue) push(u Update) {
 }
 
 // watch returns a channel closed when the authorization state arrives.
+// watch returns a channel closed when the client reaches state; at once
+// if it already did.
 func (q *queue) watch(state string) <-chan struct{} {
 	ch := make(chan struct{})
 	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.seen[state] {
+		close(ch)
+		return ch
+	}
 	q.watches[state] = append(q.watches[state], ch)
-	q.mu.Unlock()
 	return ch
 }
 
