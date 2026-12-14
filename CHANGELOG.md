@@ -8,6 +8,8 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Forms for every configuration kind and settings document, generated from the Go types and their doc
+  comments (`internal/setup/formgen`), with the JSON editor kept as a tab on the same document.
 - The `operator` role ([docs/console.md](docs/console.md#accounts-and-sign-in)): an account linked to operators
   sees only their conversations, feedback, playgrounds and workers; others read as `404`. Set with
   `PUT /api/v1/accounts/{id}/access` or the role and operators on the Accounts page (a step-up). The last admin

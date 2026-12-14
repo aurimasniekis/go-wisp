@@ -183,9 +183,17 @@ ETag: updates need `If-Match`, and a stale one is a 412.
 | `phrase_list` | `unsayable`, `register` | Patterns the Front checks. |
 | `mcp_server` | `orbit` | Claude Code server definition and deny list. |
 | `routine` | `morning` | Brain routines: cron, event or state trigger, and a description. |
-| `settings` | `front`, `brain`, `conversations` | One document each. |
+| `sso_provider` | `google` | An OpenID Connect provider for console sign-in. |
+| `settings` | `front`, `brain`, `conversations`, `voice`, `telegram`, `sign_in` | One document each. |
 | `prompt` | `front`, `brain` | Versioned, see below. |
 | `secret` | `ORBIT_TOKEN` | Write-only, see above. |
+
+**Editing:** the console edits each document as a form, with a JSON tab for the same document. The forms are
+generated (`make gen`, `internal/setup/formgen` → `ui/src/lib/forms.gen.json`) from the Go types the setup
+decodes into, with their doc comments as help text, so they always match what is checked. Durations are typed as
+`90s` or `1h30m` (the document keeps nanoseconds); a reference to a source, persona or MCP server is picked from
+the existing ones; a secret field offers the `${NAME}` references; an optional field left empty is taken out of
+the document; keys a form doesn't know are kept.
 
 **Storage:**
 

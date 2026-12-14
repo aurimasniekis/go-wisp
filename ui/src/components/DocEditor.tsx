@@ -1,23 +1,27 @@
-import { Alert, Button, Group, Stack, Text, TextInput } from '@mantine/core'
+import { Alert, Button, Group, SegmentedControl, Stack, Text, TextInput } from '@mantine/core'
 import { IconDeviceFloppy, IconRefresh, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, check, ifMatch, unwrap, type Resource } from '@/api/client'
 import { keys } from '@/api/keys'
+import { type FormField } from '@/lib/forms'
 import { pretty } from '@/lib/kinds'
 import { isConflict } from '@/lib/problem'
 import { notifyOk } from '@/lib/notify'
 import { ConfirmModal } from './ConfirmModal'
+import { DocForm } from './DocForm'
 import { JsonEditor, parseDoc } from './JsonEditor'
 import { ProblemAlert } from './ProblemAlert'
 
 /**
- * Edits one configuration resource as JSON. The revision it was opened at goes out as If-Match, so a change someone
+ * Edits one configuration resource, as a form (when the kind has one) or as JSON; both change the same document. The revision it was opened at goes out as If-Match, so a change someone
  * else saved meanwhile is a conflict to reload, never overwritten; `latest` (the live list) tells it early. Without
  * `base` it creates a resource: the id is typed and `template` fills the document until it is edited.
  */
-export function DocEditor({ kind, base, latest, template, noun, onSaved, onDeleted, allowDelete = false }: {
+export function DocEditor({ kind, base, latest, template, noun, onSaved, onDeleted, allowDelete = false, form }: {
   kind: string
+  /** The kind's form (lib/forms.ts); without one the document is edited as JSON only. */
+  form?: FormField
   base?: Resource
   latest?: Resource
   template?: (id: string) => Record<string, unknown>
@@ -32,6 +36,7 @@ export function DocEditor({ kind, base, latest, template, noun, onSaved, onDelet
   const [text, setText] = useState(() => pretty(base ? base.doc : template?.('')))
   const [touched, setTouched] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [view, setView] = useState<'form' | 'json'>(form ? 'form' : 'json')
   const isNew = !opened
   const parsed = parseDoc(text)
   const dirty = isNew ? touched || id !== '' : text !== pretty(opened.doc)
@@ -97,8 +102,21 @@ export function DocEditor({ kind, base, latest, template, noun, onSaved, onDelet
           </Group>
         </Alert>
       )}
-      <JsonEditor label="Document" value={text} onChange={(v) => { setText(v); setTouched(true) }} error={text.trim() && parsed.error ? parsed.error : undefined}
-        description={opened ? `Revision ${opened.revision}. Every save is checked against the whole setup.` : 'Checked against the whole setup when created.'} />
+      {form && (
+        <SegmentedControl size="xs" value={view} onChange={(v) => setView(v as 'form' | 'json')} style={{ alignSelf: 'flex-start' }}
+          data={[{ value: 'form', label: 'Form' }, { value: 'json', label: 'JSON' }]} />
+      )}
+      {view === 'form' && form && parsed.doc && (
+        <DocForm form={form} value={parsed.doc} onChange={(d) => { setText(pretty(d)); setTouched(true) }} />
+      )}
+      {view === 'form' && form && !parsed.doc && (
+        <Alert color="urgent" title="The JSON is not valid">Fix it on the JSON tab to use the form: {parsed.error}</Alert>
+      )}
+      {view === 'json' && (
+        <JsonEditor label="Document" value={text} onChange={(v) => { setText(v); setTouched(true) }} error={text.trim() && parsed.error ? parsed.error : undefined}
+          description={opened ? `Revision ${opened.revision}. Every save is checked against the whole setup.` : 'Checked against the whole setup when created.'} />
+      )}
+      {view === 'form' && <Text size="xs" c="dimmed">{opened ? `Revision ${opened.revision}. Every save is checked against the whole setup.` : 'Checked against the whole setup when created.'}</Text>}
       <ProblemAlert error={save.error ?? del.error} onReload={latest ? reload : undefined} />
       <Group justify="space-between">
         <Group gap="xs">

@@ -1,6 +1,7 @@
 import { Badge, Card, Group, Skeleton, Stack, Text, Title } from '@mantine/core'
 import { useResources } from '@/api/queries'
 import { fmtAgo } from '@/lib/format'
+import { formOf } from '@/lib/forms'
 import { SETTINGS, type SettingsId } from '@/lib/kinds'
 import { DocEditor } from './DocEditor'
 import { ErrorAlert } from './ErrorAlert'
@@ -24,7 +25,7 @@ export function SettingsDoc({ id, heading = true }: { id: SettingsId; heading?: 
         )}
         <ErrorAlert error={q.error} />
         {q.isPending && <Skeleton h={200} />}
-        {r && <DocEditor key={`${r.id}`} kind="settings" noun="settings" base={r} latest={r} />}
+        {r && <DocEditor key={`${r.id}`} kind="settings" form={formOf('settings', id)} noun="settings" base={r} latest={r} />}
         {q.data && !r && <Text size="sm" c="dimmed">There is no settings/{id} document.</Text>}
       </Stack>
     </Card>

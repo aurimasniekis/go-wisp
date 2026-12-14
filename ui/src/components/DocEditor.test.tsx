@@ -13,8 +13,8 @@ afterEach(() => vi.unstubAllGlobals())
 async function openEditor() {
   renderAt('/abilities')
   fireEvent.click(await screen.findByRole('row', { name: 'Edit ability lookup' }))
-  const editor = await screen.findByLabelText('Document')
-  fireEvent.change(editor, { target: { value: JSON.stringify({ id: 'lookup', summary: 'changed' }) } })
+  const summary = await screen.findByLabelText(/^Summary/)
+  fireEvent.change(summary, { target: { value: 'changed' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 }
 
@@ -47,7 +47,42 @@ describe('configuration editor', () => {
     await openEditor()
     expect(await screen.findByText('Changed by someone else')).toBeInTheDocument()
     fireEvent.click(await screen.findByRole('button', { name: 'Load it' }))
-    await vi.waitFor(() => expect((screen.getByLabelText('Document') as HTMLTextAreaElement).value).toContain('saved elsewhere'))
+    await vi.waitFor(() => expect((screen.getByLabelText(/^Summary/) as HTMLTextAreaElement).value).toBe('saved elsewhere'))
     expect(screen.queryByText('Changed by someone else')).toBeNull()
+  })
+
+  it('edits the same document as JSON', async () => {
+    const calls = mockApi({
+      'GET /config/ability': { items: [ability(3, 'web search')] },
+      'GET /feedback': { items: [] },
+      'PUT /config/ability/lookup': (r: { body: unknown }) => ({ ...ability(4, 'x'), doc: (r.body as { doc: unknown }).doc }),
+    })
+    renderAt('/abilities')
+    fireEvent.click(await screen.findByRole('row', { name: 'Edit ability lookup' }))
+    fireEvent.change(await screen.findByLabelText(/^Example/), { target: { value: 'find the weather' } })
+    fireEvent.click(screen.getByRole('radio', { name: 'JSON' }))
+    expect((screen.getByLabelText('Document') as HTMLTextAreaElement).value).toContain('find the weather')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await vi.waitFor(() => expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({ doc: { id: 'lookup', summary: 'web search', example: 'find the weather' } }))
+  })
+
+  it('edits a settings document: durations as text, empty optional fields left out', async () => {
+    const brain = { kind: 'settings', id: 'brain', position: 1, revision: 2, created_at: '', updated_at: '',
+      doc: { model: 'sonnet', image: 'wisp-brain', max_turns: 40, turn_timeout: 600_000_000_000 } }
+    const calls = mockApi({
+      'GET /config/settings': { items: [brain] },
+      'GET /config/mcp_server': { items: [] },
+      'GET /feedback': { items: [] },
+      'PUT /config/settings/brain': (r: { body: unknown }) => ({ ...brain, revision: 3, doc: (r.body as { doc: unknown }).doc }),
+    })
+    renderAt('/brain-settings')
+    const timeout = await screen.findByLabelText(/^Turn timeout/)
+    expect((timeout as HTMLInputElement).value).toBe('10m')
+    fireEvent.change(timeout, { target: { value: '15m' } })
+    fireEvent.change(screen.getByLabelText(/^Max turns/), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await vi.waitFor(() => expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({
+      doc: { model: 'sonnet', image: 'wisp-brain', turn_timeout: 900_000_000_000 },
+    }))
   })
 })

@@ -23,9 +23,11 @@ export function useSystem() {
 }
 
 /** A kind's resources, in order. */
+/** A kind's resources; an empty kind fetches nothing. */
 export function useResources(kind: string) {
   return useQuery({
     queryKey: keys.config(kind),
+    enabled: kind !== '',
     queryFn: async ({ signal }) => unwrap(await api.GET('/config/{kind}', { params: { path: { kind } }, signal })).items,
   })
 }

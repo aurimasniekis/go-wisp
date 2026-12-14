@@ -4,6 +4,7 @@ import { useState } from 'react'
 import type { Resource } from '@/api/client'
 import { useResources } from '@/api/queries'
 import { fmtAgo, fmtDateTime } from '@/lib/format'
+import { formOf } from '@/lib/forms'
 import { KINDS } from '@/lib/kinds'
 import { DataTable, type ColumnDef } from './DataTable'
 import { DocEditor } from './DocEditor'
@@ -50,10 +51,10 @@ export function ResourcePage({ kind }: { kind: string }) {
       <Drawer opened={open !== null} onClose={() => setOpen(null)} position="right" size="xl"
         title={open?.mode === 'edit' ? <Group gap="xs">Edit {info.noun} <Text span className="mono" fw={600}>{open.id}</Text></Group> : `New ${info.noun}`}>
         {open?.mode === 'new' && (
-          <DocEditor kind={kind} noun={info.noun} template={info.template} onSaved={(r) => setOpen({ mode: 'edit', id: r.id })} />
+          <DocEditor kind={kind} form={formOf(kind)} noun={info.noun} template={info.template} onSaved={(r) => setOpen({ mode: 'edit', id: r.id })} />
         )}
         {open?.mode === 'edit' && current && (
-          <DocEditor key={current.id} kind={kind} noun={info.noun} base={current} latest={current} allowDelete onDeleted={() => setOpen(null)} />
+          <DocEditor key={current.id} kind={kind} form={formOf(kind)} noun={info.noun} base={current} latest={current} allowDelete onDeleted={() => setOpen(null)} />
         )}
         {open?.mode === 'edit' && !current && !q.isFetching && <Text size="sm" c="dimmed">This {info.noun} no longer exists.</Text>}
       </Drawer>
