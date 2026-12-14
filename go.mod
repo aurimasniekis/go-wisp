@@ -22,7 +22,7 @@ require (
 	github.com/aurimasniekis/go-x/clock v0.1.1
 	github.com/aurimasniekis/go-x/cron v0.1.0
 	github.com/aurimasniekis/go-x/deepgram v0.1.0
-	github.com/aurimasniekis/go-x/elevenlabs v0.1.0
+	github.com/aurimasniekis/go-x/elevenlabs v0.1.1
 	github.com/aurimasniekis/go-x/health v0.2.0
 	github.com/aurimasniekis/go-x/herdr/core v0.4.0
 	github.com/aurimasniekis/go-x/hostexec v0.3.0
