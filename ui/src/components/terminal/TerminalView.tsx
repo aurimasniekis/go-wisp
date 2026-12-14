@@ -1,0 +1,290 @@
+import { ActionIcon, Badge, Box, Group, Loader, SegmentedControl, Slider, Stack, Text, Tooltip } from '@mantine/core'
+import { IconDownload, IconPlayerPauseFilled, IconPlayerPlayFilled, IconPlayerSkipBackFilled } from '@tabler/icons-react'
+import type { Terminal } from 'ghostty-web'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { api, unwrap } from '@/api/client'
+import { API_PREFIX } from '@/api/session'
+import { createTerminal, disposeTerminal, fitFont, wheelScrollsBox } from './ghostty'
+import { apply, applyTail, clock, emptySummary, indexAt, renderTo, timeline, type RecordingRecord, type RecordingSummary, type RecordingTail } from './records'
+
+/** Mounts a ghostty-web terminal into a div and disposes it on unmount. */
+function useTerminal() {
+  const ref = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLDivElement>(null)
+  const [term, setTerm] = useState<Terminal | null>(null)
+  const [error, setError] = useState('')
+  // Keep the 200 columns inside the box: refit when the box or the terminal size changes.
+  useEffect(() => {
+    if (!term || !box.current) return
+    const el = box.current
+    const fit = () => fitFont(term, el)
+    fit()
+    const ro = new ResizeObserver(fit)
+    ro.observe(el)
+    const sub = term.onResize(() => requestAnimationFrame(fit))
+    const unwheel = wheelScrollsBox(term, el)
+    return () => {
+      ro.disconnect()
+      sub.dispose()
+      unwheel()
+    }
+  }, [term])
+  useEffect(() => {
+    let disposed = false
+    let t: Terminal | null = null
+    if (!ref.current) return
+    createTerminal(ref.current)
+      .then((created) => {
+        if (disposed) disposeTerminal(created)
+        else {
+          t = created
+          setTerm(created)
+        }
+      })
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+    return () => {
+      disposed = true
+      if (t) disposeTerminal(t)
+    }
+  }, [])
+  return { ref, box, term, error }
+}
+
+/** How long a hidden tab keeps its live stream before giving the connection back. */
+const HIDDEN_GRACE_MS = 5_000
+
+/** Whether the tab is visible, turning false only after it has been hidden for HIDDEN_GRACE_MS. */
+function useTabVisible(): boolean {
+  const [visible, setVisible] = useState(() => typeof document === 'undefined' || document.visibilityState !== 'hidden')
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const onChange = () => {
+      clearTimeout(timer)
+      if (document.visibilityState === 'hidden') timer = setTimeout(() => setVisible(false), HIDDEN_GRACE_MS)
+      else setVisible(true)
+    }
+    document.addEventListener('visibilitychange', onChange)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onChange)
+    }
+  }, [])
+  return visible
+}
+
+type LiveState = 'connecting' | 'live' | 'ended'
+
+function StatusBadges({ sum, live }: { sum: RecordingSummary; live?: LiveState }) {
+  return (
+    <Group gap={6}>
+      {live === 'live' && <Badge color="location" variant="dot">Live · watch-only</Badge>}
+      {live === 'connecting' && <Badge color="time" variant="light">Connecting…</Badge>}
+      {live === 'ended' && !sum.closed && <Badge color="gray" variant="light">Stream ended</Badge>}
+      {sum.cols > 0 && <Badge color="gray" variant="outline">{sum.cols}×{sum.rows}</Badge>}
+      {sum.skipped > 0 && (
+        <Tooltip label="The live view starts near the end; replay shows everything">
+          <Badge color="gray" variant="outline">earlier output in replay</Badge>
+        </Tooltip>
+      )}
+      {sum.gaps > 0 && (
+        <Tooltip label="The recorder re-attached; output in between may be missing">
+          <Badge color="time" variant="outline">{sum.gaps} gap{sum.gaps === 1 ? '' : 's'}</Badge>
+        </Tooltip>
+      )}
+      {sum.truncated && <Badge color="urgent" variant="outline">Truncated (size cap)</Badge>}
+      {sum.closed && (
+        <Badge color={sum.exitCode === 0 ? 'location' : 'urgent'} variant="outline">
+          Exited{sum.exitCode !== undefined ? ` ${sum.exitCode}` : ''}{sum.reason ? ` · ${sum.reason}` : ''}
+        </Badge>
+      )}
+    </Group>
+  )
+}
+
+const recordingPath = (id: string) => `${API_PREFIX}/workers/${encodeURIComponent(id)}/recording`
+
+function TermBox({ box, inner, label, maxHeight }: { box: React.RefObject<HTMLDivElement | null>; inner: React.RefObject<HTMLDivElement | null>; label: string; maxHeight: string }) {
+  return (
+    <Box ref={box} style={{ overflow: 'auto', maxHeight, background: '#0F1115', borderRadius: 6, padding: 6, border: '1px solid var(--mantine-color-default-border)' }}>
+      <div ref={inner} data-testid="terminal" aria-label={label} />
+    </Box>
+  )
+}
+
+/**
+ * A running worker's terminal, watch-only: the end of its recording first, then live output, over server-sent events.
+ * Reconnecting starts again from the end. onEnd is called once the worker's program has ended.
+ */
+function LiveTerminal({ id, maxHeight, onEnd }: { id: string; maxHeight: string; onEnd?: () => void }) {
+  const { ref, box, term, error } = useTerminal()
+  const [sum, setSum] = useState<RecordingSummary>(emptySummary)
+  const [state, setState] = useState<LiveState>('connecting')
+  const visible = useTabVisible()
+  const drawn = useRef<RecordingSummary>(emptySummary())
+  const ended = useRef(onEnd)
+  ended.current = onEnd
+  useEffect(() => {
+    if (!term || !visible) return
+    const es = new EventSource(`${recordingPath(id)}/stream`)
+    es.onopen = () => setState('live')
+    es.onerror = () => setState(es.readyState === EventSource.CLOSED ? 'ended' : 'connecting')
+    es.addEventListener('tail', (ev) => {
+      const tail = JSON.parse((ev as MessageEvent<string>).data) as RecordingTail
+      drawn.current = applyTail(term, tail)
+      setSum(drawn.current)
+    })
+    es.addEventListener('record', (ev) => {
+      const r = JSON.parse((ev as MessageEvent<string>).data) as RecordingRecord
+      if (r.seq <= drawn.current.lastSeq) return
+      drawn.current = apply(term, drawn.current, r)
+      setSum(drawn.current)
+    })
+    es.addEventListener('end', () => {
+      es.close()
+      setState('ended')
+      ended.current?.()
+    })
+    return () => es.close()
+  }, [term, id, visible])
+  return (
+    <Stack gap="xs">
+      <StatusBadges sum={sum} live={state} />
+      {error && <Text c="urgent.4" size="sm">The terminal did not load: {error}</Text>}
+      <TermBox box={box} inner={ref} label="Worker terminal (watch-only)" maxHeight={maxHeight} />
+    </Stack>
+  )
+}
+
+const SPEEDS = ['1', '2', '4', '8']
+
+/** Replays a worker's whole recording with play and pause, speed and seeking; pauses longer than 2 s are shortened. */
+function ReplayTerminal({ id, maxHeight }: { id: string; maxHeight: string }) {
+  const { ref, box, term, error } = useTerminal()
+  const [records, setRecords] = useState<RecordingRecord[] | null>(null)
+  const [loadError, setLoadError] = useState('')
+  const [pos, setPos] = useState(0)
+  const [playing, setPlaying] = useState(false)
+  const [speed, setSpeed] = useState('1')
+  const [sum, setSum] = useState<RecordingSummary>(emptySummary)
+  const posRef = useRef(0)
+  const sumRef = useRef<RecordingSummary>(emptySummary())
+  const offsets = useMemo(() => (records ? timeline(records) : []), [records])
+
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      const all: RecordingRecord[] = []
+      let after = 0
+      for (;;) {
+        const page = unwrap(await api.GET('/workers/{id}/recording', { params: { path: { id }, query: { after, limit: 5000 } } }))
+        all.push(...(page.records ?? []))
+        if (!page.more || cancelled) break
+        after = page.next_after
+      }
+      if (!cancelled) setRecords(all)
+    })().catch((e: unknown) => !cancelled && setLoadError(e instanceof Error ? e.message : String(e)))
+    return () => {
+      cancelled = true
+    }
+  }, [id])
+
+  const seek = useCallback(
+    (index: number) => {
+      if (!term || !records) return
+      const s = renderTo(term, records, index)
+      sumRef.current = s
+      posRef.current = index
+      setSum(s)
+      setPos(index)
+    },
+    [term, records],
+  )
+
+  // Show the whole recording first (how the job ended); play starts again from the beginning.
+  useEffect(() => {
+    if (term && records) seek(records.length)
+  }, [term, records, seek])
+
+  useEffect(() => {
+    if (!playing || !term || !records) return
+    let timer: ReturnType<typeof setTimeout>
+    const step = () => {
+      const i = posRef.current
+      if (i >= records.length) {
+        setPlaying(false)
+        return
+      }
+      sumRef.current = apply(term, sumRef.current, records[i])
+      posRef.current = i + 1
+      setPos(i + 1)
+      setSum(sumRef.current)
+      const wait = i + 1 < records.length ? (offsets[i + 1] - offsets[i]) / Number(speed) : 0
+      timer = setTimeout(step, wait)
+    }
+    timer = setTimeout(step, 0)
+    return () => clearTimeout(timer)
+  }, [playing, speed, term, records, offsets])
+
+  const total = offsets.length > 0 ? offsets[offsets.length - 1] : 0
+  const at = pos > 0 && offsets.length > 0 ? offsets[Math.min(pos, offsets.length) - 1] : 0
+
+  return (
+    <Stack gap="xs">
+      <Group justify="space-between" wrap="nowrap">
+        <Group gap="xs" wrap="nowrap">
+          <Tooltip label="Restart">
+            <ActionIcon variant="default" aria-label="Restart replay" disabled={!records?.length} onClick={() => { seek(0); setPlaying(true) }}>
+              <IconPlayerSkipBackFilled size={14} />
+            </ActionIcon>
+          </Tooltip>
+          <Tooltip label={playing ? 'Pause' : 'Play'}>
+            <ActionIcon
+              variant="default"
+              aria-label={playing ? 'Pause replay' : 'Play replay'}
+              disabled={!records?.length}
+              onClick={() => {
+                if (!playing && records && posRef.current >= records.length) seek(0)
+                setPlaying(!playing)
+              }}
+            >
+              {playing ? <IconPlayerPauseFilled size={14} /> : <IconPlayerPlayFilled size={14} />}
+            </ActionIcon>
+          </Tooltip>
+          <SegmentedControl size="xs" aria-label="Replay speed" value={speed} onChange={setSpeed} data={SPEEDS.map((s) => ({ value: s, label: `${s}×` }))} />
+          <Text size="xs" c="dimmed" className="mono">{records ? `${clock(at)} / ${clock(total)}` : '—'}</Text>
+        </Group>
+        <Tooltip label="Download (asciicast v3, plays in asciinema)">
+          <ActionIcon variant="default" component="a" href={`${recordingPath(id)}/asciicast`} aria-label="Download the recording">
+            <IconDownload size={14} />
+          </ActionIcon>
+        </Tooltip>
+      </Group>
+      {records && records.length > 0 && (
+        <Slider
+          aria-label="Seek"
+          thumbLabel="Replay position"
+          min={0}
+          max={Math.max(1, total)}
+          value={at}
+          label={(v) => clock(v)}
+          onChange={(v) => {
+            setPlaying(false)
+            seek(indexAt(offsets, v) + 1)
+          }}
+          size="xs"
+        />
+      )}
+      <StatusBadges sum={sum} />
+      {(error || loadError) && <Text c="urgent.4" size="sm">{error || loadError}</Text>}
+      {!records && !loadError && <Loader size="xs" />}
+      {records?.length === 0 && <Text size="sm" c="dimmed">Nothing is recorded yet.</Text>}
+      <TermBox box={box} inner={ref} label="Recorded worker terminal" maxHeight={maxHeight} />
+    </Stack>
+  )
+}
+
+/** A worker's terminal: live while it runs, a replay of its recording after. */
+export function TerminalView({ id, live, maxHeight = '70vh', onEnd }: { id: string; live: boolean; maxHeight?: string; onEnd?: () => void }) {
+  return live ? <LiveTerminal id={id} maxHeight={maxHeight} onEnd={onEnd} /> : <ReplayTerminal id={id} maxHeight={maxHeight} />
+}

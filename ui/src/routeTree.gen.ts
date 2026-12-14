@@ -38,6 +38,8 @@ import { Route as ConversationsIndexRouteImport } from './routes/conversations.i
 import { Route as ConversationsConversationIdRouteImport } from './routes/conversations.$conversationId'
 import { Route as PromptsIndexRouteImport } from './routes/prompts.index'
 import { Route as PromptsPromptIdRouteImport } from './routes/prompts.$promptId'
+import { Route as WorkersIndexRouteImport } from './routes/workers.index'
+import { Route as WorkersWorkerIdRouteImport } from './routes/workers.$workerId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -185,6 +187,16 @@ const PromptsPromptIdRoute = PromptsPromptIdRouteImport.update({
   path: '/prompts/$promptId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const WorkersIndexRoute = WorkersIndexRouteImport.update({
+  id: '/workers/',
+  path: '/workers/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WorkersWorkerIdRoute = WorkersWorkerIdRouteImport.update({
+  id: '/workers/$workerId',
+  path: '/workers/$workerId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -214,8 +226,10 @@ export interface FileRoutesByFullPath {
   '/voice': typeof VoiceRoute
   '/conversations/$conversationId': typeof ConversationsConversationIdRoute
   '/prompts/$promptId': typeof PromptsPromptIdRoute
+  '/workers/$workerId': typeof WorkersWorkerIdRoute
   '/conversations/': typeof ConversationsIndexRoute
   '/prompts/': typeof PromptsIndexRoute
+  '/workers/': typeof WorkersIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -245,8 +259,10 @@ export interface FileRoutesByTo {
   '/voice': typeof VoiceRoute
   '/conversations/$conversationId': typeof ConversationsConversationIdRoute
   '/prompts/$promptId': typeof PromptsPromptIdRoute
+  '/workers/$workerId': typeof WorkersWorkerIdRoute
   '/conversations': typeof ConversationsIndexRoute
   '/prompts': typeof PromptsIndexRoute
+  '/workers': typeof WorkersIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -277,8 +293,10 @@ export interface FileRoutesById {
   '/voice': typeof VoiceRoute
   '/conversations/$conversationId': typeof ConversationsConversationIdRoute
   '/prompts/$promptId': typeof PromptsPromptIdRoute
+  '/workers/$workerId': typeof WorkersWorkerIdRoute
   '/conversations/': typeof ConversationsIndexRoute
   '/prompts/': typeof PromptsIndexRoute
+  '/workers/': typeof WorkersIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -310,8 +328,10 @@ export interface FileRouteTypes {
     | '/voice'
     | '/conversations/$conversationId'
     | '/prompts/$promptId'
+    | '/workers/$workerId'
     | '/conversations/'
     | '/prompts/'
+    | '/workers/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -341,8 +361,10 @@ export interface FileRouteTypes {
     | '/voice'
     | '/conversations/$conversationId'
     | '/prompts/$promptId'
+    | '/workers/$workerId'
     | '/conversations'
     | '/prompts'
+    | '/workers'
   id:
     | '__root__'
     | '/'
@@ -372,8 +394,10 @@ export interface FileRouteTypes {
     | '/voice'
     | '/conversations/$conversationId'
     | '/prompts/$promptId'
+    | '/workers/$workerId'
     | '/conversations/'
     | '/prompts/'
+    | '/workers/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -404,8 +428,10 @@ export interface RootRouteChildren {
   VoiceRoute: typeof VoiceRoute
   ConversationsConversationIdRoute: typeof ConversationsConversationIdRoute
   PromptsPromptIdRoute: typeof PromptsPromptIdRoute
+  WorkersWorkerIdRoute: typeof WorkersWorkerIdRoute
   ConversationsIndexRoute: typeof ConversationsIndexRoute
   PromptsIndexRoute: typeof PromptsIndexRoute
+  WorkersIndexRoute: typeof WorkersIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -613,6 +639,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PromptsPromptIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/workers/': {
+      id: '/workers/'
+      path: '/workers'
+      fullPath: '/workers/'
+      preLoaderRoute: typeof WorkersIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/workers/$workerId': {
+      id: '/workers/$workerId'
+      path: '/workers/$workerId'
+      fullPath: '/workers/$workerId'
+      preLoaderRoute: typeof WorkersWorkerIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -644,8 +684,10 @@ const rootRouteChildren: RootRouteChildren = {
   VoiceRoute: VoiceRoute,
   ConversationsConversationIdRoute: ConversationsConversationIdRoute,
   PromptsPromptIdRoute: PromptsPromptIdRoute,
+  WorkersWorkerIdRoute: WorkersWorkerIdRoute,
   ConversationsIndexRoute: ConversationsIndexRoute,
   PromptsIndexRoute: PromptsIndexRoute,
+  WorkersIndexRoute: WorkersIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -1,6 +1,6 @@
 import { Badge, Box, Button, Card, Collapse, Group, Stack, Text } from '@mantine/core'
 import { IconAlertTriangle, IconBrain, IconChevronDown, IconChevronRight, IconMessages, IconTool } from '@tabler/icons-react'
-import { useState, type ReactNode } from 'react'
+import { lazy, Suspense, useState, type ReactNode } from 'react'
 import type { Item } from '@/api/client'
 import { AudioClip } from '@/components/AudioClip'
 import { CodeView } from '@/components/CodeView'
@@ -11,6 +11,9 @@ import { dataOf, isProblem, str, type BrainThread, type BrainTurn, type FrontTur
 import { useConversationView } from './context'
 import { ItemRow } from './ItemRow'
 import classes from './Timeline.module.css'
+
+// The terminal (ghostty-web and its WebAssembly) loads only when a conversation has a worker.
+const WorkerCard = lazy(() => import('@/components/terminal/WorkerCard').then((m) => ({ default: m.WorkerCard })))
 
 /** A compact row: the item's title and text, and a session's system prompt behind a toggle. */
 export function Line({ item }: { item: Item }) {
@@ -173,7 +176,11 @@ function ToolCall({ item }: { item: Item }) {
 
 function BrainTurnView({ turn, n }: { turn: BrainTurn; n: number }) {
   const { focus } = useConversationView()
-  const [thinking, setThinking] = useState(() => has(turn.thinking, focus) || has(turn.other, focus))
+  // A worker the turn started shows its terminal (live while it runs, a replay after); its other items stay below.
+  const started = (i: Item) => i.type === 'brain.worker' && str(dataOf(i).event) === 'started'
+  const workers = turn.other.filter(started)
+  const other = turn.other.filter((i) => !started(i))
+  const [thinking, setThinking] = useState(() => has(turn.thinking, focus) || has(other, focus))
   const end = turn.end ? dataOf(turn.end) : undefined
   const r = (end?.result ?? {}) as Record<string, unknown>
   return (
@@ -183,13 +190,14 @@ function BrainTurnView({ turn, n }: { turn: BrainTurn; n: number }) {
         {end && <Text size="xs" c="dimmed">{fmtCost(r.cost_usd as number)}{typeof r.duration === 'number' ? ` · ${fmtMs(r.duration / 1e6)}` : ''} · {turn.tools.length} tool call{turn.tools.length === 1 ? '' : 's'}</Text>}
       </Group>
       {turn.turn && <Line item={turn.turn} />}
-      {(turn.thinking.length > 0 || turn.other.length > 0) && (
+      {(turn.thinking.length > 0 || other.length > 0) && (
         <>
-          <Group><Toggle open={thinking} onClick={() => setThinking((o) => !o)}>Thinking and more ({turn.thinking.length + turn.other.length})</Toggle></Group>
-          <Collapse in={thinking}>{thinking && [...turn.thinking, ...turn.other].map((i) => <Line key={i.id} item={i} />)}</Collapse>
+          <Group><Toggle open={thinking} onClick={() => setThinking((o) => !o)}>Thinking and more ({turn.thinking.length + other.length})</Toggle></Group>
+          <Collapse in={thinking}>{thinking && [...turn.thinking, ...other].map((i) => <Line key={i.id} item={i} />)}</Collapse>
         </>
       )}
       {turn.tools.map((i) => <ToolCall key={i.id} item={i} />)}
+      {workers.map((i) => <Suspense key={i.id} fallback={<Text size="xs" c="dimmed">Loading the terminal…</Text>}><WorkerCard id={str(dataOf(i).worker)} maxHeight="50vh" /></Suspense>)}
       {turn.notes.map((i) => <Input key={i.id} item={i} />)}
       {turn.problems.map((i) => <Line key={i.id} item={i} />)}
       {turn.end && <Line item={turn.end} />}

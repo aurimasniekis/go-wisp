@@ -70,10 +70,26 @@ export function describe(it: Item): { title: string; text?: string; lang?: CodeL
     }
     case 'brain.problem':
       return { title: 'Problem', text: [str(d.error) || str(d.refused), Array.isArray(d.mcp) ? d.mcp.map(str).join(', ') : ''].filter(Boolean).join(': ') }
+    case 'brain.worker':
+      return { title: workerTitle(d), text: str(d.event) === 'started' ? str(d.goal) : str(((d.permission ?? {}) as Record<string, unknown>).summary) || undefined }
     case 'brain.end':
       return { title: `Session ended · ${str(d.turns)} turn${d.turns === 1 ? '' : 's'} · ${fmtCost(d.cost_usd as number)}`, text: str(d.summary) }
     default:
       return { title: it.type }
+  }
+}
+
+/** A brain.worker item: what the worker did. */
+function workerTitle(d: Record<string, unknown>): string {
+  const w = `Worker ${str(d.worker)}`
+  switch (str(d.event)) {
+    case 'started': return `${w} started${d.repo ? ` in ${str(d.repo)}` : ''}`
+    case 'turn': return `${w} ended turn ${str(d.turn)}`
+    case 'blocked': return `${w} waits on a ${str(d.blocked_on) || 'dialog'}`
+    case 'permission': return `${w} asks permission`
+    case 'decided': return `${w}: permission ${d.allowed ? 'allowed' : 'denied'}`
+    case 'finished': return `${w} ended (${str(d.reason) || 'finished'}${typeof d.exit_code === 'number' ? `, exit ${d.exit_code}` : ''})`
+    default: return `${w}: ${str(d.event)}`
   }
 }
 
