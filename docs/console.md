@@ -395,6 +395,8 @@ The UI uses go-spaceman's stack with go-orbit's colours.
   - Feedback, with a count of open feedback;
   - Playground;
   - Brain, with live sessions and their holds;
+  - Workers: the brain's workers, each with its terminal (live while it runs, a replay after, an asciicast
+    download), which conversations also show inline ([brain.md](brain.md#workers));
   - a **Configuration** hub: Operators, Personas, Front, Brain, Sources, Status, Abilities, Phrases, Prompts, MCP
     servers, Routines, Settings (the three settings documents together);
   - an **Access** hub: Accounts, API tokens, Secrets;
@@ -406,6 +408,7 @@ The UI uses go-spaceman's stack with go-orbit's colours.
 - Prompts have go-spaceman's draft card with publish, version list, diff and roll back.
 - Secrets show their name, version and rotation time, with a write-only field to set a new value.
 - The change feed keeps open pages current.
+- Worker terminals are ghostty-web (WebAssembly; the UI's CSP allows `'wasm-unsafe-eval'` for it), watch-only.
 
 **Build:**
 

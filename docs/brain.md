@@ -9,8 +9,8 @@ woken by more than the Front: schedules, Pulse events and state changes, API cal
 belongs to a session, by thread, subscription or worker, goes back to that session.
 
 This document describes the first version: wakes, the router, sessions, their tools and questions, how the
-brain joins the Front, and the items they emit. Workers, Pulse over NATS and stored state follow (see
-[Later](#later)).
+brain joins the Front, the items they emit, and the workers sessions hand code and commands to. Pulse over NATS
+and stored state follow (see [Later](#later)).
 
 ## Why this shape
 
@@ -140,6 +140,7 @@ The `brain` MCP server is bound to the session that calls it.
 | `wake_at(at \| in_minutes \| cron, note)` | Wakes the session later. A timer wakes the session, not the operator; reminders for the operator are the reminders tool's job. |
 | `cancel(id)`, `list_mine()` | Manages what the session holds. |
 | `finish(summary)` | Ends the job. It is refused while a question is open, and in a job the operator started, until the operator has been told something. The summary goes to the items, not to the operator. |
+| `start_worker(goal, repo)`, `worker_status`, `worker_read(history)`, `worker_send(text)`, `decide_permission(permission, allow, always)`, `worker_stop` | The session's workers (see [Workers](#workers)), when serve runs them. A session sees and drives only its own. |
 
 ## Questions
 
@@ -234,6 +235,7 @@ Everything the brain does becomes an item in the same list as the Front's (see [
 | `brain.hold` | A subscription, watch or timer was added, fired, cancelled or dropped. |
 | `brain.end` | The session ended: summary, whether it ended by itself, turns, cost. |
 | `brain.problem` | Something failed: a turn error, a refused tool call, MCP servers that did not connect. |
+| `brain.worker` | A worker started (with its goal), ended a turn, waits on a dialog, asks or was answered a permission, or ended. `worker` is its id, which names its recording. |
 
 ## Setup
 
@@ -278,17 +280,30 @@ A session hands coding and other long work to a **worker**: interactive Claude C
 in a herdr-core terminal (go-x `herdr/core`), so the worker is the same program you would watch at your own desk.
 The brain's sessions stay headless; only workers are interactive.
 
-- **Running.** One isolated herdr core per serve (`herdr/core` `Home` under `<data>/herdr`), one terminal per
-  worker, 200×50, in `/work/<thread>/<worker>` (a copy or a worktree of the repository the session named). The
-  worker's settings are rendered per job (go-x `claude/settings`): Read, Edit and Write inside its directory and
-  the commands the job allows; everything else asks.
-- **Status.** Claude Code's terminal status (OSC 7501: working, idle, blocked on a question or a permission)
-  and its PermissionRequest hook (go-x `claude/hooks`, through `wisp hook`) become wakes on the session that
-  started the worker.
-  - A permission request becomes a `high` question with no default, so no answer means deny.
-  - The operator's yes becomes a Claude Code permission rule for the rest of the job.
-- **Tools** for the session: `start_worker`, `worker_status`, `worker_read` (the screen as text),
-  `worker_send`, `decide_permission`, `worker_stop`.
+- **Running.** `internal/worker` drives the workers with go-x `claude/interactive`. One isolated herdr core per
+  serve (`herdr/core` `Home` under `<data>/herdr`; when the data directory's path is too long for the core's
+  sockets, under a private short directory in the temporary directory instead), one terminal per worker, 200×50,
+  in `<data>/work/<thread>/<worker>`: a clone of the git repository the session named, a copy of a named directory,
+  or an empty directory. The repositories a session may name are serve's `--worker-repo name=path` flags.
+- **Settings.** Rendered per job (go-x `claude/settings`, under `<data>/workers/<worker>/config`): the directory
+  trusted, edits in it accepted (`acceptEdits`), the rules every worker gets (`--worker-allow`, such as
+  `Bash(go test:*)`), its launch files protected from edits, and `AskUserQuestion` and plan mode denied, so a
+  question ends the turn in plain text. Everything else goes to the PermissionRequest hook. The credential is the
+  brain's (`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`) and reaches Claude Code only through the launch
+  shim, never the terminal's environment or argv.
+- **Status.** Claude Code's terminal status (OSC 7501: working, idle, blocked) and its PermissionRequest hook (go-x
+  `claude/hooks`; Claude Code runs `wisp hook`, which relays to serve over a Unix socket with a per-worker token)
+  become `brain.worker` items and wakes (origin `worker`) on the session that started the worker: a turn ended, a
+  dialog waits, a permission is asked, the program ended. An end the session caused (`worker_stop`) wakes nobody.
+  - A permission request wakes the session, which asks the operator a `high` question with no default. The hook
+    waits for `decide_permission` as long as a `high` question does (10 minutes); no answer means deny.
+  - `decide_permission` allows only after an answer from the operator came after the request; a session may
+    deny on its own.
+  - With `always`, the yes becomes a Claude Code session rule for the rest of the job: the rule Claude Code
+    suggested with the request, or the tool with the exact command.
+- **Lifetime.** A live worker keeps its session open (a session ends by itself only with nothing to wait for).
+  Finishing the session stops its workers, and so does shutting serve down. Each worker's description is kept in
+  `<data>/workers/<worker>/worker.json`; a worker a crashed serve left running is marked `lost` at the next start.
 
 ### Recordings
 
@@ -308,11 +323,16 @@ Every worker's terminal is recorded whole, from start to exit, the way SpaceMan 
   SpaceMan's fix carries over: write a full reset (`ESC c`) before disposing a terminal, or the next one hangs.
 - **Where it shows.** The worker's items (`brain.worker`) link to the recording, and the conversation that
   started it shows the worker inline: live while it runs, replay after.
-- **Keeping.** Recordings are capped at 256 MiB each and pruned with their conversation; area `workers`.
+- **Keeping.** Recordings are capped at 256 MiB each (`term/recording` writes a `trunc` record when one stops);
+  area `workers`. Pruning them with their conversation is later.
+- **API.** `GET /api/v1/workers` and `/workers/{id}` describe workers; the recording endpoints are above, and
+  `/recording/asciicast` is the download.
 
 ## Later
 
-- **Workers:** see "Workers" above; built after the voice layer.
+- **Workers:** the repositories and rules in the brain's setup section instead of serve flags; workers for the
+  live assistants (only the playground's brain has them so far); pruning recordings and working directories with
+  their conversation; an operator's takeover of a worker's terminal from the console.
 - **Pulse:** a NATS subscription per operator through their Pulse grants, feeding events and states into
   the router.
 - **Stored state:** sessions and holds in SQLite, so the brain picks up where it was after a restart.

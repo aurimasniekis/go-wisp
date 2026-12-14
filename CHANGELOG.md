@@ -32,6 +32,14 @@ generated from Conventional Commits by the release workflow.
   (`/api/v1/telegram`, area `telegram`, with step-up) and `wisp telegram login`; `wisp telegram libs
   install|status` fetches the libraries. A `telegram` health check follows the account. Voice notes are answered
   in the chat until go-x has an Ogg Opus codec.
+- Brain workers ([docs/brain.md](docs/brain.md#workers)): sessions start interactive Claude Code in recorded
+  200×50 terminals of an isolated herdr core (`internal/worker`, go-x `claude/interactive`), each in a fresh
+  clone or copy of a repository serve names (`--worker-repo`, `--worker-allow`, `--workers`). The tools
+  `start_worker`, `worker_status`, `worker_read`, `worker_send`, `decide_permission` and `worker_stop`; turns,
+  dialogs, permission requests (relayed by `wisp hook`, denied when unanswered) and exits wake the session and
+  are `brain.worker` items. Every terminal is recorded whole (go-x `term/recording`, 256 MiB cap) and served at
+  `/api/v1/workers` (area `workers`): records, a live SSE stream and an asciicast v3 download. The console's
+  Workers pages and conversations show the terminal with ghostty-web, live or replayed.
 
 - Sign-in: console accounts with passwords, TOTP and recovery codes, browser sessions with CSRF protection and
   step-up, and `wisp_at_…` API tokens per account (go-x `auth/webapi` and `auth/sqlstore`). Every API request needs
