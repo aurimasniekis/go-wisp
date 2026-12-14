@@ -56,6 +56,12 @@ export const KINDS: Record<string, KindInfo> = {
     template: () => ({ type: 'http', url: 'https://', headers: {} }),
     summary: (d) => [str(d.type), str(d.url) || str(d.command), Array.isArray(d.deny) && d.deny.length ? `denies ${d.deny.length}` : ''].filter(Boolean).join(' · '),
   },
+  sso_provider: {
+    kind: 'sso_provider', title: 'SSO providers', noun: 'SSO provider', path: '/sso-providers',
+    description: 'OpenID Connect providers for console sign-in. Register <public-url>/api/v1/auth/sso/<id>/callback at the provider; one provider works for now.',
+    template: (id) => ({ id, label: '', issuer: 'https://', client_id: '', client_secret: '${' + id.toUpperCase().replace(/[^A-Z0-9]/g, '_') + '_CLIENT_SECRET}' }),
+    summary: (d) => [str(d.label) || str(d.id), str(d.issuer)].filter(Boolean).join(' · '),
+  },
   routine: {
     kind: 'routine', title: 'Routines', noun: 'routine', path: '/routines', description: 'Brain routines: a cron, event or state trigger and what to do.',
     template: (id) => ({ id, description: '', cron: '0 8 * * *' }),
@@ -69,6 +75,7 @@ export const SETTINGS = [
   { id: 'brain', title: 'Brain', description: 'The brain\'s model, image, limits, question timeouts and MCP servers.' },
   { id: 'conversations', title: 'Conversations', description: 'When conversations end: the quiet gap, per source.' },
   { id: 'telegram', title: 'Telegram', description: 'The Telegram gateway: the app id and hash, who else she may answer, call timing.' },
+  { id: 'sign_in', title: 'Sign-in', description: 'Who a first SSO sign-in may create an account for (jit), and whether SSO still asks for the authenticator code.' },
   { id: 'voice', title: 'Voice', description: 'Text to speech and speech to text: providers, voice, models, and what she says when one is down.' },
 ] as const
 

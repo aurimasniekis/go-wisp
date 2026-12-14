@@ -7,7 +7,7 @@ export type Path =
   | '/' | '/conversations' | '/feedback' | '/playground' | '/brain' | '/workers' | '/voice' | '/telegram' | '/health' | '/audit'
   | '/operators' | '/personas' | '/front' | '/brain-settings' | '/sources' | '/status' | '/abilities' | '/phrases' | '/prompts'
   | '/mcp-servers' | '/routines' | '/settings'
-  | '/accounts' | '/tokens' | '/secrets'
+  | '/accounts' | '/tokens' | '/secrets' | '/sso-providers'
 
 interface Visibility {
   /** Shown only to administrators (the API decides; this only hides links that would be refused). */
@@ -78,6 +78,7 @@ export const hubs: Hub[] = [
       { to: '/accounts', label: 'Accounts', admin: true },
       { to: '/tokens', label: 'API tokens' },
       { to: '/secrets', label: 'Secrets', admin: true },
+      { to: '/sso-providers', label: 'SSO providers', admin: true },
     ],
   },
 ]

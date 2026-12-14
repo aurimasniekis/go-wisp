@@ -102,3 +102,18 @@ abilities:
 #       - {name: "false", hint: normal hours}
 # base: my-base.yaml        # a different base personality
 # prompt: my-prompt.md      # a different prompt template
+#
+# Voice (docs/voice.md), the Telegram gateway (docs/gateways.md) and console SSO (docs/console.md):
+#
+# voice:                   # providers come with go-x releases; the Voice page lists this build's
+#   tts: {provider: elevenlabs, key: ${ELEVENLABS_API_KEY}, voice: <voice id>}
+#   stt: {provider: deepgram, key: ${DEEPGRAM_API_KEY}}
+# telegram:
+#   enabled: true
+#   api_id: 12345
+#   api_hash: ${TG_API_HASH}
+# (and on the operator: telegram: "@username")
+# sso_providers:
+#   - {id: corp, label: Corp, issuer: https://login.example.com, client_id: wisp, client_secret: ${CORP_CLIENT_SECRET}}
+# sign_in:
+#   jit: {email_domains: [example.com]}

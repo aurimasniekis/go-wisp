@@ -141,7 +141,8 @@ var kindDocs = map[string]string{
 	"phrase_list":  "The unsayable or register phrase list (ids unsayable and register).",
 	"mcp_server":   "An MCP server brain sessions can be given, with secrets referred to as ${NAME} and tools to deny.",
 	"routine":      "A standing routine that starts brain sessions on a schedule or an event.",
-	"settings":     "A settings document: front, brain or conversations.",
+	"sso_provider": "An OpenID Connect provider for console sign-in, with its client secret referred to as ${NAME}.",
+	"settings":     "A settings document: front, brain, conversations, voice, telegram or sign_in.",
 }
 
 func resourceSchema(kind string) schema.Resource {

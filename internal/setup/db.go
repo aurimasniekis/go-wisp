@@ -17,6 +17,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/prompts"
+	"github.com/aurimasniekis/go-wisp/internal/signin"
 	"github.com/aurimasniekis/go-wisp/internal/store"
 	"github.com/aurimasniekis/go-wisp/internal/tools"
 )
@@ -34,11 +35,12 @@ const (
 	KindPhraseList  = "phrase_list"
 	KindMCPServer   = "mcp_server"
 	KindRoutine     = "routine"
+	KindSSOProvider = "sso_provider"
 	KindSettings    = "settings"
 )
 
 // Kinds lists every resource kind of the setup.
-var Kinds = []string{KindOperator, KindPersona, KindSource, KindStatusField, KindAbility, KindPhraseList, KindMCPServer, KindRoutine, KindSettings}
+var Kinds = []string{KindOperator, KindPersona, KindSource, KindStatusField, KindAbility, KindPhraseList, KindMCPServer, KindRoutine, KindSSOProvider, KindSettings}
 
 // Ids of fixed resources.
 const (
@@ -48,6 +50,7 @@ const (
 	SettingsConvs    = "conversations"
 	SettingsVoice    = "voice"
 	SettingsTelegram = "telegram"
+	SettingsSignIn   = "sign_in"
 	PhrasesUnsayable = "unsayable"
 	PhrasesRegister  = "register"
 )
@@ -126,6 +129,10 @@ func Writes(d Data) []config.Write {
 	add(KindSettings, SettingsConvs, 2, d.Conversations)
 	add(KindSettings, SettingsVoice, 3, d.Voice)
 	add(KindSettings, SettingsTelegram, 4, d.Telegram)
+	add(KindSettings, SettingsSignIn, 5, d.SignIn)
+	for i, p := range d.SSOProviders {
+		add(KindSSOProvider, p.ID, i, p)
+	}
 	return ws
 }
 
@@ -215,6 +222,12 @@ func FromResources(ctx context.Context, q config.Querier) (Data, error) {
 			d.MCP[r.ID] = s
 			return err
 		}),
+		read(KindSSOProvider, func(r config.Resource) error {
+			var p signin.SSOProvider
+			err := json.Unmarshal(r.Doc, &p)
+			d.SSOProviders = append(d.SSOProviders, p)
+			return errors.Join(err, sameID(p.ID, r.ID))
+		}),
 		read(KindSettings, func(r config.Resource) error {
 			switch r.ID {
 			case SettingsFront:
@@ -227,6 +240,8 @@ func FromResources(ctx context.Context, q config.Querier) (Data, error) {
 				return json.Unmarshal(r.Doc, &d.Voice)
 			case SettingsTelegram:
 				return json.Unmarshal(r.Doc, &d.Telegram)
+			case SettingsSignIn:
+				return json.Unmarshal(r.Doc, &d.SignIn)
 			default:
 				return errors.New("unknown settings document")
 			}

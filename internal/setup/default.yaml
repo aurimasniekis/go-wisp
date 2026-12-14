@@ -51,6 +51,10 @@ voice: {}
 telegram:
   enabled: false
 
+# Console sign-in (docs/console.md, "Accounts and sign-in"): with no jit rules
+# SSO signs in only identities already linked to an account.
+sign_in: {}
+
 # The operator's MCP servers, by name (docs/brain.md, "MCP servers"). None built in.
 mcp: {}
 

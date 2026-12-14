@@ -31,6 +31,7 @@ import { Route as SecretsRouteImport } from './routes/secrets'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SourcesRouteImport } from './routes/sources'
+import { Route as SsoProvidersRouteImport } from './routes/sso-providers'
 import { Route as StatusRouteImport } from './routes/status'
 import { Route as TelegramRouteImport } from './routes/telegram'
 import { Route as TokensRouteImport } from './routes/tokens'
@@ -152,6 +153,11 @@ const SourcesRoute = SourcesRouteImport.update({
   path: '/sources',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SsoProvidersRoute = SsoProvidersRouteImport.update({
+  id: '/sso-providers',
+  path: '/sso-providers',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const StatusRoute = StatusRouteImport.update({
   id: '/status',
   path: '/status',
@@ -227,6 +233,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof SettingsRoute
   '/sign-in': typeof SignInRoute
   '/sources': typeof SourcesRoute
+  '/sso-providers': typeof SsoProvidersRoute
   '/status': typeof StatusRoute
   '/telegram': typeof TelegramRoute
   '/tokens': typeof TokensRoute
@@ -261,6 +268,7 @@ export interface FileRoutesByTo {
   '/settings': typeof SettingsRoute
   '/sign-in': typeof SignInRoute
   '/sources': typeof SourcesRoute
+  '/sso-providers': typeof SsoProvidersRoute
   '/status': typeof StatusRoute
   '/telegram': typeof TelegramRoute
   '/tokens': typeof TokensRoute
@@ -296,6 +304,7 @@ export interface FileRoutesById {
   '/settings': typeof SettingsRoute
   '/sign-in': typeof SignInRoute
   '/sources': typeof SourcesRoute
+  '/sso-providers': typeof SsoProvidersRoute
   '/status': typeof StatusRoute
   '/telegram': typeof TelegramRoute
   '/tokens': typeof TokensRoute
@@ -332,6 +341,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/sign-in'
     | '/sources'
+    | '/sso-providers'
     | '/status'
     | '/telegram'
     | '/tokens'
@@ -366,6 +376,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/sign-in'
     | '/sources'
+    | '/sso-providers'
     | '/status'
     | '/telegram'
     | '/tokens'
@@ -400,6 +411,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/sign-in'
     | '/sources'
+    | '/sso-providers'
     | '/status'
     | '/telegram'
     | '/tokens'
@@ -435,6 +447,7 @@ export interface RootRouteChildren {
   SettingsRoute: typeof SettingsRoute
   SignInRoute: typeof SignInRoute
   SourcesRoute: typeof SourcesRoute
+  SsoProvidersRoute: typeof SsoProvidersRoute
   StatusRoute: typeof StatusRoute
   TelegramRoute: typeof TelegramRoute
   TokensRoute: typeof TokensRoute
@@ -603,6 +616,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SourcesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/sso-providers': {
+      id: '/sso-providers'
+      path: '/sso-providers'
+      fullPath: '/sso-providers'
+      preLoaderRoute: typeof SsoProvidersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/status': {
       id: '/status'
       path: '/status'
@@ -699,6 +719,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsRoute: SettingsRoute,
   SignInRoute: SignInRoute,
   SourcesRoute: SourcesRoute,
+  SsoProvidersRoute: SsoProvidersRoute,
   StatusRoute: StatusRoute,
   TelegramRoute: TelegramRoute,
   TokensRoute: TokensRoute,

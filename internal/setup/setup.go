@@ -18,6 +18,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/conversation"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
+	"github.com/aurimasniekis/go-wisp/internal/signin"
 	"github.com/aurimasniekis/go-wisp/internal/status"
 	"github.com/aurimasniekis/go-wisp/internal/telegram"
 	"github.com/aurimasniekis/go-wisp/internal/tools"
@@ -45,7 +46,11 @@ type File struct {
 	Voice *voice.Settings `yaml:"voice"`
 	// Telegram is the Telegram gateway (docs/gateways.md).
 	Telegram *telegram.Settings `yaml:"telegram"`
-	Operator *persona.Operator  `yaml:"operator"`
+	// SSOProviders are the console's OpenID Connect providers, and SignIn
+	// the sign-in settings (docs/console.md, "Accounts and sign-in").
+	SSOProviders []signin.SSOProvider `yaml:"sso_providers"`
+	SignIn       *signin.Settings     `yaml:"sign_in"`
+	Operator     *persona.Operator    `yaml:"operator"`
 	// Personas are bundles to load, besides the built-in default.
 	Personas []PersonaRef `yaml:"personas"`
 	// Base is a base personality file; empty keeps the built-in one.
@@ -73,6 +78,8 @@ type Data struct {
 	Conversations conversation.Settings
 	Voice         voice.Settings
 	Telegram      telegram.Settings
+	SSOProviders  []signin.SSOProvider
+	SignIn        signin.Settings
 	// BrainPrompt is the brain's instructions; empty means the built-in ones.
 	BrainPrompt string
 	// Prompts names the stored prompt versions the setup holds ("front@3"),
@@ -146,6 +153,12 @@ func (f File) over(d Data, dir string) (Data, error) {
 	if f.Telegram != nil {
 		d.Telegram = *f.Telegram
 	}
+	if f.SSOProviders != nil {
+		d.SSOProviders = f.SSOProviders
+	}
+	if f.SignIn != nil {
+		d.SignIn = *f.SignIn
+	}
 	if f.MCP != nil {
 		d.MCP = f.MCP
 	}
@@ -202,7 +215,7 @@ func decode(b []byte, v any) error {
 // Validate reports every inconsistency in d.
 func (d *Data) Validate() error {
 	errs := []error{d.Catalog.Validate(), d.Brain.Validate(), d.MCP.Validate(), d.MCP.Check("brain", d.Brain.MCP),
-		d.Conversations.Validate(), d.Voice.Validate(), d.Telegram.Validate(), status.Compile(d.Catalog.Status)}
+		d.Conversations.Validate(), d.Voice.Validate(), d.Telegram.Validate(), signin.ValidateSSO(d.SSOProviders, d.SignIn), status.Compile(d.Catalog.Status)}
 	for src := range d.Conversations.Sources {
 		if _, ok := d.Catalog.Source(src); !ok {
 			errs = append(errs, fmt.Errorf("setup: conversations: unknown source %q", src))

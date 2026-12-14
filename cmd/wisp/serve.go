@@ -89,7 +89,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	}
 	d.Secrets = secrets.New(conn, kr, feed)
 	if d.SignIn, err = signin.New(ctx, signin.Config{DB: conn, Keyring: kr, PublicURL: *publicURL, Prefix: api.Prefix + "/auth",
-		Dev: *dev, Log: log}); err != nil {
+		Dev: *dev, SSO: ssoFrom(conn), Lookup: lookupFrom(ctx, d.Secrets), Log: log}); err != nil {
 		return err
 	}
 	if err := setup.FillSettings(ctx, setup.Stores{DB: conn, Config: d.Config, Prompts: d.Prompts}); err != nil {
@@ -122,7 +122,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Items: metrics.Items(liveItems), Bus: bus, Log: log})
 	defer stopTelegram()
 	d.Telegram = tg
-	if err := hl.Checker.Add(telegramCheck(tg)); err != nil {
+	if err := hl.Checker.Add(telegramCheck(tg), ssoCheck(d.SignIn)); err != nil {
 		return err
 	}
 	go keepVoice(ctx, vp.Holder, bus, log)
@@ -130,6 +130,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 
 	go d.SignIn.Purge(ctx, 10*time.Minute)
 	go d.SignIn.FollowAccounts(ctx, 2*time.Second)
+	go keepSignIn(ctx, d.SignIn, bus, log)
 	if n, err := d.SignIn.Accounts.Count(ctx); err == nil && n == 0 {
 		log.Warn("there is no account yet: add one with wisp account add <username>")
 	}

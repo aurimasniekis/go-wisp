@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/aurimasniekis/go-x/auth/oidc"
 	"github.com/aurimasniekis/go-x/auth/password"
 	"github.com/aurimasniekis/go-x/auth/rbac"
 	"github.com/aurimasniekis/go-x/auth/session"
@@ -47,7 +48,11 @@ type Config struct {
 	// Dev lets pages on a loopback alias of PublicURL in (localhost for
 	// 127.0.0.1).
 	Dev bool
-	Log *slog.Logger
+	// SSO loads the stored SSO providers and sign_in settings; nil: no SSO.
+	SSO func(ctx context.Context) (SSO, error)
+	// Lookup gives a secret's value (the providers' client secrets).
+	Lookup func(name string) string
+	Log    *slog.Logger
 	// Now replaces time.Now (tests).
 	Now func() time.Time
 }
@@ -63,6 +68,9 @@ type Service struct {
 	backoff  *ratelimit.Backoff
 	recovery []byte
 	api      atomic.Pointer[webapi.API]
+	ssoErr   atomic.Pointer[string]
+	// oidcOpts are added to the OIDC client's options (tests).
+	oidcOpts []oidc.Option
 }
 
 // New builds the service.
@@ -120,6 +128,22 @@ func (s *Service) Reload(ctx context.Context) error {
 		webapi.WithSSOPaths("/", "/sign-in"),
 		webapi.WithLoopbackAlias(s.cfg.Dev),
 	}
+	// A broken SSO configuration leaves SSO off; passwords keep working.
+	problem := ""
+	if s.cfg.SSO != nil {
+		sso, err := s.cfg.SSO(ctx)
+		var more []webapi.Option
+		if err == nil {
+			more, err = s.ssoOptions(sso, s.lookup)
+		}
+		if err != nil {
+			problem = err.Error()
+			s.cfg.Log.Warn("signin: SSO is off", "err", err)
+		} else {
+			opts = append(opts, more...)
+		}
+	}
+	s.ssoErr.Store(&problem)
 	api, err := webapi.New(webapi.Config{PublicURL: s.cfg.PublicURL, Users: s.Accounts, Sessions: s.sessions, RBAC: s.rbac,
 		Domain: accounts.Domain, RecoveryKey: s.recovery, Hasher: s.Hasher, Tokens: s.tokens}, opts...)
 	if err != nil {
@@ -127,6 +151,21 @@ func (s *Service) Reload(ctx context.Context) error {
 	}
 	s.api.Store(api)
 	return nil
+}
+
+// SSOProblem is why the stored SSO configuration is not in use, or "".
+func (s *Service) SSOProblem() string {
+	if p := s.ssoErr.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
+
+func (s *Service) lookup(name string) string {
+	if s.cfg.Lookup == nil {
+		return ""
+	}
+	return s.cfg.Lookup(name)
 }
 
 // Grants reloads the account grants, after an account was added or removed.

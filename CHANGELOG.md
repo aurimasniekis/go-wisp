@@ -41,6 +41,11 @@ generated from Conventional Commits by the release workflow.
   `/api/v1/workers` (area `workers`): records, a live SSE stream and an asciicast v3 download. The console's
   Workers pages and conversations show the terminal with ghostty-web, live or replayed.
 
+- SSO sign-in configuration: `sso_provider` resources (OpenID Connect, client secrets as `${NAME}` secrets; one
+  provider until go-x `auth/webapi` sends each its own redirect URI) and the `sign_in` settings (JIT account
+  rules, SSO second factor), in setup files, the console (Access → SSO providers, Settings → Sign-in) and
+  Terralink. A change rebuilds sign-in in place; an unusable configuration leaves SSO off, reported by the
+  `signin.sso` health check.
 - Sign-in: console accounts with passwords, TOTP and recovery codes, browser sessions with CSRF protection and
   step-up, and `wisp_at_…` API tokens per account (go-x `auth/webapi` and `auth/sqlstore`). Every API request needs
   a session or a token, `--dev` included; `wisp account add` makes the first account, `/api/v1/accounts` manages

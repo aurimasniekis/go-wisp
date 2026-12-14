@@ -91,11 +91,26 @@ passes Vite's). Unsafe requests must come from it, cookies are Secure when it is
 **Configuration:**
 
 - `sso_provider` resources: `id`, `label`, `issuer`, `client_id`, `client_secret` (a `${NAME}` secret), `scopes`,
-  `groups_claim`.
-- The `sign_in` settings: `jit` (the rules above; absent means no account is created by SSO) and
-  `sso_second_factor` (an SSO sign-in of an account with TOTP on still asks for the code).
+  `groups_claim`. **One provider for now:** go-x `auth/webapi` v0.1.0 sends every provider the same redirect
+  URI, so a second one is refused until it sends each its own (requested).
+- The `sign_in` settings: `jit` (`email_domains`, `groups`, `tenants`, `hosted_domains`,
+  `require_verified_email`; absent means no account is created by SSO) and `sso_second_factor` (an SSO sign-in
+  of an account with TOTP on still asks for the code).
 
-A change to either rebuilds the sign-in API in place; sessions and tokens are in the database and carry on.
+```yaml
+sso_providers:
+  - id: corp
+    label: Corp
+    issuer: https://login.example.com
+    client_id: wisp
+    client_secret: ${CORP_CLIENT_SECRET}
+sign_in:
+  jit: {email_domains: [example.com]}
+```
+
+A change to either, or to a secret, rebuilds the sign-in API in place; sessions and tokens are in the database
+and carry on. A configuration that can't be used (a client secret that is not set, say) leaves SSO off and
+passwords working, and the `signin.sso` health check says why.
 
 **Permissions:** each `/api/v1` route needs `<area>:read` (GET) or `<area>:write` (anything else), the area being the
 path's first segment (`config`, `prompts`, `secrets`, `conversations`, `feedback`, `playground`, …). Tokens can be
@@ -397,9 +412,12 @@ The UI uses go-spaceman's stack with go-orbit's colours.
   - Brain, with live sessions and their holds;
   - Workers: the brain's workers, each with its terminal (live while it runs, a replay after, an asciicast
     download), which conversations also show inline ([brain.md](brain.md#workers));
+  - Voice: both speech sides, the system lines and the stored voice lines;
+  - Telegram: the account's state, its login and log-out, and the operators found ([gateways.md](gateways.md));
+  - Health: the checks and their recent changes;
   - a **Configuration** hub: Operators, Personas, Front, Brain, Sources, Status, Abilities, Phrases, Prompts, MCP
-    servers, Routines, Settings (the three settings documents together);
-  - an **Access** hub: Accounts, API tokens, Secrets;
+    servers, Routines, Settings (the settings documents together);
+  - an **Access** hub: Accounts, API tokens, Secrets, SSO providers;
   - Audit.
 
 **Pages:**
@@ -427,7 +445,8 @@ The UI uses go-spaceman's stack with go-orbit's colours.
 | `db` | yes | the database answers |
 | `data.writable`, `data.disk` | yes | the data directory is writable, with 1 GiB and 5% free |
 | `voice.tts`, `voice.stt` | no | the provider's health from `speech.Resilient` (healthy, on the fallback, down), and `off` when voice is not configured |
-| `telegram` | no | libraries loaded, logged in, connected |
+| `telegram` | no | the account's state: degraded unless off or logged in ([gateways.md](gateways.md)) |
+| `signin.sso` | no | the stored SSO configuration is in use (degraded when it can't be, with the reason) |
 | `front.<operator>`, `brain.<operator>` | no | the live assistant's session is up |
 
 `GET /healthz` and `GET /readyz` answer without sign-in (for a load balancer or container probe) and say only
@@ -467,7 +486,8 @@ same host or network.
 4. **The UI:** the shell and theme, conversations and feedback, the configuration and access pages, then the
    playground.
 5. **Sign-in** with go-x `auth/webapi` and `auth/sqlstore`: accounts, sessions, second factor and tokens are
-   built; SSO providers and the `sign_in` settings come next.
+   built, and so are SSO providers and the `sign_in` settings (one provider until go-x sends each its own
+   redirect URI); linking an SSO identity to an existing account waits for go-x.
 6. **Terralink.**
 
 Requested from go-x so far:

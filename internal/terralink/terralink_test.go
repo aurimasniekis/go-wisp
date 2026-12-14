@@ -87,6 +87,12 @@ func TestConformance(t *testing.T) {
 			Update: map[string]any{"id": "notes", "document": doc(t, map[string]any{"type": "http", "url": "https://notes.example.com/mcp",
 				"headers": map[string]any{"Authorization": "Bearer ${NOTES_TOKEN}"}, "deny": []string{"delete_note"}})},
 		},
+		"sso_provider": {
+			Create: map[string]any{"id": "corp", "document": doc(t, map[string]any{"id": "corp", "issuer": "https://login.example.com",
+				"client_id": "wisp", "client_secret": "${CORP_CLIENT_SECRET}"})},
+			Update: map[string]any{"id": "corp", "document": doc(t, map[string]any{"id": "corp", "label": "Corp", "issuer": "https://login.example.com",
+				"client_id": "wisp", "client_secret": "${CORP_CLIENT_SECRET}"})},
+		},
 		"operator": {
 			Create: map[string]any{"id": "guest", "document": doc(t, map[string]any{"id": "guest", "name": "Guest Example"})},
 			Update: map[string]any{"id": "guest", "document": doc(t, map[string]any{"id": "guest", "name": "Guest Example", "call_as": "Guest"})},
