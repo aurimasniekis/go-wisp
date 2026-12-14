@@ -22,6 +22,10 @@ describe('items', () => {
     expect(r.text).toBe('Its last turn was cut short.\nWorkers stopped: w-1')
     expect(describeItem(item('brain.restored', { state: 'waiting' })).text).toBeUndefined()
   })
+  it('reads a Front restart', () => {
+    expect(describeItem(item('front.restart', { reason: 'compacted', recap: 6 })).title).toBe('Front session compacted its context: the next turn starts a fresh one, with a recap of 6 lines')
+    expect(describeItem(item('front.turn', { envelope: '<msg/>', retry: true })).title).toBe('Envelope, retried on a fresh session')
+  })
   it('falls back to the type', () => {
     expect(describeItem(item('something.new', null)).title).toBe('something.new')
   })

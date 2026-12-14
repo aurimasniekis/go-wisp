@@ -58,6 +58,13 @@ into the next one. Each turn runs these steps:
    - A session with no turn for `session_idle` (front settings; 30 minutes by default, the same as a
      conversation's quiet gap) is replaced at once by a fresh one: the next message is fast and starts with a
      clean context.
+   - **Restarts.** A session that fails mid-turn (the CLI dies, an API error) is closed, and the turn is sent
+     once more to a fresh one, so the operator still gets an answer; a second failure fails the turn, and the
+     next turn starts afresh. A session that compacts its context is replaced after that turn. Either way the
+     new session keeps the short ids (a pending question's `t3` still means its job), is sent the status and
+     live sources again, and gets a `<recap>` before its first envelope: the last 12 lines of the conversation
+     (the operator's messages, brain notes with their threads, and what was delivered), marked as answered.
+     The `front.restart` item records why.
 3. **Parse.** The answer must be blocks and nothing else:
 
    ```text
@@ -268,6 +275,7 @@ The Front hands each item to a sink as it happens and does not wait on it. The S
 | `runtime.guard` | A target the Front changed, with the rule and the before and after. |
 | `front.block` | Each block as delivered or handed over. |
 | `front.problem` | Something left unhandled after the retries. |
+| `front.restart` | The session failed or compacted; the next turn starts a fresh one with a recap. |
 
 The brain, tools, speech and delivery add their own types to the same list when they exist.
 
@@ -288,5 +296,4 @@ Known limits:
 
 - The desktop gateway (Telegram, the web chat and the API channel are in [gateways.md](gateways.md); speech in
   [voice.md](voice.md); the brain in [brain.md](brain.md)).
-- Session restarts on compaction or failure.
 - Live checks of style and leaks, which the spike ran offline.

@@ -32,7 +32,9 @@ export function describe(it: Item): { title: string; text?: string; lang?: CodeL
     case 'front.session':
       return { title: `Front session started: ${str(d.model)}${d.prompt_ref ? `, prompt ${str(d.prompt_ref)}` : ''}${d.persona ? `, persona ${str(d.persona)}` : ''}` }
     case 'front.turn':
-      return { title: 'Envelope', text: str(d.envelope), lang: 'html' }
+      return { title: d.retry ? 'Envelope, retried on a fresh session' : 'Envelope', text: str(d.envelope), lang: 'html' }
+    case 'front.restart':
+      return { title: `Front session ${d.reason === 'compacted' ? 'compacted its context' : 'failed'}: the next turn starts a fresh one, with a recap of ${str(d.recap)} lines` }
     case 'front.thinking':
     case 'brain.thinking':
       return { title: 'Thinking', text: str(d.text) }

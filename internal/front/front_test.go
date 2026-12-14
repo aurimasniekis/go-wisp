@@ -22,7 +22,8 @@ type script struct {
 	answers []string
 	sent    []string
 	starts  int
-	fail    bool
+	fail    int  // turns that fail before the next answers
+	compact bool // the next answer reports a compaction
 }
 
 func (s *script) start(context.Context, string, string) (front.Session, error) {
@@ -36,8 +37,8 @@ func (s *script) Turn(_ context.Context, text string) (front.Answer, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sent = append(s.sent, text)
-	if s.fail {
-		s.fail = false
+	if s.fail > 0 {
+		s.fail--
 		return front.Answer{}, errors.New("process died")
 	}
 	if len(s.answers) == 0 {
@@ -45,7 +46,9 @@ func (s *script) Turn(_ context.Context, text string) (front.Answer, error) {
 	}
 	a := s.answers[0]
 	s.answers = s.answers[1:]
-	return front.Answer{Raw: a, SessionID: "sess-1", Model: "claude-test", Thinking: []string{"hmm"}}, nil
+	compact := s.compact
+	s.compact = false
+	return front.Answer{Raw: a, SessionID: "sess-1", Model: "claude-test", Thinking: []string{"hmm"}, Compacted: compact}, nil
 }
 
 func (s *script) Close() error { return nil }
@@ -289,20 +292,71 @@ func TestThreads(t *testing.T) {
 
 func TestSessionFailure(t *testing.T) {
 	t.Parallel()
-	f, s, mem := newFront(t, front.Declared, `<reply to="web_chat" re="m1">Hi.</reply>`)
-	s.fail = true
-	if _, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("a", "web_chat", "hi")}}); err == nil {
-		t.Fatal("want the session error")
+	f, s, mem := newFront(t, front.Declared,
+		`<reply to="web_chat" re="m1">Hi.</reply>`,
+		`<reply to="web_chat" re="m2">Still here.</reply>`,
+		`<reply to="web_chat" re="m4">Yes.</reply>`)
+	// The process dies: the turn is retried once on a fresh session, with a recap.
+	if _, err := f.Handle(t.Context(), front.Input{Status: front.Status{"place": "home"}, Msgs: []front.Msg{msg("a", "web_chat", "hi")}}); err != nil {
+		t.Fatal(err)
 	}
-	if !slices.Contains(mem.Types(), "front.problem") {
-		t.Error("no front.problem item")
-	}
-	out, err := f.Handle(t.Context(), front.Input{Status: front.Status{"place": "home"}, Msgs: []front.Msg{msg("b", "web_chat", "hi again")}})
+	s.fail = 1
+	out, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("b", "web_chat", "are you there")}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.starts != 2 || out.Deliveries[0].Re != "b" || !strings.Contains(s.last(), `<msg id="m1"`) {
-		t.Errorf("new session: %d starts, envelope:\n%s", s.starts, s.last())
+	if s.starts != 2 || len(out.Deliveries) != 1 || out.Deliveries[0].Re != "b" {
+		t.Fatalf("retry: %d starts, %+v", s.starts, out.Deliveries)
+	}
+	for _, want := range []string{"<recap", `<line by="operator" source="web_chat"`, ">hi</line>", `<line by="you" source="web_chat" kind="reply"`, ">Hi.</line>",
+		`<operator place="home"/>`, `<msg id="m2" source="web_chat"`} {
+		if !strings.Contains(s.last(), want) {
+			t.Errorf("the retried turn misses %s:\n%s", want, s.last())
+		}
+	}
+	if !slices.Contains(mem.Types(), "front.restart") || !slices.Contains(mem.Types(), "front.problem") {
+		t.Errorf("items: %v", mem.Types())
+	}
+
+	// It dies twice: the turn fails, and the next one starts a session, short ids going on.
+	s.fail = 2
+	if _, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("c", "web_chat", "hello?")}}); err == nil {
+		t.Fatal("want the session error")
+	}
+	out, err = f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("d", "web_chat", "now?")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.starts != 4 || out.Deliveries[0].Re != "d" || !strings.Contains(s.last(), `<msg id="m4"`) || !strings.Contains(s.last(), "<recap") {
+		t.Errorf("after two failures: %d starts, envelope:\n%s", s.starts, s.last())
+	}
+}
+
+func TestCompactionRestart(t *testing.T) {
+	t.Parallel()
+	f, s, mem := newFront(t, front.Declared,
+		`<reply to="web_chat" re="m1">Hi.</reply>`,
+		`<reply to="web_chat" re="m2">Fine.</reply>`)
+	s.compact = true
+	if _, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("a", "web_chat", "hi")}}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(mem.Types(), "front.restart") {
+		t.Fatal("a compacted session is not replaced")
+	}
+	if _, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("b", "web_chat", "how are you")}}); err != nil {
+		t.Fatal(err)
+	}
+	if s.starts != 2 || !strings.Contains(s.last(), "<recap") || !strings.Contains(s.last(), `<msg id="m2"`) {
+		t.Errorf("after compaction: %d starts, envelope:\n%s", s.starts, s.last())
+	}
+	// The recap goes once.
+	s.answers = append(s.answers, `<reply to="web_chat" re="m3">Ok.</reply>`)
+	if _, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("c", "web_chat", "ok")}}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(s.last(), "<recap") {
+		t.Errorf("the recap again:\n%s", s.last())
 	}
 }
 

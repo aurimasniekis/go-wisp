@@ -172,10 +172,17 @@ type Front struct {
 	pendingLive []liveLine
 	receipts    []receipt
 
-	// Short ids, per session.
+	// Short ids, per session (a restart keeps them).
 	nMsg, nNote, nThread int
 	threadShort          map[string]string // job → tN
 	threadJob            map[string]string // tN → job
+
+	// recent is the end of the conversation, for a restarted session's
+	// recap; restart makes the next session one; recap sends it with the
+	// next turn.
+	recent  []recapLine
+	restart string
+	recap   bool
 }
 
 // New returns a Front. The session starts with the first turn.
@@ -280,6 +287,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		return Output{}, err
 	}
 	f.lastTurn = f.cfg.Now()
+	recap := f.takeRecap()
 
 	t := &turn{span: f.newID(), msgs: map[string]Msg{}, notes: map[string]Note{}, cause: map[string]string{}}
 	env := envelope{fields: f.fieldOrder()}
@@ -325,7 +333,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 	}
 	env.live, env.started = f.pendingLive, f.receipts
 	f.pendingLive, f.receipts = nil, nil
-	text := env.render()
+	text := recap + env.render()
 	var causes []string
 	for _, id := range t.order {
 		causes = append(causes, t.cause[id])
@@ -335,9 +343,26 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 
 	ans, err := f.session.Turn(ctx, text)
 	f.emitAnswer(t, ans)
+	if err != nil && ctx.Err() == nil {
+		// Once more on a fresh session, with a recap: the operator still gets an answer.
+		_ = f.fail(t, err)
+		if serr := f.ensureSession(ctx); serr != nil {
+			return Output{Turn: t.span}, serr
+		}
+		if len(f.status) > 0 {
+			env.status, f.shown = f.status, maps.Clone(f.status)
+		}
+		env.live, f.pendingLive = f.pendingLive, nil
+		text = f.takeRecap() + env.render()
+		f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.turn",
+			Data: map[string]any{"envelope": text, "retry": true}})
+		ans, err = f.session.Turn(ctx, text)
+		f.emitAnswer(t, ans)
+	}
 	if err != nil {
 		return Output{Turn: t.span}, f.fail(t, err)
 	}
+	compacted := ans.Compacted
 	blocks, problems := f.review(t, ans.Raw)
 	for range f.cfg.Catalog.Settings.Retries {
 		if len(problems) == 0 {
@@ -350,6 +375,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		if err != nil {
 			return Output{Turn: t.span}, f.fail(t, err)
 		}
+		compacted = compacted || ans.Compacted
 		blocks, problems = f.review(t, ans.Raw)
 	}
 
@@ -359,6 +385,12 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 	}
 	for _, p := range problems {
 		f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.problem", Data: map[string]any{"problem": p}})
+	}
+	f.remember(t, out)
+	if compacted {
+		// The session summarised its own context: start a fresh one with our recap instead, which keeps the
+		// persona's prompt whole and the short ids it knows.
+		f.endSession(t.span, "compacted")
 	}
 	return out, nil
 }
@@ -451,9 +483,13 @@ func (f *Front) ensureSession(ctx context.Context) error {
 	}
 	f.session, f.model, f.sessionID = s, model, ""
 	f.lastTurn, f.startedAt, f.prompt = f.cfg.Now(), f.cfg.Now(), prompt
-	f.nMsg, f.nNote, f.nThread = 0, 0, 0
-	f.threadShort, f.threadJob = map[string]string{}, map[string]string{}
-	f.shown, f.receipts, f.pendingLive = nil, nil, nil
+	if f.restart == "" || f.threadShort == nil {
+		f.nMsg, f.nNote, f.nThread = 0, 0, 0
+		f.threadShort, f.threadJob = map[string]string{}, map[string]string{}
+		f.recent, f.receipts = nil, nil
+	}
+	f.recap, f.restart = f.restart != "" && len(f.recent) > 0, ""
+	f.shown, f.pendingLive = nil, nil
 	for _, src := range slices.Sorted(maps.Keys(f.live)) {
 		if f.live[src] {
 			f.pendingLive = append(f.pendingLive, liveLine{source: src, active: true})
@@ -472,11 +508,22 @@ func (f *Front) ensureSession(ctx context.Context) error {
 func (f *Front) fail(t *turn, err error) error {
 	f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.problem",
 		Data: map[string]any{"problem": "session: " + err.Error()}})
+	f.endSession(t.span, "failed")
+	return fmt.Errorf("front: turn: %w", err)
+}
+
+// endSession closes the session so that the next turn restarts it: with
+// the same short ids, the status and live sources again, and a recap.
+func (f *Front) endSession(span, reason string) {
+	if f.session == nil {
+		return
+	}
 	if cerr := f.session.Close(); cerr != nil {
 		f.cfg.Log.Warn("front.session.close", "err", cerr)
 	}
-	f.session = nil
-	return fmt.Errorf("front: turn: %w", err)
+	f.session, f.restart = nil, reason
+	f.emit(trace.Item{Span: span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.restart",
+		Data: map[string]any{"reason": reason, "recap": len(f.recent)}})
 }
 
 func (f *Front) emitAnswer(t *turn, a Answer) {
