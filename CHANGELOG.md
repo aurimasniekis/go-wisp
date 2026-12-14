@@ -8,6 +8,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- The audit log ([docs/console.md](docs/console.md#audit)): sign-in events and every write through the API and
+  Terralink, in a tamper-evident go-x `auditchain` with sealed details; the Audit page lists, filters and
+  verifies it (`GET /api/v1/audit`, `GET /api/v1/audit/verify`).
 - Linking SSO identities to your own account on the account page, and any number of SSO providers, each with
   its own redirect URI (go-x `auth/webapi` v0.2.1).
 - The Brain page: the live assistants' brain sessions with their holds, questions and workers, a wake for

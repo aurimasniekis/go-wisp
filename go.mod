@@ -5,6 +5,8 @@ go 1.27.5
 require (
 	github.com/aurimasniekis/go-x/apperr v0.2.0
 	github.com/aurimasniekis/go-x/audio v0.1.0
+	github.com/aurimasniekis/go-x/audit v0.3.0
+	github.com/aurimasniekis/go-x/auditchain v0.1.0
 	github.com/aurimasniekis/go-x/auth/oidc v0.2.0
 	github.com/aurimasniekis/go-x/auth/password v0.1.1
 	github.com/aurimasniekis/go-x/auth/rbac v0.1.0
@@ -39,7 +41,7 @@ require (
 	github.com/aurimasniekis/go-x/sqlmigrate v0.2.0
 	github.com/aurimasniekis/go-x/sse v0.1.0
 	github.com/aurimasniekis/go-x/term/recording v0.3.0
-	github.com/aurimasniekis/go-x/ulid v0.1.1
+	github.com/aurimasniekis/go-x/ulid v0.3.0
 	github.com/aurimasniekis/terraform-provider-terralink/sdk v0.2.0
 	github.com/danielgtaylor/huma/v2 v2.41.0
 	github.com/ebitengine/purego v0.11.3
@@ -53,7 +55,6 @@ require (
 )
 
 require (
-	github.com/aurimasniekis/go-x/audit v0.3.0 // indirect
 	github.com/aurimasniekis/go-x/auth/otp v0.2.0 // indirect
 	github.com/aurimasniekis/go-x/backoff v0.1.0 // indirect
 	github.com/aurimasniekis/go-x/claude/dialog v0.1.0 // indirect

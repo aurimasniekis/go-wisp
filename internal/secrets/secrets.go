@@ -36,6 +36,8 @@ const (
 	PurposeAuth    keyring.Purpose = "auth"
 	// PurposeTelegram seals the Telegram account's database key.
 	PurposeTelegram keyring.Purpose = "telegram"
+	// PurposeAudit seals the audit log's event details.
+	PurposeAudit keyring.Purpose = "audit"
 )
 
 // MaxValue bounds a secret's value.
@@ -83,7 +85,7 @@ func OpenKeyring(ctx context.Context, db *store.DB, kek []byte) (*keyring.Keyrin
 	if err != nil {
 		return nil, fmt.Errorf("secrets: %w", err)
 	}
-	kr, err := keyring.Load(ctx, sqlkeystore.New(db.DB), w, []keyring.Purpose{Purpose, PurposeSession, PurposeToken, PurposeTOTP, PurposeAuth, PurposeTelegram})
+	kr, err := keyring.Load(ctx, sqlkeystore.New(db.DB), w, []keyring.Purpose{Purpose, PurposeSession, PurposeToken, PurposeTOTP, PurposeAuth, PurposeTelegram, PurposeAudit})
 	if err != nil {
 		return nil, fmt.Errorf("secrets: keyring: %w", err)
 	}

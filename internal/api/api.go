@@ -19,6 +19,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 
 	"github.com/aurimasniekis/go-wisp/internal/audiostore"
+	"github.com/aurimasniekis/go-wisp/internal/auditlog"
 	"github.com/aurimasniekis/go-wisp/internal/config"
 	"github.com/aurimasniekis/go-wisp/internal/feedback"
 	"github.com/aurimasniekis/go-wisp/internal/live"
@@ -70,6 +71,8 @@ type Deps struct {
 	Telegram *telegram.Service
 	// Live is the live assistants, for the brain page; nil shows none.
 	Live *live.Manager
+	// Audit is the audit log; nil records nothing and turns its endpoints off.
+	Audit *auditlog.Log
 }
 
 // Config is the OpenAPI description's configuration.
@@ -92,6 +95,7 @@ func Config(version string) huma.Config {
 func Handler(d *Deps) (http.Handler, huma.API) {
 	mux := http.NewServeMux()
 	a := humago.NewWithPrefix(mux, Prefix, Config(d.Version))
+	a.UseMiddleware(d.auditWrites)
 	register(a, d)
 	mux.Handle("GET "+Prefix+"/watch", changefeed.Handler(d.DB.Read(), d.Bus))
 	mux.HandleFunc("GET "+Prefix+"/playground/{operator}/events", d.playgroundEvents)
@@ -122,6 +126,7 @@ func register(a huma.API, d *Deps) {
 	registerWorkers(a, d)
 	registerTelegram(a, d)
 	registerBrain(a, d)
+	registerAudit(a, d)
 }
 
 // --- authentication ---

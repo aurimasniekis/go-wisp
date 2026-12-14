@@ -31,7 +31,7 @@ keeps prompts.
 | API | huma v2 on `net/http` (`humago`, as go-spaceman), with go-x `humakit` for RFC 9457 problem+json errors, `If-Match` preconditions, cursor pages (`{items, next_cursor}`) and `Idempotency-Key` on creates |
 | Errors | go-x `apperr` codes everywhere: API, CLI and Terralink map them the same way |
 | Live updates | go-x `changefeed`: every write records a change in its transaction, `GET /api/v1/watch` streams them over SSE, the UI re-reads what changed |
-| Audit | go-x `audit` written in the same transaction; `auditchain` later for a tamper-evident log |
+| Audit | go-x `audit` into a go-x `auditchain` hash chain, see [Audit](#audit) |
 | UI | go-x `spa`: embedded build, client-side routes, immutable assets, CSP nonce |
 
 The OpenAPI document is generated from the code (`api/openapi.json`, checked by `gen-check`). The UI's types come
@@ -138,6 +138,25 @@ the pages the role can't use (configuration, secrets, accounts, SSO providers, v
 Browser requests go through the session middleware (cookie, CSRF, same origin). A request with an
 `Authorization: Bearer` header goes through the token middleware instead, with no cookies and no CSRF; Terralink
 takes tokens only.
+
+## Audit
+
+The audit log is a tamper-evident chain (go-x `auditchain`) in the main database: each event carries the
+SHA-256 hash of the one before it, and its details are sealed by the keyring's `audit` purpose.
+
+- **What is recorded:** every sign-in event go-x `auth/webapi` records (logins and failed ones, the second
+  factor, sessions, tokens, SSO and identity links), and every request but `GET` and `HEAD` through the API
+  (`api.<operation id>`, such as `api.put-resource`) and Terralink (`terralink.put`, …), after it is
+  answered: who (account or token), the target (the path's area and the rest, `config` `operator/me`), the
+  outcome (`success`, `failure` or `denied`, from the status, with the status text as the reason), the
+  address, user agent and request id. Request bodies are never recorded: they may hold secrets.
+- **Not recorded:** requests the authentication refuses before they reach the API (webapi counts those), and
+  what the CLI (`wisp seed`, `wisp account`) does to the database directly.
+- **Reading it:** `GET /api/v1/audit` (newest first; `action`, `actor`, `outcome`, `target_kind`, `target_id`,
+  pages with `before`), and `GET /api/v1/audit/verify`, which walks the chain and names the first event that
+  was edited, removed or reordered. Admins only. The Audit page shows both.
+- **Its limit:** the hash is unkeyed, so someone who can rewrite the whole database can rewrite the whole chain;
+  keep the head (`head_seq`, `head_hash` from verify) somewhere they can't write to compare later.
 
 ## Secrets
 
@@ -440,7 +459,7 @@ The UI uses go-spaceman's stack with go-orbit's colours.
   - a **Configuration** hub: Operators, Personas, Front, Brain, Sources, Status, Abilities, Phrases, Prompts, MCP
     servers, Routines, Settings (the settings documents together);
   - an **Access** hub: Accounts, API tokens, Secrets, SSO providers;
-  - Audit.
+  - Audit: the audit log, filtered, with a check of its chain (admins).
 
 **Pages:**
 

@@ -22,6 +22,7 @@ import (
 	"github.com/aurimasniekis/go-x/spa"
 
 	"github.com/aurimasniekis/go-wisp/internal/api"
+	"github.com/aurimasniekis/go-wisp/internal/auditlog"
 	"github.com/aurimasniekis/go-wisp/internal/config"
 	"github.com/aurimasniekis/go-wisp/internal/feedback"
 	"github.com/aurimasniekis/go-wisp/internal/playground"
@@ -88,8 +89,11 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	d.Secrets = secrets.New(conn, kr, feed)
+	if d.Audit, err = auditlog.Open(ctx, conn, kr.Sealer(secrets.PurposeAudit)); err != nil {
+		return err
+	}
 	if d.SignIn, err = signin.New(ctx, signin.Config{DB: conn, Keyring: kr, PublicURL: *publicURL, Prefix: api.Prefix + "/auth",
-		Dev: *dev, SSO: ssoFrom(conn), Lookup: lookupFrom(ctx, d.Secrets), Log: log}); err != nil {
+		Dev: *dev, SSO: ssoFrom(conn), Lookup: lookupFrom(ctx, d.Secrets), Log: log, Audit: d.Audit.Recorder()}); err != nil {
 		return err
 	}
 	if err := setup.FillSettings(ctx, setup.Stores{DB: conn, Config: d.Config, Prompts: d.Prompts}); err != nil {
@@ -164,7 +168,9 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		tl, err := terralink.Handler(f, api.Prefix, d.SignIn.TokensOnly(signin.AreaPermission(api.Prefix)))
+		guard := d.SignIn.TokensOnly(signin.AreaPermission(api.Prefix))
+		audited := d.Audit.Middleware("terralink", api.Prefix+"/terralink")
+		tl, err := terralink.Handler(f, api.Prefix, func(h http.Handler) http.Handler { return guard(audited(h)) })
 		if err != nil {
 			return err
 		}

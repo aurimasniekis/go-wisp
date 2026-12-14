@@ -4,6 +4,8 @@ github.com/aurimasniekis/go-x/audio v0.1.0 h1:jQiy+NRZL2WleN5/eMgo8iQ9DKb8Xaa2YA
 github.com/aurimasniekis/go-x/audio v0.1.0/go.mod h1:s7zaq/4SO8xs+SkzjEy3Vaxt6chO5U3D2KVAlHK37ng=
 github.com/aurimasniekis/go-x/audit v0.3.0 h1:E0WFO2kyGtPTzbfP4nY7e1ilO+Ci7lPl94GY97IqwQo=
 github.com/aurimasniekis/go-x/audit v0.3.0/go.mod h1:EaaZ3ExKnu5zi3yMfdIJdaccdQX2pNsEpJZWF6nBhH4=
+github.com/aurimasniekis/go-x/auditchain v0.1.0 h1:C5YDybMV9lffOzLK01aZyW/IBFtO49hVykFn9091+uw=
+github.com/aurimasniekis/go-x/auditchain v0.1.0/go.mod h1:V2lk1lg64RI/0g8x1/TRuRrhqx4uD+i/pgmt/QXSL9E=
 github.com/aurimasniekis/go-x/auth/oidc v0.2.0 h1:SPlitzUuvp4JvaSkW17zJ+gL4oP+nMpat+Jb6i7PlmI=
 github.com/aurimasniekis/go-x/auth/oidc v0.2.0/go.mod h1:T2esn1RU7jCL6UD34HuxnvqXX43WKHqawFdtZTTxCj0=
 github.com/aurimasniekis/go-x/auth/otp v0.2.0 h1:N7X6yI+S8wfAt5rNniAYFubMHqb/ddT6izXcepyPKsQ=
@@ -82,8 +84,8 @@ github.com/aurimasniekis/go-x/sse v0.1.0 h1:lbS4c3GM2hzE0Qr7eCyQUlIzzoKEYhaHU9HK
 github.com/aurimasniekis/go-x/sse v0.1.0/go.mod h1:vA+zW3eYIT+R3fPyp0tE36KbmxDN7hTdqOzcfI+rbE8=
 github.com/aurimasniekis/go-x/term/recording v0.3.0 h1:oBvWTNjWm4QYLHBwow9935WE96pN77PKnB821p/vgVA=
 github.com/aurimasniekis/go-x/term/recording v0.3.0/go.mod h1:+39a3vTSsqeXn7COOf12KLK4ImPnnY/uHObBmBnz6/I=
-github.com/aurimasniekis/go-x/ulid v0.1.1 h1:/aFNjCDDlPVsX5pb+8D1bM4aFK0ighBEFbf6pv9/vh4=
-github.com/aurimasniekis/go-x/ulid v0.1.1/go.mod h1:H4cYmZBfLasMW2SiXcs8coroj5xrpennzc1MJ+sKqGg=
+github.com/aurimasniekis/go-x/ulid v0.3.0 h1:hSEjGXZudPB0/HEwufEMtfFFecrnSivKnp/f3HF79MU=
+github.com/aurimasniekis/go-x/ulid v0.3.0/go.mod h1:H4cYmZBfLasMW2SiXcs8coroj5xrpennzc1MJ+sKqGg=
 github.com/aurimasniekis/terraform-provider-terralink/sdk v0.2.0 h1:s2769D3F4vswK55hS4Ek013tE/WvlRf/Swgp/86Q2E0=
 github.com/aurimasniekis/terraform-provider-terralink/sdk v0.2.0/go.mod h1:KXFQ59q9gMi9FcNQ0fOCGiKZtnkNYLOcLbxaR9rUbiI=
 github.com/beorn7/perks v1.0.1 h1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=

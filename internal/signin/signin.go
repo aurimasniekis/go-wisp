@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/aurimasniekis/go-x/audit"
 	"github.com/aurimasniekis/go-x/auth/oidc"
 	"github.com/aurimasniekis/go-x/auth/password"
 	"github.com/aurimasniekis/go-x/auth/rbac"
@@ -53,6 +54,9 @@ type Config struct {
 	// Lookup gives a secret's value (the providers' client secrets).
 	Lookup func(name string) string
 	Log    *slog.Logger
+	// Audit records sign-in events (logins, second factor, sessions,
+	// tokens, SSO); nil records none.
+	Audit *audit.Recorder
 	// Now replaces time.Now (tests).
 	Now func() time.Time
 }
@@ -127,6 +131,9 @@ func (s *Service) Reload(ctx context.Context) error {
 		webapi.WithLogger(s.cfg.Log),
 		webapi.WithSSOPaths("/", "/sign-in"),
 		webapi.WithLoopbackAlias(s.cfg.Dev),
+	}
+	if s.cfg.Audit != nil {
+		opts = append(opts, webapi.WithRecorder(s.cfg.Audit))
 	}
 	// A broken SSO configuration leaves SSO off; passwords keep working.
 	problem := ""

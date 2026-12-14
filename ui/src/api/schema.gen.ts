@@ -110,6 +110,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The audit log, newest first */
+        get: operations["list-audit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/audit/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Check the audit log's hash chain: whether any stored event was edited, removed or reordered */
+        get: operations["verify-audit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/brain/live": {
         parameters: {
             query?: never;
@@ -918,6 +952,58 @@ export interface components {
             field: string;
             message: string;
         };
+        AuditActor: {
+            channel?: string;
+            id?: string;
+            kind?: string;
+            name?: string;
+            run?: string;
+            via?: string;
+        };
+        AuditEvent: {
+            action: string;
+            actor: components["schemas"]["AuditActor"];
+            details?: {
+                [key: string]: unknown;
+            };
+            id: string;
+            ip?: string;
+            outcome: string;
+            reason?: string;
+            request_id?: string;
+            /** Format: int64 */
+            seq: number;
+            target: components["schemas"]["AuditTarget"];
+            /** Format: date-time */
+            time: string;
+            unreadable?: boolean;
+            user_agent?: string;
+            via?: string;
+        };
+        AuditTarget: {
+            id?: string;
+            kind?: string;
+            name?: string;
+        };
+        AuditchainResult: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/AuditchainResult.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            broken_at?: number;
+            /** Format: int64 */
+            events: number;
+            head_hash?: string;
+            /** Format: int64 */
+            head_seq?: number;
+            ok: boolean;
+            problem?: string;
+            /** Format: int64 */
+            pruned_through?: number;
+        };
         BrainQuestion: {
             /** Format: date-time */
             asked: string;
@@ -1193,6 +1279,16 @@ export interface components {
              */
             readonly $schema?: string;
             items: components["schemas"]["AccountsAccount"][];
+            next_before?: string;
+        };
+        ListAuditEvent: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/ListAuditEvent.json
+             */
+            readonly $schema?: string;
+            items: components["schemas"]["AuditEvent"][];
             next_before?: string;
         };
         ListBrain: {
@@ -2336,6 +2432,75 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "list-audit": {
+        parameters: {
+            query?: {
+                /** @description One action, such as api.put-resource or user.login */
+                action?: string;
+                /** @description An actor's id (an account id) */
+                actor?: string;
+                outcome?: "success" | "failure" | "denied" | "";
+                target_kind?: string;
+                target_id?: string;
+                /** @description next_before of the previous page */
+                before?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListAuditEvent"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "verify-audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditchainResult"];
+                };
             };
             /** @description Error */
             default: {
