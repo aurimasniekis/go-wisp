@@ -1020,6 +1020,7 @@ export interface components {
             /** Format: double */
             cost_usd: number;
             error?: string;
+            interrupted?: boolean;
             /** Format: int64 */
             notes: number;
             origin: string;

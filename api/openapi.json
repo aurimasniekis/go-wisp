@@ -333,6 +333,9 @@
           "error": {
             "type": "string"
           },
+          "interrupted": {
+            "type": "boolean"
+          },
           "notes": {
             "format": "int64",
             "type": "integer"
