@@ -92,6 +92,9 @@ type Ability struct {
 	Summary string `yaml:"summary" json:"summary"`
 	// Example is a task in plain words the Front might hand over.
 	Example string `yaml:"example" json:"example"`
+	// MCP narrows the brain's MCP servers for a session started for this
+	// ability to these; empty leaves it every server of the brain section.
+	MCP []string `yaml:"mcp,omitempty" json:"mcp,omitempty"`
 }
 
 // Phrase is a named pattern: something never to ask the operator for, or

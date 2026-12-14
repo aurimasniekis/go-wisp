@@ -65,7 +65,12 @@ type Config struct {
 	Workers Workers
 	// Store keeps the sessions across restarts; nil keeps them in memory.
 	Store Store
-	Log   *slog.Logger
+	// MCP names every MCP server the engine gives sessions; AbilityMCP
+	// narrows them, by ability, for sessions started for one (the others
+	// are denied).
+	MCP        []string
+	AbilityMCP map[string][]string
+	Log        *slog.Logger
 }
 
 // Store keeps an operator's sessions across restarts ("Stored state" in
@@ -828,7 +833,7 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	var startDur time.Duration
 	if conv == nil {
 		spec := StartSpec{Thread: ss.thread, Model: s.cfg.Model, Prompt: s.prompt, Resume: resume, Skills: s.cfg.Skills,
-			Servers: map[string]*mcp.Server{"brain": s.server(ss)}}
+			Servers: map[string]*mcp.Server{"brain": s.server(ss)}, Deny: s.denied(ss.ability)}
 		if s.cfg.Tools != nil {
 			for k, v := range s.cfg.Tools(ss.thread) {
 				if k != "brain" {
@@ -902,6 +907,23 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	if closeIt {
 		_ = conv.Close()
 	}
+}
+
+// denied returns deny rules for the MCP servers an ability's sessions are
+// not given; none for a session without an ability or an ability without
+// a list.
+func (s *Supervisor) denied(ability string) []string {
+	keep, ok := s.cfg.AbilityMCP[ability]
+	if ability == "" || !ok || len(keep) == 0 {
+		return nil
+	}
+	var out []string
+	for _, name := range s.cfg.MCP {
+		if !slices.Contains(keep, name) {
+			out = append(out, "mcp__"+name)
+		}
+	}
+	return out
 }
 
 // flush hands the session's outbox to OnNote, outside the lock.

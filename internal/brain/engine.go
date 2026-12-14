@@ -26,6 +26,9 @@ type StartSpec struct {
 	// Skills are SKILL.md documents by skill name, for the session's
 	// working directory.
 	Skills map[string]string
+	// Deny are permission rules the session's tool calls may never match,
+	// such as "mcp__orbit" for a server it is not given.
+	Deny []string
 }
 
 // Conversation is one running model session. Turns do not overlap.

@@ -148,7 +148,7 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	h, err := hub.New(hub.Config{Front: fcfg, Deliver: o.Deliver, Log: o.Log,
 		Brain: brain.Config{Engine: eng, Model: d.Brain.Model, Location: loc, TurnTimeout: d.Brain.TurnTimeout,
 			AskWait: d.Brain.AskWait, Routines: d.Brain.Routines, Prompt: d.BrainPrompt, PromptRef: d.Prompts[prompts.Brain],
-			Workers: o.Workers, Store: o.State}})
+			Workers: o.Workers, Store: o.State, MCP: d.Brain.MCP, AbilityMCP: abilityMCP(d.Catalog.Abilities)}})
 	if err != nil {
 		_ = stop()
 		return nil, err
@@ -358,4 +358,15 @@ func startContainer(ctx context.Context, d setup.Data, lookup Lookup, volume str
 	}
 	eng := brainclaude.New(brainclaude.Config{Host: host, WorkRoot: "/work", Auth: auth, Profile: servers, MaxTurns: st.MaxTurns})
 	return eng, host.Close, nil
+}
+
+// abilityMCP is the abilities' MCP server lists, by ability.
+func abilityMCP(abilities []front.Ability) map[string][]string {
+	out := map[string][]string{}
+	for _, a := range abilities {
+		if len(a.MCP) > 0 {
+			out[a.ID] = a.MCP
+		}
+	}
+	return out
 }

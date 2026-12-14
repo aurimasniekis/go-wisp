@@ -106,6 +106,9 @@ func (e *Engine) Start(ctx context.Context, spec brain.StartSpec) (brain.Convers
 	if spec.Resume != "" {
 		opts = append(opts, headless.WithResume(spec.Resume))
 	}
+	if len(spec.Deny) > 0 {
+		opts = append(opts, headless.WithDisallowedTools(spec.Deny...))
+	}
 	for _, env := range []map[string]string{launch.Env, launch.SecretEnv} {
 		for k, v := range env {
 			opts = append(opts, headless.WithEnv(k, v))

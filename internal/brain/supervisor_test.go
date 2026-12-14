@@ -663,3 +663,23 @@ func TestMCPProblems(t *testing.T) {
 		t.Errorf("problem = %+v", probs[0])
 	}
 }
+
+// TestAbilityMCP: a session started for an ability with a server list is
+// denied the brain's other servers; other sessions get them all.
+func TestAbilityMCP(t *testing.T) {
+	r := newRig(t, Config{MCP: []string{"orbit", "pulse", "playhead"}, AbilityMCP: map[string][]string{"music": {"playhead"}}})
+	r.task(t, front.Task{New: true, Thread: "th-m", Ability: "music", Text: "play something calm"})
+	r.task(t, front.Task{New: true, Thread: "th-r", Ability: "reminders", Text: "remind me at six"})
+	r.eng.mu.Lock()
+	defer r.eng.mu.Unlock()
+	deny := map[string][]string{}
+	for _, s := range r.eng.starts {
+		deny[s.Thread] = s.Deny
+	}
+	if got := deny["th-m"]; strings.Join(got, ",") != "mcp__orbit,mcp__pulse" {
+		t.Errorf("music session denied %q", got)
+	}
+	if got := deny["th-r"]; len(got) != 0 {
+		t.Errorf("reminders session denied %q", got)
+	}
+}

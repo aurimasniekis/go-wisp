@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -217,6 +218,13 @@ func decode(b []byte, v any) error {
 func (d *Data) Validate() error {
 	errs := []error{d.Catalog.Validate(), d.Brain.Validate(), d.MCP.Validate(), d.MCP.Check("brain", d.Brain.MCP),
 		d.Conversations.Validate(), d.Voice.Validate(), d.Telegram.Validate(), signin.ValidateSSO(d.SSOProviders, d.SignIn), status.Compile(d.Catalog.Status)}
+	for _, a := range d.Catalog.Abilities {
+		for _, name := range a.MCP {
+			if !slices.Contains(d.Brain.MCP, name) {
+				errs = append(errs, fmt.Errorf("setup: ability %s: mcp server %q is not one of the brain's (brain.mcp)", a.ID, name))
+			}
+		}
+	}
 	for src := range d.Conversations.Sources {
 		if _, ok := d.Catalog.Source(src); !ok {
 			errs = append(errs, fmt.Errorf("setup: conversations: unknown source %q", src))

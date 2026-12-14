@@ -119,6 +119,10 @@ section. The `brain` section lists the ones sessions get. Each launch gets them 
   credential variables, and other well-known ones such as `NPM_TOKEN`, as empty.
 - **Deny lists:** a server's `deny` list becomes deny rules (`mcp__<server>__<tool>`) in the session
   settings. Claude Code enforces deny rules in `bypassPermissions` mode too.
+- **Per ability:** an ability's `mcp` list narrows the servers of a session started for it: the brain's other
+  servers are denied for that launch (`--disallowedTools mcp__<server>`). The config directory is shared by an
+  operator's sessions, so the narrowing goes on the launch, not into the files. Sessions without an ability
+  (routines, events) get every server.
 
 A session runs with every tool and has a shell, so **it can read these secrets from its environment**.
 Give the brain tokens meant for it, with only the grants it needs, such as a Pulse token that cannot
@@ -373,4 +377,3 @@ Every worker's terminal is recorded whole, from start to exit, the way SpaceMan 
   worker's terminal from the console.
 - **Pulse over NATS:** a direct NATS subscription through the operator's grants, instead of polling, once Pulse
   issues NATS credentials for them.
-- **Tools per ability:** a narrower server list for sessions started for one ability.

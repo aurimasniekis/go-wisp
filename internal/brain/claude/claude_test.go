@@ -73,7 +73,7 @@ func TestTurns(t *testing.T) {
 	eng := claude.New(claude.Config{WorkRoot: root, Auth: settings.Auth{OAuthToken: "oauth-secret"}, Profile: profile,
 		Options: []headless.Option{headless.WithBinary(fake.Path())}})
 	conv, err := eng.Start(t.Context(), brain.StartSpec{Thread: "01J/x", Model: "sonnet", Prompt: "be a brain session", Resume: "prev-session",
-		Skills: map[string]string{"groceries": "---\nname: groceries\n---\nOne reminder per item."}})
+		Skills: map[string]string{"groceries": "---\nname: groceries\n---\nOne reminder per item."}, Deny: []string{"mcp__pulse"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestTurns(t *testing.T) {
 	}
 	args := strings.Join(calls[0].Args, " ")
 	for _, want := range []string{"--permission-mode=bypassPermissions", "--append-system-prompt-file", "--strict-mcp-config",
-		"--resume=prev-session", "--model=sonnet", "--setting-sources project", "--max-turns=40", "--mcp-config"} {
+		"--resume=prev-session", "--model=sonnet", "--setting-sources project", "--max-turns=40", "--mcp-config", "mcp__pulse"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("args miss %s: %s", want, args)
 		}
