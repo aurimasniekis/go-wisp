@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 
 	"github.com/aurimasniekis/go-wisp/internal/assistant"
 	"github.com/aurimasniekis/go-wisp/internal/brain"
+	"github.com/aurimasniekis/go-wisp/internal/brainstate"
 	"github.com/aurimasniekis/go-wisp/internal/conversation"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
@@ -112,7 +114,7 @@ func (m *Manager) startLocked(ctx context.Context, d setup.Data, operator string
 	r := &run{live: map[string]bool{}}
 	a, err := m.cfg.Start(context.WithoutCancel(ctx), d, assistant.Options{Operator: operator, Sink: m.tracker, Brain: true,
 		Deliver: func(out front.Output) { m.route(context.Background(), operator, out) }, Lookup: m.cfg.Lookup, Workers: m.cfg.Workers,
-		Log: m.cfg.Log})
+		State: brainstate.New(m.cfg.DB, operator), Volume: "wisp-brain-" + volumeName(operator), Log: m.cfg.Log})
 	if err != nil {
 		return err
 	}
@@ -375,4 +377,15 @@ func (m *Manager) Wake(operator, thread, text string) error {
 		return apperr.New(apperr.CodeUnavailable, "operator %q's assistant runs without a brain", operator)
 	}
 	return b.Wake(brain.Wake{Thread: thread, Text: text, Origin: brain.OriginAPI})
+}
+
+// volumeName makes an operator id safe in a Docker volume name: letters,
+// digits, '_', '.' and '-' are kept, anything else becomes '_'.
+func volumeName(operator string) string {
+	return strings.Map(func(c rune) rune {
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("_.-", c) {
+			return c
+		}
+		return '_'
+	}, operator)
 }

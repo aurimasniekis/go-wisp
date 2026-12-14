@@ -75,6 +75,9 @@ func TestLive(t *testing.T) {
 	}}
 	mem := &trace.Mem{}
 	m := live.New(live.Config{DB: db, Items: mem, Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {
+		if o.State == nil || o.Volume != "wisp-brain-"+o.Operator {
+			t.Errorf("the brain is not kept across restarts: state %v, volume %q", o.State, o.Volume)
+		}
 		o.FrontStart = func(context.Context, string, string) (front.Session, error) { return sess, nil }
 		return assistant.Start(ctx, d, o)
 	}})

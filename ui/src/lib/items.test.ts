@@ -16,6 +16,12 @@ describe('items', () => {
     expect(toolName('mcp__reminders__create')).toBe('reminders · create')
     expect(toolName('Bash')).toBe('Bash')
   })
+  it('reads a restored brain session', () => {
+    const r = describeItem(item('brain.restored', { state: 'idle', interrupted: true, workers: ['w-1'] }))
+    expect(r.title).toBe('Session restored after a restart (idle)')
+    expect(r.text).toBe('Its last turn was cut short.\nWorkers stopped: w-1')
+    expect(describeItem(item('brain.restored', { state: 'waiting' })).text).toBeUndefined()
+  })
   it('falls back to the type', () => {
     expect(describeItem(item('something.new', null)).title).toBe('something.new')
   })

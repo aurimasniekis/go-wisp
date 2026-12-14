@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -62,8 +63,23 @@ type Config struct {
 	// Workers runs the sessions' workers; without it sessions have no
 	// worker tools.
 	Workers Workers
-	Log     *slog.Logger
+	// Store keeps the sessions across restarts; nil keeps them in memory.
+	Store Store
+	Log   *slog.Logger
 }
+
+// Store keeps an operator's sessions across restarts ("Stored state" in
+// docs/brain.md).
+type Store interface {
+	// Load returns the stored sessions, oldest first.
+	Load(ctx context.Context) ([]SessionView, error)
+	// Save writes sessions, replacing those of the same thread.
+	Save(ctx context.Context, sessions []SessionView) error
+}
+
+// restartWait is how long Close waits for cut turns to wind down before it
+// saves the sessions a last time.
+const restartWait = 5 * time.Second
 
 // Supervisor owns the brain sessions of one operator: it routes wakes,
 // runs turns and keeps what sessions hold. It is safe for concurrent use.
@@ -84,6 +100,15 @@ type Supervisor struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	unlisten func()
+
+	// dirty are the threads to save; dmu guards it and is never held while
+	// taking mu.
+	dmu       sync.Mutex
+	dirty     map[string]bool
+	saveKick  chan struct{}
+	saveStop  chan struct{}
+	saverDone chan struct{}
+	stopSaver sync.Once
 }
 
 type routine struct {
@@ -116,6 +141,11 @@ type session struct {
 	workers map[string]bool
 	// answered is when the Front last brought the operator's words.
 	answered time.Time
+	// interrupted says shutting down cut its last turn.
+	interrupted bool
+	// stopped are the workers Close stopped, saved so the restored session
+	// hears of it.
+	stopped []string
 }
 
 // New returns a Supervisor. Call Run to fire timers on the clock.
@@ -164,10 +194,119 @@ func New(cfg Config) (*Supervisor, error) {
 		s.routines = append(s.routines, rt)
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
+	if cfg.Store != nil {
+		if err := s.restore(); err != nil {
+			return nil, err
+		}
+	}
 	if cfg.Workers != nil {
 		s.unlisten = cfg.Workers.Listen(cfg.Operator, s.onWorker)
 	}
 	return s, nil
+}
+
+// restore loads the stored sessions: idle, waiting or done as they were,
+// with their holds, open question and conversation (resumed at the next
+// wake). A session whose last turn was cut, or whose workers stopped with
+// the restart, is woken to say so.
+func (s *Supervisor) restore() error {
+	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
+	defer cancel()
+	saved, err := s.cfg.Store.Load(ctx)
+	if err != nil {
+		return fmt.Errorf("brain: restore: %w", err)
+	}
+	s.dirty, s.saveKick, s.saveStop, s.saverDone = map[string]bool{}, make(chan struct{}, 1), make(chan struct{}), make(chan struct{})
+	s.mu.Lock()
+	s.batch++
+	for _, v := range saved {
+		if _, ok := s.sessions[v.Thread]; ok || v.Thread == "" {
+			continue
+		}
+		ss := &session{thread: v.Thread, purpose: v.Purpose, origin: v.Origin, ability: v.Ability, routine: v.Routine, started: v.Started,
+			state: v.State, subs: v.Subs, watches: v.Watches, timers: v.Timers, question: v.Question, claudeID: v.ClaudeID,
+			model: s.cfg.Model, summary: v.Summary, turns: v.Turns, notes: v.Notes, costUSD: v.CostUSD, lastErr: v.Error}
+		switch {
+		case ss.state == StateActive || ss.state == StateWaiting && ss.question == nil:
+			ss.state = StateIdle
+		case ss.state == StateDone:
+			ss.finished = true
+		}
+		s.sessions[ss.thread] = ss
+		s.order = append(s.order, ss.thread)
+		s.emit(ss, "brain.restored", map[string]any{"state": ss.state, "claude_id": ss.claudeID, "interrupted": v.Interrupted, "workers": v.Workers})
+		var why []string
+		if v.Interrupted {
+			why = append(why, "Wisp restarted while your last turn ran, so it was cut short: check what was done before you go on.")
+		}
+		if len(v.Workers) > 0 {
+			why = append(why, fmt.Sprintf("Wisp restarted and stopped your workers (%s): start new ones if their work is not done.", strings.Join(v.Workers, ", ")))
+		}
+		if len(why) > 0 && ss.state != StateFailed {
+			s.enqueue(ss, Wake{Origin: OriginRestart, Text: strings.Join(why, " ")}, "restart")
+		}
+	}
+	s.mu.Unlock()
+	go s.saver()
+	s.endBatch()
+	return nil
+}
+
+// markDirty queues ss to be saved. s.mu may be held.
+func (s *Supervisor) markDirty(ss *session) {
+	if s.dirty == nil || ss == nil {
+		return
+	}
+	s.dmu.Lock()
+	s.dirty[ss.thread] = true
+	s.dmu.Unlock()
+	select {
+	case s.saveKick <- struct{}{}:
+	default:
+	}
+}
+
+// saver writes dirty sessions until Close stops it, then once more.
+func (s *Supervisor) saver() {
+	defer close(s.saverDone)
+	for {
+		select {
+		case <-s.saveKick:
+			s.save()
+		case <-s.saveStop:
+			s.save()
+			return
+		}
+	}
+}
+
+// save writes the dirty sessions' current state.
+func (s *Supervisor) save() {
+	s.dmu.Lock()
+	threads := slices.Collect(maps.Keys(s.dirty))
+	clear(s.dirty)
+	s.dmu.Unlock()
+	if len(threads) == 0 {
+		return
+	}
+	s.mu.Lock()
+	views := make([]SessionView, 0, len(threads))
+	for _, th := range threads {
+		if ss, ok := s.sessions[th]; ok {
+			views = append(views, s.view(ss))
+		}
+	}
+	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := s.cfg.Store.Save(ctx, views); err != nil {
+		s.cfg.Log.Error("brain: saving sessions failed", "err", err)
+		s.dmu.Lock()
+		for _, th := range threads {
+			s.dirty[th] = true // the next change retries
+		}
+		s.dmu.Unlock()
+	}
 }
 
 func checkAskWait(w map[string]time.Duration) error {
@@ -219,6 +358,9 @@ func (s *Supervisor) Close() error {
 		s.unlisten()
 	}
 	for _, ss := range s.sessions {
+		if len(ss.workers) > 0 {
+			ss.stopped = slices.Sorted(maps.Keys(ss.workers))
+		}
 		s.stopWorkers(ss) // nothing would hear from them
 	}
 	var convs []Conversation
@@ -228,10 +370,27 @@ func (s *Supervisor) Close() error {
 			ss.conv = nil
 		}
 	}
+	idle := s.idle
+	running := s.active > 0
 	s.mu.Unlock()
 	var errs []error
 	for _, c := range convs {
 		errs = append(errs, c.Close())
+	}
+	if s.saveStop != nil {
+		if running {
+			select {
+			case <-idle:
+			case <-time.After(restartWait):
+			}
+		}
+		s.mu.Lock()
+		for _, ss := range s.sessions {
+			s.markDirty(ss)
+		}
+		s.mu.Unlock()
+		s.stopSaver.Do(func() { close(s.saveStop) })
+		<-s.saverDone
 	}
 	return errors.Join(errs...)
 }
@@ -272,6 +431,7 @@ func (s *Supervisor) emit(ss *session, typ string, data any, caused ...string) s
 	if ss != nil {
 		it.Thread, it.Span = ss.thread, ss.span
 		it.Actor.Model, it.Actor.Session = ss.model, ss.claudeID
+		s.markDirty(ss) // every change of a session emits an item
 	}
 	s.cfg.Sink.Emit(it)
 	return it.ID
@@ -717,12 +877,14 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 		s.mu.Lock()
 		ss.lastErr = err.Error()
 		ss.conv = nil
+		ss.interrupted = s.closed
 		s.mu.Unlock()
 		s.emit(ss, "brain.problem", map[string]any{"error": err.Error()})
 		_ = conv.Close()
 		return
 	}
 	s.mu.Lock()
+	ss.interrupted = false
 	// A session that ends a turn with nothing to wait for can only be woken
 	// by a message on its thread, which reopens it: so it is done, even if
 	// it did not call finish.
@@ -816,6 +978,8 @@ type SessionView struct {
 	Error    string    `json:"error,omitempty"`
 	// Workers are the session's live workers.
 	Workers []string `json:"workers,omitempty"`
+	// Interrupted says shutting down cut the session's last turn.
+	Interrupted bool `json:"interrupted,omitempty"`
 }
 
 // Sessions returns every session, oldest first.
@@ -827,16 +991,23 @@ func (s *Supervisor) Sessions() []SessionView {
 	defer s.mu.Unlock()
 	out := make([]SessionView, 0, len(s.order))
 	for _, th := range s.order {
-		ss := s.sessions[th]
-		v := SessionView{Thread: ss.thread, Purpose: ss.purpose, Origin: ss.origin, Ability: ss.ability, Routine: ss.routine,
-			Started: ss.started, State: ss.state, Subs: slices.Clone(ss.subs), Watches: slices.Clone(ss.watches),
-			Timers: slices.Clone(ss.timers), Summary: ss.summary, Turns: ss.turns, Notes: ss.notes, CostUSD: ss.costUSD,
-			ClaudeID: ss.claudeID, Error: ss.lastErr, Workers: slices.Sorted(maps.Keys(ss.workers))}
-		if ss.question != nil {
-			q := *ss.question
-			v.Question = &q
-		}
-		out = append(out, v)
+		out = append(out, s.view(s.sessions[th]))
 	}
 	return out
+}
+
+// view is ss as a SessionView. s.mu is held.
+func (s *Supervisor) view(ss *session) SessionView {
+	v := SessionView{Thread: ss.thread, Purpose: ss.purpose, Origin: ss.origin, Ability: ss.ability, Routine: ss.routine,
+		Started: ss.started, State: ss.state, Subs: slices.Clone(ss.subs), Watches: slices.Clone(ss.watches),
+		Timers: slices.Clone(ss.timers), Summary: ss.summary, Turns: ss.turns, Notes: ss.notes, CostUSD: ss.costUSD,
+		ClaudeID: ss.claudeID, Error: ss.lastErr, Workers: slices.Sorted(maps.Keys(ss.workers)), Interrupted: ss.interrupted}
+	if len(v.Workers) == 0 && len(ss.stopped) > 0 {
+		v.Workers = slices.Clone(ss.stopped)
+	}
+	if ss.question != nil {
+		q := *ss.question
+		v.Question = &q
+	}
+	return v
 }

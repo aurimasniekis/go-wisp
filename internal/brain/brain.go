@@ -18,6 +18,8 @@ const (
 	OriginState    = "state"
 	OriginAPI      = "api"
 	OriginRoutine  = "routine"
+	// OriginRestart wakes a session cut short by a restart.
+	OriginRestart = "restart"
 )
 
 // Wake is one reason to run a session.

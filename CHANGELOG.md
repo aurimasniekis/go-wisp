@@ -8,6 +8,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- The brain's stored state ([docs/brain.md](docs/brain.md#stored-state)): a live assistant's sessions, holds,
+  open questions and conversations survive a restart (`brain_sessions`, and a `/work` Docker volume per
+  operator); a session cut short or whose workers stopped is woken to say so.
 - The audit log ([docs/console.md](docs/console.md#audit)): sign-in events and every write through the API and
   Terralink, in a tamper-evident go-x `auditchain` with sealed details; the Audit page lists, filters and
   verifies it (`GET /api/v1/audit`, `GET /api/v1/audit/verify`).

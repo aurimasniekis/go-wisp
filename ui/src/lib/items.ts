@@ -81,6 +81,8 @@ export function describe(it: Item): { title: string; text?: string; lang?: CodeL
       return { title: 'Problem', text: [str(d.error) || str(d.refused), Array.isArray(d.mcp) ? d.mcp.map(str).join(', ') : ''].filter(Boolean).join(': ') }
     case 'brain.worker':
       return { title: workerTitle(d), text: str(d.event) === 'started' ? str(d.goal) : str(((d.permission ?? {}) as Record<string, unknown>).summary) || undefined }
+    case 'brain.restored':
+      return { title: `Session restored after a restart (${str(d.state)})`, text: [d.interrupted ? 'Its last turn was cut short.' : '', Array.isArray(d.workers) && d.workers.length ? `Workers stopped: ${d.workers.map(str).join(', ')}` : ''].filter(Boolean).join('\n') || undefined }
     case 'brain.end':
       return { title: `Session ended · ${str(d.turns)} turn${d.turns === 1 ? '' : 's'} · ${fmtCost(d.cost_usd as number)}`, text: str(d.summary) }
     default:

@@ -70,6 +70,22 @@ A session is one headless Claude Code conversation (go-x `claude/headless`) with
   drops them all. A turn that ends with nothing held and no question open also ends the session, so a job
   can't be left open by mistake.
 
+### Stored state
+
+A live assistant's sessions are kept in the main database (`brain_sessions`, `internal/brainstate`): purpose,
+state, holds, open question, Claude Code session id and counts, written after every change (each change emits
+an item, which marks the session to save) and once more when wisp stops. Its container's `/work` is a Docker
+volume per operator (`wisp-brain-<operator>`), so the conversations survive as well. After a restart:
+
+- Sessions come back `idle`, `waiting` or `done` as they were; the next wake resumes the conversation.
+- Timers and question expiries that fell due while wisp was down fire at once; cron routines start from now
+  (missed runs are skipped).
+- A session whose turn was cut by the shutdown, or whose workers stopped with it, is woken (origin
+  `restart`) to check what was done or start new workers.
+- Done and failed sessions are kept for a week, so a follow-up on their thread still reaches them.
+
+The playground's brain and `wisp chat` stay in memory.
+
 ### Sandbox
 
 Sessions run in a container (go-x `hostexec`) with every tool and **no permission prompts**
@@ -234,6 +250,7 @@ Everything the brain does becomes an item in the same list as the Front's (see [
 | `brain.ask_end` | A question closed: `answered`, `expired` (with the default applied, if any) or `dropped`. |
 | `brain.hold` | A subscription, watch or timer was added, fired, cancelled or dropped. |
 | `brain.end` | The session ended: summary, whether it ended by itself, turns, cost. |
+| `brain.restored` | A stored session came back after a restart: its state, and whether its last turn was cut or its workers stopped. |
 | `brain.problem` | Something failed: a turn error, a refused tool call, MCP servers that did not connect. |
 | `brain.worker` | A worker started (with its goal), ended a turn, waits on a dialog, asks or was answered a permission, or ended. `worker` is its id, which names its recording. |
 
@@ -339,5 +356,4 @@ Every worker's terminal is recorded whole, from start to exit, the way SpaceMan 
   worker's terminal from the console.
 - **Pulse:** a NATS subscription per operator through their Pulse grants, feeding events and states into
   the router.
-- **Stored state:** sessions and holds in SQLite, so the brain picks up where it was after a restart.
 - **Tools per ability:** a narrower server list for sessions started for one ability.

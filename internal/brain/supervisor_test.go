@@ -26,6 +26,8 @@ type fakeEngine struct {
 	starts  []StartSpec
 	turns   map[string][]string // thread -> envelopes
 	mcp     []string            // MCP servers every turn reports as not connected
+	// block, when set, runs at the end of every turn's script (a slow turn).
+	block func(ctx context.Context, thread string)
 }
 
 func (f *fakeEngine) Start(ctx context.Context, spec StartSpec) (Conversation, error) {
@@ -83,6 +85,15 @@ func (c *fakeConv) Turn(ctx context.Context, text string) (TurnResult, error) {
 		return out
 	}
 	sc(c.f.t, n, text, call)
+	c.f.mu.Lock()
+	block := c.f.block
+	c.f.mu.Unlock()
+	if block != nil {
+		block(ctx, c.spec.Thread)
+		if ctx.Err() != nil {
+			return res, ctx.Err()
+		}
+	}
 	return res, nil
 }
 

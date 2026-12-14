@@ -55,7 +55,15 @@ type Options struct {
 	KeepSession bool
 	// Workers gives the brain's sessions workers; nil gives them none.
 	Workers brain.Workers
-	Log     *slog.Logger
+	// State keeps the brain's sessions across restarts; nil keeps them in
+	// memory.
+	State brain.Store
+	// Volume names a Docker volume for the brain container's /work (the
+	// sessions' directories and Claude Code's transcripts), so a restarted
+	// brain can resume its conversations; empty gives each start a fresh
+	// /work. Used only when StartBrain is nil.
+	Volume string
+	Log    *slog.Logger
 }
 
 // Assistant is one operator's running assistant.
@@ -129,7 +137,9 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	}
 	start := o.StartBrain
 	if start == nil {
-		start = StartContainer
+		start = func(ctx context.Context, d setup.Data, lookup Lookup) (brain.Engine, func() error, error) {
+			return startContainer(ctx, d, lookup, o.Volume)
+		}
 	}
 	eng, stop, err := start(ctx, d, o.Lookup)
 	if err != nil {
@@ -138,7 +148,7 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	h, err := hub.New(hub.Config{Front: fcfg, Deliver: o.Deliver, Log: o.Log,
 		Brain: brain.Config{Engine: eng, Model: d.Brain.Model, Location: loc, TurnTimeout: d.Brain.TurnTimeout,
 			AskWait: d.Brain.AskWait, Routines: d.Brain.Routines, Prompt: d.BrainPrompt, PromptRef: d.Prompts[prompts.Brain],
-			Workers: o.Workers}})
+			Workers: o.Workers, Store: o.State}})
 	if err != nil {
 		_ = stop()
 		return nil, err
@@ -314,6 +324,11 @@ func Credential(lookup Lookup) (settings.Auth, error) {
 // function that removes the container. Everything the servers need is
 // resolved before the container starts.
 func StartContainer(ctx context.Context, d setup.Data, lookup Lookup) (brain.Engine, func() error, error) {
+	return startContainer(ctx, d, lookup, "")
+}
+
+// startContainer is StartContainer with /work on volume when it is set.
+func startContainer(ctx context.Context, d setup.Data, lookup Lookup, volume string) (brain.Engine, func() error, error) {
 	st := d.Brain
 	if st.Image == "" {
 		return nil, nil, errors.New("the setup's brain section has no image (make brain-image builds one)")
@@ -326,7 +341,11 @@ func StartContainer(ctx context.Context, d setup.Data, lookup Lookup) (brain.Eng
 	if err != nil {
 		return nil, nil, err
 	}
-	host, err := hostexec.StartContainer(ctx, hostexec.EngineDocker, st.Image)
+	var opts []hostexec.StartOption
+	if volume != "" {
+		opts = append(opts, hostexec.WithVolume(volume+":/work"))
+	}
+	host, err := hostexec.StartContainer(ctx, hostexec.EngineDocker, st.Image, opts...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("brain container: %w", err)
 	}
