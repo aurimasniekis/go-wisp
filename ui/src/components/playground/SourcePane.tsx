@@ -3,6 +3,7 @@ import { IconPhone, IconPhoneOff, IconSend } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { api, unwrap } from '@/api/client'
+import { AudioClip } from '@/components/AudioClip'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { fmtTime } from '@/lib/format'
 import { describe } from '@/lib/items'
@@ -48,7 +49,7 @@ function Line({ l, style }: { l: PaneLine; style: PaneStyle }) {
     return (
       <div className={classes.me}>
         <Text size="sm">{l.text}</Text>
-        <Text size="xs" c="dimmed" ta="right">{fmtTime(l.at)}{l.sttConf !== undefined ? ` · heard ${Math.round(l.sttConf * 100)}%` : ''}</Text>
+        <Text size="xs" c="dimmed" ta="right">{fmtTime(l.at)}{l.heard ? ' · simulated speech to text' : ''}{l.sttConf !== undefined ? ` · heard ${Math.round(l.sttConf * 100)}%` : ''}</Text>
       </div>
     )
   }
@@ -56,7 +57,9 @@ function Line({ l, style }: { l: PaneLine; style: PaneStyle }) {
     <div className={classes.it}>
       {spoken ? <Spoken text={l.text} /> : <Text size="sm">{l.text}</Text>}
       {l.bubble && <div className={classes.bubble}>{l.bubble}</div>}
-      <Text size="xs" c="dimmed">{fmtTime(l.at)} · {l.kind}{l.note ? ' · from a brain note' : ''}{style === 'voice' && l.kind !== 'call' ? ' · voice note' : ''}</Text>
+      {l.speech?.audio && <AudioClip id={l.speech.audio} label={`Spoken: ${l.text}`} />}
+      {l.speech?.error && <Text size="xs" c="urgent.4">No audio: {l.speech.error}</Text>}
+      <Text size="xs" c="dimmed">{fmtTime(l.at)} · {l.kind}{l.speech?.audio ? ` · ${l.speech.cached ? 'stored voice line' : 'new audio'}${l.speech.duration_ms ? ` · ${(l.speech.duration_ms / 1000).toFixed(1)} s` : ''}` : ''}{l.note ? ' · from a brain note' : ''}{style === 'voice' && l.kind !== 'call' ? ' · voice note' : ''}</Text>
     </div>
   )
 }

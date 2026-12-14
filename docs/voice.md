@@ -79,17 +79,19 @@ Audio is stored outside the database, content-addressed (go-x `objstore` `CAS` o
 (`wav` for PCM; `ogg` for Opus once go-x `audio/oggopus` is released), sample rate, duration, size and when it
 was made. `GET /api/v1/audio/{id}` serves it with ranges (area `audio`), so the console plays it.
 
-Audio is kept for voice lines while they exist, and for conversation items for the conversation retention.
+Only text to speech is stored: what she said. What the operator says (voice notes, call audio) is transcribed and
+not kept; its item has the text only. Audio is kept for voice lines while they exist, and for conversation items
+for the conversation retention.
 Unreferenced audio is collected by the CAS garbage collector.
 
 ## Items
 
 Every speech step is an item in the operator's trace, in the conversation of the turn it belongs to, so the
-conversation view shows what was heard and said, as text with the audio to play:
+conversation view shows what was heard (as text) and what was said (as text with the audio to play):
 
 | Type | Data |
 |---|---|
-| `speech.heard` | source, provider, model, `audio` (the operator's recording or the call's utterance), duration, text, confidence, language, latency (end of speech → text) |
+| `speech.heard` | source, provider, model, duration, text, language, latency (end of speech → text); no audio |
 | `speech.spoken` | source, text (as written, with tags), provider, voice, model, `line` (voice line id), `cached` (true: no generation), `audio`, characters billed, duration, first audio (ms after the request), mode (`stream` or `whole`) |
 | `speech.problem` | source, side (`tts` or `stt`), provider, the error, and what was done (fallback, text instead) |
 

@@ -20,6 +20,8 @@ export interface FrontTurn {
   notices: Item[]
   /** Thinking, raw output and anything else in the span. */
   details: Item[]
+  /** Speech heard (speech to text) and spoken (text to speech), with their audio. */
+  speech: Item[]
   first: Item
 }
 
@@ -55,7 +57,7 @@ export interface Loose {
 
 export type Entry = FrontTurn | BrainThread | Loose
 
-const NOTICES = new Set(['front.rejected', 'front.problem', 'runtime.guard'])
+const NOTICES = new Set(['front.rejected', 'front.problem', 'runtime.guard', 'speech.problem'])
 
 /**
  * `sessions` are the Front sessions the turns ran in (they belong to no one conversation, so they are not among the
@@ -109,13 +111,14 @@ export function buildTimeline(items: Item[], sessions: Item[] = []): Entry[] {
     if (span && frontSpans.has(span)) {
       let ft = turns.get(span)
       if (!ft) {
-        ft = { kind: 'turn', span, inputs: [], blocks: [], notices: [], details: [], first: it }
+        ft = { kind: 'turn', span, inputs: [], blocks: [], notices: [], details: [], speech: [], first: it }
         turns.set(span, ft)
         out.push(ft)
       }
       if (it.type === 'front.turn') ft.turn = it
       else if (it.type === 'operator.message' || it.type === 'brain.note') ft.inputs.push(it)
       else if (it.type === 'front.block') ft.blocks.push(it)
+      else if (it.type === 'speech.heard' || it.type === 'speech.spoken') ft.speech.push(it)
       else if (NOTICES.has(it.type)) ft.notices.push(it)
       else ft.details.push(it)
       continue
@@ -163,7 +166,7 @@ export function entryItems(e: Entry): Item[] {
     case 'item':
       return [e.item]
     case 'turn':
-      return [...(e.turn ? [e.turn] : []), ...e.inputs, ...e.blocks, ...e.notices, ...e.details]
+      return [...(e.turn ? [e.turn] : []), ...e.inputs, ...e.speech, ...e.blocks, ...e.notices, ...e.details]
     case 'brain':
       return [
         ...(e.session ? [e.session] : []), ...e.events, ...e.problems, ...(e.end ? [e.end] : []),

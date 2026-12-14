@@ -14,6 +14,12 @@ export function describe(it: Item): { title: string; text?: string; lang?: CodeL
       return { title: `Operator on ${it.source || 'a source'}`, text: str(d.text) }
     case 'brain.note':
       return { title: `Brain note${d.kind ? ` (${str(d.kind)}${d.urgency ? `, ${str(d.urgency)}` : ''})` : ''}`, text: str(d.text) }
+    case 'speech.heard':
+      return { title: `Heard${d.simulated ? ' (simulated)' : ''}${d.provider && !d.simulated ? ` · ${str(d.provider)}` : ''}${typeof d.took_ms === 'number' ? ` · ${fmtMs(d.took_ms)}` : ''}`, text: str(d.text) }
+    case 'speech.spoken':
+      return { title: `Spoken${d.cached ? ' (stored voice line)' : ''} · ${str(d.provider)}${d.voice ? ` · voice ${str(d.voice)}` : ''}${typeof d.took_ms === 'number' ? ` · ${fmtMs(d.took_ms)}` : ''}`, text: str(d.text) }
+    case 'speech.problem':
+      return { title: `Speech problem · ${str(d.side) === 'tts' ? 'text to speech' : 'speech to text'}${d.provider ? ` · ${str(d.provider)}` : ''}`, text: `${str(d.error)}${d.action ? ` (${str(d.action)})` : ''}` }
     case 'front.session':
       return { title: `Front session started: ${str(d.model)}${d.prompt_ref ? `, prompt ${str(d.prompt_ref)}` : ''}${d.persona ? `, persona ${str(d.persona)}` : ''}` }
     case 'front.turn':

@@ -2,6 +2,7 @@ import { Badge, Box, Button, Card, Collapse, Group, Stack, Text } from '@mantine
 import { IconAlertTriangle, IconBrain, IconChevronDown, IconChevronRight, IconMessages, IconTool } from '@tabler/icons-react'
 import { useState, type ReactNode } from 'react'
 import type { Item } from '@/api/client'
+import { AudioClip } from '@/components/AudioClip'
 import { CodeView } from '@/components/CodeView'
 import { prettyJSON } from '@/lib/highlight'
 import { fmtCost, fmtMs } from '@/lib/format'
@@ -91,6 +92,21 @@ function Block({ item }: { item: Item }) {
   )
 }
 
+/** Speech heard or spoken: the text, the audio, and how it was made. */
+function Speech({ item }: { item: Item }) {
+  const d = dataOf(item)
+  const { title } = describe(item)
+  const heard = item.type === 'speech.heard'
+  return (
+    <ItemRow item={item} compact>
+      <Box ta={heard ? 'left' : 'right'}>
+        <Text size="xs" c="dimmed">{title}{typeof d.duration_ms === 'number' ? ` · ${(d.duration_ms / 1000).toFixed(1)} s audio` : ''}</Text>
+        {!!d.audio && <Box style={{ display: 'inline-block', width: '100%', maxWidth: 360 }}><AudioClip id={str(d.audio)} label={`${heard ? 'Heard' : 'Spoken'}: ${str(d.text)}`} /></Box>}
+      </Box>
+    </ItemRow>
+  )
+}
+
 export function FrontTurnCard({ turn }: { turn: FrontTurn }) {
   const { focus } = useConversationView()
   const [open, setOpen] = useState(() => has(turn.details, focus) || has(turn.turn ? [turn.turn] : [], focus))
@@ -111,7 +127,9 @@ export function FrontTurnCard({ turn }: { turn: FrontTurn }) {
       </Group>
       <Stack gap={4}>
         {turn.inputs.map((i) => <Input key={i.id} item={i} />)}
+        {turn.speech.filter((i) => i.type === 'speech.heard').map((i) => <Speech key={i.id} item={i} />)}
         {turn.blocks.map((i) => <Block key={i.id} item={i} />)}
+        {turn.speech.filter((i) => i.type === 'speech.spoken').map((i) => <Speech key={i.id} item={i} />)}
         {turn.notices.map((i) => <Line key={i.id} item={i} />)}
         {(turn.details.length > 0 || turn.turn) && (
           <>

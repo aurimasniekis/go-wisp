@@ -346,24 +346,19 @@ func (s *Service) spokenItem(t Target, text string, sp Spoken, start time.Time, 
 type Heard struct {
 	Text     string
 	Language string
-	AudioID  string
 }
 
 // Hear transcribes a recording (a voice note), the fallback provider taking
-// over when the first fails. It stores the recording and emits speech.heard,
-// or speech.problem.
+// over when the first fails, and emits speech.heard, or speech.problem. The
+// recording is not kept: only text to speech is stored.
 func (s *Service) Hear(ctx context.Context, t Target, pcm audio.PCM) (Heard, error) {
 	if s.rec == nil {
 		return Heard{}, ErrOff
 	}
-	a, err := s.cfg.Audio.PutPCM(ctx, pcm)
-	if err != nil {
-		return Heard{}, err
-	}
 	if !s.stt.usable() {
 		err := fmt.Errorf("%w: %s", ErrDown, s.stt.get().Error)
 		s.problem(t, "stt", s.recBy, err, "not heard")
-		return Heard{AudioID: a.ID}, err
+		return Heard{}, err
 	}
 	start := s.cfg.Now()
 	tr, by, fallback, err := s.transcribe(ctx, pcm)
@@ -372,14 +367,14 @@ func (s *Service) Hear(ctx context.Context, t Target, pcm audio.PCM) (Heard, err
 		s.stt.fail(by, err)
 		s.obs.Request("stt", by, "error", took)
 		s.problem(t, "stt", by, err, "not heard")
-		return Heard{AudioID: a.ID}, fmt.Errorf("voice: hear: %w", err)
+		return Heard{}, fmt.Errorf("voice: hear: %w", err)
 	}
 	s.stt.ok(by, fallback)
 	s.obs.Request("stt", by, "ok", took)
 	s.obs.Billed(by, 0, pcm.Duration())
-	h := Heard{Text: strings.TrimSpace(tr.Text), Language: tr.Language, AudioID: a.ID}
+	h := Heard{Text: strings.TrimSpace(tr.Text), Language: tr.Language}
 	s.emit(t, "speech.heard", map[string]any{"text": h.Text, "words": len(tr.Words), "language": h.Language, "provider": by,
-		"audio": a.ID, "duration_ms": pcm.Duration().Milliseconds(), "took_ms": took.Milliseconds()})
+		"duration_ms": pcm.Duration().Milliseconds(), "took_ms": took.Milliseconds()})
 	return h, nil
 }
 

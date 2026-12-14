@@ -314,20 +314,19 @@ func TestTemporaryFailuresPutDownAfterThree(t *testing.T) {
 
 func TestHear(t *testing.T) {
 	f := newFixture(t, settings())
-	pcm := speechtest.Tone(16000)
-	h, err := f.svc.Hear(t.Context(), f.target(), pcm)
+	h, err := f.svc.Hear(t.Context(), f.target(), speechtest.Tone(16000))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h.Text != "hello there" || h.AudioID == "" {
+	if h.Text != "hello there" {
 		t.Fatalf("heard %+v", h)
 	}
 	it := f.items("speech.heard")
-	if len(it) != 1 || data(it[0])["audio"] != h.AudioID || data(it[0])["provider"] != "test" || it[0].Span != "turn-1" {
+	if len(it) != 1 || data(it[0])["provider"] != "test" || it[0].Span != "turn-1" {
 		t.Fatalf("items = %+v", it)
 	}
-	if back, err := f.audio.PCM(t.Context(), h.AudioID); err != nil || back.Duration() != pcm.Duration() {
-		t.Fatalf("stored recording %v, %v", back.Duration(), err)
+	if _, ok := data(it[0])["audio"]; ok {
+		t.Fatal("the operator's recording was stored")
 	}
 }
 
