@@ -8,21 +8,35 @@ an avatar, a microphone and push-to-talk, and a TypeScript web UI serves the bro
 
 ## Status
 
-Early: nothing runs yet. This repository has the toolchains, conventions, CI and release plumbing, and the
-only Go code is a `main` that prints the version. Wisp is a rebuild from scratch; nothing carries over from
+Early. The Front, the assistant's voice, runs from the terminal: `wisp seed` stores a setup in SQLite and
+`wisp chat` talks to it ([docs/front.md](docs/front.md)). Gateways, the Mind and the Crew are not built yet. Wisp is a rebuild from scratch; nothing carries over from
 the earlier system except the persona, which lives outside this repository.
 
 ## Layout
 
 | Path | What lives there |
 |---|---|
-| `cmd/wisp/` | The single Go binary (`serve`, `node`, `ctl` and other subcommands, later). |
+| `cmd/wisp/` | The single Go binary: `seed`, `import`, `chat`, `items`; `serve`, `node` and `ctl` later. |
+| `internal/` | The Go packages: `front` (and `front/claude`), `setup`, `persona`, `trace`, `store`. |
+| `migrations/` | The SQLite schema migrations, embedded in the binary. |
+| `personas/default/` | The neutral default persona bundle; your own stays outside the repository. |
 | `companion/` | The Rust desktop companion (a Cargo workspace, later). |
 | `ui/` | The TypeScript web UI (later). |
 | `scripts/` | Repository automation. |
 | `docs/` | Design docs; `docs/dev/` has the contributor docs. |
 
 Other top-level folders are added when their first real content lands, not as placeholders.
+
+## Trying the Front
+
+You need the `claude` CLI, logged in.
+
+```sh
+cp wisp.setup.example.yaml wisp.setup.yaml   # edit the operator; it is gitignored
+go run ./cmd/wisp seed                       # stores it in data/wisp.db
+go run ./cmd/wisp chat                       # /help lists the commands
+go run ./cmd/wisp items                      # everything the Front did, as JSON lines
+```
 
 ## Development
 

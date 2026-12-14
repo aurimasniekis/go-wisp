@@ -2,8 +2,8 @@
 
 Wisp is a self-hosted personal assistant: the operator talks to one assistant persona across the web,
 Telegram (text, voice notes, voice and video calls), a desktop companion and an API. It is being rebuilt from
-scratch. **Today the repository holds only tooling**: no product code exists beyond a `main` that prints the
-version.
+scratch. **Today only the Front is built** ([`docs/front.md`](docs/front.md)): its setup in SQLite and a terminal
+chat; the gateways, the Mind and the Crew are not.
 
 **Read first:** [`docs/dev/conventions.md`](docs/dev/conventions.md) has the house style, where each choice
 comes from, the open questions and every deliberate deviation from the sibling projects.
@@ -29,7 +29,10 @@ The persona itself is data (a persona bundle), not code.
 
 ## Layout
 
-- `cmd/wisp/`: the single Go binary; `serve`, `node`, `ctl` and other subcommands come later.
+- `cmd/wisp/`: the single Go binary: `seed`, `import`, `chat`, `items`; `serve`, `node` and `ctl` come later.
+- `internal/`: the Go packages (`front`, `front/claude`, `setup`, `persona`, `trace`, `store`).
+- `migrations/`: SQLite schema migrations, embedded in the binary.
+- `personas/default/`: the neutral default persona bundle (the only tracked one).
 - `companion/`: Rust desktop companion (Cargo workspace, later). `rust-toolchain.toml` pins the toolchain.
 - `ui/`: TypeScript web UI (later). `package.json` pins pnpm; `.node-version` pins Node.
 - `scripts/`: repository automation (`leak-check.py`).

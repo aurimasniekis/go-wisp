@@ -1,3 +1,13 @@
 # cmd/wisp
 
-The single Go binary, `wisp`. Subcommands such as `serve` (the server), `node` (a node agent host) and `ctl` (operator commands) will live here as thin entry points over the Go packages. For now `main.go` only prints the version that the build injects and exits.
+The single Go binary, `wisp`, as thin entry points over the Go packages:
+
+| Command | What it does |
+|---|---|
+| `wisp version` | Prints the version that the build injects. |
+| `wisp seed` | Stores a setup file in an empty database; does nothing if the database has a setup. |
+| `wisp import` | Replaces the stored setup with a setup file. Items are kept. |
+| `wisp chat` | Talks to the Front from the terminal, as the operator, on one source at a time. |
+| `wisp items` | Prints the stored items as JSON lines. |
+
+Every command takes `--db` (default `$WISP_DB`, else `data/wisp.db`). `serve`, `node` and `ctl` come later.

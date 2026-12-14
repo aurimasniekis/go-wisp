@@ -206,16 +206,18 @@ All five use **Make**. There is no Taskfile, `just`, mage or mise.
 ## Layout
 
 ```text
-cmd/wisp/     the single Go binary
-companion/    Rust desktop companion (toolchain pin only; Cargo workspace later)
-ui/           TypeScript web UI (Node and pnpm pins only)
-scripts/      repository automation (leak check)
-docs/         design docs; docs/dev/ for contributor docs
+cmd/wisp/          the single Go binary
+internal/          Go packages
+migrations/        SQLite schema migrations (as go-orbit and go-playhead)
+personas/default/  the neutral default persona bundle
+companion/         Rust desktop companion (toolchain pin only; Cargo workspace later)
+ui/                TypeScript web UI (Node and pnpm pins only)
+scripts/           repository automation (leak check)
+docs/              design docs; docs/dev/ for contributor docs
 ```
 
-Only folders with real content exist. Others (Go packages under `internal/`, shared contracts, persona
-bundles, prompts, scenarios, evaluation cases) are added with their first content, not as placeholders. The
-web UI lives in `ui/` rather than the references' `web/`.
+Only folders with real content exist. Others (shared contracts, scenarios, evaluation cases) are added with
+their first content, not as placeholders. The web UI lives in `ui/` rather than the references' `web/`.
 
 ## Leak check
 
@@ -253,6 +255,5 @@ The hashes are a guard against accidents, not a secret. A short or common name c
 | `.editorconfig`, `.gitattributes`, CODEOWNERS, templates | Only some or only go-x | All present | Required by the bootstrap task; go-x style. |
 | `.gitignore` | Project build outputs | Also `personas/*` except `personas/default/`, and `private/` anywhere | Private persona bundles and assets must not be committed by accident. |
 | Leak check | gitleaks (SM, HP) for secrets | Hashed private-name deny-list | Required by the bootstrap task; it covers names, not secrets. |
-| `cmd/wisp/main.go` | Real programs | Prints the version and exits | The build, CI and release need something to compile. It is the only Go code. |
 | `ui/.node-version` | Node major only in CI YAML | Also in `ui/.node-version` | One place for CI and local tools to read. |
 | Dependabot `cargo` and `npm` | none | Configured for `companion/` and `ui/` | Required by the task. Until a manifest exists, Dependabot logs a "dependency file not found" error for that ecosystem; it does not affect CI. |

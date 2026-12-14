@@ -1,16 +1,82 @@
-// Command wisp is the Wisp server. For now it only prints its version.
+// Command wisp is the Wisp server. For now it has the Front's setup commands
+// and a chat loop for trying the Front by hand.
 package main
 
 import (
+	"context"
+	"errors"
+	"flag"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
+	"os/signal"
+
+	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/migrations"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
+const usage = `wisp: the Wisp server.
+
+Usage:
+  wisp version                 print the version
+  wisp seed   [flags]          store a setup file in an empty database
+  wisp import [flags]          replace the stored setup with a setup file
+  wisp chat   [flags]          talk to the Front from the terminal
+  wisp items  [flags]          print the stored items as JSON lines
+
+Run "wisp <command> -h" for a command's flags.
+`
+
 func main() {
-	if _, err := fmt.Fprintf(os.Stdout, "wisp %s\n", version); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	err := run(ctx, os.Args[1:], os.Stdin, os.Stdout)
+	stop()
+	if errors.Is(err, flag.ErrHelp) {
+		return
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "wisp:", err)
 		os.Exit(1)
 	}
+}
+
+func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+	if len(args) == 0 {
+		_, err := fmt.Fprintf(out, "wisp %s\n", version)
+		return err
+	}
+	switch args[0] {
+	case "version", "-v", "--version":
+		_, err := fmt.Fprintf(out, "wisp %s\n", version)
+		return err
+	case "seed":
+		return setupCmd(ctx, args[1:], out, false)
+	case "import":
+		return setupCmd(ctx, args[1:], out, true)
+	case "chat":
+		return chatCmd(ctx, args[1:], in, out)
+	case "items":
+		return itemsCmd(ctx, args[1:], out)
+	case "help", "-h", "--help":
+		_, err := fmt.Fprint(out, usage)
+		return err
+	}
+	return fmt.Errorf("unknown command %q\n\n%s", args[0], usage)
+}
+
+// dbFlag adds --db, defaulting to $WISP_DB or data/wisp.db.
+func dbFlag(fs *flag.FlagSet) *string {
+	def := os.Getenv("WISP_DB")
+	if def == "" {
+		def = "data/wisp.db"
+	}
+	return fs.String("db", def, "SQLite database file ($WISP_DB)")
+}
+
+func openDB(ctx context.Context, path string) (*store.DB, error) {
+	return store.Open(ctx, store.Options{Path: path, Migrations: migrations.Main(), Log: slog.New(slog.DiscardHandler)})
 }
