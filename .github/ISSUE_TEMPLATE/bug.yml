@@ -1,0 +1,41 @@
+name: Bug report
+description: Something in Wisp does not work as documented.
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `wisp version`, or the commit you built from.
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: part
+    attributes:
+      label: Part
+      options:
+        - server (cmd/wisp)
+        - node
+        - desktop companion
+        - web UI
+        - build, CI or release
+        - documentation
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: >-
+        Steps to reproduce, and the output or logs. Never include tokens,
+        passwords, private persona data or personal conversations.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true

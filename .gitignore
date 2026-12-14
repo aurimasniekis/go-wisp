@@ -1,0 +1,42 @@
+# Build and release output.
+/bin/
+/dist/
+/.bin/
+/wisp
+coverage.out
+
+# Local data and configuration.
+/.data/
+/data/
+/.data-*/
+*.db
+*.db-wal
+*.db-shm
+*.bak
+.env
+.env.*
+!.env.example
+
+# Persona bundles are private data. Only the public default persona may be
+# tracked; every other bundle stays outside the repository.
+/personas/*
+!/personas/default/
+
+# Anything under a private/ directory, at any depth, is never committed.
+private/
+
+# Rust companion.
+/companion/target/
+
+# TypeScript UI.
+/ui/node_modules/
+/ui/dist/
+/ui/test-results/
+/ui/playwright-report/
+/ui/blob-report/
+
+# Editors and operating systems.
+.DS_Store
+.idea/
+.vscode/
+*.swp
