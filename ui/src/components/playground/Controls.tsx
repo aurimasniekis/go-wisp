@@ -2,9 +2,7 @@ import { Accordion, Badge, Button, Card, Code, Group, Select, Stack, Tabs, Text,
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, check, unwrap } from '@/api/client'
-import { useConversations, useResources } from '@/api/queries'
-import { AnchorLink } from '@/components/AnchorLink'
-import { ConversationBadges } from '@/components/conversation/ConversationBadges'
+import { useResources } from '@/api/queries'
 import { JsonEditor, parseDoc } from '@/components/JsonEditor'
 import { CodeView } from '@/components/CodeView'
 import { ErrorAlert } from '@/components/ErrorAlert'
@@ -268,31 +266,6 @@ export function EventLog({ events }: { events: PgEvent[] }) {
             </Stack>
           )
         })}
-      </Stack>
-    </Card>
-  )
-}
-
-/** The operator's playground conversations, newest first, with links to their traces. */
-export function PlaygroundConversations({ operator }: { operator: string }) {
-  const q = useConversations({ operator, playground: 'true' }, 5)
-  const items = q.data?.pages[0]?.items ?? []
-  return (
-    <Card p="sm">
-      <Group justify="space-between" mb="xs">
-        <Title order={6}>Trace</Title>
-        <AnchorLink to="/conversations" search={{ operator, playground: 'true' }} size="xs">All playground conversations</AnchorLink>
-      </Group>
-      {items.length === 0 && <Text size="sm" c="dimmed">No playground conversations yet.</Text>}
-      <Stack gap={4}>
-        {items.map((c) => (
-          <Group key={c.id} gap="xs" justify="space-between" wrap="nowrap">
-            <AnchorLink to="/conversations/$conversationId" params={{ conversationId: c.id }} search={{}} size="sm" lineClamp={1}>
-              {c.summary.first || shortId(c.id)}
-            </AnchorLink>
-            <ConversationBadges c={c} />
-          </Group>
-        ))}
       </Stack>
     </Card>
   )

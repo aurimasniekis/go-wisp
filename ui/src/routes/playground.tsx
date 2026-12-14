@@ -8,7 +8,7 @@ import { useResources } from '@/api/queries'
 import { AnchorLink } from '@/components/AnchorLink'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
-import { BrainControls, EventLog, PlaygroundConversations, PromptsCard, StatusControls, WorldControls } from '@/components/playground/Controls'
+import { BrainControls, EventLog, PromptsCard, StatusControls, WorldControls } from '@/components/playground/Controls'
 import { SourcePane } from '@/components/playground/SourcePane'
 import { usePlaygroundRun } from '@/components/playground/usePlaygroundRun'
 import { ProblemAlert } from '@/components/ProblemAlert'
@@ -74,6 +74,7 @@ function Playground() {
           <Group gap="xs">
             {info ? <Badge color="location" variant="dot">session since {fmtAgo(info.started_at)}</Badge> : <Badge color="gray">not running</Badge>}
             <Badge color={stream === 'live' ? 'location' : stream === 'ended' ? 'gray' : 'time'} variant="light">stream {stream}</Badge>
+            {operator && <AnchorLink to="/conversations" search={{ operator, playground: 'true' }} size="xs">Saved conversations</AnchorLink>}
             <Tooltip label="Save the conversation and start a new session from the stored setup">
               <Button variant="default" leftSection={<IconEraser size={14} />} loading={clear.isPending || start.isPending} disabled={busy || !operator}
                 onClick={() => (info ? clear.mutate() : start.mutate(false))}>Clear playground</Button>
@@ -129,7 +130,6 @@ function Playground() {
           <Grid.Col span={{ base: 12, xl: 4 }}>
             <Stack gap="sm">
               <PromptsCard operator={operator} startedAt={info.started_at} />
-              <PlaygroundConversations operator={operator} />
               <StatusControls key={`${info.started_at}`} info={info} busy={busy} setBusy={setBusy} dispatch={dispatch} />
               <WorldControls info={info} />
               <BrainControls info={info} />
