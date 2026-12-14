@@ -1,0 +1,127 @@
+import { ActionIcon, AppShell, Badge, Group, Menu, NavLink, ScrollArea, Stack, Text, Tooltip, UnstyledButton, useComputedColorScheme, useMantineColorScheme, VisuallyHidden } from '@mantine/core'
+import { useDisclosure, useLocalStorage } from '@mantine/hooks'
+import { IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLogout, IconMoon, IconSun, IconUserCircle } from '@tabler/icons-react'
+import { Link, useRouterState } from '@tanstack/react-router'
+import type { ReactNode } from 'react'
+import { useMe } from '@/api/queries'
+import { onPath, visibleHubs, visibleNav } from '@/lib/nav'
+import { Logo } from './Logo'
+
+export type LiveState = 'live' | 'connecting' | 'offline'
+
+/** The change feed's state. The feed (GET /api/v1/watch) comes with the API; until then the shell passes offline. */
+function LiveIndicator({ state }: { state: LiveState }) {
+  const color = state === 'live' ? 'location' : state === 'connecting' ? 'time' : 'gray'
+  const label = state === 'live' ? 'Live updates connected' : state === 'connecting' ? 'Connecting to live updates…' : 'Live updates offline'
+  return (
+    <Tooltip label={label}>
+      <Badge color={color} variant="dot" size="sm" aria-label={label}>{state}</Badge>
+    </Tooltip>
+  )
+}
+
+function UserMenu() {
+  const me = useMe().data
+  const name = me?.user?.name ?? 'Not signed in'
+  return (
+    <Menu position="bottom-end" width={200}>
+      <Menu.Target>
+        <UnstyledButton aria-label={`${name}, account menu`}>
+          <Group gap={6} wrap="nowrap">
+            <IconUserCircle size={18} />
+            <Text size="sm" visibleFrom="sm">{name}</Text>
+          </Group>
+        </UnstyledButton>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Label>{me?.user?.email ?? name}</Menu.Label>
+        {me?.user ? (
+          // Sign-out arrives with sign-in (go-x auth/webapi); the page link is enough until then.
+          <Menu.Item component={Link} to="/sign-in" leftSection={<IconLogout size={14} />}>Sign out</Menu.Item>
+        ) : (
+          <Menu.Item component={Link} to="/sign-in" leftSection={<IconUserCircle size={14} />}>Sign in</Menu.Item>
+        )}
+      </Menu.Dropdown>
+    </Menu>
+  )
+}
+
+export function AppLayout({ children }: { children: ReactNode }) {
+  const [collapsed, setCollapsed] = useLocalStorage({ key: 'wisp.sidebar.collapsed', defaultValue: false })
+  const [mobileOpen, { toggle: toggleMobile, close: closeMobile }] = useDisclosure(false)
+  const { setColorScheme } = useMantineColorScheme()
+  const scheme = useComputedColorScheme('dark')
+  const path = useRouterState({ select: (s) => s.location.pathname })
+  const me = useMe().data
+  const items = visibleNav(me)
+  const hubItems = visibleHubs(me)
+  // The open-feedback count comes with the feedback API.
+  const openFeedback = 0
+  const width = collapsed ? 52 : 200
+
+  return (
+    <AppShell header={{ height: 40 }} navbar={{ width, breakpoint: 'sm', collapsed: { mobile: !mobileOpen } }} padding="md">
+      <AppShell.Header px="sm">
+        <Group h="100%" justify="space-between" wrap="nowrap">
+          <Group gap="xs" wrap="nowrap">
+            <ActionIcon hiddenFrom="sm" onClick={toggleMobile} aria-label="Toggle navigation">
+              <IconLayoutSidebarLeftExpand size={16} />
+            </ActionIcon>
+            <Logo />
+            <Text fw={600} size="md" visibleFrom="sm">Wisp</Text>
+            <VisuallyHidden hiddenFrom="sm">Wisp</VisuallyHidden>
+          </Group>
+          <Group gap="sm" wrap="nowrap">
+            <LiveIndicator state="offline" />
+            <Tooltip label={scheme === 'dark' ? 'Light scheme' : 'Dark scheme'}>
+              <ActionIcon onClick={() => setColorScheme(scheme === 'dark' ? 'light' : 'dark')} aria-label="Toggle color scheme">
+                {scheme === 'dark' ? <IconSun size={16} /> : <IconMoon size={16} />}
+              </ActionIcon>
+            </Tooltip>
+            <UserMenu />
+          </Group>
+        </Group>
+      </AppShell.Header>
+
+      <AppShell.Navbar p={6} aria-label="Main navigation">
+        <AppShell.Section grow component={ScrollArea}>
+          <Stack gap={8}>
+            <Stack gap={1}>
+              {!collapsed && <Text size="xs" c="dimmed" fw={600} tt="uppercase" px={8} pt={4}>Work</Text>}
+              {items.map((n) => {
+                const badge = n.feedbackBadge && openFeedback > 0
+                const link = (
+                  <NavLink key={n.to} component={Link} to={n.to} active={onPath(path, n.to)} label={collapsed ? undefined : n.label}
+                    leftSection={<n.icon size={16} stroke={1.6} />} onClick={closeMobile}
+                    // Collapsed links show no text, so they are named; expanded ones are named by their visible text.
+                    aria-label={collapsed ? (badge ? `${n.label}, ${openFeedback} open` : n.label) : undefined}
+                    rightSection={badge && !collapsed ? <Badge size="xs" color="time" circle={openFeedback < 10}>{openFeedback}<VisuallyHidden> open</VisuallyHidden></Badge> : undefined} />
+                )
+                return collapsed ? <Tooltip key={n.to} label={n.label} position="right">{link}</Tooltip> : link
+              })}
+            </Stack>
+            {hubItems.length > 0 && (
+              <Stack gap={1}>
+                {!collapsed && <Text size="xs" c="dimmed" fw={600} tt="uppercase" px={8} pt={4}>Settings</Text>}
+                {hubItems.map((h) => {
+                  // A hub is active on any of its pages; it opens on the first tab the user may see.
+                  const link = (
+                    <NavLink key={h.key} component={Link} to={h.tabs[0].to} active={h.tabs.some((t) => onPath(path, t.to))} label={collapsed ? undefined : h.label}
+                      leftSection={<h.icon size={16} stroke={1.6} />} onClick={closeMobile} aria-label={collapsed ? h.label : undefined} />
+                  )
+                  return collapsed ? <Tooltip key={h.key} label={h.label} position="right">{link}</Tooltip> : link
+                })}
+              </Stack>
+            )}
+          </Stack>
+        </AppShell.Section>
+        <AppShell.Section visibleFrom="sm">
+          <NavLink onClick={() => setCollapsed(!collapsed)} label={collapsed ? undefined : 'Collapse'} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            leftSection={collapsed ? <IconLayoutSidebarLeftExpand size={16} /> : <IconLayoutSidebarLeftCollapse size={16} />} />
+        </AppShell.Section>
+      </AppShell.Navbar>
+
+      <AppShell.Main>{children}</AppShell.Main>
+    </AppShell>
+  )
+}

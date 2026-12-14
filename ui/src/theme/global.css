@@ -1,0 +1,46 @@
+body {
+  font-feature-settings: 'cv11', 'ss01', 'tnum';
+}
+
+.mono {
+  font-family: var(--wisp-mono);
+  font-size: var(--mantine-font-size-sm);
+}
+
+/* Code reads exactly as typed: no programming ligatures. */
+code,
+pre,
+kbd,
+.mono {
+  font-variant-ligatures: none;
+  font-feature-settings: 'liga' 0, 'calt' 0;
+}
+
+/* Visible keyboard focus everywhere. */
+:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+}
+
+/* An input marked mono keeps the UI font for its label, description and error; only the field is monospace. */
+.mantine-InputWrapper-root.mono {
+  font-family: var(--mantine-font-family);
+}
+.mantine-InputWrapper-root.mono .mantine-Input-input {
+  font-family: var(--wisp-mono);
+}
+
+/* The sidebar sits on go-orbit's darker sidebar surface. */
+.mantine-AppShell-navbar,
+.mantine-AppShell-header {
+  background: var(--wisp-sidebar);
+}
+
+/* iOS Safari zooms into inputs under 16 px and does not zoom back; on touch screens inputs are 16 px. */
+@media (pointer: coarse) {
+  .mantine-Input-input,
+  .mantine-InputWrapper-root input,
+  .mantine-InputWrapper-root textarea {
+    font-size: 16px !important;
+  }
+}

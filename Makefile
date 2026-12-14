@@ -25,7 +25,7 @@ HAS_COMPANION := $(wildcard companion/Cargo.toml)
 HAS_UI := $(wildcard ui/pnpm-lock.yaml)
 
 .PHONY: all tools build test test-go race vet lint golint lint-actions fmt fmt-check gen gen-check generate \
-	generate-check vuln leak-check companion-check ui-check test-companion test-ui check release-snapshot brain-image clean
+	generate-check vuln leak-check companion-check ui-deps ui ui-check test-companion test-ui check release-snapshot brain-image clean
 
 all: build
 
@@ -110,6 +110,14 @@ ifeq ($(HAS_COMPANION),)
 else
 	cd companion && $(CARGO) test --workspace --locked
 endif
+
+# The UI's dependencies, exactly as locked.
+ui-deps:
+	cd ui && $(PNPM) install --frozen-lockfile
+
+# The UI's production build into ui/dist, which `go build -tags embedui` embeds (ui/embed_ui.go).
+ui: ui-deps
+	cd ui && $(PNPM) run build
 
 ui-check:
 ifeq ($(HAS_UI),)

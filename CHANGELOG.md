@@ -37,6 +37,9 @@ generated from Conventional Commits by the release workflow.
 - The setup: sources, status, abilities, settings, the base personality, personas and operators as data, seeded
   once from a YAML file into SQLite (`wisp seed`, `wisp import`; `wisp.setup.example.yaml`).
 - Persona bundles with a neutral default persona ([docs/personas.md](docs/personas.md)).
+- The console's web UI scaffold in `ui/`: React, Vite, TanStack Router and Query, and Mantine themed from go-orbit's
+  design tokens, with every console page as a placeholder. `make ui` builds it, and `-tags embedui` embeds it
+  ([ui/README.md](ui/README.md)).
 - `wisp chat` to talk to the Front from the terminal, and `wisp items` to print what it did.
 - Repository bootstrap: toolchains, conventions, CI, Dependabot and the tag-gated release configuration. No
   product code yet.
