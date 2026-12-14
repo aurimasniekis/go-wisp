@@ -537,12 +537,15 @@ func TestRunFiresOnTheClock(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.clock.Advance(15 * time.Minute)
-	// Run ticks on its own goroutine: wait for the turn it starts.
+	// Run ticks on its own goroutine: wait for the turn it starts. Another
+	// goroutine's waiter can satisfy AwaitWaiters before Run has set its
+	// own, which then counts from the advanced time: keep the clock moving.
 	for r.session(t, "J1").Turns < 2 {
 		if ctx.Err() != nil {
 			t.Fatal("timer never fired")
 		}
 		time.Sleep(10 * time.Millisecond)
+		r.clock.Advance(time.Minute)
 	}
 	r.quiet(t)
 }
