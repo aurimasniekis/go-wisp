@@ -8,9 +8,11 @@ an avatar, a microphone and push-to-talk, and a TypeScript web UI serves the bro
 
 ## Status
 
-Early. The Front, the assistant's voice, runs from the terminal: `wisp seed` stores a setup in SQLite and
-`wisp chat` talks to it ([docs/front.md](docs/front.md)). Gateways and the brain ([docs/brain.md](docs/brain.md)) are being built. Wisp is a rebuild from scratch; nothing carries over from
-the earlier system except the persona, which lives outside this repository.
+Early. The Front, the assistant's voice, and the brain, which does the work, run from the terminal: `wisp seed`
+stores a setup in SQLite, `make brain-image` builds the brain's sandbox, and `wisp chat` talks to both
+([docs/front.md](docs/front.md), [docs/brain.md](docs/brain.md)). The gateways are being built. Wisp is a
+rebuild from scratch; nothing carries over from the earlier system except the persona, which lives outside this
+repository.
 
 ## Layout
 

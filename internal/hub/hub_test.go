@@ -1,0 +1,266 @@
+package hub_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/aurimasniekis/go-wisp/internal/brain"
+	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/hub"
+	"github.com/aurimasniekis/go-wisp/internal/persona"
+	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
+)
+
+// frontScript is the Front's model: it answers each turn in order and
+// keeps the envelopes it saw.
+type frontScript struct {
+	mu      sync.Mutex
+	answers []string
+	sent    []string
+}
+
+func (s *frontScript) start(context.Context, string, string) (front.Session, error) { return s, nil }
+
+func (s *frontScript) Turn(_ context.Context, text string) (front.Answer, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sent = append(s.sent, text)
+	if len(s.answers) == 0 {
+		return front.Answer{}, errors.New("front script: no answer left")
+	}
+	a := s.answers[0]
+	s.answers = s.answers[1:]
+	return front.Answer{Raw: a, SessionID: "front-session", Model: "front-model"}, nil
+}
+
+func (s *frontScript) Close() error { return nil }
+
+func (s *frontScript) envelopes() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.sent...)
+}
+
+// brainEngine runs each brain turn with fn, which calls the session's
+// tools.
+type brainEngine struct {
+	fn func(n int, text string, call func(tool string, args map[string]any) string)
+	mu sync.Mutex
+	n  map[string]int // turns by thread: a session's process ends between wakes
+}
+
+func (e *brainEngine) Start(ctx context.Context, spec brain.StartSpec) (brain.Conversation, error) {
+	ct, st := mcp.NewInMemoryTransports()
+	if _, err := spec.Servers["brain"].Connect(ctx, st, nil); err != nil {
+		return nil, err
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "fake", Version: "v0"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &conv{e: e, cs: cs, thread: spec.Thread}, nil
+}
+
+type conv struct {
+	e      *brainEngine
+	cs     *mcp.ClientSession
+	thread string
+}
+
+func (c *conv) Turn(ctx context.Context, text string) (brain.TurnResult, error) {
+	c.e.mu.Lock()
+	c.e.n[c.thread]++
+	n := c.e.n[c.thread]
+	c.e.mu.Unlock()
+	c.e.fn(n, text, func(tool string, args map[string]any) string {
+		r, err := c.cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			return "ERROR: " + err.Error()
+		}
+		return r.Content[0].(*mcp.TextContent).Text
+	})
+	return brain.TurnResult{SessionID: "brain-session", Model: "brain-model"}, nil
+}
+
+func (c *conv) Close() error { return c.cs.Close() }
+
+type rig struct {
+	h     *hub.Hub
+	front *frontScript
+	items *trace.Mem
+	mu    sync.Mutex
+	out   []front.Output
+}
+
+func newRig(t *testing.T, fn func(n int, text string, call func(string, map[string]any) string), answers ...string) *rig {
+	t.Helper()
+	d := setup.Default()
+	d.Operators = []persona.Operator{{ID: "me", Name: "Sam Rivera", CallAs: "Sam", Zone: "Europe/Vilnius"}}
+	c, p, o, err := d.For("me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &rig{front: &frontScript{answers: answers}, items: &trace.Mem{}}
+	r.h, err = hub.New(hub.Config{
+		Front:   front.Config{Catalog: c, Persona: p, Operator: o, Start: r.front.start, Sink: r.items},
+		Brain:   brain.Config{Engine: &brainEngine{fn: fn, n: map[string]int{}}},
+		Deliver: func(out front.Output) { r.mu.Lock(); r.out = append(r.out, out); r.mu.Unlock() },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); r.h.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		_ = r.h.Close()
+	})
+	return r
+}
+
+func (r *rig) say(t *testing.T, text string) front.Output {
+	t.Helper()
+	out, err := r.h.Handle(t.Context(), front.Input{Msgs: []front.Msg{{ID: "chat-" + text, Source: "web_chat", Text: text}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.quiet(t)
+	return out
+}
+
+func (r *rig) quiet(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := r.h.Quiet(ctx); err != nil {
+		t.Fatal("not quiet:", err)
+	}
+}
+
+func (r *rig) delivered() []front.Delivery {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var ds []front.Delivery
+	for _, o := range r.out {
+		if len(o.Problems) > 0 {
+			panic(strings.Join(o.Problems, "; "))
+		}
+		ds = append(ds, o.Deliveries...)
+	}
+	return ds
+}
+
+func TestQuestionRoundTrip(t *testing.T) {
+	r := newRig(t, func(n int, text string, call func(string, map[string]any) string) {
+		switch n {
+		case 1:
+			call("ask", map[string]any{"question": "Lidl or Maxima?", "default": "Lidl"})
+		case 2:
+			if !strings.Contains(text, "Maxima") {
+				t.Errorf("brain turn 2: %s", text)
+			}
+			call("note", map[string]any{"kind": "tell", "text": "Reminder set: buy milk at Maxima at 18:00."})
+			call("finish", map[string]any{"summary": "set"})
+		}
+	},
+		`<reply to="web_chat" re="m1">On it.</reply><task re="m1" ability="reminders">remind Sam at 18:00 to buy milk</task>`,
+		`<send to="web_chat" re="n1">Lidl or Maxima? I'll go with Lidl if you don't say.</send>`,
+		`<reply to="web_chat" re="m2">Maxima it is.</reply><task re="m2" thread="t1">Maxima</task>`,
+		`<send to="web_chat" re="n2">Done: milk at Maxima, six tonight.</send>`,
+	)
+	out := r.say(t, "remind me to buy milk at six")
+	if len(out.Tasks) != 1 || !out.Tasks[0].New || out.Tasks[0].Ability != "reminders" {
+		t.Fatalf("tasks = %+v", out.Tasks)
+	}
+	thread := out.Tasks[0].Thread
+	if ds := r.delivered(); len(ds) != 1 || !ds[0].Note || !strings.Contains(ds[0].Text, "Lidl or Maxima") {
+		t.Fatalf("deliveries = %+v", ds)
+	}
+	env := r.front.envelopes()[1]
+	if !strings.Contains(env, `from="brain" thread="t1" kind="ask"`) || !strings.Contains(env, `default="Lidl"`) {
+		t.Fatalf("Front envelope for the question:\n%s", env)
+	}
+	if s := r.h.Brain().Sessions(); len(s) != 1 || s[0].Thread != thread || s[0].Question == nil {
+		t.Fatalf("sessions = %+v", s)
+	}
+
+	r.say(t, "Maxima")
+	ds := r.delivered()
+	if len(ds) != 2 || !strings.Contains(ds[1].Text, "Maxima") {
+		t.Fatalf("deliveries = %+v", ds)
+	}
+	if s := r.h.Brain().Sessions()[0]; s.State != brain.StateDone || s.Turns != 2 {
+		t.Fatalf("session = %+v", s)
+	}
+	// One trace: the Front's and the brain's items, the brain's on the job's thread.
+	var asked, answered bool
+	for _, it := range r.items.Items() {
+		if it.Trace != "me" {
+			t.Errorf("item %s in trace %q", it.Type, it.Trace)
+		}
+		switch it.Type {
+		case "brain.note":
+			asked = asked || it.Thread == thread
+		case "brain.ask_end":
+			answered = it.Thread == thread
+		}
+	}
+	if !asked || !answered {
+		t.Errorf("items: asked %v, answered %v", asked, answered)
+	}
+}
+
+func TestNotesInOneTurn(t *testing.T) {
+	r := newRig(t, func(n int, text string, call func(string, map[string]any) string) {
+		call("note", map[string]any{"kind": "tell", "text": "First."})
+		call("note", map[string]any{"kind": "tell", "text": "Second."})
+	},
+		`<reply to="web_chat" re="m1">Sure.</reply><task re="m1" ability="lookup">two things</task>`,
+		`<send to="web_chat" re="n1">First.</send><send to="web_chat" re="n2">Second.</send>`,
+	)
+	r.say(t, "two things please")
+	if n := len(r.front.envelopes()); n != 2 {
+		t.Fatalf("front turns = %d, want the two notes in one", n)
+	}
+	if ds := r.delivered(); len(ds) != 2 {
+		t.Fatalf("deliveries = %+v", ds)
+	}
+}
+
+func TestAnswerReopensFinishedJob(t *testing.T) {
+	r := newRig(t, func(int, string, func(string, map[string]any) string) {},
+		`<reply to="web_chat" re="m1">Sure.</reply><task re="m1" ability="lookup">x</task>`,
+		`<reply to="web_chat" re="m2">Okay.</reply><task re="m2" thread="t1">y</task>`,
+	)
+	r.say(t, "x")
+	// The session ended by itself (nothing held); an answer reopens it.
+	if out := r.say(t, "y"); len(out.Problems) != 0 {
+		t.Fatalf("problems = %v", out.Problems)
+	}
+	if s := r.h.Brain().Sessions()[0]; s.Turns != 2 {
+		t.Fatalf("session = %+v", s)
+	}
+}
+
+func TestBadBrainConfig(t *testing.T) {
+	d := setup.Default()
+	d.Operators = []persona.Operator{{ID: "me", Name: "Sam"}}
+	c, p, o, err := d.For("me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = hub.New(hub.Config{Front: front.Config{Catalog: c, Persona: p, Operator: o, Start: (&frontScript{}).start},
+		Deliver: func(front.Output) {}})
+	if err == nil {
+		t.Fatal("a brain without an engine accepted")
+	}
+}

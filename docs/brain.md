@@ -8,8 +8,9 @@ The brain runs as **sessions**: several at a time per operator, each one job wit
 woken by more than the Front: schedules, Pulse events and state changes, API calls and its own workers. Whatever
 belongs to a session, by thread, subscription or worker, goes back to that session.
 
-This document describes the first version: wakes, the router, sessions, their tools and questions, and the
-items they emit. Workers, Pulse over NATS and stored routines follow (see [Later](#later)).
+This document describes the first version: wakes, the router, sessions, their tools and questions, how the
+brain joins the Front, and the items they emit. Workers, Pulse over NATS and stored state follow (see
+[Later](#later)).
 
 ## Why this shape
 
@@ -152,6 +153,9 @@ The brain hands the Front a `front.Note`:
 - `text`;
 - for a question, its `default` and `expires`.
 
+A session's notes wait in its outbox until its turn ends, so the Front sees what one turn says in one turn of
+its own. A question, a `call` or a `high` note goes at once, with whatever the outbox held before it.
+
 The Front's envelope shows them as attributes:
 
 ```text
@@ -161,6 +165,21 @@ The Front's envelope shows them as attributes:
 The Front hands the brain a `front.Task`:
 - a new job, with `new` and an `ability`;
 - or an answer or a change for a job, with its `thread`.
+
+## Joining the Front
+
+The hub (`internal/hub`) holds one operator's Front and brain:
+- What the operator says goes to the Front. The tasks a Front turn hands over go to the brain; a task the brain
+  refuses (an unknown thread) becomes a problem in that turn's output.
+- The brain's notes queue in the hub. When the Front is free, the queued notes go to it together in one turn,
+  and that turn's deliveries and tasks are handled like any other.
+- Both write to one item list under the operator's trace, and both show times in the operator's zone
+  (`operator.zone`, an IANA name; UTC when empty).
+
+`wisp chat` runs the hub when the setup's brain section has an image and the environment has a credential
+(`CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`, or `ANTHROPIC_API_KEY`). The credential reaches the
+container's environment only; it is never on a command line, in a log or in an item. `/event`, `/state` and
+`/wake` stand in for Pulse and outside systems, and `/sessions` lists the brain's sessions.
 
 ## Items
 
@@ -193,11 +212,19 @@ The `brain` setup section holds:
 ```yaml
 brain:
   model: sonnet
-  image: wisp-brain:latest     # the container image
+  image: wisp-brain:latest     # the container image; without one the brain does not run
   max_turns: 40                # tool-use steps per turn
   turn_timeout: 10m
   ask_wait: {high: 10m, normal: 30m, low: 24h}
+  routines:                    # each starts a new session with its description
+    - {id: morning, cron: "30 7 * * 1-5", description: "Tell the operator today's calendar and the weather."}
+    - {id: parcel, subject: evt.parcel.*.delivered, description: "Tell the operator what came."}
+    - {id: leaving, state: home.away, cond: "= true", description: "Check the windows are closed."}
 ```
+
+A routine has exactly one trigger: `cron` (in the operator's zone), `subject` (with an optional `filter`) or
+`state` (with a `cond`). `make brain-image` builds the image from `docker/brain.Dockerfile`: Alpine, Claude
+Code, git, curl, jq and ripgrep, running as an unprivileged user in `/work`.
 
 ## Later
 
@@ -207,6 +234,6 @@ brain:
   - The operator's yes becomes a Claude Code permission rule for the rest of the job.
 - **Pulse:** a NATS subscription per operator through their Pulse grants, feeding events and states into
   the router.
-- **Stored state:** sessions, holds and routines in SQLite, so the brain picks up where it was after a
-  restart.
-- **Routines** as setup data: cron, event or state triggers, each with a description.
+- **Stored state:** sessions and holds in SQLite, so the brain picks up where it was after a restart.
+- **Tools:** the operator's MCP servers (reminders, calendar, messages, music, home) for brain sessions, served
+  from the wisp process to an allowlist per ability.

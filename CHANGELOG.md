@@ -16,6 +16,11 @@ generated from Conventional Commits by the release workflow.
   own wakes and ask the operator one question at a time; how long a question waits depends on its urgency, and an
   unanswered question falls back to its default. Every session, wake, turn and tool call is an item
   ([docs/brain.md](docs/brain.md)).
+- The hub joins one operator's Front and brain: the Front's tasks go to the brain, and the brain's notes come
+  back to the Front, a turn's notes together. `wisp chat` runs both when the setup's `brain` section names a
+  container image (`make brain-image`), with `/event`, `/state`, `/wake` and `/sessions` to drive the brain by
+  hand.
+- `operator.zone`: the operator's time zone; the Front and the brain show times in it.
 - The setup: sources, status, abilities, settings, the base personality, personas and operators as data, seeded
   once from a YAML file into SQLite (`wisp seed`, `wisp import`; `wisp.setup.example.yaml`).
 - Persona bundles with a neutral default persona ([docs/personas.md](docs/personas.md)).

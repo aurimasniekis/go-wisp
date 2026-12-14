@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -10,9 +11,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
+	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/front/claude"
+	"github.com/aurimasniekis/go-wisp/internal/hub"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
@@ -22,7 +27,12 @@ const chatHelp = `Type a message to send it on the current source. Commands:
   /status <field>=<value> ...        change the status (<field>= clears it)
   /live <source> on|off              start or end a call
   /note <kind> [urgency] [thread=<job>] <text>
-                                     a note from a job: kind tell, ask, call or hold
+                                     a note from a job (Front only): kind tell, ask, call or hold
+With the brain:
+  /event <subject> [<json data>]     a Pulse event, such as /event evt.home.door.opened {"door":"back"}
+  /state <name> <value>              a Pulse state change, such as /state home.away true
+  /wake <job> <text>                 an outside system's message for a job
+  /sessions                          the brain's sessions
   /help, /quit
 `
 
@@ -33,6 +43,7 @@ func chatCmd(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 	db := dbFlag(fs)
 	operatorID := fs.String("operator", "", "operator id (default: the first)")
 	source := fs.String("source", "web_chat", "source to start on")
+	withBrain := fs.Bool("brain", true, "run the brain when the setup has its image (it needs a credential too)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -54,15 +65,46 @@ func chatCmd(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 	}
 	sink := trace.NewDBSink(conn, nil)
 	defer sink.Close()
-	f, err := front.New(front.Config{Catalog: c, Persona: p, Operator: o, Sink: sink,
-		Start: claude.Starter(claude.Config{Bare: c.Settings.Bare, MaxBudgetUSD: c.Settings.MaxBudgetUSD})})
+	fcfg := front.Config{Catalog: c, Persona: p, Operator: o, Sink: sink,
+		Start: claude.Starter(claude.Config{Bare: c.Settings.Bare, MaxBudgetUSD: c.Settings.MaxBudgetUSD})}
+	ch := &chat{c: c, out: out, source: *source, status: front.Status{}, states: map[string]string{}}
+
+	loc, err := o.Location()
 	if err != nil {
 		return err
 	}
-	defer func() { _ = f.Close() }()
+	ch.loc = loc
+	var brainNote string
+	if *withBrain && d.Brain.Image != "" {
+		eng, stop, err := startBrain(ctx, d.Brain)
+		if err != nil {
+			return fmt.Errorf("brain: %w (--brain=false talks to the Front alone)", err)
+		}
+		defer func() { _ = stop() }()
+		h, err := hub.New(hub.Config{Front: fcfg, Deliver: ch.deliver,
+			Brain: brain.Config{Engine: eng, Model: d.Brain.Model, Location: loc, TurnTimeout: d.Brain.TurnTimeout,
+				AskWait: d.Brain.AskWait, Routines: d.Brain.Routines}})
+		if err != nil {
+			return err
+		}
+		defer func() { _ = h.Close() }()
+		runCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); h.Run(runCtx) }()
+		defer func() { cancel(); <-done }()
+		ch.h, ch.hub = h, h
+		brainNote = fmt.Sprintf(" The brain runs in %s.", d.Brain.Image)
+	} else {
+		f, err := front.New(fcfg)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = f.Close() }()
+		ch.h = f
+		brainNote = " The brain is off (--brain=false, or no image in the setup): tasks are only printed."
+	}
 
-	ch := &chat{f: f, c: c, out: out, source: *source, status: front.Status{}}
-	ch.printf("%s, talking to %s as %s on %s. /help for commands.\n", p.Name, o.CallAs, o.ID, *source)
+	ch.printf("%s, talking to %s as %s on %s.%s /help for commands.\n", p.Name, o.CallAs, o.ID, *source, brainNote)
 	sc := bufio.NewScanner(in)
 	for {
 		ch.printf("%s> ", ch.source)
@@ -80,16 +122,41 @@ func chatCmd(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 	}
 }
 
-type chat struct {
-	f      *front.Front
-	c      front.Catalog
-	out    io.Writer
-	source string
-	status front.Status
-	n      int
+// handler runs a Front turn: the Front alone, or the hub with the brain.
+type handler interface {
+	Handle(ctx context.Context, in front.Input) (front.Output, error)
 }
 
-func (ch *chat) printf(format string, a ...any) { fmt.Fprintf(ch.out, format, a...) }
+type chat struct {
+	h      handler
+	hub    *hub.Hub // nil without the brain
+	c      front.Catalog
+	source string
+	status front.Status
+	states map[string]string // Pulse states set by hand
+	loc    *time.Location    // the operator's zone
+	n      int
+
+	mu  sync.Mutex // out is written by the loop and by deliver
+	out io.Writer
+}
+
+func (ch *chat) printf(format string, a ...any) {
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	fmt.Fprintf(ch.out, format, a...)
+}
+
+// deliver prints what the brain's notes made the Front say, between
+// prompts.
+func (ch *chat) deliver(out front.Output) {
+	ch.mu.Lock()
+	src := ch.source
+	ch.mu.Unlock()
+	ch.printf("\n")
+	ch.print(out)
+	ch.printf("%s> ", src)
+}
 
 func (ch *chat) nextID(prefix string) string {
 	ch.n++
@@ -117,7 +184,9 @@ func (ch *chat) line(ctx context.Context, line string) (bool, error) {
 		if _, ok := ch.c.Source(words[0]); !ok {
 			return false, fmt.Errorf("unknown source %q", words[0])
 		}
+		ch.mu.Lock()
 		ch.source = words[0]
+		ch.mu.Unlock()
 	case "/status":
 		next := maps.Clone(ch.status)
 		for _, w := range words {
@@ -141,6 +210,11 @@ func (ch *chat) line(ctx context.Context, line string) (bool, error) {
 			return false, fmt.Errorf("usage: /live <source> on|off")
 		}
 		return false, ch.turn(ctx, front.Input{Live: map[string]bool{words[0]: words[1] == "on"}})
+	case "/event", "/state", "/wake", "/sessions":
+		if ch.hub == nil {
+			return false, fmt.Errorf("%s needs the brain", cmd)
+		}
+		return false, ch.brainCmd(cmd, rest, words)
 	case "/note":
 		if len(words) < 2 {
 			return false, fmt.Errorf("usage: /note <kind> [urgency] [thread=<job>] <text>")
@@ -173,10 +247,15 @@ func (ch *chat) statusText() string {
 }
 
 func (ch *chat) turn(ctx context.Context, in front.Input) error {
-	out, err := ch.f.Handle(ctx, in)
+	out, err := ch.h.Handle(ctx, in)
 	if err != nil {
 		return err
 	}
+	ch.print(out)
+	return nil
+}
+
+func (ch *chat) print(out front.Output) {
 	for _, d := range out.Deliveries {
 		ch.printf("  [%s → %s] %s\n", d.Kind, d.Target, d.Text)
 		if d.Bubble != "" {
@@ -192,6 +271,61 @@ func (ch *chat) turn(ctx context.Context, in front.Input) error {
 	}
 	for _, p := range out.Problems {
 		ch.printf("  ! %s\n", p)
+	}
+}
+
+// brainCmd fires a Pulse event, a state change or an outside message by
+// hand, or lists the brain's sessions.
+func (ch *chat) brainCmd(cmd, rest string, words []string) error {
+	b := ch.hub.Brain()
+	switch cmd {
+	case "/event":
+		subject, raw, _ := strings.Cut(strings.TrimSpace(rest), " ")
+		if subject == "" {
+			return fmt.Errorf("usage: /event <subject> [<json data>]")
+		}
+		var data map[string]any
+		if raw = strings.TrimSpace(raw); raw != "" {
+			if err := json.Unmarshal([]byte(raw), &data); err != nil {
+				return fmt.Errorf("event data: %w", err)
+			}
+		}
+		b.OnEvent(brain.Event{ID: ch.nextID("evt-"), Subject: subject, At: time.Now(), Data: data})
+	case "/state":
+		if len(words) != 2 {
+			return fmt.Errorf("usage: /state <name> <value>")
+		}
+		old := ch.states[words[0]]
+		ch.states[words[0]] = words[1]
+		b.OnState(brain.State{Name: words[0], Value: old}, brain.State{Name: words[0], Value: words[1], Since: time.Now()})
+	case "/wake":
+		if len(words) < 2 {
+			return fmt.Errorf("usage: /wake <job> <text>")
+		}
+		return b.Wake(brain.Wake{Thread: words[0], Text: strings.Join(words[1:], " ")})
+	case "/sessions":
+		ss := b.Sessions()
+		if len(ss) == 0 {
+			ch.printf("  (no sessions)\n")
+		}
+		for _, s := range ss {
+			ch.printf("  %s  %-8s %d turns, $%.3f  %s\n", s.Thread, s.State, s.Turns, s.CostUSD, s.Purpose)
+			if q := s.Question; q != nil {
+				ch.printf("      asking until %s: %s\n", q.Expires.In(ch.loc).Format("15:04"), q.Text)
+			}
+			for _, h := range s.Subs {
+				ch.printf("      sub %s\n", h.Subject)
+			}
+			for _, h := range s.Watches {
+				ch.printf("      watch %s %s\n", h.Name, h.Cond)
+			}
+			for _, h := range s.Timers {
+				ch.printf("      timer %s\n", h.At.In(ch.loc).Format("Mon 15:04"))
+			}
+			if s.Error != "" {
+				ch.printf("      error: %s\n", s.Error)
+			}
+		}
 	}
 	return nil
 }
