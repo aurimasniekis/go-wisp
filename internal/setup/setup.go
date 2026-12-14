@@ -1,6 +1,6 @@
-// Package setup is the Front's configuration as data: sources, status,
-// abilities, phrase lists, settings, the base personality, the personas and
-// the operators. A setup YAML file seeds an empty database once; after that
+// Package setup is the Front's and the brain's configuration as data:
+// sources, status, abilities, phrase lists, settings, the base personality,
+// the personas and the operators. A setup YAML file seeds an empty database once; after that
 // the database is the source of truth ("Setup" in docs/front.md).
 package setup
 
@@ -14,6 +14,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	defaultpersona "github.com/aurimasniekis/go-wisp/personas/default"
@@ -30,6 +31,7 @@ const DefaultPersona = "default"
 // Paths are relative to the file.
 type File struct {
 	Front    *front.Settings   `yaml:"front"`
+	Brain    *brain.Settings   `yaml:"brain"`
 	Operator *persona.Operator `yaml:"operator"`
 	// Personas are bundles to load, besides the built-in default.
 	Personas []PersonaRef `yaml:"personas"`
@@ -52,6 +54,7 @@ type PersonaRef struct {
 // Data is a complete, resolved setup.
 type Data struct {
 	Catalog front.Catalog
+	Brain   brain.Settings
 	Base    persona.Persona
 	// Personas are unmerged; the built-in default is always among them.
 	Personas  []persona.Persona
@@ -71,6 +74,7 @@ func Default() Data {
 	return Data{
 		Catalog: front.Catalog{Settings: *f.Front, Sources: f.Sources, Status: f.Status,
 			Abilities: f.Abilities, Unsayable: f.Unsayable, Register: f.Register},
+		Brain:    *f.Brain,
 		Base:     persona.Base(),
 		Personas: []persona.Persona{p},
 	}
@@ -105,6 +109,9 @@ func (f File) over(d Data, dir string) (Data, error) {
 	c := &d.Catalog
 	if f.Front != nil {
 		c.Settings = *f.Front
+	}
+	if f.Brain != nil {
+		d.Brain = *f.Brain
 	}
 	if f.Sources != nil {
 		c.Sources = f.Sources
@@ -158,7 +165,7 @@ func decode(b []byte, v any) error {
 
 // Validate reports every inconsistency in d.
 func (d *Data) Validate() error {
-	errs := []error{d.Catalog.Validate()}
+	errs := []error{d.Catalog.Validate(), d.Brain.Validate()}
 	if err := d.Base.Validate(); err != nil {
 		errs = append(errs, fmt.Errorf("setup: base: %w", err))
 	}

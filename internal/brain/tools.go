@@ -108,13 +108,19 @@ func (t *tools) makeNote(kind, urgency, via, text string) (front.Note, error) {
 	return front.Note{ID: trace.NewID(now), Thread: t.ss.thread, Kind: kind, Urgency: urgency, Via: via, Text: text, At: now}, nil
 }
 
+// send records a note and puts it in the session's outbox, which goes to
+// the Front when the turn ends, so the Front sees what one turn says
+// together. A question, a call or an urgent note goes at once, with what
+// the outbox holds before it.
 func (t *tools) send(n front.Note) {
 	t.s.mu.Lock()
 	t.ss.notes++
 	t.s.emit(t.ss, "brain.note", n)
+	t.ss.outbox = append(t.ss.outbox, n)
+	now := n.Kind == front.NoteAsk || n.Kind == front.NoteCall || n.Urgency == UrgencyHigh
 	t.s.mu.Unlock()
-	if t.s.cfg.OnNote != nil {
-		t.s.cfg.OnNote(n)
+	if now {
+		t.s.flush(t.ss)
 	}
 }
 

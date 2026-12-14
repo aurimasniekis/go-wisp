@@ -614,3 +614,23 @@ func TestErrors(t *testing.T) {
 		t.Fatal("a refused note was sent")
 	}
 }
+
+func TestNotesGoAtTurnEnd(t *testing.T) {
+	r := newRig(t, Config{})
+	r.on("two", func(t *testing.T, n int, text string, call func(string, string, map[string]any) string) {
+		call("brain", "note", map[string]any{"kind": "tell", "text": "Found two flights."})
+		if got := len(r.Notes()); got != 0 {
+			t.Errorf("a tell went before the turn ended: %d notes", got)
+		}
+		call("brain", "ask", map[string]any{"question": "Morning or evening?", "urgency": "high"})
+		if got := len(r.Notes()); got != 2 {
+			t.Errorf("the question did not go at once with the tell before it: %d notes", got)
+		}
+		call("brain", "note", map[string]any{"kind": "tell", "text": "Prices may change."})
+	})
+	r.task(t, front.Task{Thread: "J1", New: true, Text: "two flights"})
+	n := r.Notes()
+	if len(n) != 3 || n[0].Kind != front.NoteTell || n[1].Kind != front.NoteAsk || n[2].Text != "Prices may change." {
+		t.Fatalf("notes = %+v", n)
+	}
+}

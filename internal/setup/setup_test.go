@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
@@ -66,6 +67,13 @@ func TestExampleFile(t *testing.T) {
 	if d.Operators[0].CallAs != "Sam" || len(d.Catalog.Abilities) != 2 || len(d.Catalog.Sources) != 8 {
 		t.Errorf("operator %+v, %d abilities, %d sources", d.Operators[0], len(d.Catalog.Abilities), len(d.Catalog.Sources))
 	}
+	b := d.Brain
+	if b.Image != "wisp-brain:latest" || b.TurnTimeout != 10*time.Minute || b.AskWait["low"] != 24*time.Hour || len(b.Routines) != 1 {
+		t.Errorf("brain %+v", b)
+	}
+	if d.Operators[0].Zone != "Europe/Berlin" {
+		t.Errorf("zone %q", d.Operators[0].Zone)
+	}
 }
 
 func write(t *testing.T, dir, name, body string) string {
@@ -113,6 +121,9 @@ func TestReadFileErrors(t *testing.T) {
 		"bad source":      "operator: {id: me, name: Sam}\nfront: {model: haiku, routing: declared, quiet_to: fax, call_via: telegram_call}\n",
 		"no bundle":       "operator: {id: me, name: Sam}\npersonas: [{path: missing}]\n",
 		"no operator":     "abilities: []\n",
+		"bad zone":        "operator: {id: me, name: Sam, zone: Local}\n",
+		"bad ask wait":    "operator: {id: me, name: Sam}\nbrain: {ask_wait: {urgent: 5m}}\n",
+		"bad routine":     "operator: {id: me, name: Sam}\nbrain: {routines: [{id: r, description: x}]}\n",
 	} {
 		if _, err := setup.ReadFile(write(t, dir, name+".yaml", body)); err == nil {
 			t.Errorf("%s: want an error", name)
@@ -145,6 +156,9 @@ func TestSeedAndLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !reflect.DeepEqual(got.Brain, d.Brain) {
+		t.Errorf("brain %+v, want %+v", got.Brain, d.Brain)
+	}
 	if got.Operators[0].ID != "me" || len(got.Catalog.Sources) != len(d.Catalog.Sources) || got.Base.ID != "base" ||
 		!reflect.DeepEqual(got.Catalog.Settings, d.Catalog.Settings) || !reflect.DeepEqual(got.Catalog.Status, d.Catalog.Status) {
 		t.Errorf("loaded setup differs: %+v", got.Catalog.Settings)
@@ -160,5 +174,13 @@ func TestSeedAndLoad(t *testing.T) {
 	got, err = setup.Load(t.Context(), db)
 	if err != nil || got.Operators[0].ID != "else" || len(got.Operators) != 1 {
 		t.Errorf("after import: %+v, %v", got.Operators, err)
+	}
+
+	// A setup stored before the brain section existed gets the built-in one.
+	if _, err := db.W.ExecContext(t.Context(), `DELETE FROM setup WHERE key = 'brain'`); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = setup.Load(t.Context(), db); err != nil || got.Brain.Model != "sonnet" {
+		t.Errorf("without a brain section: %+v, %v", got.Brain, err)
 	}
 }

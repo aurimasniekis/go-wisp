@@ -25,7 +25,7 @@ HAS_COMPANION := $(wildcard companion/Cargo.toml)
 HAS_UI := $(wildcard ui/pnpm-lock.yaml)
 
 .PHONY: all tools build test test-go race vet lint golint lint-actions fmt fmt-check gen gen-check generate \
-	generate-check vuln leak-check companion-check ui-check test-companion test-ui check release-snapshot clean
+	generate-check vuln leak-check companion-check ui-check test-companion test-ui check release-snapshot brain-image clean
 
 all: build
 
@@ -132,6 +132,11 @@ check: fmt-check vet lint gen-check leak-check race vuln companion-check ui-chec
 
 # ---- Release ----
 # Local snapshot of the release archives in dist/ (never published). CI releases only from pushed v* tags.
+# The brain's container image (docker/brain.Dockerfile); the setup's brain.image names it.
+BRAIN_IMAGE ?= wisp-brain:latest
+brain-image:
+	docker build -f docker/brain.Dockerfile -t $(BRAIN_IMAGE) docker
+
 release-snapshot:
 	$(GO) run github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION) release --snapshot --clean
 

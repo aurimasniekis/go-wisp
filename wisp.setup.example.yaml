@@ -1,4 +1,4 @@
-# Example setup for Wisp's Front. Copy it to wisp.setup.yaml (gitignored), edit
+# Example setup for Wisp's Front and brain. Copy it to wisp.setup.yaml (gitignored), edit
 # it, then store it in the database:
 #
 #   wisp seed --setup wisp.setup.yaml     # only into an empty database
@@ -22,6 +22,8 @@ operator:
     - 24-hour clock, metric units, euros
   # The persona to use: "default", or the id of a bundle listed below.
   persona: default
+  # Time zone (IANA). The Front and the brain show times in it. UTC when left out.
+  zone: Europe/Berlin
 
 # Persona bundles: directories with a persona.yaml (docs/personas.md). Keep
 # your own outside this repository, or in the gitignored personas/<id>/.
@@ -43,7 +45,22 @@ front:
     - {when: {activity: at_desk}, to: desktop_text}
     - {to: telegram_chat}
 
-# What the Mind and the Crew can do. List what yours really do.
+# The brain: sessions of headless Claude Code in a container, with every tool
+# and no permission prompts. It runs only with an image (make brain-image).
+brain:
+  model: sonnet
+  image: wisp-brain:latest
+  max_turns: 40           # tool-use steps per turn
+  turn_timeout: 10m
+  # How long a question to the operator waits, by urgency, before the brain
+  # goes with its default or drops what needed the answer.
+  ask_wait: {high: 10m, normal: 30m, low: 24h}
+  # Routines start a new session with a description of what to do: on a cron
+  # schedule (in the operator's zone), a Pulse event subject, or a state change.
+  routines:
+    - {id: morning, cron: "30 7 * * 1-5", description: "Tell the operator, by voice, today's calendar and the weather."}
+
+# What the brain can do. List what yours really does.
 abilities:
   - {id: reminders, summary: "set, move or cancel reminders and to-dos", example: "remind the operator to water the plants at 18:00"}
   - {id: lookup, summary: "fresh information: weather, news, opening hours, a web search", example: "check tomorrow's weather"}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -41,8 +42,9 @@ type Config struct {
 	// Skills are SKILL.md documents by name, given to every session.
 	Skills   map[string]string
 	Routines []Routine
-	// OnNote receives every note for the Front. It must not block for
-	// long; it may call Task (an answer) at once.
+	// OnNote receives every note for the Front: a turn's notes when the
+	// turn ends, a question, call or urgent note at once. It must not
+	// block for long; it may call Task (an answer) at once.
 	OnNote func(front.Note)
 	Sink   trace.Sink
 	// KeepWarm keeps a session's process between wakes; otherwise it ends
@@ -100,6 +102,8 @@ type session struct {
 	lastErr                                   string
 	// span is the running turn's id: the span of the items it causes.
 	span string
+	// outbox holds the running turn's notes for the Front.
+	outbox []front.Note
 }
 
 // New returns a Supervisor. Call Run to fire timers on the clock.
@@ -122,16 +126,11 @@ func New(cfg Config) (*Supervisor, error) {
 	if cfg.TurnTimeout == 0 {
 		cfg.TurnTimeout = 10 * time.Minute
 	}
-	wait := map[string]time.Duration{}
-	for k, v := range DefaultAskWait {
-		wait[k] = v
+	wait := maps.Clone(DefaultAskWait)
+	if err := checkAskWait(cfg.AskWait); err != nil {
+		return nil, err
 	}
-	for k, v := range cfg.AskWait {
-		if _, ok := DefaultAskWait[k]; !ok || v <= 0 {
-			return nil, fmt.Errorf("brain: ask wait %q=%s: use low, normal or high with a positive duration", k, v)
-		}
-		wait[k] = v
-	}
+	maps.Copy(wait, cfg.AskWait)
 	cfg.AskWait = wait
 	s := &Supervisor{cfg: cfg, prompt: cfg.Prompt, zone: cfg.Location.String(), kick: make(chan struct{}, 1), sessions: map[string]*session{}}
 	if s.prompt == "" {
@@ -139,32 +138,54 @@ func New(cfg Config) (*Supervisor, error) {
 	}
 	now := cfg.Clock.Now()
 	for _, r := range cfg.Routines {
+		if err := r.Check(); err != nil {
+			return nil, err
+		}
 		rt := &routine{Routine: r}
-		n := 0
 		if r.Cron != "" {
-			n++
 			sc, err := s.schedule(r.Cron)
 			if err != nil {
 				return nil, fmt.Errorf("brain: routine %q: %w", r.ID, err)
 			}
 			rt.sched, rt.next = sc, sc.Next(now).UTC()
 		}
-		if r.Subject != "" {
-			n++
-		}
-		if r.State != "" {
-			n++
-			if err := checkCond(r.Cond); err != nil {
-				return nil, fmt.Errorf("brain: routine %q: %w", r.ID, err)
-			}
-		}
-		if n != 1 || r.ID == "" || r.Description == "" {
-			return nil, fmt.Errorf("brain: routine %q: needs an id, a description and exactly one of cron, subject, state", r.ID)
-		}
 		s.routines = append(s.routines, rt)
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	return s, nil
+}
+
+func checkAskWait(w map[string]time.Duration) error {
+	for k, v := range w {
+		if _, ok := DefaultAskWait[k]; !ok || v <= 0 {
+			return fmt.Errorf("brain: ask wait %q=%s: use low, normal or high with a positive duration", k, v)
+		}
+	}
+	return nil
+}
+
+// Check reports what is wrong with r.
+func (r Routine) Check() error {
+	n := 0
+	if r.Cron != "" {
+		n++
+		if _, err := cron.Parse(r.Cron, ""); err != nil {
+			return fmt.Errorf("brain: routine %q: %w", r.ID, err)
+		}
+	}
+	if r.Subject != "" {
+		n++
+	}
+	if r.State != "" {
+		n++
+		if err := checkCond(r.Cond); err != nil {
+			return fmt.Errorf("brain: routine %q: %w", r.ID, err)
+		}
+	}
+	if n != 1 || r.ID == "" || r.Description == "" {
+		return fmt.Errorf("brain: routine %q: needs an id, a description and exactly one of cron, subject, state", r.ID)
+	}
+	return nil
 }
 
 func (s *Supervisor) schedule(spec string) (cron.Schedule, error) {
@@ -616,6 +637,7 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 		s.mu.Lock()
 		ss.span = ""
 		s.mu.Unlock()
+		s.flush(ss)
 	}()
 	var startDur time.Duration
 	if conv == nil {
@@ -688,6 +710,20 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	s.mu.Unlock()
 	if closeIt {
 		_ = conv.Close()
+	}
+}
+
+// flush hands the session's outbox to OnNote, outside the lock.
+func (s *Supervisor) flush(ss *session) {
+	s.mu.Lock()
+	notes := ss.outbox
+	ss.outbox = nil
+	s.mu.Unlock()
+	if s.cfg.OnNote == nil {
+		return
+	}
+	for _, n := range notes {
+		s.cfg.OnNote(n)
 	}
 }
 

@@ -21,6 +21,16 @@ front:
     - {when: {activity: at_desk}, to: desktop_text}
     - {to: telegram_chat}
 
+
+# The brain (docs/brain.md, "Setup"). It does not run without a container
+# image: its sessions have every tool and no permission prompts.
+brain:
+  model: sonnet
+  image: ""
+  max_turns: 40
+  turn_timeout: 10m
+  ask_wait: {high: 10m, normal: 30m, low: 24h}
+
 sources:
   - id: web_chat
     channel: web

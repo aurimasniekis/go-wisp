@@ -46,7 +46,7 @@ func Save(ctx context.Context, db *store.DB, d Data, from string) error {
 		key   string
 		value any
 	}{
-		{"front", d.Catalog.Settings}, {"prompt", d.Catalog.Prompt}, {"sources", d.Catalog.Sources},
+		{"front", d.Catalog.Settings}, {"brain", d.Brain}, {"prompt", d.Catalog.Prompt}, {"sources", d.Catalog.Sources},
 		{"status", d.Catalog.Status}, {"abilities", d.Catalog.Abilities},
 		{"unsayable", d.Catalog.Unsayable}, {"register", d.Catalog.Register},
 	}
@@ -128,9 +128,16 @@ func Load(ctx context.Context, db *store.DB) (Data, error) {
 	c := &d.Catalog
 	targets := map[string]any{"front": &c.Settings, "prompt": &c.Prompt, "sources": &c.Sources, "status": &c.Status,
 		"abilities": &c.Abilities, "unsayable": &c.Unsayable, "register": &c.Register}
+	// A setup stored before the brain section existed keeps the built-in one.
+	d.Brain = Default().Brain
+	targets["brain"] = &d.Brain
 	for key, v := range targets {
 		var raw string
-		if err := db.R.QueryRowContext(ctx, `SELECT value FROM setup WHERE key = ?`, key).Scan(&raw); err != nil {
+		err := db.R.QueryRowContext(ctx, `SELECT value FROM setup WHERE key = ?`, key).Scan(&raw)
+		if key == "brain" && errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
 			return d, fmt.Errorf("setup: section %s: %w", key, err)
 		}
 		if err := json.Unmarshal([]byte(raw), v); err != nil {
