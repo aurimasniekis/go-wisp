@@ -1,0 +1,22 @@
+import { describe, expect, it } from 'vitest'
+import type { Item } from '@/api/client'
+import { describe as describeItem, toolName } from './items'
+
+const item = (type: string, data: unknown, extra: Partial<Item> = {}): Item => ({ id: 'x', ts: '', trace: 't', actor: { kind: 'front' }, type, data, ...extra })
+
+describe('items', () => {
+  it('reads blocks', () => {
+    expect(describeItem(item('front.block', { kind: 'reply', target: 'web_chat', text: 'hi' }))).toEqual({ title: 'reply → web_chat', text: 'hi' })
+    expect(describeItem(item('front.block', { kind: 'none', why: 'nothing to say' })).text).toBe('nothing to say')
+    expect(describeItem(item('front.block', { kind: 'task', ability: 'lookup' })).title).toBe('Task for the brain (lookup)')
+  })
+  it('reads guards and tool names', () => {
+    const g = describeItem(item('runtime.guard', { rule: 'quiet', before: { kind: 'call', target: 'a' }, after: { kind: 'send', target: 'b' } }))
+    expect(g.text).toBe('call → a became send → b')
+    expect(toolName('mcp__reminders__create')).toBe('reminders · create')
+    expect(toolName('Bash')).toBe('Bash')
+  })
+  it('falls back to the type', () => {
+    expect(describeItem(item('something.new', null)).title).toBe('something.new')
+  })
+})

@@ -330,7 +330,7 @@ The UI uses go-spaceman's stack with go-orbit's colours.
   - Playground;
   - Brain, with live sessions and their holds;
   - a **Configuration** hub: Operators, Personas, Front, Brain, Sources, Status, Abilities, Phrases, Prompts, MCP
-    servers, Routines;
+    servers, Routines, Settings (the three settings documents together);
   - an **Access** hub: Accounts, API tokens, Secrets;
   - Audit.
 

@@ -1,12 +1,114 @@
+import { Alert, Badge, Button, Card, Grid, Group, Select, SimpleGrid, Skeleton, Stack, Switch, Text } from '@mantine/core'
+import { IconAlertTriangle, IconPlayerPlay, IconPlayerStop, IconRefresh } from '@tabler/icons-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { Placeholder } from '@/components/Placeholder'
+import { useState } from 'react'
+import { api, check, unwrap } from '@/api/client'
+import { useResources } from '@/api/queries'
+import { ErrorAlert } from '@/components/ErrorAlert'
+import { PageHeader } from '@/components/PageHeader'
+import { BrainControls, EventLog, PlaygroundConversations, StatusControls } from '@/components/playground/Controls'
+import { SourcePane } from '@/components/playground/SourcePane'
+import { usePlaygroundRun } from '@/components/playground/usePlaygroundRun'
+import { ProblemAlert } from '@/components/ProblemAlert'
+import { fmtAgo } from '@/lib/format'
+import { paneStyle } from '@/lib/playground'
 
 export const Route = createFileRoute('/playground')({ component: Playground })
 
 function Playground() {
+  const qc = useQueryClient()
+  const operators = useResources('operator')
+  const sources = useResources('source')
+  const runs = useQuery({ queryKey: ['playground'], queryFn: async ({ signal }) => unwrap(await api.GET('/playground', { signal })).items })
+  const [picked, setPicked] = useState<string | null>(null)
+  const [brain, setBrain] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const operator = picked ?? operators.data?.[0]?.id ?? null
+  const info = runs.data?.find((r) => r.operator === operator)
+  const { state, dispatch, stream } = usePlaygroundRun(operator, info?.started_at ?? null)
+
+  const start = useMutation({
+    mutationFn: async () => unwrap(await api.POST('/playground/{operator}/start', { params: { path: { operator: operator! } }, body: { brain } })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['playground'] }),
+  })
+  const stop = useMutation({
+    mutationFn: async () => check(await api.POST('/playground/{operator}/stop', { params: { path: { operator: operator! } } })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['playground'] }),
+  })
+  const restart = useMutation({
+    mutationFn: async () => {
+      check(await api.POST('/playground/{operator}/stop', { params: { path: { operator: operator! } } }))
+      return unwrap(await api.POST('/playground/{operator}/start', { params: { path: { operator: operator! } }, body: { brain } }))
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['playground'] }),
+  })
+  const docs = new Map((sources.data ?? []).map((s) => [s.id, (s.doc ?? {}) as Record<string, unknown>]))
+
   return (
-    <Placeholder title="Playground" description="Simulate a source without touching the real one.">
-      Send a simulated Telegram message or call, a chat line or a companion event through the front, and watch the reply, tool calls and brain hand-offs as a conversation.
-    </Placeholder>
+    <>
+      <PageHeader title="Playground" description="Try an operator's assistant without the gateways: deliveries come back here, and its conversations are flagged playground." />
+      <Card mb="md" p="sm">
+        <Group justify="space-between" align="flex-end">
+          <Group gap="sm" align="flex-end">
+            <Select label="Operator" w={180} data={(operators.data ?? []).map((o) => o.id)} value={operator} allowDeselect={false}
+              onChange={(v) => { setPicked(v); start.reset() }} />
+            <Switch label="Brain" checked={info ? info.brain : brain} disabled={!!info} onChange={(e) => setBrain(e.currentTarget.checked)}
+              description={info ? 'Restart to change' : brain ? 'Runs tasks' : 'Shows tasks only'} />
+          </Group>
+          <Group gap="xs">
+            {info ? (
+              <>
+                <Badge color="location" variant="dot">running since {fmtAgo(info.started_at)}</Badge>
+                <Badge color={stream === 'live' ? 'location' : stream === 'ended' ? 'gray' : 'time'} variant="light">stream {stream}</Badge>
+                <Button variant="default" leftSection={<IconRefresh size={14} />} loading={restart.isPending} disabled={busy}
+                  onClick={() => { setBrain(info.brain); restart.mutate() }}>Restart</Button>
+                <Button color="urgent" variant="light" leftSection={<IconPlayerStop size={14} />} loading={stop.isPending} onClick={() => stop.mutate()}>Stop</Button>
+              </>
+            ) : (
+              <Button leftSection={<IconPlayerPlay size={14} />} disabled={!operator} loading={start.isPending} onClick={() => start.mutate()}>Start</Button>
+            )}
+          </Group>
+        </Group>
+        <Alert mt="sm" color="time" icon={<IconAlertTriangle size={16} />} p="xs">
+          <Text size="xs">
+            Every turn is a real model call and costs money. {(info ? info.brain : brain) ? (
+              <>With the brain on, its sessions use the operator&apos;s <b>real MCP servers</b>{info?.mcp?.length ? <> ({info.mcp.join(', ')})</> : null}: what it does there really happens.</>
+            ) : 'With the brain off, tasks are shown instead of run.'} Starting reads the stored setup; restart after a configuration change.
+          </Text>
+        </Alert>
+        <ProblemAlert error={start.error ?? stop.error ?? restart.error} />
+        <ErrorAlert error={runs.error ?? operators.error} />
+      </Card>
+
+      {runs.isPending && <Skeleton h={300} />}
+      {runs.data && !info && (
+        <Text c="dimmed" size="sm" ta="center" py="xl">{operator ? `The playground for ${operator} is not running. Start it to send messages.` : 'There are no operators.'}</Text>
+      )}
+      {info && operator && (
+        <Grid gutter="md">
+          <Grid.Col span={{ base: 12, xl: 8 }}>
+            {state.ended && <Alert color="gray" mb="sm">This run has stopped.</Alert>}
+            <SimpleGrid cols={{ base: 1, md: 2 }}>
+              {info.sources.map((s) => (
+                <SourcePane key={s} operator={operator} source={s} summary={docs.get(s)?.summary as string | undefined} style={paneStyle(docs.get(s))}
+                  lines={state.panes[s] ?? []} live={info.live.includes(s)} busy={busy} setBusy={setBusy} dispatch={dispatch} />
+              ))}
+            </SimpleGrid>
+            {Object.keys(state.panes).filter((s) => !info.sources.includes(s)).map((s) => (
+              <Text key={s} size="xs" c="dimmed" mt="xs">Delivered to {s}, which has no pane: {state.panes[s].length} line(s).</Text>
+            ))}
+          </Grid.Col>
+          <Grid.Col span={{ base: 12, xl: 4 }}>
+            <Stack gap="sm">
+              <PlaygroundConversations operator={operator} />
+              <StatusControls key={`${info.started_at}`} info={info} busy={busy} setBusy={setBusy} dispatch={dispatch} />
+              <BrainControls info={info} />
+              <EventLog events={state.events} />
+            </Stack>
+          </Grid.Col>
+        </Grid>
+      )}
+    </>
   )
 }

@@ -1,0 +1,81 @@
+import type { Item } from '@/api/client'
+import { fmtCost, fmtMs } from './format'
+import { dataOf, str } from './timeline'
+
+/** A one-line title and an optional text for any item, for the timeline's compact rows. */
+export function describe(it: Item): { title: string; text?: string } {
+  const d = dataOf(it)
+  switch (it.type) {
+    case 'operator.message':
+      return { title: `Operator on ${it.source || 'a source'}`, text: str(d.text) }
+    case 'brain.note':
+      return { title: `Brain note${d.kind ? ` (${str(d.kind)}${d.urgency ? `, ${str(d.urgency)}` : ''})` : ''}`, text: str(d.text) }
+    case 'front.session':
+      return { title: `Front session started: ${str(d.model)}${d.prompt_ref ? `, prompt ${str(d.prompt_ref)}` : ''}${d.persona ? `, persona ${str(d.persona)}` : ''}` }
+    case 'front.turn':
+      return { title: 'Envelope', text: str(d.envelope) }
+    case 'front.thinking':
+    case 'brain.thinking':
+      return { title: 'Thinking', text: str(d.text) }
+    case 'front.output': {
+      const parts = [`first text ${fmtMs(d.ttft_ms)}`, `total ${fmtMs(d.total_ms)}`, fmtCost(d.cost_usd as number)]
+      return { title: `Output · ${parts.join(' · ')}`, text: str(d.raw) }
+    }
+    case 'front.rejected':
+      return { title: 'Answer sent back', text: Array.isArray(d.problems) ? d.problems.map(str).join('\n') : str(d.raw) }
+    case 'front.problem':
+      return { title: 'Problem', text: str(d.problem) }
+    case 'runtime.guard': {
+      const b = (d.before ?? {}) as Record<string, unknown>
+      const a = (d.after ?? {}) as Record<string, unknown>
+      return { title: `Guard: ${str(d.rule)}`, text: `${str(b.kind)} → ${str(b.target)} became ${str(a.kind)} → ${str(a.target)}` }
+    }
+    case 'front.block':
+      return { title: blockTitle(d), text: str(d.kind) === 'none' ? str(d.why) : str(d.text) }
+    case 'operator.status':
+      return { title: 'Status changed', text: Object.entries((d.status ?? {}) as Record<string, unknown>).map(([k, v]) => `${k}=${str(v)}`).join(', ') }
+    case 'source.status':
+      return { title: `${it.source || 'Source'} ${d.active ? 'went live' : 'ended'}` }
+    case 'brain.session':
+      return { title: `Session started (${str(d.origin) || 'brain'}${d.ability ? `, ${str(d.ability)}` : ''}${d.routine ? `, routine ${str(d.routine)}` : ''})`, text: str(d.purpose) }
+    case 'brain.wake':
+      return { title: `Woken by ${str(d.origin) || 'something'}${d.subject ? `: ${str(d.subject)}` : ''}${d.ref ? ` (${str(d.ref)})` : ''}`, text: str(d.text) || str(d.note) }
+    case 'brain.route':
+      return { title: `Routed: ${str(d.rule)}` }
+    case 'brain.unrouted':
+      return { title: 'Wake not routed', text: str(d.why) }
+    case 'brain.hold': {
+      const h = (d.hold ?? {}) as Record<string, unknown>
+      return { title: `Hold ${str(d.event)}: ${str(d.kind)}`, text: str(h.note) || str(h.subject) || str(h.name) }
+    }
+    case 'brain.ask_end':
+      return { title: `Question ${str(d.outcome)}`, text: [str(d.question), d.answer ? `Answer: ${str(d.answer)}` : ''].filter(Boolean).join('\n') }
+    case 'brain.turn':
+      return { title: d.resumed ? 'Turn (resumed)' : 'Turn', text: str(d.envelope) }
+    case 'brain.tool_call':
+      return { title: toolName(str(d.name)), text: str(d.output) }
+    case 'brain.turn_end': {
+      const r = (d.result ?? {}) as Record<string, unknown>
+      return { title: `Turn ended · ${fmtCost(r.cost_usd as number)}${typeof r.duration === 'number' ? ` · ${fmtMs(r.duration / 1e6)}` : ''}`, text: str(d.error) || str(r.text) }
+    }
+    case 'brain.problem':
+      return { title: 'Problem', text: [str(d.error) || str(d.refused), Array.isArray(d.mcp) ? d.mcp.map(str).join(', ') : ''].filter(Boolean).join(': ') }
+    case 'brain.end':
+      return { title: `Session ended · ${str(d.turns)} turn${d.turns === 1 ? '' : 's'} · ${fmtCost(d.cost_usd as number)}`, text: str(d.summary) }
+    default:
+      return { title: it.type }
+  }
+}
+
+export function blockTitle(d: Record<string, unknown>): string {
+  const kind = str(d.kind)
+  if (kind === 'task') return `Task for the brain${d.ability ? ` (${str(d.ability)})` : ''}`
+  if (kind === 'none') return 'No reply'
+  return `${kind || 'block'}${d.target ? ` → ${str(d.target)}` : ''}`
+}
+
+/** mcp__server__tool reads as server · tool. */
+export function toolName(n: string): string {
+  const m = /^mcp__(.+?)__(.+)$/.exec(n)
+  return m ? `${m[1]} · ${m[2]}` : n || 'tool'
+}

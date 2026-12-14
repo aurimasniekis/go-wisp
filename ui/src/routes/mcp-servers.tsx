@@ -1,12 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { Placeholder } from '@/components/Placeholder'
+import { ResourcePage } from '@/components/ResourcePage'
 
-export const Route = createFileRoute('/mcp-servers')({ component: McpServers })
+export const Route = createFileRoute('/mcp-servers')({ component: McpServersPage })
 
-function McpServers() {
-  return (
-    <Placeholder title="MCP servers" description="Tool servers passed to the brain and its helpers." hub="configuration">
-      MCP servers configured in the database (from the UI, the API, Terralink or YAML): transport, URL or command, secrets, and which agents get each.
-    </Placeholder>
-  )
+function McpServersPage() {
+  return <ResourcePage kind="mcp_server" />
 }

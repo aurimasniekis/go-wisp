@@ -3,13 +3,14 @@ import { useDisclosure, useLocalStorage } from '@mantine/hooks'
 import { IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLogout, IconMoon, IconSun, IconUserCircle } from '@tabler/icons-react'
 import { Link, useRouterState } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
-import { useMe } from '@/api/queries'
+import { useFeedback, useMe } from '@/api/queries'
 import { onPath, visibleHubs, visibleNav } from '@/lib/nav'
+import { useWatch, type LiveState } from '@/lib/watch'
 import { Logo } from './Logo'
 
-export type LiveState = 'live' | 'connecting' | 'offline'
+export type { LiveState }
 
-/** The change feed's state. The feed (GET /api/v1/watch) comes with the API; until then the shell passes offline. */
+/** The change feed's state (GET /api/v1/watch, followed by useWatch). */
 function LiveIndicator({ state }: { state: LiveState }) {
   const color = state === 'live' ? 'location' : state === 'connecting' ? 'time' : 'gray'
   const label = state === 'live' ? 'Live updates connected' : state === 'connecting' ? 'Connecting to live updates…' : 'Live updates offline'
@@ -55,8 +56,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const me = useMe().data
   const items = visibleNav(me)
   const hubItems = visibleHubs(me)
-  // The open-feedback count comes with the feedback API.
-  const openFeedback = 0
+  const live = useWatch()
+  // Unresolved (open or acknowledged) feedback; a full page reads as its size.
+  const openFeedback = useFeedback({ state: 'unresolved' }, 200).data?.pages[0]?.items.length ?? 0
   const width = collapsed ? 52 : 200
 
   return (
@@ -72,7 +74,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
             <VisuallyHidden hiddenFrom="sm">Wisp</VisuallyHidden>
           </Group>
           <Group gap="sm" wrap="nowrap">
-            <LiveIndicator state="offline" />
+            <LiveIndicator state={live} />
             <Tooltip label={scheme === 'dark' ? 'Light scheme' : 'Dark scheme'}>
               <ActionIcon onClick={() => setColorScheme(scheme === 'dark' ? 'light' : 'dark')} aria-label="Toggle color scheme">
                 {scheme === 'dark' ? <IconSun size={16} /> : <IconMoon size={16} />}
@@ -94,8 +96,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
                   <NavLink key={n.to} component={Link} to={n.to} active={onPath(path, n.to)} label={collapsed ? undefined : n.label}
                     leftSection={<n.icon size={16} stroke={1.6} />} onClick={closeMobile}
                     // Collapsed links show no text, so they are named; expanded ones are named by their visible text.
-                    aria-label={collapsed ? (badge ? `${n.label}, ${openFeedback} open` : n.label) : undefined}
-                    rightSection={badge && !collapsed ? <Badge size="xs" color="time" circle={openFeedback < 10}>{openFeedback}<VisuallyHidden> open</VisuallyHidden></Badge> : undefined} />
+                    aria-label={collapsed ? (badge ? `${n.label}, ${openFeedback} unresolved` : n.label) : undefined}
+                    rightSection={badge && !collapsed ? <Badge size="xs" color="time" circle={openFeedback < 10}>{openFeedback}<VisuallyHidden> unresolved</VisuallyHidden></Badge> : undefined} />
                 )
                 return collapsed ? <Tooltip key={n.to} label={n.label} position="right">{link}</Tooltip> : link
               })}

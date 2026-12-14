@@ -1,12 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { Placeholder } from '@/components/Placeholder'
+import { ResourcePage } from '@/components/ResourcePage'
 
-export const Route = createFileRoute('/status')({ component: Status })
+export const Route = createFileRoute('/status')({ component: StatusPage })
 
-function Status() {
-  return (
-    <Placeholder title="Status" description="What the operator is doing now, as Wisp sees it." hub="configuration">
-      Status providers and the current status: presence, location, focus and calendar, and how each affects replies.
-    </Placeholder>
-  )
+function StatusPage() {
+  return <ResourcePage kind="status_field" />
 }

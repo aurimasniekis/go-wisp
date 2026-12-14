@@ -26,6 +26,7 @@ import { Route as PhrasesRouteImport } from './routes/phrases'
 import { Route as PlaygroundRouteImport } from './routes/playground'
 import { Route as RoutinesRouteImport } from './routes/routines'
 import { Route as SecretsRouteImport } from './routes/secrets'
+import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SourcesRouteImport } from './routes/sources'
 import { Route as StatusRouteImport } from './routes/status'
@@ -120,6 +121,11 @@ const SecretsRoute = SecretsRouteImport.update({
   path: '/secrets',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SettingsRoute = SettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SignInRoute = SignInRouteImport.update({
   id: '/sign-in',
   path: '/sign-in',
@@ -180,6 +186,7 @@ export interface FileRoutesByFullPath {
   '/playground': typeof PlaygroundRoute
   '/routines': typeof RoutinesRoute
   '/secrets': typeof SecretsRoute
+  '/settings': typeof SettingsRoute
   '/sign-in': typeof SignInRoute
   '/sources': typeof SourcesRoute
   '/status': typeof StatusRoute
@@ -207,6 +214,7 @@ export interface FileRoutesByTo {
   '/playground': typeof PlaygroundRoute
   '/routines': typeof RoutinesRoute
   '/secrets': typeof SecretsRoute
+  '/settings': typeof SettingsRoute
   '/sign-in': typeof SignInRoute
   '/sources': typeof SourcesRoute
   '/status': typeof StatusRoute
@@ -235,6 +243,7 @@ export interface FileRoutesById {
   '/playground': typeof PlaygroundRoute
   '/routines': typeof RoutinesRoute
   '/secrets': typeof SecretsRoute
+  '/settings': typeof SettingsRoute
   '/sign-in': typeof SignInRoute
   '/sources': typeof SourcesRoute
   '/status': typeof StatusRoute
@@ -264,6 +273,7 @@ export interface FileRouteTypes {
     | '/playground'
     | '/routines'
     | '/secrets'
+    | '/settings'
     | '/sign-in'
     | '/sources'
     | '/status'
@@ -291,6 +301,7 @@ export interface FileRouteTypes {
     | '/playground'
     | '/routines'
     | '/secrets'
+    | '/settings'
     | '/sign-in'
     | '/sources'
     | '/status'
@@ -318,6 +329,7 @@ export interface FileRouteTypes {
     | '/playground'
     | '/routines'
     | '/secrets'
+    | '/settings'
     | '/sign-in'
     | '/sources'
     | '/status'
@@ -346,6 +358,7 @@ export interface RootRouteChildren {
   PlaygroundRoute: typeof PlaygroundRoute
   RoutinesRoute: typeof RoutinesRoute
   SecretsRoute: typeof SecretsRoute
+  SettingsRoute: typeof SettingsRoute
   SignInRoute: typeof SignInRoute
   SourcesRoute: typeof SourcesRoute
   StatusRoute: typeof StatusRoute
@@ -477,6 +490,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SecretsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/settings': {
+      id: '/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof SettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/sign-in': {
       id: '/sign-in'
       path: '/sign-in'
@@ -554,6 +574,7 @@ const rootRouteChildren: RootRouteChildren = {
   PlaygroundRoute: PlaygroundRoute,
   RoutinesRoute: RoutinesRoute,
   SecretsRoute: SecretsRoute,
+  SettingsRoute: SettingsRoute,
   SignInRoute: SignInRoute,
   SourcesRoute: SourcesRoute,
   StatusRoute: StatusRoute,

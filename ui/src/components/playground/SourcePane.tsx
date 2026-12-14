@@ -1,0 +1,142 @@
+import { Badge, Box, Button, Card, Group, SegmentedControl, Slider, Stack, Text, Textarea, TextInput } from '@mantine/core'
+import { IconPhone, IconPhoneOff, IconSend } from '@tabler/icons-react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
+import { api, unwrap } from '@/api/client'
+import { ProblemAlert } from '@/components/ProblemAlert'
+import { fmtTime } from '@/lib/format'
+import { audioParts, type PaneLine, type PaneStyle, type PgAction } from '@/lib/playground'
+import classes from './Pane.module.css'
+
+const STYLE_LABEL: Record<PaneStyle, string> = { call: 'call', voice: 'voice note', desktop: 'desktop', api: 'API', chat: 'chat' }
+
+/** Spoken text, with its audio tags shown as tags. */
+function Spoken({ text }: { text: string }) {
+  return (
+    <Text size="sm" component="div">
+      {audioParts(text).map((p, i) => (p.tag ? <Badge key={i} size="xs" color="mcp" variant="light" mx={2}>{p.tag}</Badge> : <span key={i}>{p.text}</span>))}
+    </Text>
+  )
+}
+
+function Line({ l, style }: { l: PaneLine; style: PaneStyle }) {
+  if (l.from === 'system') return <div className={classes.sys}>{l.text}</div>
+  const spoken = style === 'voice' || style === 'call' || style === 'desktop'
+  if (l.from === 'operator') {
+    return (
+      <div className={classes.me}>
+        <Text size="sm">{l.text}</Text>
+        <Text size="xs" c="dimmed" ta="right">{fmtTime(l.at)}{l.sttConf !== undefined ? ` · heard ${Math.round(l.sttConf * 100)}%` : ''}</Text>
+      </div>
+    )
+  }
+  return (
+    <div className={classes.it}>
+      {spoken ? <Spoken text={l.text} /> : <Text size="sm">{l.text}</Text>}
+      {l.bubble && <div className={classes.bubble}>{l.bubble}</div>}
+      <Text size="xs" c="dimmed">{fmtTime(l.at)} · {l.kind}{l.note ? ' · from a brain note' : ''}{style === 'voice' && l.kind !== 'call' ? ' · voice note' : ''}</Text>
+    </div>
+  )
+}
+
+/**
+ * One source's pane: what the operator says there and what the assistant delivered there, styled as the source is
+ * (chat, voice note, call, desktop companion, API). A spoken source sends a transcript with a speech-to-text
+ * confidence; a call is started and ended here and takes lines only while it is on.
+ */
+export function SourcePane({ operator, source, summary, style, lines, live, busy, setBusy, dispatch }: {
+  operator: string
+  source: string
+  summary?: string
+  style: PaneStyle
+  lines: PaneLine[]
+  live: boolean
+  busy: boolean
+  setBusy: (b: boolean) => void
+  dispatch: (a: PgAction) => void
+}) {
+  const qc = useQueryClient()
+  const [text, setText] = useState('')
+  const [conf, setConf] = useState(0.95)
+  const [mode, setMode] = useState<'typed' | 'spoken'>(style === 'desktop' ? 'typed' : 'spoken')
+  const end = useRef<HTMLDivElement>(null)
+  const speech = style === 'voice' || style === 'call' || (style === 'desktop' && mode === 'spoken')
+  useEffect(() => end.current?.scrollIntoView?.({ block: 'nearest' }), [lines.length])
+
+  const send = useMutation({
+    mutationFn: async (t: string) => {
+      dispatch({ type: 'sent', source, text: t, sttConf: speech ? conf : undefined, at: new Date().toISOString(), key: `m${Date.now()}` })
+      setBusy(true)
+      return unwrap(await api.POST('/playground/{operator}/send', { params: { path: { operator } }, body: { source, text: t, stt_conf: speech ? conf : undefined } }))
+    },
+    onSuccess: (ev) => {
+      setText('')
+      dispatch({ type: 'event', ev })
+    },
+    onSettled: () => setBusy(false),
+  })
+  const call = useMutation({
+    mutationFn: async (active: boolean) => {
+      setBusy(true)
+      return unwrap(await api.POST('/playground/{operator}/live', { params: { path: { operator } }, body: { source, active } }))
+    },
+    onSuccess: (ev, active) => {
+      dispatch({ type: 'system', source, text: active ? 'Call started' : 'Call ended', at: new Date().toISOString(), key: `c${Date.now()}` })
+      dispatch({ type: 'event', ev })
+      void qc.invalidateQueries({ queryKey: ['playground'] })
+    },
+    onSettled: () => setBusy(false),
+  })
+  const canSend = !!text.trim() && !busy && (style !== 'call' || live)
+  const submit = () => canSend && send.mutate(text.trim())
+
+  return (
+    <Card p="sm" className={`${classes.pane} ${classes[style] ?? ''}`} aria-label={`Source ${source}`} component="section">
+      <Group justify="space-between" mb={4} wrap="nowrap">
+        <Group gap={6} wrap="nowrap">
+          <Text size="sm" fw={600} className="mono">{source}</Text>
+          <Badge variant="default">{STYLE_LABEL[style]}</Badge>
+          {style === 'call' && (live ? <Badge color="location" variant="dot">on a call</Badge> : <Badge color="gray">no call</Badge>)}
+        </Group>
+        {style === 'call' && (
+          <Button size="compact-xs" variant="light" color={live ? 'urgent' : 'location'} loading={call.isPending} disabled={busy && !call.isPending}
+            leftSection={live ? <IconPhoneOff size={12} /> : <IconPhone size={12} />} onClick={() => call.mutate(!live)}>
+            {live ? 'End call' : 'Start call'}
+          </Button>
+        )}
+      </Group>
+      {summary && <Text size="xs" c="dimmed" mb={4} lineClamp={2}>{summary}</Text>}
+      <Box className={classes.lines} role="log" aria-label={`${source} messages`}>
+        {lines.length === 0 && <Text size="xs" c="dimmed" ta="center" mt="lg">Nothing here yet.</Text>}
+        {lines.map((l) => <Line key={l.key} l={l} style={style} />)}
+        <div ref={end} />
+      </Box>
+      <ProblemAlert error={send.error ?? call.error} />
+      <Stack gap={4} mt="xs">
+        {style === 'desktop' && (
+          <SegmentedControl size="xs" value={mode} onChange={(v) => setMode(v as 'typed' | 'spoken')} aria-label={`${source} input`}
+            data={[{ value: 'typed', label: 'Typed' }, { value: 'spoken', label: 'Push to talk' }]} />
+        )}
+        {speech && (
+          <Group gap="xs" wrap="nowrap">
+            <Text size="xs" c="dimmed" w={110}>Heard with {Math.round(conf * 100)}%</Text>
+            <Slider style={{ flex: 1 }} size="xs" min={0.3} max={1} step={0.01} value={conf} onChange={setConf} label={null} aria-label={`${source} speech-to-text confidence`} />
+          </Group>
+        )}
+        <form onSubmit={(e) => { e.preventDefault(); submit() }}>
+          <Group gap="xs" wrap="nowrap" align="flex-end">
+            {style === 'voice' ? (
+              <Textarea style={{ flex: 1 }} autosize minRows={1} maxRows={4} placeholder="The voice note's transcript" aria-label={`Message on ${source}`} value={text}
+                onChange={(e) => setText(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() } }} />
+            ) : (
+              <TextInput style={{ flex: 1 }} aria-label={`Message on ${source}`} value={text} onChange={(e) => setText(e.currentTarget.value)}
+                disabled={style === 'call' && !live}
+                placeholder={style === 'call' ? (live ? 'Say a line of the call' : 'Start the call first') : speech ? 'What you said' : 'Type a message'} />
+            )}
+            <Button type="submit" disabled={!canSend} loading={send.isPending} aria-label={`Send on ${source}`}><IconSend size={14} /></Button>
+          </Group>
+        </form>
+      </Stack>
+    </Card>
+  )
+}

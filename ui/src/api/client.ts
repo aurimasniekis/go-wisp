@@ -2,11 +2,30 @@ import createClient from 'openapi-fetch'
 import type { components, paths } from './schema.gen'
 import { API_PREFIX, sessionMiddleware } from './session'
 
-/** Typed API client; the types are generated from api/openapi.json (`pnpm gen:api`). */
-export const api = createClient<paths>({ baseUrl: API_PREFIX, credentials: 'same-origin' })
+/**
+ * Typed API client; the types are generated from api/openapi.json (`pnpm gen:api`). The base URL is absolute (Request
+ * needs one outside the browser) and fetch is looked up per call, so tests can stub it.
+ */
+export const api = createClient<paths>({
+  baseUrl: `${typeof window === 'undefined' ? 'http://localhost' : window.location.origin}${API_PREFIX}`,
+  credentials: 'same-origin',
+  fetch: (req) => globalThis.fetch(req),
+})
 api.use(sessionMiddleware)
 
 export type Schemas = components['schemas']
+export type Resource = Schemas['ConfigResource']
+export type Conversation = Schemas['Conversation']
+export type ConversationDetail = Schemas['ConversationDetail']
+export type Item = Schemas['TraceItem']
+export type Feedback = Schemas['Feedback']
+export type Thread = Schemas['Thread']
+export type FeedbackState = Feedback['state']
+export type Prompt = Schemas['PromptsPrompt']
+export type PromptVersion = Schemas['PromptsVersion']
+export type DiffLine = Schemas['PromptsLine']
+export type Secret = Schemas['SecretsSecret']
+export type System = Schemas['System']
 
 /**
  * The signed-in account (GET /api/v1/auth/me). Written by hand until the API's OpenAPI document exists; it will come

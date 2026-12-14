@@ -6,7 +6,7 @@ import type { Me } from '@/api/client'
 export type Path =
   | '/' | '/conversations' | '/feedback' | '/playground' | '/brain' | '/audit'
   | '/operators' | '/personas' | '/front' | '/brain-settings' | '/sources' | '/status' | '/abilities' | '/phrases' | '/prompts'
-  | '/mcp-servers' | '/routines'
+  | '/mcp-servers' | '/routines' | '/settings'
   | '/accounts' | '/tokens' | '/secrets'
 
 interface Visibility {
@@ -65,6 +65,7 @@ export const hubs: Hub[] = [
       { to: '/prompts', label: 'Prompts' },
       { to: '/mcp-servers', label: 'MCP servers' },
       { to: '/routines', label: 'Routines' },
+      { to: '/settings', label: 'Settings' },
     ],
   },
   {

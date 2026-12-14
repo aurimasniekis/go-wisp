@@ -1,0 +1,70 @@
+.diff {
+  font-family: var(--wisp-mono);
+  font-size: var(--mantine-font-size-xs);
+  line-height: 1.55;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-md);
+  overflow-x: auto;
+  background: var(--wisp-surface);
+}
+
+.table {
+  border-collapse: collapse;
+  width: 100%;
+  table-layout: fixed;
+}
+
+.num {
+  width: 44px;
+  text-align: right;
+  padding: 0 8px;
+  color: var(--mantine-color-dimmed);
+  user-select: none;
+  vertical-align: top;
+}
+
+.sign {
+  width: 18px;
+  text-align: center;
+  user-select: none;
+  vertical-align: top;
+}
+
+.text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 0 8px;
+  vertical-align: top;
+}
+
+.add {
+  background: var(--mantine-color-location-light);
+}
+
+.add .sign,
+.add .text {
+  color: var(--mantine-color-location-light-color);
+}
+
+.del {
+  background: var(--mantine-color-urgent-light);
+}
+
+.del .sign,
+.del .text {
+  color: var(--mantine-color-urgent-light-color);
+}
+
+.empty {
+  background: var(--mantine-color-default-hover);
+}
+
+.fold td {
+  color: var(--mantine-color-dimmed);
+  background: var(--mantine-color-default-hover);
+  padding: 2px 8px;
+}
+
+.split td.text:nth-of-type(3) {
+  border-right: 1px solid var(--mantine-color-default-border);
+}

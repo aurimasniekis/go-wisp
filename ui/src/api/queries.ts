@@ -1,5 +1,6 @@
-import { useQuery } from '@tanstack/react-query'
-import { getJSON, type Me } from './client'
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { api, getJSON, unwrap, type Me, type Schemas } from './client'
+import { keys } from './keys'
 import { setSession } from './session'
 
 /** The signed-in account. Until sign-in exists the request fails and the shell shows no account. */
@@ -13,5 +14,87 @@ export function useMe() {
     },
     retry: false,
     staleTime: 5 * 60_000,
+  })
+}
+
+export function useSystem() {
+  return useQuery({ queryKey: keys.system, queryFn: async ({ signal }) => unwrap(await api.GET('/system', { signal })) })
+}
+
+/** A kind's resources, in order. */
+export function useResources(kind: string) {
+  return useQuery({
+    queryKey: keys.config(kind),
+    queryFn: async ({ signal }) => unwrap(await api.GET('/config/{kind}', { params: { path: { kind } }, signal })).items,
+  })
+}
+
+export function usePrompts() {
+  return useQuery({ queryKey: keys.prompts, queryFn: async ({ signal }) => unwrap(await api.GET('/prompts', { signal })).items ?? [] })
+}
+
+export function usePrompt(id: string) {
+  return useQuery({ queryKey: keys.prompt(id), queryFn: async ({ signal }) => unwrap(await api.GET('/prompts/{id}', { params: { path: { id } }, signal })) })
+}
+
+export function usePromptDiff(id: string, from: string | null, to: string | null) {
+  return useQuery({
+    queryKey: keys.promptDiff(id, from ?? '', to ?? ''),
+    enabled: !!from && !!to,
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }) => {
+      const d = unwrap(await api.GET('/prompts/{id}/diff', { params: { path: { id }, query: { from: from!, to: to! } }, signal }))
+      return { ...d, lines: d.lines ?? [] }
+    },
+  })
+}
+
+export function useSecrets() {
+  return useQuery({ queryKey: keys.secrets, queryFn: async ({ signal }) => unwrap(await api.GET('/secrets', { signal })).items })
+}
+
+export interface ConversationFilters {
+  operator?: string
+  source?: string
+  origin?: 'operator' | 'call' | 'brain' | 'event' | 'api'
+  state?: 'open' | 'ended'
+  problems?: boolean
+  feedback?: boolean
+  playground?: 'true' | 'false'
+}
+
+/** Conversations, newest first, a page at a time (`next_before`). */
+export function useConversations(filters: ConversationFilters, limit = 50) {
+  return useInfiniteQuery({
+    queryKey: keys.conversations({ ...filters, limit }),
+    initialPageParam: '',
+    getNextPageParam: (last: { next_before?: string }) => last.next_before || undefined,
+    queryFn: async ({ pageParam, signal }): Promise<Schemas['ListConversation']> =>
+      unwrap(await api.GET('/conversations', { params: { query: { ...filters, limit, before: pageParam || undefined } }, signal })),
+  })
+}
+
+export function useConversation(id: string) {
+  return useQuery({
+    queryKey: keys.conversation(id),
+    queryFn: async ({ signal }) => unwrap(await api.GET('/conversations/{id}', { params: { path: { id } }, signal })),
+  })
+}
+
+export type FeedbackStateFilter = 'open' | 'acknowledged' | 'resolved' | 'wont_fix' | 'unresolved'
+
+export interface FeedbackFilters {
+  conversation?: string
+  state?: FeedbackStateFilter
+}
+
+/** Feedback threads (comments with their replies), newest first, a page at a time. */
+export function useFeedback(filters: FeedbackFilters, limit = 50) {
+  return useInfiniteQuery({
+    queryKey: keys.feedback({ ...filters, limit }),
+    initialPageParam: '',
+    getNextPageParam: (last: { next_before?: string }) => last.next_before || undefined,
+    queryFn: async ({ pageParam, signal }): Promise<Schemas['ListThread']> =>
+      unwrap(await api.GET('/feedback', { params: { query: { ...filters, limit, before: pageParam || undefined } }, signal })),
   })
 }

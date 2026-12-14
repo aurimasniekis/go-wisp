@@ -1,12 +1,146 @@
+import { ActionIcon, Alert, Badge, Button, Group, Modal, PasswordInput, Stack, Text, TextInput, Tooltip } from '@mantine/core'
+import { IconKey, IconLock, IconPencil, IconPlus, IconTrash } from '@tabler/icons-react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { Placeholder } from '@/components/Placeholder'
+import { useState } from 'react'
+import { api, check, ifMatch, unwrap, type Secret } from '@/api/client'
+import { keys } from '@/api/keys'
+import { useSecrets, useSystem } from '@/api/queries'
+import { ConfirmModal } from '@/components/ConfirmModal'
+import { DataTable, type ColumnDef } from '@/components/DataTable'
+import { ErrorAlert } from '@/components/ErrorAlert'
+import { PageHeader } from '@/components/PageHeader'
+import { ProblemAlert } from '@/components/ProblemAlert'
+import { fmtAgo, fmtDateTime } from '@/lib/format'
+import { notifyOk } from '@/lib/notify'
 
 export const Route = createFileRoute('/secrets')({ component: Secrets })
 
+/** A secret's name is an environment variable's: MCP server definitions refer to it as ${NAME}. */
+const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
+
+type Dialog = { mode: 'new' } | { mode: 'edit'; secret: Secret } | { mode: 'delete'; secret: Secret } | null
+
 function Secrets() {
+  const sys = useSystem()
+  const q = useSecrets()
+  const [dialog, setDialog] = useState<Dialog>(null)
+  const off = sys.data && !sys.data.secrets
+
+  const columns: ColumnDef<Secret>[] = [
+    { header: 'Name', accessorKey: 'name', cell: (c) => <Text className="mono" size="sm">{c.getValue<string>()}</Text> },
+    { header: 'Description', accessorKey: 'description', cell: (c) => <Text size="sm" c={c.getValue() ? undefined : 'dimmed'}>{c.getValue<string>() || '—'}</Text> },
+    { header: 'Version', accessorKey: 'version', size: 80, cell: (c) => <Badge variant="default">v{c.getValue<number>()}</Badge> },
+    {
+      header: 'Rotated', accessorKey: 'rotated_at', size: 150,
+      cell: (c) => <Tooltip label={fmtDateTime(c.getValue<string>())}><Text size="xs" c="dimmed">{fmtAgo(c.getValue<string>())}</Text></Tooltip>,
+    },
+    { header: 'Changed by', accessorKey: 'updated_by', size: 110, cell: (c) => <Text size="xs" c="dimmed">{c.getValue<string>() || '—'}</Text> },
+    {
+      id: 'actions', header: '', size: 80, enableSorting: false,
+      cell: (c) => (
+        <Group gap={2} wrap="nowrap" justify="flex-end">
+          <Tooltip label="Edit or rotate">
+            <ActionIcon aria-label={`Edit or rotate ${c.row.original.name}`} onClick={() => setDialog({ mode: 'edit', secret: c.row.original })}><IconPencil size={14} /></ActionIcon>
+          </Tooltip>
+          <Tooltip label="Delete">
+            <ActionIcon color="urgent" aria-label={`Delete ${c.row.original.name}`} onClick={() => setDialog({ mode: 'delete', secret: c.row.original })}><IconTrash size={14} /></ActionIcon>
+          </Tooltip>
+        </Group>
+      ),
+    },
+  ]
+
   return (
-    <Placeholder title="Secrets" description="Encrypted credentials used by sources, MCP servers and abilities." hub="access">
-      Secrets stored encrypted in the database: name, where each is used and when it was last rotated. Values are write-only.
-    </Placeholder>
+    <>
+      <PageHeader title="Secrets" description="Sealed values for MCP servers (${NAME}) and the brain's credential. Values are write-only: they are never shown again."
+        hub="access" actions={<Button leftSection={<IconPlus size={14} />} disabled={!!off} onClick={() => setDialog({ mode: 'new' })}>New secret</Button>} />
+      {off && (
+        <Alert color="time" icon={<IconLock size={16} />} title="Secrets are off" mb="md">
+          The server has no key-encryption key, so it cannot seal values. Start <Text span className="mono">wisp serve</Text> with
+          {' '}<Text span className="mono">WISP_KEK_FILE</Text> (a file, mode 0400, kept outside the data directory) or <Text span className="mono">WISP_KEK</Text>;
+          {' '}<Text span className="mono">--dev</Text> creates one next to the database. Until then MCP servers read their values from the environment.
+        </Alert>
+      )}
+      <ErrorAlert error={q.error ?? sys.error} />
+      <DataTable view="secrets" data={q.data ?? []} columns={columns} caption="Secrets" getRowId={(s) => s.name} defaultSort={[{ id: 'name', desc: false }]}
+        empty={q.isPending ? 'Loading…' : off ? 'Secrets are off.' : 'No secrets yet.'} filterLabel="Filter secrets" />
+      <SecretDialog key={dialog?.mode === 'edit' ? dialog.secret.name : dialog?.mode ?? 'closed'} dialog={dialog?.mode === 'delete' ? null : dialog}
+        onClose={() => setDialog(null)} />
+      {dialog?.mode === 'delete' && <DeleteSecret secret={dialog.secret} onClose={() => setDialog(null)} />}
+    </>
+  )
+}
+
+/** Create a secret, or change one's description and (optionally) rotate its value. The value never leaves this form. */
+function SecretDialog({ dialog, onClose }: { dialog: Exclude<Dialog, { mode: 'delete' }>; onClose: () => void }) {
+  const qc = useQueryClient()
+  const editing = dialog?.mode === 'edit' ? dialog.secret : undefined
+  const [name, setName] = useState(editing?.name ?? '')
+  const [description, setDescription] = useState(editing?.description ?? '')
+  const [value, setValue] = useState('')
+  const nameError = name && !SECRET_NAME.test(name) ? 'An environment variable name: letters, digits and _' : undefined
+
+  const save = useMutation({
+    mutationFn: async () => {
+      const res = await api.PUT('/secrets/{name}', {
+        params: { path: { name }, header: editing ? { 'If-Match': ifMatch(editing.revision) } : {} },
+        // An empty value field on an edit keeps the stored value.
+        body: { description, ...(value ? { value } : {}) },
+      })
+      return unwrap(res)
+    },
+    onSuccess: (s) => {
+      setValue('')
+      notifyOk(editing ? (value ? `Rotated ${s.name} to v${s.version}` : `Saved ${s.name}`) : `Created ${s.name}`)
+      void qc.invalidateQueries({ queryKey: keys.secrets })
+      onClose()
+    },
+  })
+  const close = () => {
+    setValue('')
+    onClose()
+  }
+  const ok = editing ? true : !!name && !nameError && !!value
+
+  return (
+    <Modal opened={dialog !== null} onClose={close} title={editing ? <>Secret <Text span className="mono" fw={600}>{editing.name}</Text></> : 'New secret'}>
+      <form onSubmit={(e) => { e.preventDefault(); if (ok) save.mutate() }}>
+        <Stack gap="sm">
+          {!editing && (
+            <TextInput label="Name" required className="mono" value={name} error={nameError} autoFocus autoComplete="off"
+              description="Refer to it as ${NAME} in an MCP server's definition." onChange={(e) => setName(e.currentTarget.value)} />
+          )}
+          <TextInput label="Description" value={description} maxLength={500} onChange={(e) => setDescription(e.currentTarget.value)} />
+          <PasswordInput label={editing ? 'New value' : 'Value'} required={!editing} value={value} leftSection={<IconKey size={14} />}
+            autoComplete="new-password" spellCheck={false} onChange={(e) => setValue(e.currentTarget.value)}
+            description={editing ? `Leave empty to keep version ${editing.version}; a new value rotates it.` : 'Sealed on the server and never shown again.'} />
+          <ProblemAlert error={save.error} onReload={editing ? close : undefined} />
+          <Group justify="flex-end" gap="xs">
+            <Button variant="default" onClick={close}>Cancel</Button>
+            <Button type="submit" loading={save.isPending} disabled={!ok}>{editing ? (value ? 'Rotate and save' : 'Save') : 'Create'}</Button>
+          </Group>
+        </Stack>
+      </form>
+    </Modal>
+  )
+}
+
+function DeleteSecret({ secret, onClose }: { secret: Secret; onClose: () => void }) {
+  const qc = useQueryClient()
+  const del = useMutation({
+    mutationFn: async () => check(await api.DELETE('/secrets/{name}', { params: { path: { name: secret.name }, header: { 'If-Match': ifMatch(secret.revision) } } })),
+    onSuccess: () => {
+      notifyOk(`Deleted ${secret.name}`)
+      void qc.invalidateQueries({ queryKey: keys.secrets })
+      onClose()
+    },
+  })
+  return (
+    <ConfirmModal opened onClose={onClose} title={<>Delete <Text span className="mono" fw={600}>{secret.name}</Text>?</>} confirmLabel="Delete" color="urgent"
+      loading={del.isPending} onConfirm={() => del.mutate()}>
+      <Text size="sm">Anything that refers to ${'{'}{secret.name}{'}'} will look for it in the process environment instead, and stop if it is not there.</Text>
+      <ProblemAlert error={del.error} />
+    </ConfirmModal>
   )
 }

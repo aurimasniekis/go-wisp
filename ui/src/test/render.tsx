@@ -1,0 +1,84 @@
+import { MantineProvider } from '@mantine/core'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
+import { render } from '@testing-library/react'
+import { vi } from 'vitest'
+import { routeTree } from '@/routeTree.gen'
+import { cssVariablesResolver, theme } from '@/theme/theme'
+
+/** Renders the app at `path` with a fresh cache. */
+export function renderAt(path: string) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const router = createRouter({ routeTree, context: { queryClient }, history: createMemoryHistory({ initialEntries: [path] }) })
+  render(
+    <MantineProvider theme={theme} cssVariablesResolver={cssVariablesResolver} defaultColorScheme="dark">
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </MantineProvider>,
+  )
+  return router
+}
+
+export interface Call {
+  method: string
+  path: string
+  body: unknown
+  headers: Headers
+}
+
+type Handler = ((c: Call) => unknown) | object
+
+/**
+ * Stubs fetch with handlers keyed by "METHOD /path" (the path after /api/v1, without the query). A handler is a JSON
+ * body, or a function of the call that returns one or a Response; anything unhandled answers 404 as a problem. /auth/me answers 401, as it does until
+ * sign-in exists. Returns the calls made.
+ */
+export function mockApi(handlers: Record<string, Handler>): Call[] {
+  const calls: Call[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = input instanceof Request ? input : new Request(new URL(String(input), 'http://localhost'), init)
+    const url = new URL(req.url)
+    const path = url.pathname.replace(/^\/api\/v1/, '')
+    const text = req.method === 'GET' ? '' : await req.text()
+    const call = { method: req.method, path: `${path}${url.search}`, body: text ? JSON.parse(text) : undefined, headers: req.headers }
+    calls.push(call)
+    if (path === '/auth/me') return new Response(null, { status: 401 })
+    const h = handlers[`${req.method} ${path}`]
+    if (!h) return Response.json({ status: 404, title: 'Not Found', detail: `no mock for ${req.method} ${path}` }, { status: 404, headers: { 'Content-Type': 'application/problem+json' } })
+    const out = typeof h === 'function' ? (h as (c: Call) => unknown)(call) : h
+    return out instanceof Response ? out : Response.json(out ?? {})
+  }))
+  return calls
+}
+
+/** An EventSource the test drives: `emit` delivers a named event to the latest instance. */
+export class FakeEventSource {
+  static instances: FakeEventSource[] = []
+  static readonly CONNECTING = 0
+  static readonly OPEN = 1
+  static readonly CLOSED = 2
+  readyState = 0
+  onopen: (() => void) | null = null
+  onerror: (() => void) | null = null
+  private listeners = new Map<string, ((e: MessageEvent) => void)[]>()
+  constructor(readonly url: string) {
+    FakeEventSource.instances.push(this)
+  }
+  addEventListener(type: string, fn: (e: MessageEvent) => void) {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn])
+  }
+  open() {
+    this.readyState = 1
+    this.onopen?.()
+  }
+  emit(type: string, data: unknown) {
+    for (const fn of this.listeners.get(type) ?? []) fn(new MessageEvent(type, { data: JSON.stringify(data) }))
+  }
+  close() {
+    this.readyState = 2
+  }
+  static last(match: string) {
+    return [...FakeEventSource.instances].reverse().find((e) => e.url.includes(match))
+  }
+}

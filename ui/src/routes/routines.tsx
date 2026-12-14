@@ -1,12 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { Placeholder } from '@/components/Placeholder'
+import { ResourcePage } from '@/components/ResourcePage'
 
-export const Route = createFileRoute('/routines')({ component: Routines })
+export const Route = createFileRoute('/routines')({ component: RoutinesPage })
 
-function Routines() {
-  return (
-    <Placeholder title="Routines" description="Work the brain does on a schedule or a trigger." hub="configuration">
-      Routines with their schedule or trigger, prompt, last runs and the conversations they started.
-    </Placeholder>
-  )
+function RoutinesPage() {
+  return <ResourcePage kind="routine" />
 }

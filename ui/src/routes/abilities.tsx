@@ -1,12 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { Placeholder } from '@/components/Placeholder'
+import { ResourcePage } from '@/components/ResourcePage'
 
-export const Route = createFileRoute('/abilities')({ component: Abilities })
+export const Route = createFileRoute('/abilities')({ component: AbilitiesPage })
 
-function Abilities() {
-  return (
-    <Placeholder title="Abilities" description="What Wisp can do." hub="configuration">
-      Abilities and tools, which personas and sources may use each, and their settings.
-    </Placeholder>
-  )
+function AbilitiesPage() {
+  return <ResourcePage kind="ability" />
 }

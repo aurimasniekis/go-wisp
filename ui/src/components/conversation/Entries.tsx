@@ -1,0 +1,181 @@
+import { Badge, Box, Button, Card, Collapse, Group, Stack, Text } from '@mantine/core'
+import { IconAlertTriangle, IconBrain, IconChevronDown, IconChevronRight, IconMessages, IconTool } from '@tabler/icons-react'
+import { useState, type ReactNode } from 'react'
+import type { Item } from '@/api/client'
+import { fmtCost, fmtMs } from '@/lib/format'
+import { blockTitle, describe, toolName } from '@/lib/items'
+import { dataOf, isProblem, str, type BrainThread, type BrainTurn, type FrontTurn } from '@/lib/timeline'
+import { useConversationView } from './context'
+import { ItemRow } from './ItemRow'
+import classes from './Timeline.module.css'
+
+/** A compact row: the item's title and text. */
+export function Line({ item }: { item: Item }) {
+  const { title, text } = describe(item)
+  const bad = isProblem(item)
+  return (
+    <ItemRow item={item} compact>
+      <Text size="xs" fw={600} c={bad ? 'urgent.4' : 'dimmed'}>{title}</Text>
+      {text && <pre className={classes.pre}>{text}</pre>}
+    </ItemRow>
+  )
+}
+
+function Toggle({ open, onClick, children }: { open: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <Button size="compact-xs" variant="subtle" color="gray" onClick={onClick} aria-expanded={open}
+      leftSection={open ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}>{children}</Button>
+  )
+}
+
+const has = (items: Item[], id?: string) => !!id && items.some((i) => i.id === id)
+
+/** What came in: the operator's words, prominent, or a note from the brain. */
+function Input({ item }: { item: Item }) {
+  const d = dataOf(item)
+  const op = item.type === 'operator.message'
+  const conf = typeof d.stt_conf === 'number' && d.stt_conf > 0 && d.stt_conf < 1 ? d.stt_conf : undefined
+  return (
+    <ItemRow item={item}>
+      <Text size="xs" c="dimmed" mb={2}>
+        {op ? `Operator · ${item.source || 'source'}` : `Brain note${d.kind ? ` · ${str(d.kind)}` : ''}${d.urgency ? ` · ${str(d.urgency)}` : ''}`}
+        {conf !== undefined && ` · heard with ${Math.round(conf * 100)}% confidence`}
+      </Text>
+      <Box className={classes.bubbleIn}><Text size="sm">{str(d.text)}</Text></Box>
+    </ItemRow>
+  )
+}
+
+/** What the turn delivered, prominent: the words that went out and where. */
+function Block({ item }: { item: Item }) {
+  const d = dataOf(item)
+  const kind = str(d.kind)
+  if (kind === 'none') {
+    return <ItemRow item={item}><Text size="sm" c="dimmed" fs="italic">No reply{d.why ? `: ${str(d.why)}` : ''}</Text></ItemRow>
+  }
+  return (
+    <ItemRow item={item}>
+      <Text size="xs" c="dimmed" ta="right" mb={2}>{blockTitle(d)}</Text>
+      <Box className={kind === 'task' ? classes.bubbleTask : classes.bubbleOut}>
+        <Text size="sm">{str(d.text)}</Text>
+        {!!d.bubble && <Text size="xs" c="dimmed" mt={4}>Bubble: {str(d.bubble)}</Text>}
+      </Box>
+    </ItemRow>
+  )
+}
+
+export function FrontTurnCard({ turn }: { turn: FrontTurn }) {
+  const { focus } = useConversationView()
+  const [open, setOpen] = useState(() => has(turn.details, focus) || has(turn.turn ? [turn.turn] : [], focus))
+  const outputs = turn.details.filter((i) => i.type === 'front.output')
+  const last = outputs.length ? dataOf(outputs[outputs.length - 1]) : undefined
+  const cost = outputs.reduce((s, o) => s + (Number(dataOf(o).cost_usd) || 0), 0)
+  const actor = turn.turn?.actor ?? turn.first.actor
+  return (
+    <Card p="sm">
+      <Group justify="space-between" mb="xs" gap="xs">
+        <Group gap="xs">
+          <IconMessages size={16} aria-hidden />
+          <Text size="sm" fw={600}>Front turn</Text>
+          {actor.model && <Badge variant="default">{actor.model}</Badge>}
+          {turn.notices.some(isProblem) && <Badge color="urgent" leftSection={<IconAlertTriangle size={12} />}>problem</Badge>}
+        </Group>
+        {last && <Text size="xs" c="dimmed">first text {fmtMs(last.ttft_ms)} · total {fmtMs(last.total_ms)} · {fmtCost(cost)}{outputs.length > 1 ? ` · ${outputs.length} answers` : ''}</Text>}
+      </Group>
+      <Stack gap={4}>
+        {turn.inputs.map((i) => <Input key={i.id} item={i} />)}
+        {turn.blocks.map((i) => <Block key={i.id} item={i} />)}
+        {turn.notices.map((i) => <Line key={i.id} item={i} />)}
+        {(turn.details.length > 0 || turn.turn) && (
+          <>
+            <Group><Toggle open={open} onClick={() => setOpen((o) => !o)}>Details: envelope, thinking, output ({turn.details.length + (turn.turn ? 1 : 0)})</Toggle></Group>
+            <Collapse in={open}>
+              {open && <Stack gap={2} className={classes.rail}>{[...(turn.turn ? [turn.turn] : []), ...turn.details].map((i) => <Line key={i.id} item={i} />)}</Stack>}
+            </Collapse>
+          </>
+        )}
+      </Stack>
+    </Card>
+  )
+}
+
+function ToolCall({ item }: { item: Item }) {
+  const { focus } = useConversationView()
+  const d = dataOf(item)
+  const [open, setOpen] = useState(focus === item.id)
+  const err = d.is_error === true
+  return (
+    <ItemRow item={item} compact>
+      <Group gap={6}>
+        <Toggle open={open} onClick={() => setOpen((o) => !o)}>
+          <Group gap={4} wrap="nowrap"><IconTool size={12} aria-hidden /><Text span size="xs" className="mono">{toolName(str(d.name))}</Text></Group>
+        </Toggle>
+        {err && <Badge color="urgent" size="xs">error</Badge>}
+      </Group>
+      <Collapse in={open}>
+        {open && (
+          <Stack gap={4} className={classes.rail} mt={4}>
+            <Text size="xs" c="dimmed">Input</Text>
+            <pre className={classes.pre}>{JSON.stringify(d.input ?? {}, null, 2)}</pre>
+            <Text size="xs" c={err ? 'urgent.4' : 'dimmed'}>Output</Text>
+            <pre className={classes.pre}>{str(d.output) || '—'}</pre>
+          </Stack>
+        )}
+      </Collapse>
+    </ItemRow>
+  )
+}
+
+function BrainTurnView({ turn, n }: { turn: BrainTurn; n: number }) {
+  const { focus } = useConversationView()
+  const [thinking, setThinking] = useState(() => has(turn.thinking, focus) || has(turn.other, focus))
+  const end = turn.end ? dataOf(turn.end) : undefined
+  const r = (end?.result ?? {}) as Record<string, unknown>
+  return (
+    <Stack gap={2} className={classes.rail}>
+      <Group justify="space-between" gap="xs">
+        <Text size="xs" fw={600}>Turn {n}{turn.turn && dataOf(turn.turn).resumed ? ' (resumed)' : ''}</Text>
+        {end && <Text size="xs" c="dimmed">{fmtCost(r.cost_usd as number)}{typeof r.duration === 'number' ? ` · ${fmtMs(r.duration / 1e6)}` : ''} · {turn.tools.length} tool call{turn.tools.length === 1 ? '' : 's'}</Text>}
+      </Group>
+      {turn.turn && <Line item={turn.turn} />}
+      {(turn.thinking.length > 0 || turn.other.length > 0) && (
+        <>
+          <Group><Toggle open={thinking} onClick={() => setThinking((o) => !o)}>Thinking and more ({turn.thinking.length + turn.other.length})</Toggle></Group>
+          <Collapse in={thinking}>{thinking && [...turn.thinking, ...turn.other].map((i) => <Line key={i.id} item={i} />)}</Collapse>
+        </>
+      )}
+      {turn.tools.map((i) => <ToolCall key={i.id} item={i} />)}
+      {turn.notes.map((i) => <Input key={i.id} item={i} />)}
+      {turn.problems.map((i) => <Line key={i.id} item={i} />)}
+      {turn.end && <Line item={turn.end} />}
+    </Stack>
+  )
+}
+
+export function BrainThreadCard({ thread }: { thread: BrainThread }) {
+  const s = thread.session ? dataOf(thread.session) : {}
+  const problems = thread.problems.length + thread.turns.reduce((n, t) => n + t.problems.length + t.tools.filter(isProblem).length, 0)
+  return (
+    <Card p="sm" style={{ borderColor: 'var(--mantine-color-mcp-light)' }}>
+      <Group justify="space-between" mb="xs" gap="xs">
+        <Group gap="xs">
+          <IconBrain size={16} aria-hidden />
+          <Text size="sm" fw={600}>Brain session</Text>
+          {!!s.origin && <Badge color="mcp">{str(s.origin)}</Badge>}
+          {!!s.ability && <Badge variant="default">{str(s.ability)}</Badge>}
+          {!!s.routine && <Badge variant="default">routine {str(s.routine)}</Badge>}
+          {problems > 0 && <Badge color="urgent" leftSection={<IconAlertTriangle size={12} />}>{problems} problem{problems === 1 ? '' : 's'}</Badge>}
+          {thread.end ? <Badge color="gray">ended</Badge> : <Badge color="location" variant="dot">running</Badge>}
+        </Group>
+        <Text size="xs" c="dimmed" className="mono" title={thread.thread}>thread {thread.thread.slice(-8)}</Text>
+      </Group>
+      <Stack gap={6}>
+        {thread.session && <Line item={thread.session} />}
+        {thread.events.map((i) => <Line key={i.id} item={i} />)}
+        {thread.turns.map((t, i) => <BrainTurnView key={t.span} turn={t} n={i + 1} />)}
+        {thread.problems.map((i) => <Line key={i.id} item={i} />)}
+        {thread.end && <Line item={thread.end} />}
+      </Stack>
+    </Card>
+  )
+}

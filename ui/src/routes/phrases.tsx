@@ -1,12 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { Placeholder } from '@/components/Placeholder'
+import { ResourcePage } from '@/components/ResourcePage'
 
-export const Route = createFileRoute('/phrases')({ component: Phrases })
+export const Route = createFileRoute('/phrases')({ component: PhrasesPage })
 
-function Phrases() {
-  return (
-    <Placeholder title="Phrases" description="Fixed lines for common moments." hub="configuration">
-      Pre-written phrases and voice lines by moment and persona, with previews.
-    </Placeholder>
-  )
+function PhrasesPage() {
+  return <ResourcePage kind="phrase_list" />
 }

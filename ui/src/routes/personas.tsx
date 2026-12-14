@@ -1,12 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { Placeholder } from '@/components/Placeholder'
+import { ResourcePage } from '@/components/ResourcePage'
 
-export const Route = createFileRoute('/personas')({ component: Personas })
+export const Route = createFileRoute('/personas')({ component: PersonasPage })
 
-function Personas() {
-  return (
-    <Placeholder title="Personas" description="Who Wisp is: voice, character and behavior." hub="configuration">
-      The persona bundles: profile, voice, prompts and assets, and which one is active.
-    </Placeholder>
-  )
+function PersonasPage() {
+  return <ResourcePage kind="persona" />
 }

@@ -1,0 +1,47 @@
+.item {
+  border-radius: var(--mantine-radius-sm);
+  scroll-margin-top: 60px;
+}
+
+.focus {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+}
+
+.bubbleIn,
+.bubbleOut,
+.bubbleTask {
+  padding: 6px 10px;
+  border-radius: var(--mantine-radius-md);
+  max-width: 85%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.bubbleIn {
+  background: var(--mantine-color-default-hover);
+  border: 1px solid var(--mantine-color-default-border);
+}
+
+.bubbleOut {
+  background: var(--mantine-color-indigo-light);
+  margin-left: auto;
+}
+
+.bubbleTask {
+  background: var(--mantine-color-mcp-light);
+  margin-left: auto;
+}
+
+.pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--wisp-mono);
+  font-size: var(--mantine-font-size-xs);
+  margin: 0;
+}
+
+.rail {
+  border-left: 2px solid var(--mantine-color-default-border);
+  padding-left: var(--mantine-spacing-sm);
+}
