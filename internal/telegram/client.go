@@ -24,6 +24,9 @@ type Client interface {
 	SendCallSignalingData(ctx context.Context, callID int32, data []byte) error
 	// Download fetches a file whole and returns its path on disk.
 	Download(ctx context.Context, fileID int32) (string, error)
+	// SendVoiceNote sends an Ogg Opus file as a voice note, with plain
+	// text as its caption, and returns the message's id.
+	SendVoiceNote(ctx context.Context, userID int64, v td.VoiceNote, caption string) (int64, error)
 }
 
 // MediaEvents receive a call's media events. They must not block.
@@ -75,6 +78,18 @@ func (t *tdClient) SendText(ctx context.Context, userID int64, markdown string) 
 		ft = td.Plain(markdown) // not valid MarkdownV2: send it as it is
 	}
 	m, err := t.c.SendText(ctx, userID, ft)
+	return m.ID, err
+}
+
+func (t *tdClient) SendVoiceNote(ctx context.Context, userID int64, v td.VoiceNote, caption string) (int64, error) {
+	if err := t.c.OpenPrivateChat(ctx, userID); err != nil {
+		return 0, err
+	}
+	if caption != "" {
+		ft := td.Plain(caption)
+		v.Caption = &ft
+	}
+	m, err := t.c.SendVoiceNote(ctx, userID, v)
 	return m.ID, err
 }
 

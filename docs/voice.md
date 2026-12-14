@@ -76,7 +76,7 @@ seeded from a list of typical lines (`wisp voice seed`).
 
 Audio is stored outside the database, content-addressed (go-x `objstore` `CAS` on local disk under
 `<data>/audio`; the same bytes are stored once). The `audio` table holds what points at it: id, SHA-256, format
-(`wav` for PCM; `ogg` for Opus once go-x `audio/oggopus` is released), sample rate, duration, size and when it
+(`wav`: voice notes are encoded from it when sent, not stored as Opus), sample rate, duration, size and when it
 was made. `GET /api/v1/audio/{id}` serves it with ranges (area `audio`), so the console plays it.
 
 Only text to speech is stored: what she said. What the operator says (voice notes, call audio) is transcribed and
@@ -145,10 +145,14 @@ the text only.
 
 ## Voice notes
 
-- **In:** the note is decoded to PCM and transcribed with the `Transcriber`; the transcript is a message on
-  `telegram_voice` with its confidence.
-- **Out:** a reply on `telegram_voice` is spoken as one whole line (lookup first), encoded as OGG/Opus and sent
-  as a voice note. The same text, without audio tags, goes to the chat too, so the chat stays readable.
+Ogg Opus is go-x `oggopus` (pure Go, no cgo).
 
-Both need OGG/Opus (go-x `audio/oggopus`, requested). Until then a voice note gets a short text reply saying
-voice notes are not set up, and replies on `telegram_voice` go to its text companion.
+- **In:** the note is downloaded (up to 20 MiB, 10 minutes of audio), decoded to 16 kHz mono PCM and transcribed
+  with the `Transcriber` (the fallback taking over); the transcript is a message on `telegram_voice`. The audio is
+  not kept. A note that can't be opened, or has no words, gets a short line in the chat; with speech to text off
+  or down, the `stt_down` line.
+- **Out:** a reply on `telegram_voice` is spoken as one whole line (lookup first), encoded as a Telegram voice
+  note (Ogg Opus, its duration and waveform) and sent with the text, audio tags taken out, as its caption, so
+  the chat stays readable. The file waits in `<data>/telegram/outbox` for TDLib's upload and is removed after an
+  hour. With text to speech off or failing the delivery fails, and the live assistant sends it to the text
+  companion instead.

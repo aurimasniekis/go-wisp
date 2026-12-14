@@ -32,6 +32,7 @@ require (
 	github.com/aurimasniekis/go-x/metrics v0.2.0
 	github.com/aurimasniekis/go-x/netpolicy v0.2.0
 	github.com/aurimasniekis/go-x/objstore v0.1.1
+	github.com/aurimasniekis/go-x/oggopus v0.1.0
 	github.com/aurimasniekis/go-x/pubsub v0.1.0
 	github.com/aurimasniekis/go-x/ratelimit v0.3.0
 	github.com/aurimasniekis/go-x/spa v0.2.0
@@ -78,6 +79,7 @@ require (
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/segmentio/asm v1.1.3 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
+	github.com/thesyncim/gopus v0.2.11 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	golang.org/x/crypto v0.61.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect

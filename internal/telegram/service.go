@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -154,7 +155,7 @@ func (s *Service) Start(ctx context.Context) error {
 		return nil
 	}
 	g := NewGateway(GatewayConfig{Settings: st, Client: sess.Client(), Calls: s.calls, Assistants: s.cfg.Assistants,
-		Voice: s.cfg.Voice, Attachments: s.cfg.Attachments, Log: s.cfg.Log})
+		Voice: s.cfg.Voice, Attachments: s.cfg.Attachments, Outbox: filepath.Join(s.cfg.DataDir, "telegram", "outbox"), Log: s.cfg.Log})
 	gp.Store(g)
 	s.session, s.gateway = sess, g
 	return nil

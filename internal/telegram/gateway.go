@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -12,6 +13,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aurimasniekis/go-x/audio"
+	"github.com/aurimasniekis/go-x/oggopus"
+	"github.com/aurimasniekis/go-x/speech"
 
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/front"
@@ -43,7 +48,7 @@ type Assistants interface {
 // Errors a delivery can fail with; the live assistants then use the
 // source's text companion.
 var (
-	ErrNoVoiceNotes = errors.New("telegram: voice notes can't be sent yet (no Ogg Opus encoder in this build)")
+	ErrNoVoiceNotes = errors.New("telegram: voice notes can't be sent (text to speech is off or down)")
 	ErrNoCall       = errors.New("telegram: no call is going")
 	ErrNotResolved  = errors.New("telegram: the operator's Telegram account is not known")
 )
@@ -58,8 +63,11 @@ type GatewayConfig struct {
 	// Attachments keeps the files operators send; nil passes on only their
 	// captions.
 	Attachments *attachment.Store
-	Log         *slog.Logger
-	Now         func() time.Time
+	// Outbox holds the voice notes being sent until TDLib has uploaded
+	// them; empty: a temporary directory.
+	Outbox string
+	Log    *slog.Logger
+	Now    func() time.Time
 }
 
 // Gateway is the Telegram gateway.
@@ -234,7 +242,8 @@ type incomingContent struct {
 	Video     mediaFile `json:"video"`
 	Animation mediaFile `json:"animation"`
 	VoiceNote struct {
-		Duration int `json:"duration"`
+		Duration int     `json:"duration"`
+		Voice    td.File `json:"voice"`
 	} `json:"voice_note"`
 }
 
@@ -271,7 +280,8 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage) {
 	case "messageVoiceNote":
 		g.emit(op.ID, "", SourceVoice, "telegram.message", map[string]any{"direction": "in", "kind": "voice", "message": int64(m.ID),
 			"duration_s": m.Content.VoiceNote.Duration})
-		g.inbox(op.ID, func() { g.voiceNote(ctx, op, id) })
+		file := m.Content.VoiceNote.Voice
+		g.inbox(op.ID, func() { g.voiceNote(ctx, op, id, file) })
 	default:
 		text := m.Content.Caption.Text
 		g.received(op, id, SourceChat, "file", text)
@@ -382,18 +392,149 @@ func (g *Gateway) problem(operator, source, what string, err error) {
 	g.emit(operator, "", source, "telegram.problem", map[string]any{"what": what, "error": err.Error()})
 }
 
-// voiceNote answers a voice note. Decoding Ogg Opus waits for go-x
-// audio/oggopus: until then, and when speech to text is down, the operator
-// is told in the chat.
-func (g *Gateway) voiceNote(ctx context.Context, op persona.Operator, id string) {
-	text := "I can't listen to voice notes yet. Send me a text instead."
-	if svc := g.cfg.Voice.Get(); svc != nil && !svc.CanHear() && svc.Status().STT.State != voice.StateOff {
-		text = svc.Settings().SystemLine(voice.LineSTTDown)
+// Voice notes: the longest one heard, and the biggest file read.
+const (
+	maxVoiceNote     = 10 * time.Minute
+	maxVoiceNoteFile = 20 << 20
+	// hearRate is the rate a voice note is decoded at for speech to text.
+	hearRate = 16000
+	// outboxKeep is how long a sent voice note's file stays for TDLib's
+	// upload.
+	outboxKeep = time.Hour
+)
+
+// voiceNote hears a voice note and passes its transcript on, on
+// telegram_voice. When it can't be heard the operator is told in the chat.
+func (g *Gateway) voiceNote(ctx context.Context, op persona.Operator, id string, file td.File) {
+	svc := g.cfg.Voice.Get()
+	if svc == nil || !svc.CanHear() {
+		text := "I can't listen to voice notes right now. Send me a text instead."
+		if svc != nil && svc.Status().STT.State != voice.StateOff {
+			text = svc.Settings().SystemLine(voice.LineSTTDown)
+		}
+		g.problem(op.ID, SourceVoice, "voice note not heard", errors.New("speech to text is off or down"))
+		g.tell(ctx, op, text)
+		return
 	}
-	g.problem(op.ID, SourceVoice, "voice note not heard", errors.New("voice notes can't be decoded yet (no Ogg Opus decoder in this build)"))
+	pcm, err := g.fetchVoice(ctx, file)
+	if err != nil {
+		g.problem(op.ID, SourceVoice, "voice note not heard", err)
+		g.tell(ctx, op, "I couldn't open that voice note. Could you send it again, or type it?")
+		return
+	}
+	h, err := svc.Hear(ctx, voice.Target{Operator: op.ID, Source: SourceVoice, Sink: g.sink()}, pcm)
+	if err != nil {
+		g.tell(ctx, op, svc.Settings().SystemLine(voice.LineSTTDown))
+		return
+	}
+	if strings.TrimSpace(h.Text) == "" {
+		g.tell(ctx, op, "I couldn't make out any words in that voice note.")
+		return
+	}
+	g.say(ctx, op, front.Msg{ID: id, Source: SourceVoice, Text: h.Text, At: g.cfg.Now()})
+}
+
+// tell sends the operator a line of the gateway's own in the chat.
+func (g *Gateway) tell(ctx context.Context, op persona.Operator, text string) {
 	if err := g.send(ctx, op, SourceChat, "", text); err != nil {
 		g.problem(op.ID, SourceChat, "send", err)
 	}
+}
+
+// fetchVoice downloads and decodes a voice note.
+func (g *Gateway) fetchVoice(ctx context.Context, file td.File) (audio.PCM, error) {
+	if max(file.Size, file.Expected) > maxVoiceNoteFile {
+		return audio.PCM{}, fmt.Errorf("the voice note is over %d MiB", maxVoiceNoteFile>>20)
+	}
+	dctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	path, err := g.cfg.Client.Download(dctx, file.ID)
+	if err != nil {
+		return audio.PCM{}, fmt.Errorf("download: %w", err)
+	}
+	f, err := os.Open(path) //nolint:gosec // TDLib's own file
+	if err != nil {
+		return audio.PCM{}, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxVoiceNoteFile+1))
+	if err != nil {
+		return audio.PCM{}, err
+	}
+	if len(b) > maxVoiceNoteFile {
+		return audio.PCM{}, fmt.Errorf("the voice note is over %d MiB", maxVoiceNoteFile>>20)
+	}
+	pcm, err := oggopus.Decode(b, oggopus.WithRate(hearRate), oggopus.WithMaxDuration(maxVoiceNote))
+	if err != nil {
+		return audio.PCM{}, fmt.Errorf("decode: %w", err)
+	}
+	return pcm, nil
+}
+
+// sendVoice speaks text and sends it as a voice note, with the text, its
+// audio tags taken out, as the caption.
+func (g *Gateway) sendVoice(ctx context.Context, op persona.Operator, turn, text string) error {
+	svc := g.cfg.Voice.Get()
+	if svc == nil || !svc.CanSpeak() {
+		return ErrNoVoiceNotes
+	}
+	user, ok := g.userID(op.ID)
+	if !ok {
+		return ErrNotResolved
+	}
+	sp, err := svc.Speak(ctx, voice.Target{Operator: op.ID, Source: SourceVoice, Span: turn, Sink: g.sink()}, text)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrNoVoiceNotes, err)
+	}
+	vn, err := oggopus.EncodeVoiceNote(sp.Line.Audio)
+	if err != nil {
+		return fmt.Errorf("telegram: encode the voice note: %w", err)
+	}
+	path, err := g.outbox(vn.OGG)
+	if err != nil {
+		return err
+	}
+	id, err := g.cfg.Client.SendVoiceNote(ctx, user, td.VoiceNote{Path: path, Duration: vn.Duration, Waveform: vn.Waveform},
+		speech.StripTags(text))
+	if err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	g.emit(op.ID, turn, SourceVoice, "telegram.message", map[string]any{"direction": "out", "kind": "voice", "message": id,
+		"duration_s": vn.Duration, "chars": len([]rune(text)), "cached": sp.Cached})
+	return nil
+}
+
+// outbox writes a voice note for TDLib to upload, and removes the ones
+// older than outboxKeep (uploaded long since).
+func (g *Gateway) outbox(ogg []byte) (string, error) {
+	dir := g.cfg.Outbox
+	if dir == "" {
+		dir = filepath.Join(os.TempDir(), "wisp-telegram-outbox")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if ents, err := os.ReadDir(dir); err == nil {
+		for _, e := range ents {
+			if info, err := e.Info(); err == nil && g.cfg.Now().Sub(info.ModTime()) > outboxKeep {
+				_ = os.Remove(filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+	f, err := os.CreateTemp(dir, "voice-*.ogg")
+	if err != nil {
+		return "", err
+	}
+	if _, err := f.Write(ogg); err != nil {
+		_ = f.Close()
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	return f.Name(), nil
 }
 
 // Deliver sends one delivery to the operator.
@@ -402,7 +543,7 @@ func (g *Gateway) Deliver(ctx context.Context, op persona.Operator, d front.Deli
 	case SourceChat:
 		return g.send(ctx, op, SourceChat, turn, d.Text)
 	case SourceVoice:
-		return ErrNoVoiceNotes
+		return g.sendVoice(ctx, op, turn, d.Text)
 	case SourceCall, SourceVideoCall:
 		g.mu.Lock()
 		c := g.byOp[op.ID]

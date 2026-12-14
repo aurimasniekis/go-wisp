@@ -1,6 +1,6 @@
 # Gateways
 
-Status: built, 2026-12-14 (voice notes and video wait for go-x `audio/oggopus` and the avatar).
+Status: built, 2026-12-15 (video waits for the avatar).
 
 A gateway connects a channel (Telegram, the web, the desktop, the API) to the operators' assistants. It turns
 what arrives into Front input (messages, live sources) and carries the Front's deliveries back. The first
@@ -111,7 +111,7 @@ reason). Operators that could not be found are listed on the console page.
 | Source | In | Out |
 |---|---|---|
 | `telegram_chat` | text messages (and the captions of files) | text messages, Markdown rendered with TDLib's parser |
-| `telegram_voice` | voice notes, transcribed ([voice.md](voice.md)): not yet, see below | voice notes, plus the text: not yet, see below |
+| `telegram_voice` | voice notes, transcribed ([voice.md](voice.md#voice-notes)) | voice notes, with the text as the caption |
 | `telegram_call` | the call's speech, transcribed live | speech in the call |
 | `telegram_video_call` | as `telegram_call` | as `telegram_call`; the video is a still picture until the avatar exists |
 
@@ -131,10 +131,9 @@ reason). Operators that could not be found are listed on the console page.
 - **Hanging up:** either side; the source stops being live and the conversation notes it. A call that fails
   to connect becomes a problem item.
 - **Files** (photos, documents, audio, video, animations): see [Files](#files).
-- **Voice notes** wait for an Ogg Opus decoder and encoder (go-x `audio/oggopus`). Until then a voice note in
-  is answered in the chat ("I can't listen to voice notes yet…", or the `stt_down` line when speech to text is
-  down) with a `telegram.problem` item, and a voice note out fails, so the live assistant sends its text
-  companion (`telegram_chat`) instead.
+- **Voice notes** in are transcribed and passed on as `telegram_voice` messages; out they are spoken and sent
+  as voice notes ([voice.md](voice.md#voice-notes)). One that can't be heard is answered in the chat, with a
+  `telegram.problem` item; one that can't be spoken goes to `telegram_chat` instead.
 - **Video calls** are taken as voice calls; `telegram_video_call` deliveries go to the call like
   `telegram_call`'s.
 

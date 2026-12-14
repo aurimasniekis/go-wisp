@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/aurimasniekis/go-x/audio"
+	"github.com/aurimasniekis/go-x/oggopus"
 	"github.com/aurimasniekis/go-x/speech"
 	"github.com/aurimasniekis/go-x/speech/speechtest"
 
@@ -45,6 +47,7 @@ type fakeClient struct {
 	discarded []int32
 	signals   int
 	files     map[int32]string // id → path, for Download
+	voices    []td.VoiceNote
 }
 
 func (f *fakeClient) SendText(_ context.Context, user int64, text string) (int64, error) {
@@ -54,6 +57,17 @@ func (f *fakeClient) SendText(_ context.Context, user int64, text string) (int64
 		return 0, errors.New("wrong user")
 	}
 	f.sent = append(f.sent, text)
+	return int64(len(f.sent)), nil
+}
+
+func (f *fakeClient) SendVoiceNote(_ context.Context, user int64, v td.VoiceNote, caption string) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if user != samUser {
+		return 0, errors.New("wrong user")
+	}
+	f.voices = append(f.voices, v)
+	f.sent = append(f.sent, "voice: "+caption)
 	return int64(len(f.sent)), nil
 }
 
@@ -109,7 +123,8 @@ func (f *fakeClient) snapshot() fakeClient {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return fakeClient{sent: append([]string(nil), f.sent...), created: append([]int64(nil), f.created...),
-		accepted: append([]int32(nil), f.accepted...), discarded: append([]int32(nil), f.discarded...), signals: f.signals}
+		accepted: append([]int32(nil), f.accepted...), discarded: append([]int32(nil), f.discarded...), signals: f.signals,
+		voices: append([]td.VoiceNote(nil), f.voices...)}
 }
 
 type fakeMedia struct {
@@ -234,8 +249,14 @@ func data(it trace.Item) map[string]any { m, _ := it.Data.(map[string]any); retu
 
 type noTranscriber struct{}
 
-func (noTranscriber) Transcribe(context.Context, audio.PCM) (speech.Transcript, error) {
-	return speech.Transcript{}, errors.New("not used")
+func (noTranscriber) Transcribe(_ context.Context, pcm audio.PCM) (speech.Transcript, error) {
+	providers.mu.Lock()
+	defer providers.mu.Unlock()
+	if providers.heard == "" {
+		return speech.Transcript{}, errors.New("not used")
+	}
+	providers.heardRate = pcm.Rate
+	return speech.Transcript{Text: providers.heard}, nil
 }
 
 var providers struct {
@@ -243,6 +264,9 @@ var providers struct {
 	mu    sync.Mutex
 	synth *speechtest.Synthesizer
 	rec   *speechtest.Recognizer
+	// heard is what voice notes transcribe to; empty fails.
+	heard     string
+	heardRate int
 }
 
 func voiceFor(t *testing.T, s voice.Settings, synth *speechtest.Synthesizer, rec *speechtest.Recognizer) *voice.Holder {
@@ -262,7 +286,7 @@ func voiceFor(t *testing.T, s voice.Settings, synth *speechtest.Synthesizer, rec
 			}})
 	})
 	providers.mu.Lock()
-	providers.synth, providers.rec = synth, rec
+	providers.synth, providers.rec, providers.heard = synth, rec, ""
 	providers.mu.Unlock()
 	db, err := store.Open(t.Context(), store.Options{Path: filepath.Join(t.TempDir(), "wisp.db"), Migrations: migrations.Main(), Extra: migrations.Go()})
 	if err != nil {
@@ -378,7 +402,10 @@ func TestChat(t *testing.T) {
 		return in == 1 && out == 1
 	}
 	eventually(t, "the message items", count)
-	// Voice notes can't go out yet: the live assistants fall back to the chat.
+	// With text to speech failing, a voice note can't go out: the live assistants fall back to the chat.
+	providers.mu.Lock()
+	providers.synth.Err = errors.New("quota exceeded")
+	providers.mu.Unlock()
 	if err := f.g.Deliver(ctx, f.a.Operators()[0], front.Delivery{Target: SourceVoice, Text: "x"}, ""); !errors.Is(err, ErrNoVoiceNotes) {
 		t.Fatalf("voice note: %v", err)
 	}
@@ -604,5 +631,65 @@ func TestFiles(t *testing.T) {
 	}
 	if len(f.a.itemsOf("telegram.problem")) != 1 {
 		t.Errorf("problems: %+v", f.a.itemsOf("telegram.problem"))
+	}
+}
+
+func TestVoiceNotes(t *testing.T) {
+	f := newGateway(t, voiceFor(t, both(), &speechtest.Synthesizer{}, nil))
+	f.g.cfg.Outbox = t.TempDir()
+	providers.mu.Lock()
+	providers.heard = "buy oat milk"
+	providers.mu.Unlock()
+	tone := audio.PCM{Rate: 48000, Samples: make([]int16, 48000)}
+	for i := range tone.Samples {
+		tone.Samples[i] = int16(8000 * math.Sin(float64(i)/10))
+	}
+	ogg, err := oggopus.Encode(tone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "voice.oga")
+	if err := os.WriteFile(path, ogg, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.client.files = map[int32]string{9: path}
+	ctx := t.Context()
+	f.g.Handle(ctx, update("updateNewMessage", map[string]any{"message": map[string]any{"id": 31, "chat_id": samUser,
+		"sender_id": map[string]any{"@type": "messageSenderUser", "user_id": samUser},
+		"content":   map[string]any{"@type": "messageVoiceNote", "voice_note": map[string]any{"duration": 1, "voice": map[string]any{"id": 9, "size": len(ogg)}}}}}))
+	eventually(t, "the transcript", func() bool { return len(f.a.messages()) == 1 })
+	if m := f.a.messages()[0]; m.Source != SourceVoice || m.Text != "buy oat milk" || m.ID != "tg-31" {
+		t.Fatalf("message %+v", m)
+	}
+	providers.mu.Lock()
+	rate := providers.heardRate
+	providers.mu.Unlock()
+	if rate != 16000 {
+		t.Errorf("heard at %d Hz", rate)
+	}
+
+	// Out: spoken, encoded, sent with the text as its caption.
+	if err := f.g.Deliver(ctx, f.a.Operators()[0], front.Delivery{Target: SourceVoice, Text: "[cheerfully] On it."}, "turn-v"); err != nil {
+		t.Fatal(err)
+	}
+	c := f.client.snapshot()
+	if len(c.voices) != 1 || c.sent[len(c.sent)-1] != "voice: On it." || c.voices[0].Duration < 1 || len(c.voices[0].Waveform) == 0 {
+		t.Fatalf("sent %q %+v", c.sent, c.voices)
+	}
+	b, err := os.ReadFile(c.voices[0].Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := oggopus.Probe(b); err != nil {
+		t.Fatalf("not Ogg Opus: %v", err)
+	}
+	var out bool
+	for _, it := range f.a.itemsOf("telegram.message") {
+		if d := data(it); d["direction"] == "out" && d["kind"] == "voice" && it.Span == "turn-v" {
+			out = true
+		}
+	}
+	if !out {
+		t.Error("no voice note item")
 	}
 }

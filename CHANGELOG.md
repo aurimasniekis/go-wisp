@@ -8,6 +8,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Telegram voice notes ([docs/voice.md](docs/voice.md#voice-notes)), with go-x `oggopus`: notes in are
+  transcribed and passed on; replies on `telegram_voice` are spoken and sent as voice notes, captioned with
+  their text.
 - Files from Telegram ([docs/gateways.md](docs/gateways.md#files)): photos, documents, audio and video are kept
   as attachments and named in the message; the brain's `attachment` tool shows images and text files, and
   `start_worker` can give files to a worker. Served to the console, deleted with the conversations.
