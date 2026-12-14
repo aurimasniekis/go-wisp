@@ -109,6 +109,176 @@ export interface paths {
         patch: operations["update-feedback"];
         trace?: never;
     };
+    "/playground": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The running playgrounds */
+        get: operations["list-playgrounds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playground/{operator}/brain/event": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send the brain a Pulse event */
+        post: operations["playground-event"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playground/{operator}/brain/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The brain's sessions with their holds */
+        get: operations["playground-sessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playground/{operator}/brain/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change a Pulse state for the brain */
+        post: operations["playground-state"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playground/{operator}/brain/wake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send the brain an outside system's message */
+        post: operations["playground-wake"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playground/{operator}/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start or end a call on a live source */
+        post: operations["playground-live"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playground/{operator}/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say something on a source; the answer is the turn's event (it also goes to the event stream) */
+        post: operations["playground-send"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playground/{operator}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start an operator's playground with the stored setup, or return the running one */
+        post: operations["start-playground"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playground/{operator}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replace the operator's status */
+        post: operations["playground-status"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playground/{operator}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop an operator's playground */
+        post: operations["stop-playground"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/prompts": {
         parameters: {
             query?: never;
@@ -272,6 +442,62 @@ export interface components {
             field: string;
             message: string;
         };
+        BrainQuestion: {
+            /** Format: date-time */
+            asked: string;
+            default?: string;
+            /** Format: date-time */
+            expires: string;
+            note: string;
+            text: string;
+            urgency: string;
+        };
+        BrainSessionView: {
+            ability?: string;
+            claude_id?: string;
+            /** Format: double */
+            cost_usd: number;
+            error?: string;
+            /** Format: int64 */
+            notes: number;
+            origin: string;
+            purpose: string;
+            question?: components["schemas"]["BrainQuestion"];
+            routine?: string;
+            /** Format: date-time */
+            started: string;
+            state: string;
+            subs?: components["schemas"]["BrainSub"][];
+            summary?: string;
+            thread: string;
+            timers?: components["schemas"]["BrainTimer"][];
+            /** Format: int64 */
+            turns: number;
+            watches?: components["schemas"]["BrainWatch"][];
+        };
+        BrainSub: {
+            filter?: {
+                [key: string]: string;
+            };
+            id: string;
+            note: string;
+            once: boolean;
+            subject: string;
+        };
+        BrainTimer: {
+            /** Format: date-time */
+            at: string;
+            cron?: string;
+            id: string;
+            note: string;
+        };
+        BrainWatch: {
+            cond: string;
+            id: string;
+            name: string;
+            note: string;
+            once: boolean;
+        };
         ConfigResource: {
             /**
              * Format: uri
@@ -371,6 +597,19 @@ export interface components {
             body: string;
             notes?: string;
         };
+        EventInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/EventInBody.json
+             */
+            readonly $schema?: string;
+            data?: {
+                [key: string]: unknown;
+            };
+            /** @description Such as evt.home.door.opened */
+            subject: string;
+        };
         Feedback: {
             /**
              * Format: uri
@@ -434,6 +673,16 @@ export interface components {
             items: components["schemas"]["Conversation"][];
             next_before?: string;
         };
+        ListInfo: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/ListInfo.json
+             */
+            readonly $schema?: string;
+            items: components["schemas"]["PlaygroundInfo"][];
+            next_before?: string;
+        };
         ListPrompt: {
             /**
              * Format: uri
@@ -464,6 +713,16 @@ export interface components {
             items: components["schemas"]["SecretsSecret"][];
             next_before?: string;
         };
+        ListSessionView: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/ListSessionView.json
+             */
+            readonly $schema?: string;
+            items: components["schemas"]["BrainSessionView"][];
+            next_before?: string;
+        };
         ListThread: {
             /**
              * Format: uri
@@ -473,6 +732,78 @@ export interface components {
             readonly $schema?: string;
             items: components["schemas"]["Thread"][];
             next_before?: string;
+        };
+        LiveInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/LiveInBody.json
+             */
+            readonly $schema?: string;
+            active: boolean;
+            source: string;
+        };
+        PlaygroundDeliveryView: {
+            bubble?: string;
+            /** @enum {string} */
+            kind: "reply" | "send" | "call";
+            note: boolean;
+            re?: string;
+            target: string;
+            text: string;
+        };
+        PlaygroundEvent: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/PlaygroundEvent.json
+             */
+            readonly $schema?: string;
+            /** Format: date-time */
+            at: string;
+            /**
+             * @description What started the turn: the page, or the brain's notes
+             * @enum {string}
+             */
+            cause: "message" | "status" | "live" | "note";
+            deliveries: components["schemas"]["PlaygroundDeliveryView"][];
+            error?: string;
+            /** @enum {string} */
+            kind: "turn" | "error";
+            problems: string[];
+            /** Format: int64 */
+            seq: number;
+            tasks: components["schemas"]["PlaygroundTaskView"][];
+            turn?: string;
+        };
+        PlaygroundInfo: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/PlaygroundInfo.json
+             */
+            readonly $schema?: string;
+            /** @description Whether the brain runs; without it tasks are only shown */
+            brain: boolean;
+            live: string[];
+            mcp?: string[];
+            operator: string;
+            sources: string[];
+            /** Format: date-time */
+            started_at: string;
+            states: {
+                [key: string]: string;
+            };
+            status: {
+                [key: string]: string;
+            };
+        };
+        PlaygroundTaskView: {
+            ability?: string;
+            new: boolean;
+            ran: boolean;
+            text: string;
+            thread: string;
         };
         ProblemError: {
             /**
@@ -594,11 +925,59 @@ export interface components {
             /** Format: int64 */
             version: number;
         };
+        SendInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/SendInBody.json
+             */
+            readonly $schema?: string;
+            source: string;
+            /**
+             * Format: double
+             * @description Speech-to-text confidence, for spoken sources
+             */
+            stt_conf?: number;
+            text: string;
+        };
         SetupSeeded: {
             /** Format: date-time */
             at: string;
             from: string;
             hash: string;
+        };
+        StartInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/StartInBody.json
+             */
+            readonly $schema?: string;
+            /** @description Run the brain (its sessions use the operator's real MCP servers) */
+            brain: boolean;
+        };
+        StateInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/StateInBody.json
+             */
+            readonly $schema?: string;
+            /** @description Such as home.away */
+            name: string;
+            value: string;
+        };
+        StatusInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/StatusInBody.json
+             */
+            readonly $schema?: string;
+            /** @description The whole status: place, activity, audio, quiet, ... */
+            status: {
+                [key: string]: string;
+            };
         };
         System: {
             /**
@@ -657,6 +1036,17 @@ export interface components {
             /** Format: date-time */
             ts: string;
             type: string;
+        };
+        WakeInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/WakeInBody.json
+             */
+            readonly $schema?: string;
+            text: string;
+            /** @description A session's thread; empty starts a new session if a routine takes it */
+            thread?: string;
         };
     };
     responses: never;
@@ -975,6 +1365,334 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Feedback"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "list-playgrounds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListInfo"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "playground-event": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EventInBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "playground-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListSessionView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "playground-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StateInBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "playground-wake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WakeInBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "playground-live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LiveInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaygroundEvent"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "playground-send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaygroundEvent"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "start-playground": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaygroundInfo"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "playground-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaygroundEvent"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "stop-playground": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {
