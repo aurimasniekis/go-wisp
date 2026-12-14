@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -118,6 +119,24 @@ type Operator struct {
 	Prefs []string `yaml:"prefs" json:"prefs,omitempty"`
 	// Persona is the id of the persona the assistant uses with them.
 	Persona string `yaml:"persona" json:"persona"`
+	// Zone is their time zone, an IANA name such as Europe/Vilnius; UTC
+	// when empty. Times shown to the Front and the brain are in it.
+	Zone string `yaml:"zone" json:"zone,omitempty"`
+}
+
+// Location returns the operator's time zone.
+func (o Operator) Location() (*time.Location, error) {
+	if o.Zone == "" {
+		return time.UTC, nil
+	}
+	if o.Zone == "Local" {
+		return nil, errors.New("operator: zone must be an IANA name, not Local")
+	}
+	loc, err := time.LoadLocation(o.Zone)
+	if err != nil {
+		return nil, fmt.Errorf("operator: zone: %w", err)
+	}
+	return loc, nil
 }
 
 // Base returns the project's base personality.
@@ -284,6 +303,9 @@ func (o Operator) Validate() error {
 	}
 	if strings.TrimSpace(o.Name) == "" {
 		errs = append(errs, errors.New("operator: name is required"))
+	}
+	if _, err := o.Location(); err != nil {
+		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }

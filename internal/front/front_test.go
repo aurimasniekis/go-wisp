@@ -363,6 +363,33 @@ func TestNoteDefaultAndExpiry(t *testing.T) {
 	}
 }
 
+func TestOperatorZone(t *testing.T) {
+	d := setup.Default()
+	d.Operators = []persona.Operator{{ID: "me", Name: "Sam Rivera", Zone: "Europe/Vilnius"}}
+	c, p, o, err := d.For("me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &script{answers: []string{`<none re="n1" why="test"/>`}}
+	f, err := front.New(front.Config{Catalog: c, Persona: p, Operator: o, Start: s.start, Now: func() time.Time { return at }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := front.Note{ID: "j1", Thread: "job1", Kind: front.NoteAsk, Text: "Which Tom?",
+		At: time.Date(2026, 12, 14, 22, 10, 0, 0, time.UTC), Expires: time.Date(2026, 12, 14, 22, 40, 0, 0, time.UTC)}
+	if _, err := f.Handle(t.Context(), front.Input{Notes: []front.Note{n}}); err != nil {
+		t.Fatal(err)
+	}
+	// 22:10 UTC is past midnight in Vilnius: the expiry is on the note's day.
+	if env := s.last(); !strings.Contains(env, `expires="00:40" at="00:10:00"`) {
+		t.Fatalf("envelope:\n%s", env)
+	}
+	o.Zone = "Mars/Olympus"
+	if _, err := front.New(front.Config{Catalog: c, Persona: p, Operator: o, Start: s.start}); err == nil {
+		t.Fatal("unknown zone accepted")
+	}
+}
+
 // envelopeNote runs one turn with n and returns the envelope the session saw.
 func envelopeNote(t *testing.T, n front.Note) string {
 	t.Helper()

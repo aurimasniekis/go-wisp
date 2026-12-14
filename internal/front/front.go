@@ -154,6 +154,7 @@ type Config struct {
 // run one at a time.
 type Front struct {
 	cfg Config
+	loc *time.Location // the operator's zone: the envelope's times are in it
 	mu  sync.Mutex
 
 	session     Session
@@ -195,7 +196,8 @@ func New(cfg Config) (*Front, error) {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
 	cfg.Operator = cfg.Operator.WithDefaults()
-	return &Front{cfg: cfg, status: Status{}, live: map[string]bool{}}, nil
+	loc, _ := cfg.Operator.Location() // validated above
+	return &Front{cfg: cfg, loc: loc, status: Status{}, live: map[string]bool{}}, nil
 }
 
 // Close ends the session.
@@ -248,6 +250,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		if m.At.IsZero() {
 			m.At = now
 		}
+		m.At = m.At.In(f.loc)
 		f.nMsg++
 		id := "m" + strconv.Itoa(f.nMsg)
 		t.msgs[id], t.order = m, append(t.order, id)
@@ -263,6 +266,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		if n.At.IsZero() {
 			n.At = now
 		}
+		n.At = n.At.In(f.loc)
 		if n.Urgency == "" {
 			n.Urgency = "normal"
 		}
