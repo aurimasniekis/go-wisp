@@ -14,7 +14,7 @@ const (
 	KindSend  = "send"
 	KindCall  = "call"
 	KindNone  = "none"
-	// KindTask hands work to the Mind or the Crew; the operator never sees it.
+	// KindTask hands work to the brain; the operator never sees it.
 	KindTask = "task"
 )
 

@@ -1,5 +1,5 @@
 // Package front is the assistant's voice: one long-lived model session per
-// operator that answers on every source, hands work to the Mind and the Crew
+// operator that answers on every source, hands work to the brain
 // and passes their news on. docs/front.md describes it.
 //
 // Everything the Front knows about the world is data in a Catalog (sources,
@@ -81,7 +81,7 @@ type StatusField struct {
 	Values []StatusValue `yaml:"values,omitempty" json:"values,omitempty"`
 }
 
-// Ability is one kind of work the Mind and the Crew can do. The Front knows
+// Ability is one kind of work the brain can do. The Front knows
 // it without doing it.
 type Ability struct {
 	ID      string `yaml:"id" json:"id"`

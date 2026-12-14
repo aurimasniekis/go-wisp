@@ -37,8 +37,8 @@ type envMsg struct {
 }
 
 type envNote struct {
-	id, thread, kind, urgency, text string
-	at                              time.Time
+	id, thread, kind, urgency, via, text, def string
+	at, expires                               time.Time
 }
 
 func (e envelope) render() string {
@@ -81,8 +81,18 @@ func (e envelope) render() string {
 		if n.thread != "" {
 			thread = fmt.Sprintf(" thread=%q", attr(n.thread))
 		}
-		lines = append(lines, line{n.at, len(lines), fmt.Sprintf("<note id=%q from=\"mind\"%s kind=%q urgency=%q at=%q>%s</note>",
-			attr(n.id), thread, attr(n.kind), attr(n.urgency), n.at.Format(time.TimeOnly), body(n.text))})
+		extra := ""
+		if n.via != "" {
+			extra += fmt.Sprintf(" via=%q", attr(n.via))
+		}
+		if n.def != "" {
+			extra += fmt.Sprintf(" default=%q", attr(n.def))
+		}
+		if !n.expires.IsZero() {
+			extra += fmt.Sprintf(" expires=%q", expiry(n.expires, n.at))
+		}
+		lines = append(lines, line{n.at, len(lines), fmt.Sprintf("<note id=%q from=\"brain\"%s kind=%q urgency=%q%s at=%q>%s</note>",
+			attr(n.id), thread, attr(n.kind), attr(n.urgency), extra, n.at.Format(time.TimeOnly), body(n.text))})
 	}
 	slices.SortStableFunc(lines, func(a, b line) int {
 		return cmp.Or(a.at.Compare(b.at), cmp.Compare(a.order, b.order))
@@ -107,4 +117,14 @@ func attr(s string) string { return attrEscaper.Replace(s) }
 func retryText(problems []string) string {
 	return "<retry>Your last answer was not delivered: " + bodyEscaper.Replace(strings.Join(problems, "; ")) +
 		". Answer the same messages and notes again, complete, in blocks only.</retry>"
+}
+
+// expiry renders when a question expires: the time on the note's day, or
+// the weekday and time on a later day.
+func expiry(t, at time.Time) string {
+	t = t.In(at.Location())
+	if y, m, d := t.Date(); y == at.Year() && m == at.Month() && d == at.Day() {
+		return t.Format("15:04")
+	}
+	return t.Format("Mon 15:04")
 }

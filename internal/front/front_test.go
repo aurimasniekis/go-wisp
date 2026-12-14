@@ -92,7 +92,7 @@ func TestTurn(t *testing.T) {
 	}
 	env := s.last()
 	for _, want := range []string{`<operator place="home" activity="at_desk"/>`, `<msg id="m1" source="telegram_voice" at="09:30:00">send me the plan link</msg>`,
-		`<note id="n1" from="mind" thread="t1" kind="tell" urgency="normal" at="09:30:00">Nightly backup finished.</note>`} {
+		`<note id="n1" from="brain" thread="t1" kind="tell" urgency="normal" at="09:30:00">Nightly backup finished.</note>`} {
 		if !strings.Contains(env, want) {
 			t.Errorf("envelope misses %s:\n%s", want, env)
 		}
@@ -269,7 +269,7 @@ func TestThreads(t *testing.T) {
 	if _, err := f.Handle(t.Context(), front.Input{Notes: []front.Note{{ID: "q1", Thread: job, Kind: front.NoteAsk, Text: "10:00 or 14:00?", At: at}}}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`<started re="m1" thread="t1" ability="calendar"/>`, `<note id="n1" from="mind" thread="t1" kind="ask"`} {
+	for _, want := range []string{`<started re="m1" thread="t1" ability="calendar"/>`, `<note id="n1" from="brain" thread="t1" kind="ask"`} {
 		if !strings.Contains(s.last(), want) {
 			t.Errorf("envelope misses %s:\n%s", want, s.last())
 		}
@@ -346,4 +346,29 @@ func TestParse(t *testing.T) {
 	if b := front.Parse(`<reply to="desktop_voice" re="m1">Hello there<bubble>Hello</bubble></reply>`).Blocks[0]; b.Text != "Hello there" || b.Bubble != "Hello" {
 		t.Errorf("bubble split: %+v", b)
 	}
+}
+
+func TestNoteDefaultAndExpiry(t *testing.T) {
+	at := time.Date(2026, 12, 14, 10, 10, 0, 0, time.UTC)
+	env := envelopeNote(t, front.Note{ID: "j1", Thread: "job1", Kind: front.NoteAsk, Urgency: "normal", Via: "text",
+		Text: "Which Tom?", Default: "Tom Baker", Expires: at.Add(30 * time.Minute), At: at})
+	want := `<note id="n1" from="brain" thread="t1" kind="ask" urgency="normal" via="text" default="Tom Baker" expires="10:40" at="10:10:00">Which Tom?</note>`
+	if !strings.Contains(env, want) {
+		t.Fatalf("envelope:\n%s\nwant %s", env, want)
+	}
+	env = envelopeNote(t, front.Note{ID: "j2", Thread: "job2", Kind: front.NoteAsk, Urgency: "low", Text: "Which day?",
+		Expires: at.Add(24 * time.Hour), At: at})
+	if !strings.Contains(env, `expires="Tue 10:10"`) {
+		t.Fatalf("envelope:\n%s", env)
+	}
+}
+
+// envelopeNote runs one turn with n and returns the envelope the session saw.
+func envelopeNote(t *testing.T, n front.Note) string {
+	t.Helper()
+	f, s, _ := newFront(t, front.Declared, `<none re="n1" why="test"/>`)
+	if _, err := f.Handle(t.Context(), front.Input{Status: front.Status{"place": "home"}, Notes: []front.Note{n}}); err != nil {
+		t.Fatal(err)
+	}
+	return s.last()
 }

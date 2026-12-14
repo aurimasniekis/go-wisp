@@ -72,7 +72,7 @@ type Msg struct {
 	STTConf float64   // speech-to-text confidence, for voice
 }
 
-// Note is news or a question from a job of the Mind or the Crew.
+// Note is news or a question from a brain job.
 type Note struct {
 	// ID is the job's id for the note; deliveries name it in Re.
 	ID string
@@ -80,7 +80,14 @@ type Note struct {
 	Thread  string
 	Kind    string // NoteTell, NoteAsk, NoteCall or NoteHold
 	Urgency string // low, normal (when empty) or high
-	Text    string
+	// Via is the brain's hint for how to reach the operator: text, voice
+	// or call. The Front's rules still decide.
+	Via  string
+	Text string
+	// Default is what the brain does if a question is not answered before
+	// Expires; both are empty for other kinds.
+	Default string
+	Expires time.Time
 	At      time.Time // now when zero
 }
 
@@ -105,7 +112,7 @@ type Delivery struct {
 	Bubble string // desktop bubble, when the source has one
 }
 
-// Task is work for the Mind or the Crew.
+// Task is work for the brain.
 type Task struct {
 	// Re is the Msg or Note id that led to it.
 	Re string
@@ -268,7 +275,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		}
 		t.cause[id] = f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorBrain}, Type: "brain.note", Thread: n.Thread,
 			Data: map[string]any{"id": n.ID, "short": id, "kind": n.Kind, "urgency": n.Urgency, "text": n.Text, "at": n.At}})
-		env.notes = append(env.notes, envNote{id: id, thread: short, kind: n.Kind, urgency: n.Urgency, text: n.Text, at: n.At})
+		env.notes = append(env.notes, envNote{id: id, thread: short, kind: n.Kind, urgency: n.Urgency, via: n.Via, text: n.Text, def: n.Default, expires: n.Expires, at: n.At})
 	}
 	if len(f.status) > 0 && !f.status.Equal(f.shown) {
 		env.status = f.status
