@@ -14,12 +14,13 @@ speech to text, `StreamSynthesizer` and `Synthesizer` for text to speech. Provid
 
 | Provider | Module | Text to speech | Speech to text |
 |---|---|---|---|
-| ElevenLabs | `speech/elevenlabs` (requested) | streaming over Text to Dialogue (`eleven_v4_turbo`, audio tags), whole lines (`eleven_v4`) | Scribe realtime (`scribe_v3_live`, turn prediction), Scribe for recordings |
+| ElevenLabs | `elevenlabs` (provider `elevenlabs`) | streaming over Text to Dialogue (`eleven_v4_turbo`, audio tags), whole lines (`eleven_v4`) | Scribe realtime (`scribe_v3_live`, turn prediction), Scribe for recordings |
 | Deepgram | `speech/deepgram` (requested) | | live (`nova-3`), recordings |
 | OpenAI-compatible | `speech/openai` (requested) | | recordings, made live with `speech.Segmented` and voice activity detection |
 
-Until a provider module is released, voice is off: spoken sources still work with text in the playground, and
-the gateways say so (see below). Each side can have a fallback, through `speech.Resilient`.
+ElevenLabs is built in; Deepgram and OpenAI-compatible speech come when their modules are released. Without a
+provider configured, voice is off: spoken sources still work with text in the playground, and the gateways say
+so (see below). Each side can have a fallback, through `speech.Resilient`.
 
 **Configuration** is the `voice` settings resource:
 
@@ -31,14 +32,14 @@ voice:
     voice: "<voice id>"
     model: eleven_v4_turbo         # streaming (calls); audio tags work
     line_model: eleven_v4          # whole lines (voice notes)
-    settings: {stability: 0.5, similarity: 0.75, style: 0, speed: 1}
+    settings: {stability: 0.5, similarity: 0.75, style: 0, speed: 1}   # Flash and Multilingual only; v3 and v4 ignore them
   stt:
     provider: elevenlabs
     key: ${ELEVENLABS_API_KEY}
     live_model: scribe_v3_live
     model: scribe_v2               # recordings
     language: ""                   # empty: detect
-    fallback: {provider: deepgram, key: ${DEEPGRAM_API_KEY}}
+    # fallback: {provider: deepgram, key: ${DEEPGRAM_API_KEY}}   # once Deepgram's module is released
   down_hangup: 10s                 # on a call with a side down: hang up after the system line
   system_lines:                    # what the persona says when a side is down
     stt_down: "I can't hear you right now: my speech recognition isn't working. Send me a text instead."

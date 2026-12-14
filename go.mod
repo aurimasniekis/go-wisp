@@ -21,6 +21,7 @@ require (
 	github.com/aurimasniekis/go-x/claude/settings v0.4.0
 	github.com/aurimasniekis/go-x/clock v0.1.1
 	github.com/aurimasniekis/go-x/cron v0.1.0
+	github.com/aurimasniekis/go-x/elevenlabs v0.1.0
 	github.com/aurimasniekis/go-x/health v0.2.0
 	github.com/aurimasniekis/go-x/herdr/core v0.4.0
 	github.com/aurimasniekis/go-x/hostexec v0.3.0
@@ -66,6 +67,7 @@ require (
 	github.com/casbin/casbin/v2 v2.135.0 // indirect
 	github.com/casbin/govaluate v1.3.0 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
+	github.com/coder/websocket v1.8.15 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.9 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect

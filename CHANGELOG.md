@@ -8,6 +8,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- ElevenLabs speech ([docs/voice.md](docs/voice.md)), with go-x `elevenlabs`: text to speech for calls
+  (streamed) and voice notes (whole lines), and speech to text live (Scribe realtime) and for recordings.
+  Provider `elevenlabs` in the voice settings.
 - Telegram voice notes ([docs/voice.md](docs/voice.md#voice-notes)), with go-x `oggopus`: notes in are
   transcribed and passed on; replies on `telegram_voice` are spoken and sent as voice notes, captioned with
   their text.
