@@ -355,3 +355,38 @@ func TestRepoClone(t *testing.T) {
 		t.Fatalf("unknown repo: %v", err)
 	}
 }
+
+// TestHookRelay sends a permission request the way `wisp hook` does: over
+// the hooks socket with the worker's own token from its launch secrets.
+func TestHookRelay(t *testing.T) {
+	r := newRig(t, nil)
+	in, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Launch it again to see its launch secrets: the registration is renewed.
+	r.m.hooks.Unregister(in.ID)
+	launch, _, err := r.m.launch(in.ID, in.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := hooks.EnvFromLookup(func(k string) (string, bool) { v, ok := launch.SecretEnv[k]; return v, ok })
+	if err != nil {
+		t.Fatalf("launch secrets lack the hook env: %v", err)
+	}
+	if _, ok := launch.Env[hooks.EnvToken]; ok {
+		t.Fatal("the hook token is in the plain environment")
+	}
+	go func() {
+		ev := r.waitEvent(EventPermission)
+		_ = r.m.Decide(in.ID, ev.Permission.ID, false, false)
+	}()
+	req := `{"hook_event_name":"PermissionRequest","session_id":"s","cwd":"/x","tool_name":"Bash","tool_input":{"command":"rm -rf /"}}`
+	var out strings.Builder
+	if err := hooks.RunHook(t.Context(), env, strings.NewReader(req), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"deny"`) || !strings.Contains(out.String(), "operator said no") {
+		t.Fatalf("answer = %s", out.String())
+	}
+}
