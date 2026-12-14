@@ -449,8 +449,9 @@ The UI uses go-spaceman's stack with go-orbit's colours.
 | `signin.sso` | no | the stored SSO configuration is in use (degraded when it can't be, with the reason) |
 | `front.<operator>`, `brain.<operator>` | no | the live assistant's session is up |
 
-`GET /healthz` and `GET /readyz` answer without sign-in (for a load balancer or container probe) and say only
-`ok` or not. `GET /api/v1/health` (area `health`) has the details, and the console's **Health** page shows them:
+`GET /healthz` and `GET /readyz` answer without sign-in (for a load balancer or container probe): `/healthz`
+says only `ok`; `/readyz` has the overall state and each check's name, state and public code, never the error
+details. `GET /api/v1/health` (area `health`) has the details, and the console's **Health** page shows them:
 each check's state, since when, its last error, and the recent changes.
 
 **Metrics.** go-x `metrics` on a private Prometheus registry with namespace `wisp`: build info, readiness, the
