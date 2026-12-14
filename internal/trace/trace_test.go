@@ -1,0 +1,52 @@
+package trace_test
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
+	"github.com/aurimasniekis/go-wisp/migrations"
+)
+
+func TestDBSinkRoundTrip(t *testing.T) {
+	t.Parallel()
+	db, err := store.Open(t.Context(), store.Options{Path: filepath.Join(t.TempDir(), "wisp.db"), Migrations: migrations.Main()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	sink := trace.NewDBSink(db, nil)
+	at := time.UnixMilli(1_765_000_000_000)
+	first := trace.NewID(at)
+	sink.Emit(trace.Item{ID: first, TS: at, Trace: "op", Actor: trace.Actor{Kind: trace.ActorOperator}, Type: "operator.message",
+		Source: "web_chat", Data: map[string]string{"text": "hi"}})
+	sink.Emit(trace.Item{ID: trace.NewID(at), TS: at, Trace: "op", Span: "s1", CausedBy: []string{first},
+		Actor: trace.Actor{Kind: trace.ActorFront, Model: "haiku"}, Type: "front.block"})
+	sink.Emit(trace.Item{ID: trace.NewID(at), TS: at, Trace: "other", Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "x"})
+	sink.Close()
+
+	items, err := trace.List(t.Context(), db, trace.Query{Trace: "op"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("got %d items, want 2", len(items))
+	}
+	if items[0].Type != "operator.message" || items[1].Type != "front.block" {
+		t.Errorf("order: %s, %s", items[0].Type, items[1].Type)
+	}
+	var data map[string]string
+	if err := json.Unmarshal(items[0].Data.(json.RawMessage), &data); err != nil || data["text"] != "hi" {
+		t.Errorf("data %v, %v", data, err)
+	}
+	if items[1].CausedBy[0] != first || items[1].Actor.Model != "haiku" || !items[1].TS.Equal(at) {
+		t.Errorf("item 2: %+v", items[1])
+	}
+	rest, err := trace.List(t.Context(), db, trace.Query{After: items[1].ID})
+	if err != nil || len(rest) != 1 || rest[0].Trace != "other" {
+		t.Errorf("after: %v, %v", rest, err)
+	}
+}

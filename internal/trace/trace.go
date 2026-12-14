@@ -1,0 +1,224 @@
+// Package trace is the record of everything the assistant does: one ordered
+// list of items per operator. Parts emit items to a Sink as things happen;
+// the SQLite sink keeps them in the items table. "Items" in docs/front.md
+// lists the item types.
+package trace
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/aurimasniekis/go-x/ulid"
+
+	"github.com/aurimasniekis/go-wisp/internal/store"
+)
+
+// ids makes item ids: ULIDs that sort in the order they were made, even
+// within one millisecond.
+var ids ulid.Generator
+
+// NewID returns a new id for time t.
+func NewID(t time.Time) string { return ids.NewAt(t).String() }
+
+// Actor kinds.
+const (
+	ActorOperator = "operator"
+	ActorFront    = "front"
+	ActorRuntime  = "runtime"
+	ActorBrain    = "brain"
+)
+
+// Actor is who did what an item records.
+type Actor struct {
+	Kind    string `json:"kind"`
+	ID      string `json:"id,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Session string `json:"session,omitempty"`
+}
+
+// Item is one thing that happened.
+type Item struct {
+	ID string    `json:"id"`
+	TS time.Time `json:"ts"`
+	// Trace is the operator's id: one operator, one conversation.
+	Trace string `json:"trace"`
+	// Span is the unit of work the item belongs to (a turn); Parent is the
+	// span that started it.
+	Span     string   `json:"span,omitempty"`
+	Parent   string   `json:"parent,omitempty"`
+	CausedBy []string `json:"caused_by,omitempty"`
+	Actor    Actor    `json:"actor"`
+	Type     string   `json:"type"`
+	Source   string   `json:"source,omitempty"`
+	Thread   string   `json:"thread,omitempty"`
+	// Data is type-specific. Items read back from the database hold it as
+	// json.RawMessage.
+	Data any `json:"data,omitempty"`
+}
+
+// Sink receives items. Emit must not block for long: the Front calls it
+// while the operator waits.
+type Sink interface {
+	Emit(Item)
+}
+
+// Discard drops every item.
+var Discard Sink = discard{}
+
+type discard struct{}
+
+func (discard) Emit(Item) {}
+
+// Mem keeps items in memory, for tests and tools.
+type Mem struct {
+	mu    sync.Mutex
+	items []Item
+}
+
+// Emit appends it.
+func (m *Mem) Emit(it Item) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.items = append(m.items, it)
+}
+
+// Items returns a copy of the items so far.
+func (m *Mem) Items() []Item {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]Item(nil), m.items...)
+}
+
+// Types returns the type of every item so far, in order.
+func (m *Mem) Types() []string {
+	var out []string
+	for _, it := range m.Items() {
+		out = append(out, it.Type)
+	}
+	return out
+}
+
+// DBSink writes items to the items table from a background goroutine, in
+// the order they were emitted. Emit only blocks when its buffer is full.
+type DBSink struct {
+	db   *store.DB
+	log  *slog.Logger
+	ch   chan Item
+	done chan struct{}
+}
+
+// NewDBSink starts a sink writing to db. Close flushes it.
+func NewDBSink(db *store.DB, log *slog.Logger) *DBSink {
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	s := &DBSink{db: db, log: log, ch: make(chan Item, 4096), done: make(chan struct{})}
+	go s.run()
+	return s
+}
+
+// Emit queues it for writing.
+func (s *DBSink) Emit(it Item) { s.ch <- it }
+
+// Close writes the queued items and stops the sink. Emit must not be called
+// after Close.
+func (s *DBSink) Close() {
+	close(s.ch)
+	<-s.done
+}
+
+func (s *DBSink) run() {
+	defer close(s.done)
+	for it := range s.ch {
+		if err := Insert(context.Background(), s.db, it); err != nil {
+			s.log.Error("trace.write", "id", it.ID, "type", it.Type, "err", err)
+		}
+	}
+}
+
+// Insert writes one item.
+func Insert(ctx context.Context, db *store.DB, it Item) error {
+	caused, err := json.Marshal(nonNil(it.CausedBy))
+	if err != nil {
+		return err
+	}
+	actor, err := json.Marshal(it.Actor)
+	if err != nil {
+		return err
+	}
+	data := []byte("{}")
+	if it.Data != nil {
+		if data, err = json.Marshal(it.Data); err != nil {
+			return fmt.Errorf("trace: item %s data: %w", it.Type, err)
+		}
+	}
+	_, err = db.W.ExecContext(ctx, `INSERT INTO items (id, ts, trace, span, parent, caused_by, actor, type, source, thread, data)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		it.ID, it.TS.UnixMilli(), it.Trace, it.Span, it.Parent, string(caused), string(actor), it.Type, it.Source, it.Thread, string(data))
+	return err
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+// Query selects items.
+type Query struct {
+	// Trace limits the items to one operator; empty means all.
+	Trace string
+	// After returns only items with a greater id.
+	After string
+	// Limit is the most items returned; 100 when zero.
+	Limit int
+}
+
+// List returns items in order.
+func List(ctx context.Context, db *store.DB, q Query) ([]Item, error) {
+	if q.Limit <= 0 {
+		q.Limit = 100
+	}
+	rows, err := db.R.QueryContext(ctx, `SELECT id, ts, trace, span, parent, caused_by, actor, type, source, thread, data
+		FROM items WHERE (? = '' OR trace = ?) AND id > ? ORDER BY id LIMIT ?`, q.Trace, q.Trace, q.After, q.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Item
+	for rows.Next() {
+		it, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+func scan(rows *sql.Rows) (Item, error) {
+	var it Item
+	var ts int64
+	var caused, actor, data string
+	if err := rows.Scan(&it.ID, &ts, &it.Trace, &it.Span, &it.Parent, &caused, &actor, &it.Type, &it.Source, &it.Thread, &data); err != nil {
+		return it, err
+	}
+	it.TS = time.UnixMilli(ts)
+	if err := json.Unmarshal([]byte(caused), &it.CausedBy); err != nil {
+		return it, fmt.Errorf("trace: item %s caused_by: %w", it.ID, err)
+	}
+	if len(it.CausedBy) == 0 {
+		it.CausedBy = nil
+	}
+	if err := json.Unmarshal([]byte(actor), &it.Actor); err != nil {
+		return it, fmt.Errorf("trace: item %s actor: %w", it.ID, err)
+	}
+	it.Data = json.RawMessage(data)
+	return it, nil
+}
