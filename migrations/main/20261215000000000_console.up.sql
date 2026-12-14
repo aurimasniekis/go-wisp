@@ -77,12 +77,13 @@ CREATE TABLE secrets (
 CREATE TABLE conversations (
     id         TEXT PRIMARY KEY,
     operator   TEXT    NOT NULL,
-    origin     TEXT    NOT NULL,           -- operator, brain, event, api
+    origin     TEXT    NOT NULL,           -- operator, call, brain, event, api
     source     TEXT    NOT NULL DEFAULT '', -- the first source
     started_at INTEGER NOT NULL,
     last_at    INTEGER NOT NULL,
     ended_at   INTEGER,
     follows    TEXT    NOT NULL DEFAULT '',
+    live       INTEGER NOT NULL DEFAULT 0,  -- a call: it ends when the call ends
     playground INTEGER NOT NULL DEFAULT 0,
     summary    TEXT    NOT NULL DEFAULT '{}'
 ) STRICT;

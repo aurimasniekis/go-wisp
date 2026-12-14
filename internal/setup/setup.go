@@ -15,6 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/aurimasniekis/go-wisp/internal/brain"
+	"github.com/aurimasniekis/go-wisp/internal/conversation"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/tools"
@@ -34,8 +35,10 @@ type File struct {
 	Front *front.Settings `yaml:"front"`
 	Brain *brain.Settings `yaml:"brain"`
 	// MCP is the operator's MCP servers, by name.
-	MCP      tools.Set         `yaml:"mcp"`
-	Operator *persona.Operator `yaml:"operator"`
+	MCP tools.Set `yaml:"mcp"`
+	// Conversations sets when conversations end.
+	Conversations *conversation.Settings `yaml:"conversations"`
+	Operator      *persona.Operator      `yaml:"operator"`
 	// Personas are bundles to load, besides the built-in default.
 	Personas []PersonaRef `yaml:"personas"`
 	// Base is a base personality file; empty keeps the built-in one.
@@ -59,6 +62,8 @@ type Data struct {
 	Catalog front.Catalog
 	Brain   brain.Settings
 	MCP     tools.Set
+	// Conversations sets when conversations end.
+	Conversations conversation.Settings
 	// BrainPrompt is the brain's instructions; empty means the built-in ones.
 	BrainPrompt string
 	// Prompts names the stored prompt versions the setup holds ("front@3"),
@@ -123,6 +128,9 @@ func (f File) over(d Data, dir string) (Data, error) {
 	if f.Brain != nil {
 		d.Brain = *f.Brain
 	}
+	if f.Conversations != nil {
+		d.Conversations = *f.Conversations
+	}
 	if f.MCP != nil {
 		d.MCP = f.MCP
 	}
@@ -178,7 +186,13 @@ func decode(b []byte, v any) error {
 
 // Validate reports every inconsistency in d.
 func (d *Data) Validate() error {
-	errs := []error{d.Catalog.Validate(), d.Brain.Validate(), d.MCP.Validate(), d.MCP.Check("brain", d.Brain.MCP)}
+	errs := []error{d.Catalog.Validate(), d.Brain.Validate(), d.MCP.Validate(), d.MCP.Check("brain", d.Brain.MCP),
+		d.Conversations.Validate()}
+	for src := range d.Conversations.Sources {
+		if _, ok := d.Catalog.Source(src); !ok {
+			errs = append(errs, fmt.Errorf("setup: conversations: unknown source %q", src))
+		}
+	}
 	if err := d.Base.Validate(); err != nil {
 		errs = append(errs, fmt.Errorf("setup: base: %w", err))
 	}

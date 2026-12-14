@@ -135,7 +135,10 @@ type Settings struct {
 type Catalog struct {
 	Settings Settings
 	// Prompt is the prompt template; empty means the built-in one.
-	Prompt    string
+	Prompt string
+	// PromptRef names the stored version of Prompt ("front@3"), for the
+	// session item; empty when it is not stored.
+	PromptRef string
 	Sources   []Source
 	Status    []StatusField
 	Abilities []Ability

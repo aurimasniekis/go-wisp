@@ -45,6 +45,7 @@ const (
 	BasePersona      = "base" // the persona resource holding the base personality
 	SettingsFront    = "front"
 	SettingsBrain    = "brain"
+	SettingsConvs    = "conversations"
 	PhrasesUnsayable = "unsayable"
 	PhrasesRegister  = "register"
 )
@@ -120,6 +121,7 @@ func Writes(d Data) []config.Write {
 	b.Routines = nil
 	add(KindSettings, SettingsFront, 0, c.Settings)
 	add(KindSettings, SettingsBrain, 1, b)
+	add(KindSettings, SettingsConvs, 2, d.Conversations)
 	return ws
 }
 
@@ -212,6 +214,8 @@ func FromResources(ctx context.Context, q config.Querier) (Data, error) {
 				return json.Unmarshal(r.Doc, &c.Settings)
 			case SettingsBrain:
 				return json.Unmarshal(r.Doc, &d.Brain)
+			case SettingsConvs:
+				return json.Unmarshal(r.Doc, &d.Conversations)
 			default:
 				return errors.New("unknown settings document")
 			}
@@ -241,7 +245,7 @@ func FromResources(ctx context.Context, q config.Querier) (Data, error) {
 		d.Prompts[id] = v.Ref()
 		switch id {
 		case prompts.Front:
-			c.Prompt = v.Body
+			c.Prompt, c.PromptRef = v.Body, v.Ref()
 		case prompts.Brain:
 			d.BrainPrompt = v.Body
 		}

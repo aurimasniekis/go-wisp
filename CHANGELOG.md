@@ -27,6 +27,11 @@ generated from Conventional Commits by the release workflow.
   publish a new version only when the text changed. Secrets are sealed in the database with a go-x `keyring`
   (key-encryption key from `WISP_KEK_FILE` or `WISP_KEK`) and never read back through the API
   ([docs/console.md](docs/console.md)).
+- Conversations: every item belongs to one, started by an operator message on a source, a call, or a brain
+  session from a routine, an event or an API wake. Brain sessions inherit the conversation of the task that
+  started them; a note after its conversation ended starts one that follows it. Text conversations end after a
+  quiet gap (`conversations` in the setup, 30 minutes by default), calls when the call ends. Session items
+  name the prompt version they ran with.
 - `operator.zone`: the operator's time zone; the Front and the brain show times in it.
 - The database is opened with go-x `sqlitedb` and migrated with go-x `sqlmigrate`. Databases made before this
   change must be made again (`wisp seed`).

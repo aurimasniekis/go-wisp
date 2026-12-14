@@ -32,6 +32,13 @@ brain:
   ask_wait: {high: 10m, normal: 30m, low: 24h}
   mcp: []
 
+# When a conversation ends (docs/console.md, "Conversations"): after this
+# long without anything happening in it, per source if set. A call ends when
+# the call does.
+conversations:
+  idle: 30m
+  sources: {}
+
 # The operator's MCP servers, by name (docs/brain.md, "MCP servers"). None built in.
 mcp: {}
 

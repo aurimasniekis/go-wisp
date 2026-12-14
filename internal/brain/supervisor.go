@@ -35,6 +35,9 @@ type Config struct {
 	Location *time.Location
 	Engine   Engine
 	Model    string
+	// PromptRef names the stored version of Prompt ("brain@2"), for the
+	// session items.
+	PromptRef string
 	// Prompt replaces the embedded brain prompt when set.
 	Prompt string
 	// Tools returns the MCP servers, besides "brain", for a session.
@@ -524,7 +527,7 @@ func (s *Supervisor) newSession(thread, purpose, origin, ability, routineID stri
 	s.sessions[thread] = ss
 	s.order = append(s.order, thread)
 	s.emit(ss, "brain.session", map[string]any{"purpose": purpose, "origin": origin, "ability": ability,
-		"routine": routineID, "model": s.cfg.Model})
+		"routine": routineID, "model": s.cfg.Model, "prompt_ref": s.cfg.PromptRef})
 	return ss
 }
 

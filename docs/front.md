@@ -192,14 +192,14 @@ Everything the Front does becomes an **item** in one ordered list. Each item:
 - has an id (ULID) and a time;
 - belongs to an operator's trace;
 - has a span and its parent, and the items that caused it;
-- has an actor (operator, front, runtime), a type, a source, a thread and type-specific data.
+- has an actor (operator, front, runtime), a type, a source, a thread, a conversation and type-specific data.
 
 The Front hands each item to a sink as it happens and does not wait on it. The SQLite sink writes them to
 `items`. A website timeline, replay and datasets are built on that table later.
 
 | Type | When |
 |---|---|
-| `front.session` | A session starts: model, prompt hash, the rendered prompt, session id. |
+| `front.session` | A session starts: model, the prompt's stored version (`front@3`), its hash, the rendered prompt, session id. |
 | `operator.message`, `brain.note` | An item arrives in a turn. |
 | `operator.status`, `source.status` | The status or a live source changes. |
 | `front.turn` | A turn starts: the envelope. The span of everything below. |

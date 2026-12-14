@@ -424,7 +424,7 @@ func (f *Front) ensureSession(ctx context.Context) error {
 	f.sessionSpan = f.newID()
 	f.emit(trace.Item{Span: f.sessionSpan, Actor: f.actor(), Type: "front.session",
 		Data: map[string]any{"model": model, "routing": f.cfg.Catalog.Settings.Routing, "persona": f.cfg.Persona.ID,
-			"prompt_hash": hex.EncodeToString(sum[:]), "prompt": prompt}})
+			"prompt_hash": hex.EncodeToString(sum[:]), "prompt_ref": f.cfg.Catalog.PromptRef, "prompt": prompt}})
 	return nil
 }
 

@@ -15,9 +15,11 @@ import (
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/brain"
+	"github.com/aurimasniekis/go-wisp/internal/conversation"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/front/claude"
 	"github.com/aurimasniekis/go-wisp/internal/hub"
+	"github.com/aurimasniekis/go-wisp/internal/prompts"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
@@ -63,8 +65,16 @@ func chatCmd(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 	if _, ok := c.Source(*source); !ok {
 		return fmt.Errorf("unknown source %q", *source)
 	}
-	sink := trace.NewDBSink(conn, nil)
+	items := trace.NewDBSink(conn, nil)
+	defer items.Close()
+	sink, err := conversation.New(ctx, conversation.Config{DB: conn, Next: items, Settings: d.Conversations})
+	if err != nil {
+		return err
+	}
 	defer sink.Close()
+	sweepCtx, stopSweep := context.WithCancel(ctx)
+	defer stopSweep()
+	go sink.Run(sweepCtx, time.Minute)
 	fcfg := front.Config{Catalog: c, Persona: p, Operator: o, Sink: sink,
 		Start: claude.Starter(claude.Config{Bare: c.Settings.Bare, MaxBudgetUSD: c.Settings.MaxBudgetUSD})}
 	ch := &chat{c: c, out: out, source: *source, status: front.Status{}, states: map[string]string{}}
@@ -83,7 +93,7 @@ func chatCmd(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 		defer func() { _ = stop() }()
 		h, err := hub.New(hub.Config{Front: fcfg, Deliver: ch.deliver,
 			Brain: brain.Config{Engine: eng, Model: d.Brain.Model, Location: loc, TurnTimeout: d.Brain.TurnTimeout,
-				AskWait: d.Brain.AskWait, Routines: d.Brain.Routines, Prompt: d.BrainPrompt}})
+				AskWait: d.Brain.AskWait, Routines: d.Brain.Routines, Prompt: d.BrainPrompt, PromptRef: d.Prompts[prompts.Brain]}})
 		if err != nil {
 			return err
 		}

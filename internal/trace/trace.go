@@ -56,6 +56,9 @@ type Item struct {
 	Type     string   `json:"type"`
 	Source   string   `json:"source,omitempty"`
 	Thread   string   `json:"thread,omitempty"`
+	// Conversation groups the item with the rest of its interaction
+	// (internal/conversation gives it).
+	Conversation string `json:"conversation,omitempty"`
 	// Data is type-specific. Items read back from the database hold it as
 	// json.RawMessage.
 	Data any `json:"data,omitempty"`
@@ -157,9 +160,10 @@ func Insert(ctx context.Context, db *store.DB, it Item) error {
 			return fmt.Errorf("trace: item %s data: %w", it.Type, err)
 		}
 	}
-	_, err = db.Write().ExecContext(ctx, `INSERT INTO items (id, ts, trace, span, parent, caused_by, actor, type, source, thread, data)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		it.ID, it.TS.UnixMilli(), it.Trace, it.Span, it.Parent, string(caused), string(actor), it.Type, it.Source, it.Thread, string(data))
+	_, err = db.Write().ExecContext(ctx, `INSERT INTO items (id, ts, trace, span, parent, caused_by, actor, type, source, thread, conversation, data)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		it.ID, it.TS.UnixMilli(), it.Trace, it.Span, it.Parent, string(caused), string(actor), it.Type, it.Source, it.Thread,
+		it.Conversation, string(data))
 	return err
 }
 
@@ -174,6 +178,8 @@ func nonNil(s []string) []string {
 type Query struct {
 	// Trace limits the items to one operator; empty means all.
 	Trace string
+	// Conversation limits the items to one conversation; empty means all.
+	Conversation string
 	// After returns only items with a greater id.
 	After string
 	// Limit is the most items returned; 100 when zero.
@@ -185,8 +191,9 @@ func List(ctx context.Context, db *store.DB, q Query) ([]Item, error) {
 	if q.Limit <= 0 {
 		q.Limit = 100
 	}
-	rows, err := db.Read().QueryContext(ctx, `SELECT id, ts, trace, span, parent, caused_by, actor, type, source, thread, data
-		FROM items WHERE (? = '' OR trace = ?) AND id > ? ORDER BY id LIMIT ?`, q.Trace, q.Trace, q.After, q.Limit)
+	rows, err := db.Read().QueryContext(ctx, `SELECT id, ts, trace, span, parent, caused_by, actor, type, source, thread, conversation, data
+		FROM items WHERE (? = '' OR trace = ?) AND (? = '' OR conversation = ?) AND id > ? ORDER BY id LIMIT ?`,
+		q.Trace, q.Trace, q.Conversation, q.Conversation, q.After, q.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +213,7 @@ func scan(rows *sql.Rows) (Item, error) {
 	var it Item
 	var ts int64
 	var caused, actor, data string
-	if err := rows.Scan(&it.ID, &ts, &it.Trace, &it.Span, &it.Parent, &caused, &actor, &it.Type, &it.Source, &it.Thread, &data); err != nil {
+	if err := rows.Scan(&it.ID, &ts, &it.Trace, &it.Span, &it.Parent, &caused, &actor, &it.Type, &it.Source, &it.Thread, &it.Conversation, &data); err != nil {
 		return it, err
 	}
 	it.TS = time.UnixMilli(ts)
