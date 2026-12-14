@@ -40,6 +40,8 @@ github.com/aurimasniekis/go-x/clock v0.1.1 h1:HVF7jt4fr1pIG0m5IPcZpwvBShqr/v56zv
 github.com/aurimasniekis/go-x/clock v0.1.1/go.mod h1:yM6V328sJZueHPVx2EF7lZJFhq6aRVZLs3nVioN78Y4=
 github.com/aurimasniekis/go-x/cron v0.1.0 h1:P0TaU6tJwFo95RXYDg4dAKdYYVg29qhgRlcNKBISO+Q=
 github.com/aurimasniekis/go-x/cron v0.1.0/go.mod h1:ZVXOLeKFEZzvzskJ5W1JpS1C+oCB6Dbmo1f6h6xHzFk=
+github.com/aurimasniekis/go-x/deepgram v0.1.0 h1:4jgRDeRnu4BIygkvd2A264z3273qQms+41o7bkZcbNM=
+github.com/aurimasniekis/go-x/deepgram v0.1.0/go.mod h1:LFp5xdBL5WSQK5xafVINPDucgcm/THrFXZHoBHDDCNI=
 github.com/aurimasniekis/go-x/elevenlabs v0.1.0 h1:sHjrsmDxr99XmGvnZxP6/c0s+HM/1qmDqn6m2R+xqf8=
 github.com/aurimasniekis/go-x/elevenlabs v0.1.0/go.mod h1:2wki2a7ZnPi0dcXdHEpqY9Rom8AjKJ+rtLJhb+8B1No=
 github.com/aurimasniekis/go-x/health v0.2.0 h1:t9K+W1O3v8+aIrePLzLlKZ91U/xM4unux0OZbUZCNa4=

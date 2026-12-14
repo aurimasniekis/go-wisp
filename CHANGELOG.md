@@ -8,6 +8,8 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Deepgram speech to text ([docs/voice.md](docs/voice.md)), with go-x `deepgram`: live for calls and batch for
+  voice notes; provider `deepgram`, a natural fallback for ElevenLabs' Scribe.
 - ElevenLabs speech ([docs/voice.md](docs/voice.md)), with go-x `elevenlabs`: text to speech for calls
   (streamed) and voice notes (whole lines), and speech to text live (Scribe realtime) and for recordings.
   Provider `elevenlabs` in the voice settings.

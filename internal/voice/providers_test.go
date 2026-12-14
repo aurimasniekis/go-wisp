@@ -34,3 +34,20 @@ func TestElevenLabsRegistered(t *testing.T) {
 		t.Fatal("no key: no error")
 	}
 }
+
+func TestDeepgramRegistered(t *testing.T) {
+	_, stt := Providers()
+	if !slices.Contains(stt, Deepgram) {
+		t.Fatalf("providers: %v", stt)
+	}
+	p := sttProviders[Deepgram]
+	if _, err := p.Recording(STT{Provider: Deepgram, Model: "nova-3"}, "key"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Live(STT{Provider: Deepgram, Language: "en"}, "key"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Live(STT{Provider: Deepgram}, ""); err == nil {
+		t.Fatal("no key: no error")
+	}
+}
