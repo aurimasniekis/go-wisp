@@ -32,6 +32,7 @@ require (
 	github.com/aurimasniekis/go-x/ulid v0.1.1
 	github.com/aurimasniekis/terraform-provider-terralink/sdk v0.2.0
 	github.com/danielgtaylor/huma/v2 v2.41.0
+	github.com/ebitengine/purego v0.11.3
 	github.com/expr-lang/expr v1.18.2
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	golang.org/x/term v0.49.0
