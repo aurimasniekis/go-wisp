@@ -1,0 +1,773 @@
+package brain
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/aurimasniekis/go-x/clock"
+	"github.com/aurimasniekis/go-x/cron"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
+)
+
+// DefaultAskWait is how long a question waits for an answer, by urgency.
+var DefaultAskWait = map[string]time.Duration{
+	UrgencyHigh:   10 * time.Minute,
+	UrgencyNormal: 30 * time.Minute,
+	UrgencyLow:    24 * time.Hour,
+}
+
+// Config configures a Supervisor.
+type Config struct {
+	// Operator is the trace id of every item.
+	Operator string
+	// Clock is the time source; the system clock when nil.
+	Clock clock.Clock
+	// Location is the operator's time zone, an IANA location; UTC when nil.
+	Location *time.Location
+	Engine   Engine
+	Model    string
+	// Prompt replaces the embedded brain prompt when set.
+	Prompt string
+	// Tools returns the MCP servers, besides "brain", for a session.
+	Tools func(thread string) map[string]*mcp.Server
+	// Skills are SKILL.md documents by name, given to every session.
+	Skills   map[string]string
+	Routines []Routine
+	// OnNote receives every note for the Front. It must not block for
+	// long; it may call Task (an answer) at once.
+	OnNote func(front.Note)
+	Sink   trace.Sink
+	// KeepWarm keeps a session's process between wakes; otherwise it ends
+	// after every turn and the next wake resumes the conversation.
+	KeepWarm bool
+	// AskWait is how long a question waits, by urgency; DefaultAskWait
+	// fills the urgencies it leaves out.
+	AskWait map[string]time.Duration
+	// TurnTimeout bounds one turn; zero means 10 minutes.
+	TurnTimeout time.Duration
+	Log         *slog.Logger
+}
+
+// Supervisor owns the brain sessions of one operator: it routes wakes,
+// runs turns and keeps what sessions hold. It is safe for concurrent use.
+type Supervisor struct {
+	cfg    Config
+	prompt string
+	zone   string
+	kick   chan struct{}
+
+	mu       sync.Mutex
+	sessions map[string]*session
+	order    []string
+	routines []*routine
+	batch    int
+	active   int
+	idle     chan struct{}
+	closed   bool
+	ctx      context.Context
+	cancel   context.CancelFunc
+}
+
+type routine struct {
+	Routine
+	sched cron.Schedule
+	next  time.Time
+}
+
+type session struct {
+	thread, purpose, origin, ability, routine string
+	started                                   time.Time
+	state                                     string
+	subs                                      []Sub
+	watches                                   []Watch
+	timers                                    []Timer
+	question                                  *Question
+	claudeID, model                           string
+	conv                                      Conversation
+	queue                                     []Wake
+	running, finished, autoFinished           bool
+	summary                                   string
+	turns, notes, seq                         int
+	costUSD                                   float64
+	lastErr                                   string
+	// span is the running turn's id: the span of the items it causes.
+	span string
+}
+
+// New returns a Supervisor. Call Run to fire timers on the clock.
+func New(cfg Config) (*Supervisor, error) {
+	if cfg.Engine == nil {
+		return nil, errors.New("brain: no engine")
+	}
+	if cfg.Clock == nil {
+		cfg.Clock = clock.System()
+	}
+	if cfg.Location == nil {
+		cfg.Location = time.UTC
+	}
+	if cfg.Sink == nil {
+		cfg.Sink = trace.Discard
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.New(slog.DiscardHandler)
+	}
+	if cfg.TurnTimeout == 0 {
+		cfg.TurnTimeout = 10 * time.Minute
+	}
+	wait := map[string]time.Duration{}
+	for k, v := range DefaultAskWait {
+		wait[k] = v
+	}
+	for k, v := range cfg.AskWait {
+		if _, ok := DefaultAskWait[k]; !ok || v <= 0 {
+			return nil, fmt.Errorf("brain: ask wait %q=%s: use low, normal or high with a positive duration", k, v)
+		}
+		wait[k] = v
+	}
+	cfg.AskWait = wait
+	s := &Supervisor{cfg: cfg, prompt: cfg.Prompt, zone: cfg.Location.String(), kick: make(chan struct{}, 1), sessions: map[string]*session{}}
+	if s.prompt == "" {
+		s.prompt = Prompt
+	}
+	now := cfg.Clock.Now()
+	for _, r := range cfg.Routines {
+		rt := &routine{Routine: r}
+		n := 0
+		if r.Cron != "" {
+			n++
+			sc, err := s.schedule(r.Cron)
+			if err != nil {
+				return nil, fmt.Errorf("brain: routine %q: %w", r.ID, err)
+			}
+			rt.sched, rt.next = sc, sc.Next(now).UTC()
+		}
+		if r.Subject != "" {
+			n++
+		}
+		if r.State != "" {
+			n++
+			if err := checkCond(r.Cond); err != nil {
+				return nil, fmt.Errorf("brain: routine %q: %w", r.ID, err)
+			}
+		}
+		if n != 1 || r.ID == "" || r.Description == "" {
+			return nil, fmt.Errorf("brain: routine %q: needs an id, a description and exactly one of cron, subject, state", r.ID)
+		}
+		s.routines = append(s.routines, rt)
+	}
+	s.ctx, s.cancel = context.WithCancel(context.Background())
+	return s, nil
+}
+
+func (s *Supervisor) schedule(spec string) (cron.Schedule, error) {
+	if s.zone == "UTC" {
+		return cron.Parse(spec, "")
+	}
+	return cron.Parse(spec, s.zone)
+}
+
+// Close cancels running turns and stops every session's process.
+func (s *Supervisor) Close() error {
+	s.mu.Lock()
+	s.closed = true
+	s.cancel()
+	var convs []Conversation
+	for _, ss := range s.sessions {
+		if ss.conv != nil && !ss.running {
+			convs = append(convs, ss.conv)
+			ss.conv = nil
+		}
+	}
+	s.mu.Unlock()
+	var errs []error
+	for _, c := range convs {
+		errs = append(errs, c.Close())
+	}
+	return errors.Join(errs...)
+}
+
+// Run fires timers, question expiries and cron routines on the clock until
+// ctx ends.
+func (s *Supervisor) Run(ctx context.Context) {
+	for {
+		var due <-chan time.Time
+		if next, ok := s.NextDue(); ok {
+			due = s.cfg.Clock.After(max(next.Sub(s.now()), 0))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.kick:
+		case <-due:
+			s.Tick()
+		}
+	}
+}
+
+// wakeRun tells Run that what is due has changed.
+func (s *Supervisor) wakeRun() {
+	select {
+	case s.kick <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Supervisor) now() time.Time { return s.cfg.Clock.Now() }
+
+// emit records an item. s.mu may be held.
+func (s *Supervisor) emit(ss *session, typ string, data any, caused ...string) string {
+	now := s.now()
+	it := trace.Item{ID: trace.NewID(now), TS: now, Trace: s.cfg.Operator, Actor: trace.Actor{Kind: trace.ActorBrain},
+		Type: typ, Data: data, CausedBy: caused}
+	if ss != nil {
+		it.Thread, it.Span = ss.thread, ss.span
+		it.Actor.Model, it.Actor.Session = ss.model, ss.claudeID
+	}
+	s.cfg.Sink.Emit(it)
+	return it.ID
+}
+
+// --- inputs ---
+
+// Task takes a task from the Front: a new job (New, with a thread id and an
+// ability) or an answer or change for a job's thread.
+func (s *Supervisor) Task(t front.Task) error {
+	w := Wake{Origin: OriginFront, Thread: t.Thread, Text: t.Text}
+	if t.Re != "" {
+		w.Data = map[string]any{"re": t.Re}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t.New {
+		if t.Thread == "" {
+			return errors.New("brain: a new task needs a thread id")
+		}
+		if _, ok := s.sessions[t.Thread]; ok {
+			return fmt.Errorf("brain: thread %s already exists", t.Thread)
+		}
+		ss := s.newSession(t.Thread, t.Text, OriginFront, t.Ability, "")
+		s.enqueue(ss, w, "new")
+		return nil
+	}
+	ss, ok := s.sessions[t.Thread]
+	if !ok {
+		s.unrouted(w, "unknown thread")
+		return fmt.Errorf("brain: unknown thread %q", t.Thread)
+	}
+	s.enqueue(ss, w, "thread")
+	return nil
+}
+
+// Wake delivers a wake from the API or elsewhere: to its thread when it has
+// one, otherwise like an event on its subject.
+func (s *Supervisor) Wake(w Wake) error {
+	if w.Origin == "" {
+		w.Origin = OriginAPI
+	}
+	if w.Thread == "" {
+		if w.Subject == "" {
+			return errors.New("brain: a wake needs a thread or a subject")
+		}
+		if !s.event(Event{Subject: w.Subject, At: s.now(), Data: w.Data}, w.Origin, w.Text) {
+			s.mu.Lock()
+			s.unrouted(w, "no subscription or routine")
+			s.mu.Unlock()
+			return errors.New("brain: nothing subscribed to " + w.Subject)
+		}
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ss, ok := s.sessions[w.Thread]
+	if !ok {
+		s.unrouted(w, "unknown thread")
+		return fmt.Errorf("brain: unknown thread %q", w.Thread)
+	}
+	s.enqueue(ss, w, "thread")
+	return nil
+}
+
+// OnEvent routes a Pulse event to subscriptions and routines.
+func (s *Supervisor) OnEvent(e Event) { s.event(e, OriginEvent, "") }
+
+func (s *Supervisor) event(e Event, origin, text string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	hit := false
+	for _, th := range s.order {
+		ss := s.sessions[th]
+		if ss.state == StateDone || ss.state == StateFailed {
+			continue
+		}
+		for i, sub := range ss.subs {
+			if !Match(sub.Subject, e.Subject) || !sub.Filter.Matches(e) {
+				continue
+			}
+			hit = true
+			if sub.Once {
+				ss.subs = slices.Delete(ss.subs, i, i+1)
+			}
+			s.emit(ss, "brain.hold", map[string]any{"event": "fired", "kind": HoldSub, "hold": sub, "ended": sub.Once})
+			s.enqueue(ss, Wake{Origin: origin, Subject: e.Subject, Text: text, Data: e.Data, Ref: sub.ID, Note: sub.Note, At: e.At}, "subscription "+sub.ID)
+			break // one wake per session per event
+		}
+	}
+	for _, r := range s.routines {
+		if r.Subject == "" || !Match(r.Subject, e.Subject) || !r.Filter.Matches(e) {
+			continue
+		}
+		hit = true
+		s.startRoutine(r, Wake{Origin: OriginRoutine, Subject: e.Subject, Text: text, Data: e.Data, At: e.At})
+	}
+	return hit
+}
+
+// OnState routes a Pulse state change to watches and routines.
+func (s *Supervisor) OnState(old, cur State) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data := map[string]any{"name": cur.Name, "from": old.Value, "to": cur.Value}
+	for _, th := range s.order {
+		ss := s.sessions[th]
+		if ss.state == StateDone || ss.state == StateFailed {
+			continue
+		}
+		for i, wt := range ss.watches {
+			if wt.Name != cur.Name || !condMatch(wt.Cond, old.Value, cur.Value) {
+				continue
+			}
+			if wt.Once {
+				ss.watches = slices.Delete(ss.watches, i, i+1)
+			}
+			s.emit(ss, "brain.hold", map[string]any{"event": "fired", "kind": HoldWatch, "hold": wt, "ended": wt.Once})
+			s.enqueue(ss, Wake{Origin: OriginState, Subject: cur.Name, Data: data, Ref: wt.ID, Note: wt.Note, At: cur.Since}, "watch "+wt.ID)
+			break
+		}
+	}
+	for _, r := range s.routines {
+		if r.State == cur.Name && condMatch(r.Cond, old.Value, cur.Value) {
+			s.startRoutine(r, Wake{Origin: OriginRoutine, Subject: cur.Name, Data: data, At: cur.Since})
+		}
+	}
+}
+
+// Tick fires what is due: timers, question expiries and cron routines.
+// Run calls it; tests with a fake clock may call it directly.
+func (s *Supervisor) Tick() {
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.batch++
+	for _, th := range s.order {
+		ss := s.sessions[th]
+		if ss.state == StateDone || ss.state == StateFailed {
+			continue
+		}
+		if q := ss.question; q != nil && !q.Expires.After(now) {
+			s.expire(ss, q)
+		}
+		var keep []Timer
+		for _, t := range ss.timers {
+			if t.At.After(now) {
+				keep = append(keep, t)
+				continue
+			}
+			repeat := false
+			if t.Cron != "" {
+				if sc, err := s.schedule(t.Cron); err == nil {
+					t.At, repeat = sc.Next(now).UTC(), true
+					keep = append(keep, t)
+				}
+			}
+			s.emit(ss, "brain.hold", map[string]any{"event": "fired", "kind": HoldTimer, "hold": t, "ended": !repeat})
+			s.enqueue(ss, Wake{Origin: OriginSchedule, Ref: t.ID, Note: t.Note, At: now}, "timer "+t.ID)
+		}
+		ss.timers = keep
+	}
+	for _, r := range s.routines {
+		if r.Cron != "" && !r.next.IsZero() && !r.next.After(now) {
+			at := r.next
+			r.next = r.sched.Next(now).UTC()
+			s.startRoutine(r, Wake{Origin: OriginRoutine, At: at, Data: map[string]any{"cron": r.Cron}})
+		}
+	}
+	s.endBatch()
+}
+
+// expire closes an unanswered question and wakes its session to go with
+// the default or drop what needed the answer. s.mu is held.
+func (s *Supervisor) expire(ss *session, q *Question) {
+	ss.question = nil
+	s.emit(ss, "brain.ask_end", map[string]any{"outcome": "expired", "question": q.Text, "default": q.Default, "note": q.Note})
+	by := q.Expires.In(s.cfg.Location).Format("15:04")
+	text := fmt.Sprintf("No answer by %s to your question %q.", by, q.Text)
+	if q.Default != "" {
+		text += fmt.Sprintf(" Go with your default (%s), then tell the operator what you did.", q.Default)
+	} else {
+		text += " Drop what needed the answer, tell the operator what was not done, and finish."
+	}
+	s.enqueue(ss, Wake{Origin: OriginSchedule, Text: text, Ref: q.Note, At: q.Expires,
+		Data: map[string]any{"question": q.Text, "default": q.Default, "expired": true}}, "question expired")
+}
+
+// NextDue returns when the next timer, question expiry or cron routine is
+// due.
+func (s *Supervisor) NextDue() (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var best time.Time
+	consider := func(t time.Time) {
+		if best.IsZero() || t.Before(best) {
+			best = t
+		}
+	}
+	for _, ss := range s.sessions {
+		if ss.state == StateDone || ss.state == StateFailed {
+			continue
+		}
+		for _, t := range ss.timers {
+			consider(t.At)
+		}
+		if ss.question != nil {
+			consider(ss.question.Expires)
+		}
+	}
+	for _, r := range s.routines {
+		if !r.next.IsZero() {
+			consider(r.next)
+		}
+	}
+	return best, !best.IsZero()
+}
+
+// Batch runs fn with session starts held back, so wakes delivered inside
+// it (a burst of events) reach each session as one turn.
+func (s *Supervisor) Batch(fn func()) {
+	s.mu.Lock()
+	s.batch++
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.endBatch()
+		s.mu.Unlock()
+	}()
+	fn()
+}
+
+// endBatch starts the sessions a batch held back. s.mu is held.
+func (s *Supervisor) endBatch() {
+	s.batch--
+	if s.batch > 0 {
+		return
+	}
+	for _, th := range s.order {
+		ss := s.sessions[th]
+		if len(ss.queue) > 0 && !ss.running {
+			s.launch(ss)
+		}
+	}
+}
+
+// Quiet waits until no session is running and nothing is queued.
+func (s *Supervisor) Quiet(ctx context.Context) error {
+	for {
+		s.mu.Lock()
+		if s.active == 0 {
+			s.mu.Unlock()
+			return nil
+		}
+		ch := s.idle
+		s.mu.Unlock()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// --- sessions ---
+
+// newSession adds a session. s.mu is held.
+func (s *Supervisor) newSession(thread, purpose, origin, ability, routineID string) *session {
+	ss := &session{thread: thread, purpose: purpose, origin: origin, ability: ability, routine: routineID,
+		started: s.now(), state: StateIdle, model: s.cfg.Model}
+	s.sessions[thread] = ss
+	s.order = append(s.order, thread)
+	s.emit(ss, "brain.session", map[string]any{"purpose": purpose, "origin": origin, "ability": ability,
+		"routine": routineID, "model": s.cfg.Model})
+	return ss
+}
+
+// startRoutine starts a session for a routine. s.mu is held.
+func (s *Supervisor) startRoutine(r *routine, w Wake) {
+	ss := s.newSession(trace.NewID(s.now()), r.Description, OriginRoutine, "", r.ID)
+	w.Ref, w.Note = r.ID, r.Description
+	s.enqueue(ss, w, "routine "+r.ID)
+}
+
+// unrouted records a wake nothing wanted. s.mu is held.
+func (s *Supervisor) unrouted(w Wake, why string) {
+	if w.ID == "" {
+		w.ID = trace.NewID(s.now())
+	}
+	s.emit(nil, "brain.unrouted", map[string]any{"wake": w, "why": why})
+}
+
+// enqueue queues w on ss and starts the session unless a batch holds it.
+// s.mu is held.
+func (s *Supervisor) enqueue(ss *session, w Wake, reason string) {
+	if w.ID == "" {
+		w.ID = trace.NewID(s.now())
+	}
+	if w.At.IsZero() {
+		w.At = s.now()
+	}
+	w.Thread = ss.thread
+	if ss.state == StateDone && (w.Origin == OriginFront || w.Origin == OriginAPI) {
+		// A finished thread stays addressable: the operator following up,
+		// or an outside system delivering what the session waited for,
+		// reopens it.
+		ss.state, ss.finished, ss.autoFinished = StateIdle, false, false
+	}
+	wid := s.emit(ss, "brain.wake", w)
+	s.emit(ss, "brain.route", map[string]any{"wake": w.ID, "rule": reason}, wid)
+	ss.queue = append(ss.queue, w)
+	if s.batch == 0 && !ss.running {
+		s.launch(ss)
+	}
+}
+
+// launch starts ss's goroutine. s.mu is held.
+func (s *Supervisor) launch(ss *session) {
+	if s.closed || ss.state == StateFailed || ss.state == StateDone {
+		ss.queue = nil
+		return
+	}
+	ss.running = true
+	if s.active == 0 {
+		s.idle = make(chan struct{})
+	}
+	s.active++
+	go s.run(ss)
+}
+
+func (s *Supervisor) run(ss *session) {
+	for {
+		s.mu.Lock()
+		if len(ss.queue) == 0 || s.closed || ss.state == StateFailed {
+			ss.running = false
+			switch {
+			case ss.state == StateFailed:
+			case ss.finished:
+				ss.state = StateDone
+			case ss.question != nil:
+				ss.state = StateWaiting
+			default:
+				ss.state = StateIdle
+			}
+			s.active--
+			if s.active == 0 {
+				close(s.idle)
+			}
+			s.mu.Unlock()
+			s.wakeRun()
+			return
+		}
+		wakes := ss.queue
+		ss.queue = nil
+		ss.state = StateActive
+		if q := ss.question; q != nil {
+			for _, w := range wakes {
+				if w.Origin == OriginFront {
+					ss.question = nil
+					s.emit(ss, "brain.ask_end", map[string]any{"outcome": "answered", "question": q.Text, "note": q.Note, "answer": w.Text}, w.ID)
+					break
+				}
+			}
+		}
+		text := s.envelope(ss, wakes)
+		s.mu.Unlock()
+		s.turn(ss, wakes, text)
+	}
+}
+
+func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
+	ids := make([]string, len(wakes))
+	for i, w := range wakes {
+		ids[i] = w.ID
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, s.cfg.TurnTimeout)
+	defer cancel()
+	s.mu.Lock()
+	conv, resume := ss.conv, ss.claudeID
+	ss.span = trace.NewID(s.now())
+	turnID := ss.span
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		ss.span = ""
+		s.mu.Unlock()
+	}()
+	var startDur time.Duration
+	if conv == nil {
+		spec := StartSpec{Thread: ss.thread, Model: s.cfg.Model, Prompt: s.prompt, Resume: resume, Skills: s.cfg.Skills,
+			Servers: map[string]*mcp.Server{"brain": s.server(ss)}}
+		if s.cfg.Tools != nil {
+			for k, v := range s.cfg.Tools(ss.thread) {
+				if k != "brain" {
+					spec.Servers[k] = v
+				}
+			}
+		}
+		t0 := time.Now()
+		c, err := s.cfg.Engine.Start(ctx, spec)
+		startDur = time.Since(t0)
+		if err != nil {
+			s.fail(ss, ids, fmt.Errorf("start: %w", err))
+			return
+		}
+		conv = c
+		s.mu.Lock()
+		ss.conv = conv
+		s.mu.Unlock()
+	}
+	s.cfg.Sink.Emit(trace.Item{ID: turnID, TS: s.now(), Trace: s.cfg.Operator, Span: turnID, CausedBy: ids, Thread: ss.thread,
+		Actor: trace.Actor{Kind: trace.ActorBrain, Model: ss.model, Session: resume}, Type: "brain.turn",
+		Data: map[string]any{"wakes": ids, "envelope": text, "resumed": resume != "" && startDur > 0}})
+	res, err := conv.Turn(ctx, text)
+	res.Start = startDur
+	s.mu.Lock()
+	ss.turns++
+	ss.costUSD += res.CostUSD
+	if res.SessionID != "" {
+		ss.claudeID = res.SessionID
+	}
+	if res.Model != "" {
+		ss.model = res.Model
+	}
+	s.mu.Unlock()
+	for _, th := range res.Thinking {
+		s.emit(ss, "brain.thinking", map[string]any{"text": th})
+	}
+	for _, tc := range res.Tools {
+		s.emit(ss, "brain.tool_call", tc)
+	}
+	s.emit(ss, "brain.turn_end", map[string]any{"result": res, "error": errText(err)})
+	if err != nil {
+		s.mu.Lock()
+		ss.lastErr = err.Error()
+		ss.conv = nil
+		s.mu.Unlock()
+		s.emit(ss, "brain.problem", map[string]any{"error": err.Error()})
+		_ = conv.Close()
+		return
+	}
+	s.mu.Lock()
+	// A session that ends a turn with nothing to wait for can only be woken
+	// by a message on its thread, which reopens it: so it is done, even if
+	// it did not call finish.
+	if !ss.finished && len(ss.queue) == 0 && ss.question == nil && len(ss.subs) == 0 && len(ss.watches) == 0 && len(ss.timers) == 0 {
+		ss.finished, ss.autoFinished = true, true
+	}
+	closeIt := ss.finished || !s.cfg.KeepWarm
+	if ss.finished {
+		s.endSession(ss)
+	}
+	if closeIt {
+		ss.conv = nil
+	}
+	s.mu.Unlock()
+	if closeIt {
+		_ = conv.Close()
+	}
+}
+
+// endSession drops what a finished session holds. s.mu is held.
+func (s *Supervisor) endSession(ss *session) {
+	s.drop(ss)
+	s.emit(ss, "brain.end", map[string]any{"summary": ss.summary, "auto": ss.autoFinished, "turns": ss.turns, "cost_usd": ss.costUSD})
+}
+
+// drop ends every hold and the open question. s.mu is held.
+func (s *Supervisor) drop(ss *session) {
+	for _, x := range ss.subs {
+		s.emit(ss, "brain.hold", map[string]any{"event": "dropped", "kind": HoldSub, "hold": x})
+	}
+	for _, x := range ss.watches {
+		s.emit(ss, "brain.hold", map[string]any{"event": "dropped", "kind": HoldWatch, "hold": x})
+	}
+	for _, x := range ss.timers {
+		s.emit(ss, "brain.hold", map[string]any{"event": "dropped", "kind": HoldTimer, "hold": x})
+	}
+	if q := ss.question; q != nil {
+		s.emit(ss, "brain.ask_end", map[string]any{"outcome": "dropped", "question": q.Text, "note": q.Note})
+	}
+	ss.subs, ss.watches, ss.timers, ss.question = nil, nil, nil, nil
+}
+
+func (s *Supervisor) fail(ss *session, caused []string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ss.lastErr = err.Error()
+	ss.queue = nil
+	ss.state = StateFailed
+	s.drop(ss)
+	s.emit(ss, "brain.problem", map[string]any{"error": err.Error()}, caused...)
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// SessionView is a session as a UI or a test sees it.
+type SessionView struct {
+	Thread   string    `json:"thread"`
+	Purpose  string    `json:"purpose"`
+	Origin   string    `json:"origin"`
+	Ability  string    `json:"ability,omitempty"`
+	Routine  string    `json:"routine,omitempty"`
+	Started  time.Time `json:"started"`
+	State    string    `json:"state"`
+	Subs     []Sub     `json:"subs,omitempty"`
+	Watches  []Watch   `json:"watches,omitempty"`
+	Timers   []Timer   `json:"timers,omitempty"`
+	Question *Question `json:"question,omitempty"`
+	Summary  string    `json:"summary,omitempty"`
+	Turns    int       `json:"turns"`
+	Notes    int       `json:"notes"`
+	CostUSD  float64   `json:"cost_usd"`
+	ClaudeID string    `json:"claude_id,omitempty"`
+	Error    string    `json:"error,omitempty"`
+}
+
+// Sessions returns every session, oldest first.
+func (s *Supervisor) Sessions() []SessionView {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]SessionView, 0, len(s.order))
+	for _, th := range s.order {
+		ss := s.sessions[th]
+		v := SessionView{Thread: ss.thread, Purpose: ss.purpose, Origin: ss.origin, Ability: ss.ability, Routine: ss.routine,
+			Started: ss.started, State: ss.state, Subs: slices.Clone(ss.subs), Watches: slices.Clone(ss.watches),
+			Timers: slices.Clone(ss.timers), Summary: ss.summary, Turns: ss.turns, Notes: ss.notes, CostUSD: ss.costUSD,
+			ClaudeID: ss.claudeID, Error: ss.lastErr}
+		if ss.question != nil {
+			q := *ss.question
+			v.Question = &q
+		}
+		out = append(out, v)
+	}
+	return out
+}

@@ -1,0 +1,126 @@
+// Package brain does the assistant's work: several sessions per operator,
+// each one job with its own thread, woken by the Front, schedules, Pulse
+// events and states, and API calls. A deterministic router sends every wake
+// to the session it belongs to, or starts a new one. A session's turn runs
+// in a headless Claude Code session whose tools are served from this
+// process. Sessions reach the operator only through notes, which the Front
+// turns into replies, messages, voice or calls. docs/brain.md describes the
+// design.
+package brain
+
+import "time"
+
+// Origins of wakes.
+const (
+	OriginFront    = "front"
+	OriginSchedule = "schedule"
+	OriginEvent    = "event"
+	OriginState    = "state"
+	OriginAPI      = "api"
+	OriginRoutine  = "routine"
+)
+
+// Wake is one reason to run a session.
+type Wake struct {
+	ID     string    `json:"id"`
+	At     time.Time `json:"at"`
+	Origin string    `json:"origin"`
+	// Thread names the session it belongs to; empty lets the router decide.
+	Thread string `json:"thread,omitempty"`
+	// Subject is an event's subject or a state's name.
+	Subject string         `json:"subject,omitempty"`
+	Text    string         `json:"text,omitempty"`
+	Data    map[string]any `json:"data,omitempty"`
+	// Ref is what caused it: a subscription, watch, timer or routine id.
+	Ref string `json:"ref,omitempty"`
+	// Note is the note that subscription, watch or timer carried.
+	Note string `json:"note,omitempty"`
+}
+
+// Urgencies of notes and questions.
+const (
+	UrgencyLow    = "low"
+	UrgencyNormal = "normal"
+	UrgencyHigh   = "high"
+)
+
+// Session states.
+const (
+	StateActive  = "active"
+	StateIdle    = "idle"
+	StateWaiting = "waiting"
+	StateDone    = "done"
+	StateFailed  = "failed"
+)
+
+// Routine starts a new session when its trigger fires: a cron schedule, an
+// event subject (with a filter) or a state condition. Exactly one trigger
+// is set.
+type Routine struct {
+	ID          string `json:"id" yaml:"id"`
+	Description string `json:"description" yaml:"description"`
+	Cron        string `json:"cron,omitempty" yaml:"cron"`
+	Subject     string `json:"subject,omitempty" yaml:"subject"`
+	Filter      Filter `json:"filter,omitempty" yaml:"filter"`
+	State       string `json:"state,omitempty" yaml:"state"`
+	Cond        string `json:"cond,omitempty" yaml:"cond"`
+}
+
+// Hold kinds.
+const (
+	HoldSub   = "sub"
+	HoldWatch = "watch"
+	HoldTimer = "timer"
+)
+
+// Sub is an event subscription a session holds.
+type Sub struct {
+	ID      string `json:"id"`
+	Subject string `json:"subject"`
+	Filter  Filter `json:"filter,omitempty"`
+	Note    string `json:"note"`
+	Once    bool   `json:"once"`
+}
+
+// Watch is a state condition a session holds.
+type Watch struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Cond string `json:"cond"`
+	Note string `json:"note"`
+	Once bool   `json:"once"`
+}
+
+// Timer is a wake-up a session scheduled. A cron timer repeats.
+type Timer struct {
+	ID   string    `json:"id"`
+	At   time.Time `json:"at"`
+	Cron string    `json:"cron,omitempty"`
+	Note string    `json:"note"`
+}
+
+// Question is a session's open question to the operator.
+type Question struct {
+	Text    string    `json:"text"`
+	Urgency string    `json:"urgency"`
+	Default string    `json:"default,omitempty"`
+	Asked   time.Time `json:"asked"`
+	Expires time.Time `json:"expires"`
+	// Note is the id of the note that asked it.
+	Note string `json:"note"`
+}
+
+// Event is a Pulse event.
+type Event struct {
+	ID      string         `json:"id,omitempty"`
+	Subject string         `json:"subject"`
+	At      time.Time      `json:"at"`
+	Data    map[string]any `json:"data,omitempty"`
+}
+
+// State is a named Pulse state's value.
+type State struct {
+	Name  string    `json:"name"`
+	Value string    `json:"value"`
+	Since time.Time `json:"since"`
+}

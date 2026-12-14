@@ -1,0 +1,64 @@
+package brain
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// Engine starts the model sessions that run brain turns.
+type Engine interface {
+	Start(ctx context.Context, spec StartSpec) (Conversation, error)
+}
+
+// StartSpec is what a session needs to start or resume.
+type StartSpec struct {
+	Thread string
+	Model  string
+	// Prompt is the brain's instructions, appended to Claude Code's own.
+	Prompt string
+	// Servers are the in-process MCP servers, by name.
+	Servers map[string]*mcp.Server
+	// Resume is a previous conversation's id; empty starts fresh.
+	Resume string
+	// Skills are SKILL.md documents by skill name, for the session's
+	// working directory.
+	Skills map[string]string
+}
+
+// Conversation is one running model session. Turns do not overlap.
+type Conversation interface {
+	Turn(ctx context.Context, text string) (TurnResult, error)
+	Close() error
+}
+
+// ToolCall is one tool use in a turn.
+type ToolCall struct {
+	ID      string          `json:"id"`
+	Name    string          `json:"name"`
+	Input   json.RawMessage `json:"input,omitempty"`
+	Output  string          `json:"output,omitempty"`
+	IsError bool            `json:"is_error,omitempty"`
+}
+
+// TurnResult is what a turn did.
+type TurnResult struct {
+	SessionID  string     `json:"session_id"`
+	Model      string     `json:"model,omitempty"`
+	Text       string     `json:"text,omitempty"`
+	Thinking   []string   `json:"-"`
+	Tools      []ToolCall `json:"-"`
+	Input      int64      `json:"input_tokens"`
+	Output     int64      `json:"output_tokens"`
+	CacheRead  int64      `json:"cache_read_tokens"`
+	CacheWrite int64      `json:"cache_write_tokens"`
+	CostUSD    float64    `json:"cost_usd"`
+	// Duration is the turn's time, Start how long starting or resuming the
+	// process took when this turn started it.
+	Duration time.Duration `json:"duration"`
+	Start    time.Duration `json:"start,omitempty"`
+	// Steps is the model's tool-use steps in the turn.
+	Steps int `json:"steps,omitempty"`
+}

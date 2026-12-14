@@ -1,0 +1,89 @@
+package brain
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+var (
+	escAttr = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
+	escBody = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+)
+
+func attr(b *strings.Builder, k, v string) {
+	if v != "" {
+		fmt.Fprintf(b, ` %s="%s"`, k, escAttr.Replace(v))
+	}
+}
+
+// stamp formats t in the operator's zone.
+func (s *Supervisor) stamp(t time.Time) string {
+	return t.In(s.cfg.Location).Format("Mon 2006-01-02 15:04")
+}
+
+// envelope renders one turn's input. s.mu is held.
+func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "<turn now=\"%s\" zone=\"%s\">\n", s.stamp(s.now()), escAttr.Replace(s.zone))
+	b.WriteString("<session")
+	attr(&b, "origin", ss.origin)
+	attr(&b, "ability", ss.ability)
+	attr(&b, "routine", ss.routine)
+	attr(&b, "started", s.stamp(ss.started))
+	fmt.Fprintf(&b, ">%s</session>\n<wakes>\n", escBody.Replace(ss.purpose))
+	for _, w := range wakes {
+		b.WriteString("<wake")
+		attr(&b, "origin", w.Origin)
+		attr(&b, "at", s.stamp(w.At))
+		attr(&b, "subject", w.Subject)
+		if w.Origin != OriginRoutine {
+			attr(&b, "by", w.Ref)
+			attr(&b, "note", w.Note)
+		}
+		b.WriteString(">")
+		body := w.Text
+		// A Front wake's data is the Front's own id: the session does not
+		// need it. An expired question says it all in its text.
+		if len(w.Data) > 0 && w.Origin != OriginFront && w.Data["expired"] == nil {
+			js, err := json.Marshal(w.Data)
+			if err == nil {
+				if body != "" {
+					body += "\n"
+				}
+				body += string(js)
+			}
+		}
+		b.WriteString(escBody.Replace(body))
+		b.WriteString("</wake>\n")
+	}
+	b.WriteString("</wakes>\n")
+	if len(ss.subs)+len(ss.watches)+len(ss.timers) > 0 || ss.question != nil {
+		b.WriteString("<mine>\n")
+		for _, x := range ss.subs {
+			fmt.Fprintf(&b, "<sub id=\"%s\" subject=\"%s\" repeat=\"%v\">%s</sub>\n", x.ID, escAttr.Replace(x.Subject), !x.Once, escBody.Replace(x.Note))
+		}
+		for _, x := range ss.watches {
+			fmt.Fprintf(&b, "<watch id=\"%s\" state=\"%s\" condition=\"%s\" repeat=\"%v\">%s</watch>\n",
+				x.ID, escAttr.Replace(x.Name), escAttr.Replace(x.Cond), !x.Once, escBody.Replace(x.Note))
+		}
+		timers := slices.Clone(ss.timers)
+		slices.SortFunc(timers, func(a, b Timer) int { return a.At.Compare(b.At) })
+		for _, x := range timers {
+			fmt.Fprintf(&b, "<timer id=\"%s\" at=\"%s\"", x.ID, s.stamp(x.At))
+			attr(&b, "cron", x.Cron)
+			fmt.Fprintf(&b, ">%s</timer>\n", escBody.Replace(x.Note))
+		}
+		if q := ss.question; q != nil {
+			b.WriteString("<asking")
+			attr(&b, "default", q.Default)
+			attr(&b, "expires", s.stamp(q.Expires))
+			fmt.Fprintf(&b, ">%s</asking>\n", escBody.Replace(q.Text))
+		}
+		b.WriteString("</mine>\n")
+	}
+	b.WriteString("</turn>")
+	return b.String()
+}
