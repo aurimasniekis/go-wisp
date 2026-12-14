@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aurimasniekis/go-x/auth/rbac"
 	"github.com/aurimasniekis/go-x/changefeed"
 	"github.com/aurimasniekis/go-x/httpmw"
 	"github.com/aurimasniekis/go-x/httpserver"
@@ -44,6 +45,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	uiDir := fs.String("ui-dir", "", "serve the web UI from this directory instead of the embedded build")
 	withTerralink := fs.Bool("terralink", false, "serve the Terralink Link, for managing the configuration with Terraform")
 	withPlayground := fs.Bool("playground", true, "serve the playground, which runs operators' assistants on demand (real model calls)")
+	metricsAddr := fs.String("metrics-addr", "", "also serve the Prometheus metrics on this address, without authentication (for a local scraper)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -88,6 +90,26 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		Dev: *dev, Log: log}); err != nil {
 		return err
 	}
+	if err := setup.FillSettings(ctx, setup.Stores{DB: conn, Config: d.Config, Prompts: d.Prompts}); err != nil {
+		return err
+	}
+	dataDir := filepath.Dir(*dbPath)
+	hl, metrics, err := newObs(dataDir, log)
+	if err != nil {
+		return err
+	}
+	d.Health = hl
+	vp, err := newVoice(conn, dataDir, lookupFrom(ctx, d.Secrets), metrics, log)
+	if err != nil {
+		return err
+	}
+	d.Voice, d.Lines, d.Audio = vp.Holder, vp.Lines, vp.Audio
+	if err := hl.Checker.Add(healthChecks(conn, dataDir, vp.Holder)...); err != nil {
+		return err
+	}
+	go keepVoice(ctx, vp.Holder, bus, log)
+	go hl.Run(ctx, 15*time.Second)
+
 	go d.SignIn.Purge(ctx, 10*time.Minute)
 	go d.SignIn.FollowAccounts(ctx, 2*time.Second)
 	if n, err := d.SignIn.Accounts.Count(ctx); err == nil && n == 0 {
@@ -97,7 +119,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	if *withPlayground {
 		items := trace.NewDBSink(conn, log)
 		defer items.Close()
-		d.Playground = playground.New(playground.Config{DB: conn, Items: items, Lookup: lookupFrom(ctx, d.Secrets), Log: log})
+		d.Playground = playground.New(playground.Config{DB: conn, Items: items, Lookup: lookupFrom(ctx, d.Secrets), Voice: vp.Holder, Log: log})
 		defer func() { _ = d.Playground.Close() }()
 		go keepPlaygrounds(ctx, d.Playground, bus, log)
 	}
@@ -109,6 +131,13 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	mux := http.NewServeMux()
 	mux.Handle(api.Prefix+"/auth/", d.SignIn.Handler())
 	mux.Handle(api.Prefix+"/", apiHandler)
+	// Probes answer without sign-in and say only whether the server is up.
+	mux.Handle("GET /healthz", hl.Checker.Liveness())
+	mux.Handle("GET /readyz", hl.Checker.Readiness())
+	// Prometheus scrapes with an API token holding metrics:read.
+	mux.Handle("GET /metrics", d.SignIn.TokensOnly(func(*http.Request) rbac.Permission {
+		return rbac.Permission{Object: "metrics", Action: "read"}
+	})(metrics.Handler()))
 	mux.Handle("/", site)
 	if *withTerralink {
 		f, err := terralink.New(terralink.Stores{Config: d.Config, Prompts: d.Prompts, Secrets: d.Secrets, Kinds: setup.Kinds, Actor: api.Actor})
@@ -130,14 +159,24 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		httpmw.SecurityHeaders(httpmw.SecurityConfig{CSP: csp}),
 		httpmw.NoStore(api.Prefix+"/"),
 		httpmw.LimitBody(1<<20, httpmw.Problem),
-	)(mux)
+	)(metrics.HTTPMiddleware(mux))
 
 	var g httpserver.Group
 	g.Logger = log
 	g.Add("console", httpserver.New(h, httpserver.Config{Addr: *addr, Logger: log}))
+	if *metricsAddr != "" {
+		g.Add("metrics", httpserver.New(metrics.Handler(), httpserver.Config{Addr: *metricsAddr, Logger: log}))
+	}
 	if err := g.Listen(ctx); err != nil {
 		return err
 	}
+	hl.Checker.MarkReady()
+	metrics.SetReady(true)
+	go func() {
+		<-ctx.Done()
+		hl.Checker.MarkStopping()
+		metrics.SetReady(false)
+	}()
 	fmt.Fprintf(out, "wisp console on http://%s (sign in at %s; API clients send an API token)\n", g.Addr("console"), *publicURL)
 	return g.Run(ctx)
 }

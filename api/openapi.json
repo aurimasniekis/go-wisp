@@ -919,6 +919,33 @@
         ],
         "type": "object"
       },
+      "ListLine": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/ListLine.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VoiceLine"
+            },
+            "type": "array"
+          },
+          "next_before": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "ListPrompt": {
         "additionalProperties": false,
         "properties": {
@@ -1079,6 +1106,130 @@
         ],
         "type": "object"
       },
+      "ObsChangeView": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "name",
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "ObsCheckView": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "duration_ms": {
+            "format": "double",
+            "type": "number"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "last_error_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded",
+              "failed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "status",
+          "required",
+          "since"
+        ],
+        "type": "object"
+      },
+      "ObsHealthView": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/ObsHealthView.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "changes": {
+            "description": "Newest first",
+            "items": {
+              "$ref": "#/components/schemas/ObsChangeView"
+            },
+            "type": "array"
+          },
+          "checked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/ObsCheckView"
+            },
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "starting",
+              "ready",
+              "degraded",
+              "failed",
+              "stopping",
+              "unknown"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "checked_at",
+          "checks",
+          "changes"
+        ],
+        "type": "object"
+      },
       "PasswordInBody": {
         "additionalProperties": false,
         "properties": {
@@ -1102,6 +1253,29 @@
         ],
         "type": "object"
       },
+      "PatchInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/PatchInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "category": {
+            "description": "Empty removes it",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "category"
+        ],
+        "type": "object"
+      },
       "PlaygroundDeliveryView": {
         "additionalProperties": false,
         "properties": {
@@ -1121,6 +1295,9 @@
           },
           "re": {
             "type": "string"
+          },
+          "speech": {
+            "$ref": "#/components/schemas/PlaygroundSpeechView"
           },
           "target": {
             "type": "string"
@@ -1396,6 +1573,9 @@
           "source": {
             "type": "string"
           },
+          "spoken": {
+            "type": "boolean"
+          },
           "stt_conf": {
             "format": "double",
             "type": "number"
@@ -1459,6 +1639,32 @@
         "required": [
           "front"
         ],
+        "type": "object"
+      },
+      "PlaygroundSpeechView": {
+        "additionalProperties": false,
+        "properties": {
+          "audio": {
+            "description": "The audio's id: GET /audio/{id}",
+            "type": "string"
+          },
+          "cached": {
+            "description": "A stored voice line was reused",
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "error": {
+            "description": "Why there is no audio: voice is off, down, or failed",
+            "type": "string"
+          },
+          "line": {
+            "description": "The voice line's id",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "PlaygroundTaskView": {
@@ -1721,6 +1927,28 @@
         },
         "type": "object"
       },
+      "RecordOut": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/RecordOut.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "recorded": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "recorded"
+        ],
+        "type": "object"
+      },
       "RenameInBody": {
         "additionalProperties": false,
         "properties": {
@@ -1872,6 +2100,63 @@
         ],
         "type": "object"
       },
+      "SpeakInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/SpeakInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "SpeakOut": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/SpeakOut.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "audio": {
+            "type": "string"
+          },
+          "cached": {
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "line": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "audio",
+          "line",
+          "cached",
+          "duration_ms"
+        ],
+        "type": "object"
+      },
       "StartInBody": {
         "additionalProperties": false,
         "properties": {
@@ -1987,6 +2272,28 @@
           "secrets",
           "actor",
           "kinds"
+        ],
+        "type": "object"
+      },
+      "SystemLine": {
+        "additionalProperties": false,
+        "properties": {
+          "audio": {
+            "type": "string"
+          },
+          "line": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "text"
         ],
         "type": "object"
       },
@@ -2139,6 +2446,159 @@
           "trace",
           "actor",
           "type"
+        ],
+        "type": "object"
+      },
+      "VoiceLine": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/VoiceLine.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "audio_id": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "duration_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "last_played_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "plays": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "voice": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "voice",
+          "key",
+          "text",
+          "audio_id",
+          "duration_ms",
+          "plays",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "VoiceSide": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "failures": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "since"
+        ],
+        "type": "object"
+      },
+      "VoiceStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/VoiceStatus.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "providers": {
+            "$ref": "#/components/schemas/VoiceStatusProvidersStruct"
+          },
+          "stt": {
+            "$ref": "#/components/schemas/VoiceSide"
+          },
+          "system_lines": {
+            "items": {
+              "$ref": "#/components/schemas/SystemLine"
+            },
+            "type": "array"
+          },
+          "tts": {
+            "$ref": "#/components/schemas/VoiceSide"
+          }
+        },
+        "required": [
+          "tts",
+          "stt",
+          "providers",
+          "system_lines"
+        ],
+        "type": "object"
+      },
+      "VoiceStatusProvidersStruct": {
+        "additionalProperties": false,
+        "properties": {
+          "stt": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "tts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "tts",
+          "stt"
         ],
         "type": "object"
       },
@@ -3152,6 +3612,49 @@
         "summary": "Move a comment's state, or change its resolution or labels",
         "tags": [
           "Feedback"
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "get-health",
+        "parameters": [
+          {
+            "description": "Run the checks now",
+            "explode": false,
+            "in": "query",
+            "name": "refresh",
+            "schema": {
+              "description": "Run the checks now",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObsHealthView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "The server's health checks: each check's status, since when, its last error, and the recent changes",
+        "tags": [
+          "System"
         ]
       }
     },
@@ -4197,6 +4700,264 @@
         "summary": "The server and its setup",
         "tags": [
           "System"
+        ]
+      }
+    },
+    "/voice/lines": {
+      "get": {
+        "operationId": "list-voice-lines",
+        "parameters": [
+          {
+            "description": "Only this voice",
+            "explode": false,
+            "in": "query",
+            "name": "voice",
+            "schema": {
+              "description": "Only this voice",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "category",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Text contains, case ignored",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "Text contains, case ignored",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "maximum": 1000,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListLine"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Stored voice lines, newest first",
+        "tags": [
+          "Voice"
+        ]
+      }
+    },
+    "/voice/lines/{id}": {
+      "delete": {
+        "operationId": "delete-voice-line",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete a take: the next time the line is said, it is made again",
+        "tags": [
+          "Voice"
+        ]
+      },
+      "patch": {
+        "operationId": "update-voice-line",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceLine"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Set a voice line's category",
+        "tags": [
+          "Voice"
+        ]
+      }
+    },
+    "/voice/speak": {
+      "post": {
+        "operationId": "speak",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpeakInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpeakOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Speak a line in the current voice: a stored take when there is one, else made and stored",
+        "tags": [
+          "Voice"
+        ]
+      }
+    },
+    "/voice/status": {
+      "get": {
+        "operationId": "get-voice-status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceStatus"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Text to speech and speech to text: their health, the providers this build has, and the system lines",
+        "tags": [
+          "Voice"
+        ]
+      }
+    },
+    "/voice/system-lines": {
+      "post": {
+        "operationId": "record-system-lines",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Record the system lines missing in the current voice",
+        "tags": [
+          "Voice"
         ]
       }
     }

@@ -139,7 +139,8 @@ func (s Settings) Hangup() time.Duration {
 	return DefaultDownHangup
 }
 
-func (t TTS) rate() int {
+// SampleRate is the rate providers make lines at.
+func (t TTS) SampleRate() int {
 	if t.Rate > 0 {
 		return t.Rate
 	}

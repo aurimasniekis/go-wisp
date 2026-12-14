@@ -27,6 +27,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/status"
 	"github.com/aurimasniekis/go-wisp/internal/store"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
+	"github.com/aurimasniekis/go-wisp/internal/voice"
 )
 
 // Config configures a Manager.
@@ -37,6 +38,9 @@ type Config struct {
 	Lookup assistant.Lookup
 	// Start replaces assistant.Start (tests).
 	Start func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error)
+	// Voice speaks replies on sources with spoken output; nil leaves them
+	// as text, with a notice.
+	Voice *voice.Holder
 	Log   *slog.Logger
 }
 
@@ -139,11 +143,13 @@ type Info struct {
 
 // Run is one operator's playground assistant.
 type Run struct {
-	a       *assistant.Assistant
-	tracker *conversation.Tracker
-	stop    context.CancelFunc
-	started time.Time
-	brain   bool
+	operator string
+	voice    *voice.Holder
+	a        *assistant.Assistant
+	tracker  *conversation.Tracker
+	stop     context.CancelFunc
+	started  time.Time
+	brain    bool
 
 	turn sync.Mutex // one turn at a time, as a gateway would
 	mu   sync.Mutex
@@ -306,7 +312,7 @@ func (m *Manager) rebuild(ctx context.Context, operator, why string) (*Run, erro
 	if err != nil {
 		return nil, err
 	}
-	r := &Run{tracker: tr, started: time.Now(), live: map[string]bool{}, sts: map[string]string{}, st: front.Status{}, log: l}
+	r := &Run{operator: operator, voice: m.cfg.Voice, tracker: tr, started: time.Now(), live: map[string]bool{}, sts: map[string]string{}, st: front.Status{}, log: l}
 	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: brainTap{next: tr, log: l}, Brain: m.brains[operator],
 		Deliver: r.delivered, Lookup: m.cfg.Lookup, KeepSession: true, Log: m.cfg.Log})
 	if err != nil {
@@ -541,6 +547,9 @@ type MessageView struct {
 	Source  string    `json:"source"`
 	Text    string    `json:"text"`
 	STTConf float64   `json:"stt_conf,omitempty"`
+	// Spoken says the source takes speech: the text stands for what speech
+	// to text would have heard.
+	Spoken bool `json:"spoken,omitempty"`
 }
 
 // LiveView is a call starting or ending on a live source.
@@ -575,6 +584,17 @@ type DeliveryView struct {
 	Note   bool   `json:"note"`
 	Text   string `json:"text"`
 	Bubble string `json:"bubble,omitempty"`
+	// Speech is set for a source with spoken output.
+	Speech *SpeechView `json:"speech,omitempty"`
+}
+
+// SpeechView is a delivery's text spoken by text to speech.
+type SpeechView struct {
+	Audio      string `json:"audio,omitempty" doc:"The audio's id: GET /audio/{id}"`
+	DurationMS int64  `json:"duration_ms,omitempty"`
+	Cached     bool   `json:"cached,omitempty" doc:"A stored voice line was reused"`
+	Line       string `json:"line,omitempty" doc:"The voice line's id"`
+	Error      string `json:"error,omitempty" doc:"Why there is no audio: voice is off, down, or failed"`
 }
 
 // TaskView is a task as the page shows it.
@@ -591,14 +611,14 @@ type TaskView struct {
 func (r *Run) event(cause string, out front.Output, err error, with func(*Event)) Event {
 	ev := Event{At: time.Now(), Kind: "turn", Turn: out.Turn, Cause: cause, Delivery: []DeliveryView{}, Tasks: []TaskView{},
 		Problems: append([]string{}, out.Problems...)}
-	if with != nil {
-		with(&ev)
-	}
 	if err != nil {
 		ev.Kind, ev.Error = "error", err.Error()
 	}
 	for _, d := range out.Deliveries {
 		ev.Delivery = append(ev.Delivery, DeliveryView{Kind: d.Kind, Target: d.Target, Re: d.Re, Note: d.Note, Text: d.Text, Bubble: d.Bubble})
+	}
+	if with != nil {
+		with(&ev)
 	}
 	for _, t := range out.Tasks {
 		ev.Tasks = append(ev.Tasks, TaskView{Thread: t.Thread, New: t.New, Ability: t.Ability, Text: t.Text, Ran: r.brain})
@@ -607,7 +627,64 @@ func (r *Run) event(cause string, out front.Output, err error, with func(*Event)
 }
 
 // delivered takes the output of the turns the brain's notes cause.
-func (r *Run) delivered(out front.Output) { r.event("note", out, nil, nil) }
+func (r *Run) delivered(out front.Output) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	sp := r.speak(ctx, out)
+	r.event("note", out, nil, sp)
+}
+
+// speak speaks the deliveries to sources with spoken output, as a gateway
+// would, and returns what puts the audio on the event.
+func (r *Run) speak(ctx context.Context, out front.Output) func(*Event) {
+	views := map[int]*SpeechView{}
+	for i, d := range out.Deliveries {
+		src, ok := r.a.Catalog.Source(d.Target)
+		if !ok || !src.Spoken() || d.Text == "" {
+			continue
+		}
+		v := &SpeechView{}
+		views[i] = v
+		svc := r.voice.Get()
+		if svc == nil {
+			v.Error = "voice is off: set it up in the voice settings"
+			continue
+		}
+		sp, err := svc.Speak(ctx, voice.Target{Operator: r.operator, Source: d.Target, Span: out.Turn, Sink: r.tracker}, d.Text)
+		switch {
+		case errors.Is(err, voice.ErrOff):
+			v.Error = "voice is off: " + svc.Status().TTS.Error
+		case errors.Is(err, voice.ErrNothingToSay):
+			views[i] = nil
+		case err != nil:
+			v.Error = err.Error()
+		default:
+			v.Audio, v.Cached, v.Line = sp.AudioID, sp.Cached, sp.LineID
+			v.DurationMS = sp.Line.Audio.Duration().Milliseconds()
+		}
+	}
+	return func(ev *Event) {
+		for i, v := range views {
+			if i < len(ev.Delivery) && v != nil {
+				ev.Delivery[i].Speech = v
+			}
+		}
+	}
+}
+
+// heard records a message on a source that takes speech as what speech to
+// text heard (simulated: the page sends text), in the turn's conversation.
+func (r *Run) heard(m MessageView, turn string) {
+	if r.tracker == nil {
+		return
+	}
+	data := map[string]any{"text": m.Text, "simulated": true, "provider": "playground"}
+	if m.STTConf > 0 {
+		data["confidence"] = m.STTConf
+	}
+	r.tracker.Emit(trace.Item{ID: trace.NewID(m.At), TS: m.At, Trace: r.operator, Span: turn, Source: m.Source,
+		Actor: trace.Actor{Kind: trace.ActorRuntime, ID: "voice"}, Type: "speech.heard", Data: data})
+}
 
 // --- what the page sends ---
 
@@ -617,16 +694,30 @@ func (r *Run) handle(ctx context.Context, cause string, in front.Input, with fun
 	r.turn.Lock()
 	defer r.turn.Unlock()
 	out, err := r.a.Handle(ctx, in)
-	return r.event(cause, out, err, with), err
+	if err == nil {
+		for _, m := range in.Msgs {
+			if src, ok := r.a.Catalog.Source(m.Source); ok && src.In == front.Speech {
+				r.heard(MessageView{At: m.At, Source: m.Source, Text: m.Text, STTConf: m.STTConf}, out.Turn)
+			}
+		}
+	}
+	sp := r.speak(ctx, out)
+	return r.event(cause, out, err, func(ev *Event) {
+		if with != nil {
+			with(ev)
+		}
+		sp(ev)
+	}), err
 }
 
 // Send is the operator saying something on a source.
 func (r *Run) Send(ctx context.Context, source, text string, sttConf float64) (Event, error) {
-	if _, ok := r.a.Catalog.Source(source); !ok {
+	src, ok := r.a.Catalog.Source(source)
+	if !ok {
 		return Event{}, apperr.New(apperr.CodeInvalid, "unknown source %q", source)
 	}
-	m := MessageView{At: time.Now(), Source: source, Text: text, STTConf: sttConf}
-	return r.handle(ctx, "message", front.Input{Msgs: []front.Msg{{ID: "pg-" + ids.New().String(), Source: source, Text: text, STTConf: sttConf}}},
+	m := MessageView{At: time.Now(), Source: source, Text: text, STTConf: sttConf, Spoken: src.In == front.Speech}
+	return r.handle(ctx, "message", front.Input{Msgs: []front.Msg{{ID: "pg-" + ids.New().String(), At: m.At, Source: source, Text: text, STTConf: sttConf}}},
 		func(ev *Event) { ev.Message = &m })
 }
 

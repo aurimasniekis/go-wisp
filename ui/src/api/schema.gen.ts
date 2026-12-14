@@ -198,6 +198,23 @@ export interface paths {
         patch: operations["update-feedback"];
         trace?: never;
     };
+    "/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The server's health checks: each check's status, since when, its last error, and the recent changes */
+        get: operations["get-health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/playground": {
         parameters: {
             query?: never;
@@ -557,6 +574,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/voice/lines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Stored voice lines, newest first */
+        get: operations["list-voice-lines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/voice/lines/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a take: the next time the line is said, it is made again */
+        delete: operations["delete-voice-line"];
+        options?: never;
+        head?: never;
+        /** Set a voice line's category */
+        patch: operations["update-voice-line"];
+        trace?: never;
+    };
+    "/voice/speak": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Speak a line in the current voice: a stored take when there is one, else made and stored */
+        post: operations["speak"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/voice/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Text to speech and speech to text: their health, the providers this build has, and the system lines */
+        get: operations["get-voice-status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/voice/system-lines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record the system lines missing in the current voice */
+        post: operations["record-system-lines"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -869,6 +972,16 @@ export interface components {
             items: components["schemas"]["PlaygroundInfo"][];
             next_before?: string;
         };
+        ListLine: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/ListLine.json
+             */
+            readonly $schema?: string;
+            items: components["schemas"]["VoiceLine"][];
+            next_before?: string;
+        };
         ListPrompt: {
             /**
              * Format: uri
@@ -929,6 +1042,44 @@ export interface components {
             active: boolean;
             source: string;
         };
+        ObsChangeView: {
+            /** Format: date-time */
+            at: string;
+            detail?: string;
+            from: string;
+            name: string;
+            to: string;
+        };
+        ObsCheckView: {
+            code?: string;
+            detail?: string;
+            /** Format: double */
+            duration_ms?: number;
+            last_error?: string;
+            /** Format: date-time */
+            last_error_at?: string;
+            name: string;
+            required: boolean;
+            /** Format: date-time */
+            since: string;
+            /** @enum {string} */
+            status: "ok" | "degraded" | "failed";
+        };
+        ObsHealthView: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/ObsHealthView.json
+             */
+            readonly $schema?: string;
+            /** @description Newest first */
+            changes: components["schemas"]["ObsChangeView"][];
+            /** Format: date-time */
+            checked_at: string;
+            checks: components["schemas"]["ObsCheckView"][];
+            /** @enum {string} */
+            status: "starting" | "ready" | "degraded" | "failed" | "stopping" | "unknown";
+        };
         PasswordInBody: {
             /**
              * Format: uri
@@ -938,12 +1089,23 @@ export interface components {
             readonly $schema?: string;
             password: string;
         };
+        PatchInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/PatchInBody.json
+             */
+            readonly $schema?: string;
+            /** @description Empty removes it */
+            category: string;
+        };
         PlaygroundDeliveryView: {
             bubble?: string;
             /** @enum {string} */
             kind: "reply" | "send" | "call";
             note: boolean;
             re?: string;
+            speech?: components["schemas"]["PlaygroundSpeechView"];
             target: string;
             text: string;
         };
@@ -1040,6 +1202,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             source: string;
+            spoken?: boolean;
             /** Format: double */
             stt_conf?: number;
             text: string;
@@ -1065,6 +1228,18 @@ export interface components {
             /** @description The Front session's; before it starts, the one it will use */
             front: components["schemas"]["PlaygroundPromptView"];
             next?: components["schemas"]["PlaygroundPromptView"];
+        };
+        PlaygroundSpeechView: {
+            /** @description The audio's id: GET /audio/{id} */
+            audio?: string;
+            /** @description A stored voice line was reused */
+            cached?: boolean;
+            /** Format: int64 */
+            duration_ms?: number;
+            /** @description Why there is no audio: voice is off, down, or failed */
+            error?: string;
+            /** @description The voice line's id */
+            line?: string;
         };
         PlaygroundTaskView: {
             ability?: string;
@@ -1162,6 +1337,16 @@ export interface components {
             /** @description The value: required to create, a rotation to change; omit to keep it */
             value?: string;
         };
+        RecordOut: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/RecordOut.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            recorded: number;
+        };
         RenameInBody: {
             /**
              * Format: uri
@@ -1223,6 +1408,28 @@ export interface components {
             from: string;
             hash: string;
         };
+        SpeakInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/SpeakInBody.json
+             */
+            readonly $schema?: string;
+            text: string;
+        };
+        SpeakOut: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/SpeakOut.json
+             */
+            readonly $schema?: string;
+            audio: string;
+            cached: boolean;
+            /** Format: int64 */
+            duration_ms: number;
+            line: string;
+        };
         StartInBody: {
             /**
              * Format: uri
@@ -1273,6 +1480,12 @@ export interface components {
             seeded?: components["schemas"]["SetupSeeded"];
             version: string;
         };
+        SystemLine: {
+            audio?: string;
+            line?: string;
+            name: string;
+            text: string;
+        };
         Thread: {
             author: string;
             body: string;
@@ -1314,6 +1527,56 @@ export interface components {
             /** Format: date-time */
             ts: string;
             type: string;
+        };
+        VoiceLine: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/VoiceLine.json
+             */
+            readonly $schema?: string;
+            audio_id: string;
+            category?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int64 */
+            duration_ms: number;
+            id: string;
+            key: string;
+            /** Format: date-time */
+            last_played_at?: string;
+            model?: string;
+            name?: string;
+            /** Format: int64 */
+            plays: number;
+            provider?: string;
+            text: string;
+            voice: string;
+        };
+        VoiceSide: {
+            error?: string;
+            /** Format: int64 */
+            failures?: number;
+            provider?: string;
+            /** Format: date-time */
+            since: string;
+            state: string;
+        };
+        VoiceStatus: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/VoiceStatus.json
+             */
+            readonly $schema?: string;
+            providers: components["schemas"]["VoiceStatusProvidersStruct"];
+            stt: components["schemas"]["VoiceSide"];
+            system_lines: components["schemas"]["SystemLine"][];
+            tts: components["schemas"]["VoiceSide"];
+        };
+        VoiceStatusProvidersStruct: {
+            stt: string[];
+            tts: string[];
         };
         WakeInBody: {
             /**
@@ -1933,6 +2196,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Feedback"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "get-health": {
+        parameters: {
+            query?: {
+                /** @description Run the checks now */
+                refresh?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObsHealthView"];
                 };
             };
             /** @description Error */
@@ -2689,6 +2984,197 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["System"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "list-voice-lines": {
+        parameters: {
+            query?: {
+                /** @description Only this voice */
+                voice?: string;
+                category?: string;
+                /** @description Text contains, case ignored */
+                q?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListLine"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "delete-voice-line": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "update-voice-line": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceLine"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    speak: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpeakInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeakOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "get-voice-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceStatus"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "record-system-lines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordOut"];
                 };
             };
             /** @description Error */

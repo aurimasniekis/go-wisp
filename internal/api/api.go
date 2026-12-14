@@ -18,13 +18,16 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 
+	"github.com/aurimasniekis/go-wisp/internal/audiostore"
 	"github.com/aurimasniekis/go-wisp/internal/config"
 	"github.com/aurimasniekis/go-wisp/internal/feedback"
+	"github.com/aurimasniekis/go-wisp/internal/obs"
 	"github.com/aurimasniekis/go-wisp/internal/playground"
 	"github.com/aurimasniekis/go-wisp/internal/prompts"
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
 	"github.com/aurimasniekis/go-wisp/internal/signin"
 	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/voice"
 )
 
 func init() {
@@ -53,6 +56,11 @@ type Deps struct {
 	SignIn *signin.Service
 	// Kinds are the configuration kinds the API serves.
 	Kinds []string
+	// Voice, Lines and Audio serve voice and stored audio; nil turns them off.
+	Voice  *voice.Holder
+	Lines  *voice.Lines
+	Audio  *audiostore.Store
+	Health *obs.Health
 }
 
 // Config is the OpenAPI description's configuration.
@@ -78,6 +86,7 @@ func Handler(d *Deps) (http.Handler, huma.API) {
 	register(a, d)
 	mux.Handle("GET "+Prefix+"/watch", changefeed.Handler(d.DB.Read(), d.Bus))
 	mux.HandleFunc("GET "+Prefix+"/playground/{operator}/events", d.playgroundEvents)
+	mux.HandleFunc("GET "+Prefix+"/audio/{id}", d.audio)
 	return d.Authenticate(mux), a
 }
 
@@ -98,6 +107,7 @@ func register(a huma.API, d *Deps) {
 	registerFeedback(a, d)
 	registerPlayground(a, d)
 	registerAccounts(a, d)
+	registerVoice(a, d)
 }
 
 // --- authentication ---
