@@ -106,6 +106,59 @@ The `routing` setting picks one of two modes:
 
 The spike measured both modes at the same routing accuracy; implied was about 80 ms faster to first words.
 
+## Status from states and events
+
+The operator's status is a set of fields (place, activity, audio, quiet, …). Each field lists its values, and each
+value carries a hint for the prompt, the sources to avoid and whether it means do not disturb. Those rules stay as
+they are. What changes is where a value comes from.
+
+**A field can be computed.** A field with an `expr` is an [expr-lang](https://expr-lang.org) expression over what
+Pulse knows. It returns one of the field's values, or `nil` when it can't tell (the field is then unknown):
+
+```yaml
+status:
+  - name: activity
+    expr: |
+      states["car.driving"] == true ? "driving"
+      : states["calendar.busy"] == true ? "in_meeting"
+      : nil
+    values: [...]
+  - name: quiet
+    expr: 'hour() >= 23 || hour() < 7 ? "true" : "false"'
+    values: [...]
+```
+
+**What an expression sees:**
+
+| Name | What it is |
+|---|---|
+| `states` | Pulse's current states by name, with their typed values (`states["car.driving"] == true`). A missing state is `nil`. |
+| `state(name)` | One state in full: `value`, `active` and `since` (a time), or `nil`. |
+| `events` | The latest event per subject: `events["evt.home.door.opened"].data.door`, `.at`. |
+| `now()` | The current time. |
+| `ago(t)` | How long since `t`, as a duration: `ago(events["evt.home.door.opened"].at) < minutes(5)`. |
+| `minutes(n)`, `hours(n)` | Durations. |
+| `hour()`, `weekday()` | The hour (0–23) and the weekday (`"monday"`…) in the operator's zone. |
+
+**When it runs:**
+- Expressions are compiled when the setup is checked. A field with values must return one of them; the check
+  rejects an expression that does not compile.
+- They run again on every state change and event, and once a minute for those that read the time.
+- When the computed status differs from the last one, it goes to the Front as a status change: the same
+  `operator.status` item and envelope line as before.
+- An expression that fails at run time, or returns a value the field doesn't have, leaves the field unknown and
+  records a `status.problem` item.
+
+**Fields without an `expr`** are set directly, as before: by a gateway, the companion, the API or the playground.
+Setting a computed field directly is refused, so there is one source of truth for each field.
+
+**Where states and events come from:** whatever feeds the brain feeds the status too. Today that is `wisp chat`'s
+`/event` and `/state` and the playground. The real Pulse subscription will feed both.
+
+**In the playground:** the status card shows the computed status (read-only) and the direct fields (a JSON object).
+States and events are set in the World card, which now works with the brain off as well, since the status reads
+them.
+
 ## Setup: configuration as data
 
 Everything the Front needs to know is data:
@@ -133,7 +186,7 @@ personas:         # persona bundles to load, by path
 base: ""          # optional base personality file; default built in
 prompt: ""        # optional prompt template file; default built in
 sources: []       # every source and its style rules
-status: []        # status fields and values: hints, sources to avoid, do-not-disturb
+status: []        # status fields and values: hints, sources to avoid, do-not-disturb, and an optional expr
 abilities: []     # what the brain can do, for the prompt
 unsayable: []     # what the operator is never asked to give (ids, links, codes)
 register: []      # chatbot phrasing to avoid

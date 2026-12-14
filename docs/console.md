@@ -239,10 +239,12 @@ Real speech to text and text to speech come with the gateways, through go-x `spe
 
 **Controls:**
 
-- **Status:** a JSON object of the operator's status (field → value), with the setup's status fields listed for
-  reference. The Front refuses a field or value it does not know.
-- **Brain:** send a Pulse event, set a state, wake a session, and see the operator's brain sessions with their
-  holds.
+- **Status:** the fields computed from states and events (read-only), and the fields set directly as a JSON object
+  (field → value), with the setup's status fields and their expressions listed for reference. The Front refuses a
+  field or value it does not know, and a computed field cannot be set directly (front.md, "Status from states and
+  events").
+- **World:** set a Pulse state or send an event. Both feed the computed status, and the brain when it runs.
+- **Brain:** wake a session, and see the operator's brain sessions with their holds.
 
 **Trace:** a pane follows the playground conversation's items live, and every conversation in it can be reviewed
 and commented on as above.
@@ -254,8 +256,8 @@ handles tasks the way `wisp chat --brain=false` does, printing them instead of r
 the playground off). `POST /api/v1/playground/{operator}/start` builds it from the stored setup, with or without
 the brain; starting it again after a configuration change picks the change up. The page starts it with the first
 message or call (with the brain if its switch is on), so pressing Start is only needed to drive the brain first. The page sends messages, status
-and calls (`/send`, `/status`, `/live`), drives the brain (`/brain/event`, `/brain/state`, `/brain/wake`,
-`/brain/sessions`), and follows `/api/v1/playground/{operator}/events`, a Server-Sent Events stream of everything
+and calls (`/send`, `/status`, `/live`), sends states and events (`/state`, `/event`), drives the brain
+(`/brain/wake`, `/brain/sessions`), and follows `/api/v1/playground/{operator}/events`, a Server-Sent Events stream of everything
 in the run: what the page sent (messages, calls, status, brain events, states and wakes) and every turn's
 deliveries, tasks and problems, including the turns the brain's notes cause. The run keeps its last 500 events
 and the stream replays them, so a page that comes back shows the whole run again. The playground's

@@ -84,5 +84,21 @@ abilities:
   - {id: lookup, summary: "fresh information: weather, news, opening hours, a web search", example: "check tomorrow's weather"}
 
 # Also replaceable, as whole lists: sources, status, unsayable, register.
+# A status field can be computed from Pulse states and events with an expr-lang expression that picks one of its
+# values (docs/front.md, "Status from states and events"); replacing status replaces the whole list, values and all:
+#
+# status:
+#   - name: activity
+#     doc: what the operator is doing
+#     expr: 'states["car.driving"] == true ? "driving" : nil'
+#     values:
+#       - {name: driving, hint: "driving: only short spoken lines", avoid: [desktop_voice, desktop_text]}
+#       - {name: idle, hint: nothing special}
+#   - name: quiet
+#     doc: quiet hours
+#     expr: 'hour() >= 23 || hour() < 7 ? "true" : "false"'
+#     values:
+#       - {name: "true", hint: "quiet hours: only silent text", do_not_disturb: true}
+#       - {name: "false", hint: normal hours}
 # base: my-base.yaml        # a different base personality
 # prompt: my-prompt.md      # a different prompt template

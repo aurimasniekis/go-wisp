@@ -40,6 +40,10 @@ generated from Conventional Commits by the release workflow.
 - The playground's server side: `wisp serve` runs an operator's assistant on demand for the playground page,
   with or without the brain, streams every turn's deliveries and tasks to the page, and flags its conversations
   as playground ones. `wisp chat` and the playground take secrets from the secrets store, then the environment.
+- Status fields can be computed: a field's `expr` (expr-lang) reads Pulse `states` and `events` and picks one of
+  its values. The status follows every state change and event (and the time, each minute); a computed field
+  cannot be set directly. `wisp chat`'s `/state` and `/event` and the playground's new World card feed it, with
+  or without the brain; the playground's state and event endpoints are now `/state` and `/event`.
 - The conversation page shows what the models were sent: the system prompt of each Front and brain session behind
   a toggle (the conversation API returns the Front sessions as `sessions`), with envelopes, outputs, tool calls and
   raw records highlighted by `@tanstack/highlight`.

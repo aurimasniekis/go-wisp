@@ -19,18 +19,20 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/conversation"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/status"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
 
 const chatHelp = `Type a message to send it on the current source. Commands:
   /source <id>                       switch the source you talk on
-  /status <field>=<value> ...        change the status (<field>= clears it)
+  /status <field>=<value> ...        change a status field set directly (<field>= clears it)
   /live <source> on|off              start or end a call
   /note <kind> [urgency] [thread=<job>] <text>
                                      a note from a job (Front only): kind tell, ask, call or hold
-With the brain:
   /event <subject> [<json data>]     a Pulse event, such as /event evt.home.door.opened {"door":"back"}
-  /state <name> <value>              a Pulse state change, such as /state home.away true
+  /state <name> <value>              a Pulse state change, such as /state car.driving true
+                                     (both feed the computed status fields, and the brain when it runs)
+With the brain:
   /wake <job> <text>                 an outside system's message for a job
   /sessions                          the brain's sessions
   /help, /quit
@@ -66,7 +68,7 @@ func chatCmd(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 	sweepCtx, stopSweep := context.WithCancel(ctx)
 	defer stopSweep()
 	go sink.Run(sweepCtx, time.Minute)
-	ch := &chat{out: out, source: *source, status: front.Status{}, states: map[string]string{}}
+	ch := &chat{out: out, source: *source, status: front.Status{}}
 	lookup, err := secretLookup(ctx, conn, *db)
 	if err != nil {
 		return err
@@ -79,7 +81,7 @@ func chatCmd(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 	if _, ok := a.Catalog.Source(*source); !ok {
 		return fmt.Errorf("unknown source %q", *source)
 	}
-	ch.h, ch.brain, ch.c, ch.loc = a, a.Brain(), a.Catalog, a.Location
+	ch.h, ch.a, ch.brain, ch.c, ch.loc = a, a, a.Brain(), a.Catalog, a.Location
 	p, o := a.Persona, a.Operator
 	brainNote := " The brain is off (--brain=false, or no image in the setup): tasks are only printed."
 	if ch.brain != nil {
@@ -114,12 +116,12 @@ type handler interface {
 
 type chat struct {
 	h      handler
+	a      *assistant.Assistant
 	brain  *brain.Supervisor // nil without the brain
 	c      front.Catalog
 	source string
 	status front.Status
-	states map[string]string // Pulse states set by hand
-	loc    *time.Location    // the operator's zone
+	loc    *time.Location // the operator's zone
 	n      int
 
 	mu  sync.Mutex // out is written by the loop and by deliver
@@ -189,13 +191,16 @@ func (ch *chat) line(ctx context.Context, line string) (bool, error) {
 			return false, err
 		}
 		ch.status = next
-		ch.printf("status: %s\n", ch.statusText())
+		_, computed := ch.a.Status()
+		ch.printf("status: %s (computed: %s)\n", ch.statusText(), statusLine(computed))
 	case "/live":
 		if len(words) != 2 || (words[1] != "on" && words[1] != "off") {
 			return false, fmt.Errorf("usage: /live <source> on|off")
 		}
 		return false, ch.turn(ctx, front.Input{Live: map[string]bool{words[0]: words[1] == "on"}})
-	case "/event", "/state", "/wake", "/sessions":
+	case "/event", "/state":
+		return false, ch.worldCmd(ctx, cmd, rest, words)
+	case "/wake", "/sessions":
 		if ch.brain == nil {
 			return false, fmt.Errorf("%s needs the brain", cmd)
 		}
@@ -220,10 +225,12 @@ func (ch *chat) line(ctx context.Context, line string) (bool, error) {
 	return false, nil
 }
 
-func (ch *chat) statusText() string {
+func (ch *chat) statusText() string { return statusLine(ch.status) }
+
+func statusLine(st front.Status) string {
 	var parts []string
-	for _, k := range slices.Sorted(maps.Keys(ch.status)) {
-		parts = append(parts, k+"="+ch.status[k])
+	for _, k := range slices.Sorted(maps.Keys(st)) {
+		parts = append(parts, k+"="+st[k])
 	}
 	if len(parts) == 0 {
 		return "(none)"
@@ -259,10 +266,10 @@ func (ch *chat) print(out front.Output) {
 	}
 }
 
-// brainCmd fires a Pulse event, a state change or an outside message by
-// hand, or lists the brain's sessions.
-func (ch *chat) brainCmd(cmd, rest string, words []string) error {
-	b := ch.brain
+// worldCmd fires a Pulse event or a state change by hand: the brain gets it
+// when it runs, and the computed status follows it.
+func (ch *chat) worldCmd(ctx context.Context, cmd, rest string, words []string) error {
+	_, was := ch.a.Status()
 	switch cmd {
 	case "/event":
 		subject, raw, _ := strings.Cut(strings.TrimSpace(rest), " ")
@@ -275,14 +282,27 @@ func (ch *chat) brainCmd(cmd, rest string, words []string) error {
 				return fmt.Errorf("event data: %w", err)
 			}
 		}
-		b.OnEvent(brain.Event{ID: ch.nextID("evt-"), Subject: subject, At: time.Now(), Data: data})
+		if err := ch.a.Event(ctx, ch.nextID("evt-"), subject, data, time.Now()); err != nil {
+			return err
+		}
 	case "/state":
 		if len(words) != 2 {
 			return fmt.Errorf("usage: /state <name> <value>")
 		}
-		old := ch.states[words[0]]
-		ch.states[words[0]] = words[1]
-		b.OnState(brain.State{Name: words[0], Value: old}, brain.State{Name: words[0], Value: words[1], Since: time.Now()})
+		if err := ch.a.State(ctx, words[0], status.Parse(words[1]), time.Now()); err != nil {
+			return err
+		}
+	}
+	if _, now := ch.a.Status(); !now.Equal(was) {
+		ch.printf("computed status: %s\n", statusLine(now))
+	}
+	return nil
+}
+
+// brainCmd sends an outside message by hand, or lists the brain's sessions.
+func (ch *chat) brainCmd(cmd, _ string, words []string) error {
+	b := ch.brain
+	switch cmd {
 	case "/wake":
 		if len(words) < 2 {
 			return fmt.Errorf("usage: /wake <job> <text>")

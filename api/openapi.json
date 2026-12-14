@@ -912,37 +912,6 @@
         ],
         "type": "object"
       },
-      "PlaygroundBrainInputView": {
-        "additionalProperties": false,
-        "properties": {
-          "data": {
-            "additionalProperties": {},
-            "type": "object"
-          },
-          "error": {
-            "type": "string"
-          },
-          "from": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "subject": {
-            "type": "string"
-          },
-          "text": {
-            "type": "string"
-          },
-          "thread": {
-            "type": "string"
-          },
-          "value": {
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
       "PlaygroundDeliveryView": {
         "additionalProperties": false,
         "properties": {
@@ -994,10 +963,6 @@
             "format": "date-time",
             "type": "string"
           },
-          "brain": {
-            "$ref": "#/components/schemas/PlaygroundBrainInputView",
-            "description": "What was sent to the brain: an event, a state change or a wake"
-          },
           "cause": {
             "description": "What started it: the page, or the brain's notes",
             "enum": [
@@ -1020,8 +985,12 @@
           "error": {
             "type": "string"
           },
+          "input": {
+            "$ref": "#/components/schemas/PlaygroundInputView",
+            "description": "An event, a state change or a wake the page sent"
+          },
           "kind": {
-            "description": "input: sent to the brain, with no Front turn",
+            "description": "input: an event, a state change or a wake, with no Front turn of its own",
             "enum": [
               "turn",
               "error",
@@ -1091,6 +1060,18 @@
             "description": "Whether the brain runs; without it tasks are only shown",
             "type": "boolean"
           },
+          "computed": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "computed_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "live": {
             "items": {
               "type": "string"
@@ -1120,12 +1101,14 @@
             "additionalProperties": {
               "type": "string"
             },
+            "description": "The Pulse states set from the page, as text",
             "type": "object"
           },
           "status": {
             "additionalProperties": {
               "type": "string"
             },
+            "description": "The status fields set directly",
             "type": "object"
           }
         },
@@ -1135,9 +1118,42 @@
           "started_at",
           "sources",
           "status",
+          "computed",
+          "computed_fields",
           "live",
           "states"
         ],
+        "type": "object"
+      },
+      "PlaygroundInputView": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "error": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "thread": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "PlaygroundLiveView": {
@@ -1605,11 +1621,11 @@
             "type": "string"
           },
           "name": {
-            "description": "Such as home.away",
+            "description": "Such as car.driving",
             "type": "string"
           },
           "value": {
-            "type": "string"
+            "description": "Any JSON value, as Pulse states hold them"
           }
         },
         "required": [
@@ -2504,50 +2520,6 @@
         ]
       }
     },
-    "/playground/{operator}/brain/event": {
-      "post": {
-        "operationId": "playground-event",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "operator",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EventInBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "No Content"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemError"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "summary": "Send the brain a Pulse event",
-        "tags": [
-          "Playground"
-        ]
-      }
-    },
     "/playground/{operator}/brain/sessions": {
       "get": {
         "operationId": "playground-sessions",
@@ -2584,50 +2556,6 @@
           }
         },
         "summary": "The brain's sessions with their holds",
-        "tags": [
-          "Playground"
-        ]
-      }
-    },
-    "/playground/{operator}/brain/state": {
-      "post": {
-        "operationId": "playground-state",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "operator",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/StateInBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "No Content"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemError"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "summary": "Change a Pulse state for the brain",
         "tags": [
           "Playground"
         ]
@@ -2672,6 +2600,50 @@
           }
         },
         "summary": "Send the brain an outside system's message",
+        "tags": [
+          "Playground"
+        ]
+      }
+    },
+    "/playground/{operator}/event": {
+      "post": {
+        "operationId": "playground-event",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Send a Pulse event: for the computed status, and the brain when it runs",
         "tags": [
           "Playground"
         ]
@@ -2825,6 +2797,50 @@
           }
         },
         "summary": "Start an operator's playground with the stored setup, or return the running one",
+        "tags": [
+          "Playground"
+        ]
+      }
+    },
+    "/playground/{operator}/state": {
+      "post": {
+        "operationId": "playground-state",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StateInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Change a Pulse state: for the computed status, and the brain when it runs",
         "tags": [
           "Playground"
         ]

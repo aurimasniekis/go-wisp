@@ -269,3 +269,17 @@ func mustJSON(t *testing.T, v any) json.RawMessage {
 	}
 	return b
 }
+
+func TestStatusExpr(t *testing.T) {
+	t.Parallel()
+	d := setup.Default()
+	d.Operators = []persona.Operator{operator()}
+	d.Catalog.Status[0].Expr = `states["car.driving"] == true ? "car" : nil`
+	if err := d.Validate(); err != nil {
+		t.Errorf("a good expression: %v", err)
+	}
+	d.Catalog.Status[0].Expr = `states[`
+	if err := d.Validate(); err == nil || !strings.Contains(err.Error(), "expr") {
+		t.Errorf("a broken expression: %v", err)
+	}
+}

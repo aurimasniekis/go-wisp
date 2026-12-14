@@ -8,7 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"sync"
 	"time"
+
+	"github.com/aurimasniekis/go-x/apperr"
 
 	"github.com/aurimasniekis/go-x/claude/settings"
 	"github.com/aurimasniekis/go-x/hostexec"
@@ -21,6 +25,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/prompts"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/status"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
 
@@ -64,6 +69,18 @@ type Assistant struct {
 	cancel  context.CancelFunc
 	done    chan struct{}
 	stopEng func() error
+
+	// The status: the fields set directly, and those computed from states
+	// and events (docs/front.md, "Status from states and events").
+	sink     trace.Sink
+	logger   *slog.Logger
+	mapper   *status.Mapper
+	smu      sync.Mutex
+	direct   front.Status
+	computed front.Status
+	problems map[string]string
+	stopTick context.CancelFunc
+	ticked   chan struct{}
 }
 
 // Start builds the assistant. With the brain, its hub runs until Close.
@@ -82,7 +99,12 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	if o.FrontStart == nil {
 		o.FrontStart = claude.Starter(claude.Config{Bare: c.Settings.Bare, MaxBudgetUSD: c.Settings.MaxBudgetUSD})
 	}
-	a := &Assistant{Data: d, Catalog: c, Persona: p, Operator: op, Location: loc}
+	m, err := status.New(c.Status, loc, nil)
+	if err != nil {
+		return nil, err
+	}
+	a := &Assistant{Data: d, Catalog: c, Persona: p, Operator: op, Location: loc, sink: o.Sink, logger: o.Log, mapper: m,
+		direct: front.Status{}, computed: front.Status{}, problems: map[string]string{}}
 	fcfg := front.Config{Catalog: c, Persona: p, Operator: op, Sink: o.Sink, Start: o.FrontStart}
 	if !o.Brain || d.Brain.Image == "" {
 		f, err := front.New(fcfg)
@@ -90,6 +112,7 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 			return nil, err
 		}
 		a.handler, a.front = f, f
+		a.startStatus(ctx)
 		return a, nil
 	}
 	if o.Deliver == nil {
@@ -113,12 +136,115 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	a.handler, a.hub, a.cancel, a.done, a.stopEng = h, h, cancel, make(chan struct{}), stop
 	go func() { defer close(a.done); h.Run(runCtx) }()
+	a.startStatus(ctx)
 	return a, nil
 }
 
-// Handle runs a turn.
+// Handle runs a turn. A status in the input holds the fields set directly;
+// the computed fields are merged in, and setting one of them is refused.
 func (a *Assistant) Handle(ctx context.Context, in front.Input) (front.Output, error) {
+	if in.Status != nil {
+		for k := range in.Status {
+			if a.mapper.Has(k) {
+				return front.Output{}, apperr.New(apperr.CodeInvalid, "status field %q is computed from states and events; it cannot be set directly", k)
+			}
+		}
+		a.smu.Lock()
+		a.direct = maps.Clone(in.Status)
+		in.Status = a.merged()
+		a.smu.Unlock()
+	}
 	return a.handler.Handle(ctx, in)
+}
+
+// merged is the whole status; the caller holds smu.
+func (a *Assistant) merged() front.Status {
+	st := maps.Clone(a.direct)
+	maps.Copy(st, a.computed)
+	return st
+}
+
+// Status returns the fields set directly, and those computed.
+func (a *Assistant) Status() (direct, computed front.Status) {
+	a.smu.Lock()
+	defer a.smu.Unlock()
+	return maps.Clone(a.direct), maps.Clone(a.computed)
+}
+
+// ComputedFields names the status fields computed from states and events.
+func (a *Assistant) ComputedFields() []string { return a.mapper.Fields() }
+
+// State records a Pulse state change: the brain gets it (when it runs), and
+// the computed status is updated.
+func (a *Assistant) State(ctx context.Context, name string, value any, at time.Time) error {
+	old := a.mapper.States()[name]
+	a.mapper.SetState(name, status.State{Value: value, Active: value != nil && value != false && value != "", Since: at})
+	if b := a.Brain(); b != nil {
+		b.OnState(brain.State{Name: name, Value: status.Text(old.Value)}, brain.State{Name: name, Value: status.Text(value), Since: at})
+	}
+	return a.refresh(ctx)
+}
+
+// Event records a Pulse event: the brain gets it (when it runs), and the
+// computed status is updated.
+func (a *Assistant) Event(ctx context.Context, id, subject string, data map[string]any, at time.Time) error {
+	a.mapper.AddEvent(subject, status.Event{Data: data, At: at})
+	if b := a.Brain(); b != nil {
+		b.OnEvent(brain.Event{ID: id, Subject: subject, At: at, Data: data})
+	}
+	return a.refresh(ctx)
+}
+
+// refresh computes the status again and gives the Front a changed one.
+// Problems are recorded once, when they change.
+func (a *Assistant) refresh(ctx context.Context) error {
+	if !a.mapper.Computed() {
+		return nil
+	}
+	st, problems := a.mapper.Status()
+	a.smu.Lock()
+	for f, p := range problems {
+		if a.problems[f] != p {
+			a.sink.Emit(trace.Item{ID: trace.NewID(time.Now()), TS: time.Now(), Trace: a.Operator.ID, Type: "status.problem",
+				Actor: trace.Actor{Kind: trace.ActorFront}, Data: map[string]any{"field": f, "error": p}})
+		}
+	}
+	a.problems = problems
+	if st.Equal(a.computed) {
+		a.smu.Unlock()
+		return nil
+	}
+	a.computed = st
+	in := front.Input{Status: a.merged()}
+	a.smu.Unlock()
+	_, err := a.handler.Handle(ctx, in)
+	return err
+}
+
+// startStatus computes the status once, and again every minute for the
+// expressions that read the time.
+func (a *Assistant) startStatus(ctx context.Context) {
+	if !a.mapper.Computed() {
+		return
+	}
+	tctx, stop := context.WithCancel(context.WithoutCancel(ctx))
+	a.stopTick, a.ticked = stop, make(chan struct{})
+	_ = a.refresh(tctx)
+	go func() {
+		defer close(a.ticked)
+		t := time.NewTicker(time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-tctx.Done():
+				return
+			case <-t.C:
+				if err := a.refresh(tctx); err != nil && a.logger != nil {
+					a.logger.Warn("status refresh", "operator", a.Operator.ID, "err", err)
+				}
+			}
+		}
+	}()
 }
 
 // Brain returns the brain, or nil when it does not run.
@@ -131,6 +257,10 @@ func (a *Assistant) Brain() *brain.Supervisor {
 
 // Close stops the assistant and removes the brain's container.
 func (a *Assistant) Close() error {
+	if a.stopTick != nil {
+		a.stopTick()
+		<-a.ticked
+	}
 	if a.hub == nil {
 		return a.front.Close()
 	}

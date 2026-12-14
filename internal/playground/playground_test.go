@@ -49,6 +49,11 @@ func TestPlayground(t *testing.T) {
 	defer db.Close()
 	d := setup.Default()
 	d.Operators = []persona.Operator{{ID: "me", Name: "Sam Example", CallAs: "Sam"}}
+	for i, f := range d.Catalog.Status {
+		if f.Name == "activity" {
+			d.Catalog.Status[i].Expr = `states["car.driving"] == true ? "driving" : nil`
+		}
+	}
 	if _, err := setup.Seed(ctx, setup.NewStores(db), d, "test"); err != nil {
 		t.Fatal(err)
 	}
@@ -88,11 +93,21 @@ func TestPlayground(t *testing.T) {
 	if l := m.List(); len(l) != 1 || len(l[0].Status) != 0 {
 		t.Errorf("a refused status was kept: %+v", l)
 	}
-	if err := r.Event("evt.x", nil); apperr.CodeOf(err) != apperr.CodeConflict {
-		t.Errorf("brain event with the brain off: %v", err)
+	// States and events feed the computed status, with the brain off too; a computed field can't be set directly.
+	if err := r.Event(ctx, "evt.x", nil); err != nil {
+		t.Errorf("an event with the brain off: %v", err)
+	}
+	if err := r.State(ctx, "car.driving", true); err != nil {
+		t.Fatal(err)
+	}
+	if l := m.List(); len(l) != 1 || l[0].Computed["activity"] != "driving" || len(l[0].ComputedFields) != 1 {
+		t.Errorf("computed status: %+v", l)
+	}
+	if _, err := r.SetStatus(ctx, front.Status{"activity": "idle"}); apperr.CodeOf(err) != apperr.CodeInvalid {
+		t.Errorf("setting a computed field: %v", err)
 	}
 	evs, more := r.Events(0)
-	if len(evs) != 1 || evs[0].Seq != 1 || more == nil {
+	if len(evs) != 3 || evs[1].Kind != "input" || evs[2].Input == nil || evs[2].Input.Value != "true" || more == nil {
 		t.Errorf("events: %+v", evs)
 	}
 	if err := m.Stop("me"); err != nil {

@@ -18,6 +18,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/conversation"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
+	"github.com/aurimasniekis/go-wisp/internal/status"
 	"github.com/aurimasniekis/go-wisp/internal/tools"
 	defaultpersona "github.com/aurimasniekis/go-wisp/personas/default"
 )
@@ -187,7 +188,7 @@ func decode(b []byte, v any) error {
 // Validate reports every inconsistency in d.
 func (d *Data) Validate() error {
 	errs := []error{d.Catalog.Validate(), d.Brain.Validate(), d.MCP.Validate(), d.MCP.Check("brain", d.Brain.MCP),
-		d.Conversations.Validate()}
+		d.Conversations.Validate(), status.Compile(d.Catalog.Status)}
 	for src := range d.Conversations.Sources {
 		if _, ok := d.Catalog.Source(src); !ok {
 			errs = append(errs, fmt.Errorf("setup: conversations: unknown source %q", src))

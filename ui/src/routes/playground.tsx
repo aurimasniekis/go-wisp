@@ -7,7 +7,7 @@ import { api, check, unwrap } from '@/api/client'
 import { useResources } from '@/api/queries'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
-import { BrainControls, EventLog, PlaygroundConversations, StatusControls } from '@/components/playground/Controls'
+import { BrainControls, EventLog, PlaygroundConversations, StatusControls, WorldControls } from '@/components/playground/Controls'
 import { SourcePane } from '@/components/playground/SourcePane'
 import { usePlaygroundRun } from '@/components/playground/usePlaygroundRun'
 import { ProblemAlert } from '@/components/ProblemAlert'
@@ -20,7 +20,8 @@ function Playground() {
   const qc = useQueryClient()
   const operators = useResources('operator')
   const sources = useResources('source')
-  const runs = useQuery({ queryKey: ['playground'], queryFn: async ({ signal }) => unwrap(await api.GET('/playground', { signal })).items })
+  // Refetched now and then: a computed status field may change with the time.
+  const runs = useQuery({ queryKey: ['playground'], refetchInterval: 15_000, queryFn: async ({ signal }) => unwrap(await api.GET('/playground', { signal })).items })
   const [picked, setPicked] = useState<string | null>(null)
   const [brain, setBrain] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -132,6 +133,7 @@ function Playground() {
             <Stack gap="sm">
               <PlaygroundConversations operator={operator} />
               <StatusControls key={`${info.started_at}`} info={info} busy={busy} setBusy={setBusy} dispatch={dispatch} />
+              <WorldControls info={info} />
               <BrainControls info={info} />
               <EventLog events={state.events} />
             </Stack>

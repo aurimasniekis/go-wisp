@@ -117,28 +117,30 @@ func registerPlayground(a huma.API, d *Deps) {
 			Data    map[string]any `json:"data,omitempty"`
 		}
 	}
-	huma.Register(a, op("playground-event", http.MethodPost, "/playground/{operator}/brain/event", "Send the brain a Pulse event", tag),
-		func(_ context.Context, in *eventIn) (*struct{}, error) {
+	huma.Register(a, op("playground-event", http.MethodPost, "/playground/{operator}/event",
+		"Send a Pulse event: for the computed status, and the brain when it runs", tag),
+		func(ctx context.Context, in *eventIn) (*struct{}, error) {
 			r, err := d.run(in.Operator)
 			if err != nil {
 				return nil, err
 			}
-			return nil, fail(r.Event(in.Body.Subject, in.Body.Data))
+			return nil, fail(r.Event(ctx, in.Body.Subject, in.Body.Data))
 		})
 	type stateIn struct {
 		Operator string `path:"operator"`
 		Body     struct {
-			Name  string `json:"name" doc:"Such as home.away"`
-			Value string `json:"value"`
+			Name  string `json:"name" doc:"Such as car.driving"`
+			Value any    `json:"value" doc:"Any JSON value, as Pulse states hold them"`
 		}
 	}
-	huma.Register(a, op("playground-state", http.MethodPost, "/playground/{operator}/brain/state", "Change a Pulse state for the brain", tag),
-		func(_ context.Context, in *stateIn) (*struct{}, error) {
+	huma.Register(a, op("playground-state", http.MethodPost, "/playground/{operator}/state",
+		"Change a Pulse state: for the computed status, and the brain when it runs", tag),
+		func(ctx context.Context, in *stateIn) (*struct{}, error) {
 			r, err := d.run(in.Operator)
 			if err != nil {
 				return nil, err
 			}
-			return nil, fail(r.State(in.Body.Name, in.Body.Value))
+			return nil, fail(r.State(ctx, in.Body.Name, in.Body.Value))
 		})
 	type wakeIn struct {
 		Operator string `path:"operator"`

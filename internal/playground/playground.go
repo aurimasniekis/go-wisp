@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/conversation"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/status"
 	"github.com/aurimasniekis/go-wisp/internal/store"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
@@ -62,9 +64,13 @@ type Info struct {
 	// MCP lists the MCP servers brain sessions get: they are the
 	// operator's real ones.
 	MCP    []string          `json:"mcp,omitempty"`
-	Status map[string]string `json:"status"`
-	Live   []string          `json:"live"`
-	States map[string]string `json:"states"`
+	Status map[string]string `json:"status" doc:"The status fields set directly"`
+	// Computed holds the fields computed from states and events
+	// (ComputedFields names them all, set or not).
+	Computed       map[string]string `json:"computed"`
+	ComputedFields []string          `json:"computed_fields"`
+	Live           []string          `json:"live"`
+	States         map[string]string `json:"states" doc:"The Pulse states set from the page, as text"`
 }
 
 // Run is one operator's playground assistant.
@@ -201,6 +207,8 @@ func (r *Run) info() Info {
 	for k, v := range r.sts {
 		in.States[k] = v
 	}
+	_, in.Computed = r.a.Status()
+	in.ComputedFields = append([]string{}, r.a.ComputedFields()...)
 	return in
 }
 
@@ -213,13 +221,13 @@ func (r *Run) info() Info {
 type Event struct {
 	Seq      int64             `json:"seq"`
 	At       time.Time         `json:"at"`
-	Kind     string            `json:"kind" enum:"turn,error,input" doc:"input: sent to the brain, with no Front turn"`
+	Kind     string            `json:"kind" enum:"turn,error,input" doc:"input: an event, a state change or a wake, with no Front turn of its own"`
 	Turn     string            `json:"turn,omitempty"`
 	Cause    string            `json:"cause" enum:"message,status,live,note,event,state,wake" doc:"What started it: the page, or the brain's notes"`
 	Message  *MessageView      `json:"message,omitempty" doc:"The operator's message, when a message started the turn"`
 	Live     *LiveView         `json:"live,omitempty" doc:"The call that started or ended, when that started the turn"`
 	Status   map[string]string `json:"status,omitempty" doc:"The status set, when that started the turn"`
-	Brain    *BrainInputView   `json:"brain,omitempty" doc:"What was sent to the brain: an event, a state change or a wake"`
+	Input    *InputView        `json:"input,omitempty" doc:"An event, a state change or a wake the page sent"`
 	Delivery []DeliveryView    `json:"deliveries"`
 	Tasks    []TaskView        `json:"tasks"`
 	Problems []string          `json:"problems"`
@@ -241,9 +249,9 @@ type LiveView struct {
 	Active bool   `json:"active"`
 }
 
-// BrainInputView is an event, a state change or a wake the page sent to
-// the brain.
-type BrainInputView struct {
+// InputView is an event or a state change (for the status, and the brain
+// when it runs) or a wake for the brain, as the page sent it.
+type InputView struct {
 	Subject string         `json:"subject,omitempty"`
 	Data    map[string]any `json:"data,omitempty"`
 	Name    string         `json:"name,omitempty"`
@@ -254,9 +262,9 @@ type BrainInputView struct {
 	Error   string         `json:"error,omitempty"`
 }
 
-// input records what the page sent to the brain.
-func (r *Run) input(cause string, in BrainInputView) {
-	r.event(cause, front.Output{}, nil, func(ev *Event) { ev.Kind, ev.Brain = "input", &in })
+// input records an event, a state change or a wake from the page.
+func (r *Run) input(cause string, in InputView) {
+	r.event(cause, front.Output{}, nil, func(ev *Event) { ev.Kind, ev.Input = "input", &in })
 }
 
 // DeliveryView is a delivery as the page shows it.
@@ -357,6 +365,11 @@ func (r *Run) SetStatus(ctx context.Context, st front.Status) (Event, error) {
 	if err := r.a.Catalog.ValidateStatus(st); err != nil {
 		return Event{}, apperr.Wrap(apperr.CodeInvalid, err, "%v", err)
 	}
+	for k := range st {
+		if slices.Contains(r.a.ComputedFields(), k) {
+			return Event{}, apperr.New(apperr.CodeInvalid, "status field %q is computed from states and events; it cannot be set directly", k)
+		}
+	}
 	r.mu.Lock()
 	r.st = st
 	r.mu.Unlock()
@@ -384,29 +397,30 @@ func (r *Run) brainOrErr() (*brain.Supervisor, error) {
 }
 
 // Event sends a Pulse event to the brain.
-func (r *Run) Event(subject string, data map[string]any) error {
-	b, err := r.brainOrErr()
+func (r *Run) Event(ctx context.Context, subject string, data map[string]any) error {
+	err := r.a.Event(ctx, "pg-"+ids.New().String(), subject, data, time.Now())
+	in := InputView{Subject: subject, Data: data}
 	if err != nil {
-		return err
+		in.Error = err.Error()
 	}
-	b.OnEvent(brain.Event{ID: "pg-" + ids.New().String(), Subject: subject, At: time.Now(), Data: data})
-	r.input("event", BrainInputView{Subject: subject, Data: data})
-	return nil
+	r.input("event", in)
+	return err
 }
 
 // State changes a Pulse state for the brain.
-func (r *Run) State(name, value string) error {
-	b, err := r.brainOrErr()
-	if err != nil {
-		return err
-	}
+func (r *Run) State(ctx context.Context, name string, value any) error {
+	text := status.Text(value)
 	r.mu.Lock()
 	old := r.sts[name]
-	r.sts[name] = value
+	r.sts[name] = text
 	r.mu.Unlock()
-	b.OnState(brain.State{Name: name, Value: old}, brain.State{Name: name, Value: value, Since: time.Now()})
-	r.input("state", BrainInputView{Name: name, From: old, Value: value})
-	return nil
+	err := r.a.State(ctx, name, value, time.Now())
+	in := InputView{Name: name, From: old, Value: text}
+	if err != nil {
+		in.Error = err.Error()
+	}
+	r.input("state", in)
+	return err
 }
 
 // Wake sends an outside system's message to a brain session.
@@ -416,7 +430,7 @@ func (r *Run) Wake(thread, text string) error {
 		return err
 	}
 	err = b.Wake(brain.Wake{Thread: thread, Text: text, Origin: brain.OriginAPI})
-	in := BrainInputView{Thread: thread, Text: text}
+	in := InputView{Thread: thread, Text: text}
 	if err != nil {
 		in.Error = err.Error()
 	}

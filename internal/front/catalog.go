@@ -76,8 +76,11 @@ type StatusValue struct {
 // StatusField is one field of the operator's status. A field without values
 // is free-form.
 type StatusField struct {
-	Name   string        `yaml:"name" json:"name"`
-	Doc    string        `yaml:"doc" json:"doc"`
+	Name string `yaml:"name" json:"name"`
+	Doc  string `yaml:"doc" json:"doc"`
+	// Expr computes the field from Pulse states and events (internal/status);
+	// a field with one cannot be set directly.
+	Expr   string        `yaml:"expr,omitempty" json:"expr,omitempty"`
 	Values []StatusValue `yaml:"values,omitempty" json:"values,omitempty"`
 }
 

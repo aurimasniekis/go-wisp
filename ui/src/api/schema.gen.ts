@@ -126,23 +126,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/playground/{operator}/brain/event": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Send the brain a Pulse event */
-        post: operations["playground-event"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/playground/{operator}/brain/sessions": {
         parameters: {
             query?: never;
@@ -160,23 +143,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/playground/{operator}/brain/state": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Change a Pulse state for the brain */
-        post: operations["playground-state"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/playground/{operator}/brain/wake": {
         parameters: {
             query?: never;
@@ -188,6 +154,23 @@ export interface paths {
         put?: never;
         /** Send the brain an outside system's message */
         post: operations["playground-wake"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playground/{operator}/event": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send a Pulse event: for the computed status, and the brain when it runs */
+        post: operations["playground-event"];
         delete?: never;
         options?: never;
         head?: never;
@@ -239,6 +222,23 @@ export interface paths {
         put?: never;
         /** Start an operator's playground with the stored setup, or return the running one */
         post: operations["start-playground"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playground/{operator}/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change a Pulse state: for the computed status, and the brain when it runs */
+        post: operations["playground-state"];
         delete?: never;
         options?: never;
         head?: never;
@@ -744,18 +744,6 @@ export interface components {
             active: boolean;
             source: string;
         };
-        PlaygroundBrainInputView: {
-            data?: {
-                [key: string]: unknown;
-            };
-            error?: string;
-            from?: string;
-            name?: string;
-            subject?: string;
-            text?: string;
-            thread?: string;
-            value?: string;
-        };
         PlaygroundDeliveryView: {
             bubble?: string;
             /** @enum {string} */
@@ -774,8 +762,6 @@ export interface components {
             readonly $schema?: string;
             /** Format: date-time */
             at: string;
-            /** @description What was sent to the brain: an event, a state change or a wake */
-            brain?: components["schemas"]["PlaygroundBrainInputView"];
             /**
              * @description What started it: the page, or the brain's notes
              * @enum {string}
@@ -783,8 +769,10 @@ export interface components {
             cause: "message" | "status" | "live" | "note" | "event" | "state" | "wake";
             deliveries: components["schemas"]["PlaygroundDeliveryView"][];
             error?: string;
+            /** @description An event, a state change or a wake the page sent */
+            input?: components["schemas"]["PlaygroundInputView"];
             /**
-             * @description input: sent to the brain, with no Front turn
+             * @description input: an event, a state change or a wake, with no Front turn of its own
              * @enum {string}
              */
             kind: "turn" | "error" | "input";
@@ -811,18 +799,36 @@ export interface components {
             readonly $schema?: string;
             /** @description Whether the brain runs; without it tasks are only shown */
             brain: boolean;
+            computed: {
+                [key: string]: string;
+            };
+            computed_fields: string[];
             live: string[];
             mcp?: string[];
             operator: string;
             sources: string[];
             /** Format: date-time */
             started_at: string;
+            /** @description The Pulse states set from the page, as text */
             states: {
                 [key: string]: string;
             };
+            /** @description The status fields set directly */
             status: {
                 [key: string]: string;
             };
+        };
+        PlaygroundInputView: {
+            data?: {
+                [key: string]: unknown;
+            };
+            error?: string;
+            from?: string;
+            name?: string;
+            subject?: string;
+            text?: string;
+            thread?: string;
+            value?: string;
         };
         PlaygroundLiveView: {
             active: boolean;
@@ -1001,9 +1007,10 @@ export interface components {
              * @example /api/v1/schemas/StateInBody.json
              */
             readonly $schema?: string;
-            /** @description Such as home.away */
+            /** @description Such as car.driving */
             name: string;
-            value: string;
+            /** @description Any JSON value, as Pulse states hold them */
+            value: unknown;
         };
         StatusInBody: {
             /**
@@ -1446,39 +1453,6 @@ export interface operations {
             };
         };
     };
-    "playground-event": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                operator: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EventInBody"];
-            };
-        };
-        responses: {
-            /** @description No Content */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemError"];
-                };
-            };
-        };
-    };
     "playground-sessions": {
         parameters: {
             query?: never;
@@ -1510,7 +1484,7 @@ export interface operations {
             };
         };
     };
-    "playground-state": {
+    "playground-wake": {
         parameters: {
             query?: never;
             header?: never;
@@ -1521,7 +1495,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["StateInBody"];
+                "application/json": components["schemas"]["WakeInBody"];
             };
         };
         responses: {
@@ -1543,7 +1517,7 @@ export interface operations {
             };
         };
     };
-    "playground-wake": {
+    "playground-event": {
         parameters: {
             query?: never;
             header?: never;
@@ -1554,7 +1528,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["WakeInBody"];
+                "application/json": components["schemas"]["EventInBody"];
             };
         };
         responses: {
@@ -1669,6 +1643,39 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PlaygroundInfo"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "playground-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StateInBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {

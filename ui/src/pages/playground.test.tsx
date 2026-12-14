@@ -6,7 +6,7 @@ const resource = (kind: string, id: string, doc: object) => ({ kind, id, doc, po
 
 const info = {
   operator: 'me', brain: false, started_at: '2026-01-01T10:00:00Z', sources: ['web_chat', 'voice_note', 'phone_call'],
-  status: {}, live: [], states: {},
+  status: {}, computed: {}, computed_fields: [], live: [], states: {},
 }
 
 let calls: Call[]
@@ -99,7 +99,7 @@ describe('playground', () => {
       message: { at: '2026-01-01T10:00:58Z', source: 'web_chat', text: 'are you there?' },
       deliveries: [{ kind: 'reply', target: 'web_chat', text: 'Here.', note: false }] })
     es.emit('playground', { seq: 2, at: '2026-01-01T10:02:00Z', kind: 'input', cause: 'state', problems: [], tasks: [], deliveries: [],
-      brain: { name: 'home.away', from: '', value: 'true' } })
+      input: { name: 'home.away', from: '', value: 'true' } })
     es.emit('playground', { seq: 3, at: '2026-01-01T10:03:00Z', kind: 'turn', cause: 'live', problems: [], tasks: [], deliveries: [],
       live: { source: 'phone_call', active: true } })
     const chat = screen.getByRole('region', { name: 'Source web_chat' })
@@ -109,6 +109,29 @@ describe('playground', () => {
     expect(screen.getByText('home.away: (unset) → true')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('tab', { name: /phone_call/ }))
     expect(await screen.findByText('Call started')).toBeInTheDocument()
+  })
+
+  it('sends states for the computed status, with the brain off, and shows it', async () => {
+    let computed = {}
+    const calls = mockApi({
+      'GET /config/operator': { items: [resource('operator', 'me', { id: 'me' })] },
+      'GET /config/source': { items: [resource('source', 'web_chat', { channel: 'web' })] },
+      'GET /config/status_field': { items: [resource('status_field', 'activity', { name: 'activity', expr: 'states["car.driving"] == true ? "driving" : nil', values: [{ name: 'driving' }] })] },
+      'GET /playground': () => ({ items: [{ ...info, sources: ['web_chat'], computed, computed_fields: ['activity'] }] }),
+      'GET /conversations': { items: [] },
+      'GET /feedback': { items: [] },
+      'POST /playground/me/state': () => {
+        computed = { activity: 'driving' }
+        return null
+      },
+    })
+    renderAt('/playground')
+    expect(await screen.findByLabelText('Computed status')).toHaveTextContent('"activity": null')
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'car.driving' } })
+    fireEvent.change(screen.getByLabelText('Value'), { target: { value: 'true' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Set state' }))
+    expect(await screen.findByText(/"driving"/)).toBeInTheDocument()
+    expect(calls.find((c) => c.path === '/playground/me/state')!.body).toEqual({ name: 'car.driving', value: true })
   })
 
   it('starts the playground with the first message', async () => {
