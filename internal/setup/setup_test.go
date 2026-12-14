@@ -1,0 +1,164 @@
+package setup_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/persona"
+	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/migrations"
+)
+
+func operator() persona.Operator {
+	return persona.Operator{ID: "me", Name: "Sam Rivera", CallAs: "Sam"}
+}
+
+func TestDefault(t *testing.T) {
+	t.Parallel()
+	d := setup.Default()
+	if err := d.Catalog.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Validate(); err == nil || !strings.Contains(err.Error(), "no operator") {
+		t.Errorf("the default has no operator: err = %v", err)
+	}
+	d.Operators = []persona.Operator{operator()}
+	if err := d.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	c, p, o, err := d.For("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Persona != setup.DefaultPersona || p.Name != "Assistant" || len(p.Values) == 0 {
+		t.Errorf("operator %+v, persona %q with %d values", o, p.Name, len(p.Values))
+	}
+	for _, routing := range []string{front.Declared, front.Implied} {
+		c.Settings.Routing = routing
+		prompt, err := front.RenderPrompt(c, p, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"You are Assistant", "`telegram_video_call`", "bubble ≤12 words", "`in_meeting`", "| `reminders` |",
+			"Never ask for ids;", `"Great question"`, "Call them \"Sam\""} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("%s prompt misses %q", routing, want)
+			}
+		}
+		if routing == front.Declared && !strings.Contains(prompt, `<call via="telegram_call"`) {
+			t.Error("declared prompt misses the call example")
+		}
+	}
+}
+
+func TestExampleFile(t *testing.T) {
+	t.Parallel()
+	d, err := setup.ReadFile("../../wisp.setup.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Operators[0].CallAs != "Sam" || len(d.Catalog.Abilities) != 2 || len(d.Catalog.Sources) != 8 {
+		t.Errorf("operator %+v, %d abilities, %d sources", d.Operators[0], len(d.Catalog.Abilities), len(d.Catalog.Sources))
+	}
+}
+
+func write(t *testing.T, dir, name, body string) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// A private persona bundle elsewhere on disk, named by a relative path.
+func TestReadFileBundle(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	write(t, root, "private/personas/robin/persona.yaml", "id: robin\nname: Robin\nsummary: You are Robin.\n")
+	path := write(t, root, "conf/wisp.setup.yaml", `
+operator: {id: me, name: Sam Rivera, persona: robin}
+personas:
+  - path: ../private/personas/robin
+front: {model: sonnet, routing: implied, retries: 2, quiet_to: telegram_chat, call_via: telegram_call, note_routes: [{to: desktop_text}]}
+`)
+	d, err := setup.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, p, _, err := d.For("me")
+	if err != nil || p.Name != "Robin" || len(p.Never) == 0 {
+		t.Errorf("persona %q (%d never), %v", p.Name, len(p.Never), err)
+	}
+	if d.Catalog.Settings.Model != "sonnet" || len(d.Catalog.Status) == 0 {
+		t.Errorf("settings %+v, %d status fields", d.Catalog.Settings, len(d.Catalog.Status))
+	}
+}
+
+func TestReadFileErrors(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"unknown key":     "operator: {id: me, name: Sam}\nfrnt: {}\n",
+		"unknown persona": "operator: {id: me, name: Sam, persona: nobody}\n",
+		"bad source":      "operator: {id: me, name: Sam}\nfront: {model: haiku, routing: declared, quiet_to: fax, call_via: telegram_call}\n",
+		"no bundle":       "operator: {id: me, name: Sam}\npersonas: [{path: missing}]\n",
+		"no operator":     "abilities: []\n",
+	} {
+		if _, err := setup.ReadFile(write(t, dir, name+".yaml", body)); err == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
+}
+
+func TestSeedAndLoad(t *testing.T) {
+	t.Parallel()
+	db, err := store.Open(t.Context(), store.Options{Path: filepath.Join(t.TempDir(), "wisp.db"), Migrations: migrations.Main()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := setup.Load(t.Context(), db); !errors.Is(err, setup.ErrNotSeeded) {
+		t.Fatalf("empty database: %v", err)
+	}
+	d := setup.Default()
+	d.Operators = []persona.Operator{operator()}
+	seeded, err := setup.Seed(t.Context(), db, d, "first.yaml")
+	if err != nil || !seeded {
+		t.Fatalf("seed: %v, %v", seeded, err)
+	}
+	other := setup.Default()
+	other.Operators = []persona.Operator{{ID: "else", Name: "Someone Else"}}
+	if seeded, err := setup.Seed(t.Context(), db, other, "second.yaml"); err != nil || seeded {
+		t.Errorf("second seed: %v, %v; want it skipped", seeded, err)
+	}
+	got, err := setup.Load(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Operators[0].ID != "me" || len(got.Catalog.Sources) != len(d.Catalog.Sources) || got.Base.ID != "base" ||
+		!reflect.DeepEqual(got.Catalog.Settings, d.Catalog.Settings) || !reflect.DeepEqual(got.Catalog.Status, d.Catalog.Status) {
+		t.Errorf("loaded setup differs: %+v", got.Catalog.Settings)
+	}
+	info, err := setup.Info(t.Context(), db)
+	if err != nil || info.From != "first.yaml" || info.Hash == "" {
+		t.Errorf("info %+v, %v", info, err)
+	}
+
+	if err := setup.Save(t.Context(), db, other, "second.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	got, err = setup.Load(t.Context(), db)
+	if err != nil || got.Operators[0].ID != "else" || len(got.Operators) != 1 {
+		t.Errorf("after import: %+v, %v", got.Operators, err)
+	}
+}

@@ -40,3 +40,6 @@ private/
 .idea/
 .vscode/
 *.swp
+
+# A local setup holds personal data; wisp.setup.example.yaml is the tracked one.
+/wisp.setup.yaml

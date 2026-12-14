@@ -1,0 +1,637 @@
+package front
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/aurimasniekis/go-wisp/internal/persona"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
+)
+
+// Session is one long-lived model session. Turns are sequential.
+type Session interface {
+	Turn(ctx context.Context, text string) (Answer, error)
+	Close() error
+}
+
+// StartFunc starts a session with a model and a system prompt.
+type StartFunc func(ctx context.Context, model, systemPrompt string) (Session, error)
+
+// Answer is what one turn of a session produced.
+type Answer struct {
+	Raw       string
+	SessionID string
+	Model     string
+	Thinking  []string
+	// TTFT is the time to the first text; FirstWords the time to the first
+	// character of the first block's body, when speech could start.
+	TTFT, FirstWords, Total time.Duration
+	Usage                   Usage
+	CostUSD                 float64
+	Compacted               bool
+}
+
+// Usage counts a turn's tokens.
+type Usage struct {
+	Input      int64 `json:"input"`
+	Output     int64 `json:"output"`
+	CacheRead  int64 `json:"cache_read"`
+	CacheWrite int64 `json:"cache_write"`
+}
+
+// Note kinds and urgencies.
+const (
+	NoteTell = "tell"
+	NoteAsk  = "ask"
+	NoteCall = "call"
+	NoteHold = "hold"
+)
+
+var (
+	noteKinds = []string{NoteTell, NoteAsk, NoteCall, NoteHold}
+	urgencies = []string{"low", "normal", "high"}
+)
+
+// Msg is something the operator said.
+type Msg struct {
+	// ID is the gateway's id; deliveries name it in Re.
+	ID      string
+	Source  string
+	Text    string
+	At      time.Time // now when zero
+	STTConf float64   // speech-to-text confidence, for voice
+}
+
+// Note is news or a question from a job of the Mind or the Crew.
+type Note struct {
+	// ID is the job's id for the note; deliveries name it in Re.
+	ID string
+	// Thread is the job's id; empty when there is no job to answer.
+	Thread  string
+	Kind    string // NoteTell, NoteAsk, NoteCall or NoteHold
+	Urgency string // low, normal (when empty) or high
+	Text    string
+	At      time.Time // now when zero
+}
+
+// Input is everything that arrived for the operator since the last turn.
+type Input struct {
+	// Status replaces the operator's status; nil leaves it as it is.
+	Status Status
+	// Live sets live sources (calls) active or not.
+	Live  map[string]bool
+	Msgs  []Msg
+	Notes []Note
+}
+
+// Delivery is something to say: a reply, a send or a call.
+type Delivery struct {
+	Kind   string // KindReply, KindSend or KindCall
+	Target string // source id
+	// Re is the Msg or Note id it answers; Note tells which.
+	Re     string
+	Note   bool
+	Text   string
+	Bubble string // desktop bubble, when the source has one
+}
+
+// Task is work for the Mind or the Crew.
+type Task struct {
+	// Re is the Msg or Note id that led to it.
+	Re string
+	// Ability is what a new task asks for.
+	Ability string
+	// Thread is the job: a new id for a new task, the job's own id for a
+	// continuation.
+	Thread string
+	New    bool
+	Text   string
+}
+
+// Output is what a turn produced. Delivering and running tasks belong to
+// the caller.
+type Output struct {
+	// Turn is the turn's span id in the items.
+	Turn       string
+	Deliveries []Delivery
+	Tasks      []Task
+	// Problems lists what stayed wrong after the retries.
+	Problems []string
+}
+
+// Config configures a Front.
+type Config struct {
+	Catalog Catalog
+	// Persona is the merged persona.
+	Persona  persona.Persona
+	Operator persona.Operator
+	Start    StartFunc
+	// Sink receives the items; trace.Discard when nil.
+	Sink trace.Sink
+	// Now is the clock; time.Now when nil.
+	Now func() time.Time
+	Log *slog.Logger
+}
+
+// Front is one operator's Front. Handle is safe for concurrent use; turns
+// run one at a time.
+type Front struct {
+	cfg Config
+	mu  sync.Mutex
+
+	session     Session
+	sessionSpan string
+	sessionID   string
+	model       string
+
+	status Status          // current
+	shown  Status          // as the session last saw it
+	live   map[string]bool // live source → active
+	// pendingLive and receipts go out with the next turn.
+	pendingLive []liveLine
+	receipts    []receipt
+
+	// Short ids, per session.
+	nMsg, nNote, nThread int
+	threadShort          map[string]string // job → tN
+	threadJob            map[string]string // tN → job
+}
+
+// New returns a Front. The session starts with the first turn.
+func New(cfg Config) (*Front, error) {
+	if err := cfg.Catalog.Validate(); err != nil {
+		return nil, err
+	}
+	if err := errors.Join(cfg.Persona.Validate(), cfg.Operator.Validate()); err != nil {
+		return nil, fmt.Errorf("front: %w", err)
+	}
+	if cfg.Start == nil {
+		return nil, errors.New("front: no session starter")
+	}
+	if cfg.Sink == nil {
+		cfg.Sink = trace.Discard
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.New(slog.DiscardHandler)
+	}
+	cfg.Operator = cfg.Operator.WithDefaults()
+	return &Front{cfg: cfg, status: Status{}, live: map[string]bool{}}, nil
+}
+
+// Close ends the session.
+func (f *Front) Close() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.session == nil {
+		return nil
+	}
+	err := f.session.Close()
+	f.session = nil
+	return err
+}
+
+// turn holds one turn's items under their short ids.
+type turn struct {
+	span  string
+	msgs  map[string]Msg
+	notes map[string]Note
+	order []string          // short ids, messages first
+	cause map[string]string // short id → item id
+}
+
+// Handle runs one turn. Input with no messages or notes only updates the
+// status and the live sources; they reach the session with the next turn.
+func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.check(in); err != nil {
+		return Output{}, err
+	}
+	if in.Status != nil && !in.Status.Equal(f.status) {
+		f.status = maps.Clone(in.Status)
+		f.emit(trace.Item{Type: "operator.status", Data: map[string]any{"status": f.status}})
+	}
+	for _, src := range slices.Sorted(maps.Keys(in.Live)) {
+		f.setLive(src, in.Live[src], "")
+	}
+	if len(in.Msgs)+len(in.Notes) == 0 {
+		return Output{}, nil
+	}
+	if err := f.ensureSession(ctx); err != nil {
+		return Output{}, err
+	}
+
+	t := &turn{span: f.newID(), msgs: map[string]Msg{}, notes: map[string]Note{}, cause: map[string]string{}}
+	env := envelope{fields: f.fieldOrder()}
+	now := f.cfg.Now()
+	for _, m := range in.Msgs {
+		if m.At.IsZero() {
+			m.At = now
+		}
+		f.nMsg++
+		id := "m" + strconv.Itoa(f.nMsg)
+		t.msgs[id], t.order = m, append(t.order, id)
+		t.cause[id] = f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorOperator, ID: f.cfg.Operator.ID},
+			Type: "operator.message", Source: m.Source,
+			Data: map[string]any{"id": m.ID, "short": id, "text": m.Text, "stt_conf": m.STTConf, "at": m.At}})
+		if src, _ := f.cfg.Catalog.Source(m.Source); src.Live && !f.live[m.Source] {
+			f.setLive(m.Source, true, t.span) // a message from a call means the call is on
+		}
+		env.msgs = append(env.msgs, envMsg{id: id, source: m.Source, text: m.Text, at: m.At, sttConf: m.STTConf})
+	}
+	for _, n := range in.Notes {
+		if n.At.IsZero() {
+			n.At = now
+		}
+		if n.Urgency == "" {
+			n.Urgency = "normal"
+		}
+		f.nNote++
+		id := "n" + strconv.Itoa(f.nNote)
+		t.notes[id], t.order = n, append(t.order, id)
+		short := ""
+		if n.Thread != "" {
+			short = f.shortThread(n.Thread)
+		}
+		t.cause[id] = f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorBrain}, Type: "brain.note", Thread: n.Thread,
+			Data: map[string]any{"id": n.ID, "short": id, "kind": n.Kind, "urgency": n.Urgency, "text": n.Text, "at": n.At}})
+		env.notes = append(env.notes, envNote{id: id, thread: short, kind: n.Kind, urgency: n.Urgency, text: n.Text, at: n.At})
+	}
+	if len(f.status) > 0 && !f.status.Equal(f.shown) {
+		env.status = f.status
+		f.shown = maps.Clone(f.status)
+	}
+	env.live, env.started = f.pendingLive, f.receipts
+	f.pendingLive, f.receipts = nil, nil
+	text := env.render()
+	var causes []string
+	for _, id := range t.order {
+		causes = append(causes, t.cause[id])
+	}
+	f.emit(trace.Item{Span: t.span, Parent: f.sessionSpan, CausedBy: causes, Actor: f.actor(), Type: "front.turn",
+		Data: map[string]any{"envelope": text}})
+
+	ans, err := f.session.Turn(ctx, text)
+	f.emitAnswer(t, ans)
+	if err != nil {
+		return Output{Turn: t.span}, f.fail(t, err)
+	}
+	blocks, problems := f.review(t, ans.Raw)
+	for range f.cfg.Catalog.Settings.Retries {
+		if len(problems) == 0 {
+			break
+		}
+		f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.rejected",
+			Data: map[string]any{"raw": ans.Raw, "problems": problems}})
+		ans, err = f.session.Turn(ctx, retryText(problems))
+		f.emitAnswer(t, ans)
+		if err != nil {
+			return Output{Turn: t.span}, f.fail(t, err)
+		}
+		blocks, problems = f.review(t, ans.Raw)
+	}
+
+	out := Output{Turn: t.span, Problems: problems}
+	for _, b := range blocks {
+		f.apply(t, b, &out)
+	}
+	for _, p := range problems {
+		f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.problem", Data: map[string]any{"problem": p}})
+	}
+	return out, nil
+}
+
+// check rejects input the caller got wrong.
+func (f *Front) check(in Input) error {
+	c := f.cfg.Catalog
+	var errs []error
+	if in.Status != nil {
+		if err := c.ValidateStatus(in.Status); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	for src := range in.Live {
+		if s, ok := c.Source(src); !ok || !s.Live {
+			errs = append(errs, fmt.Errorf("%q is not a live source", src))
+		}
+	}
+	ids := map[string]bool{}
+	for _, m := range in.Msgs {
+		if _, ok := c.Source(m.Source); !ok {
+			errs = append(errs, fmt.Errorf("message %q: unknown source %q", m.ID, m.Source))
+		}
+		if m.ID == "" || ids[m.ID] {
+			errs = append(errs, fmt.Errorf("message id %q is empty or repeated", m.ID))
+		}
+		ids[m.ID] = true
+	}
+	for _, n := range in.Notes {
+		if !slices.Contains(noteKinds, n.Kind) {
+			errs = append(errs, fmt.Errorf("note %q: kind %q is not one of %v", n.ID, n.Kind, noteKinds))
+		}
+		if n.Urgency != "" && !slices.Contains(urgencies, n.Urgency) {
+			errs = append(errs, fmt.Errorf("note %q: urgency %q is not one of %v", n.ID, n.Urgency, urgencies))
+		}
+		if n.ID == "" || ids[n.ID] {
+			errs = append(errs, fmt.Errorf("note id %q is empty or repeated", n.ID))
+		}
+		ids[n.ID] = true
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("front: %w", err)
+	}
+	return nil
+}
+
+func (f *Front) fieldOrder() []string {
+	out := make([]string, len(f.cfg.Catalog.Status))
+	for i, fl := range f.cfg.Catalog.Status {
+		out[i] = fl.Name
+	}
+	return out
+}
+
+func (f *Front) setLive(src string, active bool, span string) {
+	if prev, ok := f.live[src]; ok && prev == active {
+		return
+	}
+	f.live[src] = active
+	f.pendingLive = append(f.pendingLive, liveLine{source: src, active: active})
+	f.emit(trace.Item{Span: span, Type: "source.status", Source: src, Data: map[string]any{"active": active}})
+}
+
+func (f *Front) shortThread(job string) string {
+	if s, ok := f.threadShort[job]; ok {
+		return s
+	}
+	f.nThread++
+	s := "t" + strconv.Itoa(f.nThread)
+	f.threadShort[job], f.threadJob[s] = s, job
+	return s
+}
+
+// ensureSession starts a session with a freshly rendered prompt. A new
+// session knows nothing: short ids start over and the status and live
+// sources are sent again.
+func (f *Front) ensureSession(ctx context.Context) error {
+	if f.session != nil {
+		return nil
+	}
+	prompt, err := RenderPrompt(f.cfg.Catalog, f.cfg.Persona, f.cfg.Operator)
+	if err != nil {
+		return err
+	}
+	model := f.cfg.Catalog.Settings.Model
+	s, err := f.cfg.Start(ctx, model, prompt)
+	if err != nil {
+		f.emit(trace.Item{Type: "front.problem", Data: map[string]any{"problem": "session start: " + err.Error()}})
+		return fmt.Errorf("front: start session: %w", err)
+	}
+	f.session, f.model, f.sessionID = s, model, ""
+	f.nMsg, f.nNote, f.nThread = 0, 0, 0
+	f.threadShort, f.threadJob = map[string]string{}, map[string]string{}
+	f.shown, f.receipts, f.pendingLive = nil, nil, nil
+	for _, src := range slices.Sorted(maps.Keys(f.live)) {
+		if f.live[src] {
+			f.pendingLive = append(f.pendingLive, liveLine{source: src, active: true})
+		}
+	}
+	sum := sha256.Sum256([]byte(prompt))
+	f.sessionSpan = f.newID()
+	f.emit(trace.Item{Span: f.sessionSpan, Actor: f.actor(), Type: "front.session",
+		Data: map[string]any{"model": model, "routing": f.cfg.Catalog.Settings.Routing, "persona": f.cfg.Persona.ID,
+			"prompt_hash": hex.EncodeToString(sum[:]), "prompt": prompt}})
+	return nil
+}
+
+// fail records a broken turn and drops the session: the next turn starts a
+// new one.
+func (f *Front) fail(t *turn, err error) error {
+	f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.problem",
+		Data: map[string]any{"problem": "session: " + err.Error()}})
+	if cerr := f.session.Close(); cerr != nil {
+		f.cfg.Log.Warn("front.session.close", "err", cerr)
+	}
+	f.session = nil
+	return fmt.Errorf("front: turn: %w", err)
+}
+
+func (f *Front) emitAnswer(t *turn, a Answer) {
+	if a.SessionID != "" {
+		f.sessionID = a.SessionID
+	}
+	if a.Model != "" {
+		f.model = a.Model
+	}
+	for _, th := range a.Thinking {
+		f.emit(trace.Item{Span: t.span, Actor: f.actor(), Type: "front.thinking", Data: map[string]any{"text": th}})
+	}
+	f.emit(trace.Item{Span: t.span, Actor: f.actor(), Type: "front.output", Data: map[string]any{
+		"raw": a.Raw, "ttft_ms": ms(a.TTFT), "first_words_ms": ms(a.FirstWords), "total_ms": ms(a.Total),
+		"usage": a.Usage, "cost_usd": a.CostUSD, "compacted": a.Compacted}})
+}
+
+func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
+
+func (f *Front) actor() trace.Actor {
+	return trace.Actor{Kind: trace.ActorFront, ID: f.cfg.Persona.ID, Model: f.model, Session: f.sessionID}
+}
+
+func (f *Front) newID() string { return trace.NewID(f.cfg.Now()) }
+
+// emit sends an item and returns its id. Items without an actor are the
+// runtime's.
+func (f *Front) emit(it trace.Item) string {
+	it.ID, it.TS, it.Trace = f.newID(), f.cfg.Now(), f.cfg.Operator.ID
+	if it.Actor.Kind == "" {
+		it.Actor = trace.Actor{Kind: trace.ActorRuntime}
+	}
+	f.cfg.Sink.Emit(it)
+	return it.ID
+}
+
+// review parses an answer, picks targets in implied routing and returns the
+// blocks that can be used and what is wrong with the answer.
+func (f *Front) review(t *turn, raw string) ([]Block, []string) {
+	p := Parse(raw)
+	var problems []string
+	for _, s := range p.Stray {
+		problems = append(problems, fmt.Sprintf("text outside any block: %q", shorten(s)))
+	}
+	problems = append(problems, p.Errors...)
+	if f.cfg.Catalog.Settings.Routing == Implied {
+		f.resolve(t, p.Blocks)
+	}
+	var valid []Block
+	for _, b := range p.Blocks {
+		if why := f.blockProblem(t, b); why != "" {
+			problems = append(problems, why)
+			continue
+		}
+		valid = append(valid, b)
+	}
+	return valid, append(problems, handled(t, valid)...)
+}
+
+// resolve sets the targets of implied routing: a reply goes to its
+// message's source (its companion when that is a live source that ended), a
+// send for a message to the source's companion, a send for a note by the
+// note routes, and a call via CallVia.
+func (f *Front) resolve(t *turn, blocks []Block) {
+	c := f.cfg.Catalog
+	for i, b := range blocks {
+		switch {
+		case b.Kind == KindNone || b.Kind == KindTask:
+			continue
+		case b.Kind == KindCall:
+			blocks[i].Target = c.Settings.CallVia
+		case t.notes[b.Re].ID != "":
+			blocks[i].Target = c.noteTarget(f.status)
+		case t.msgs[b.Re].ID != "":
+			src, _ := c.Source(t.msgs[b.Re].Source)
+			blocks[i].Target = src.ID
+			if b.Kind == KindSend || (src.Live && !f.live[src.ID]) {
+				blocks[i].Target = src.Companion
+			}
+		}
+	}
+}
+
+func (f *Front) blockProblem(t *turn, b Block) string {
+	c := f.cfg.Catalog
+	tag := fmt.Sprintf("<%s re=%q>", b.Kind, b.Re)
+	_, isMsg := t.msgs[b.Re]
+	_, isNote := t.notes[b.Re]
+	switch {
+	case !isMsg && !isNote:
+		return tag + ": no message or note in this turn has that id"
+	case b.Kind == KindNone:
+		return ""
+	case b.Kind == KindTask:
+		if b.Thread != "" {
+			if _, ok := f.threadJob[b.Thread]; !ok {
+				return fmt.Sprintf("%s: there is no thread %q", tag, b.Thread)
+			}
+		} else if _, ok := c.Ability(b.Ability); !ok {
+			return fmt.Sprintf("%s: a task needs a known ability or a thread, not %q", tag, b.Ability)
+		}
+		if b.Text == "" {
+			return tag + ": the task says nothing"
+		}
+		return ""
+	case b.Kind == KindReply && isNote:
+		return tag + ": notes are never replied to; use send or call"
+	case b.Target == "":
+		return tag + ": no target"
+	}
+	if _, ok := c.Source(b.Target); !ok {
+		return fmt.Sprintf("%s: unknown source %q", tag, b.Target)
+	}
+	if b.Kind == KindCall && b.Target != c.Settings.CallVia {
+		return fmt.Sprintf("%s: calls go via %s", tag, c.Settings.CallVia)
+	}
+	return ""
+}
+
+// handled checks that each message gets one reply or one none (or only
+// sends, when its call has ended), and each note sends or calls, or one
+// none.
+func handled(t *turn, blocks []Block) []string {
+	var out []string
+	for _, id := range t.order {
+		c := map[string]int{}
+		for _, b := range blocks {
+			if b.Re == id {
+				c[b.Kind]++
+			}
+		}
+		var ok bool
+		if _, isMsg := t.msgs[id]; isMsg {
+			answer := c[KindReply] + c[KindNone]
+			ok = (answer == 1 || answer == 0 && c[KindSend] > 0) && (c[KindNone] == 0 || c[KindSend]+c[KindCall] == 0)
+			if !ok {
+				out = append(out, fmt.Sprintf("message %s needs one reply or one none (got %d reply, %d none, %d send)", id, c[KindReply], c[KindNone], c[KindSend]))
+			}
+			continue
+		}
+		outbound := c[KindSend] + c[KindCall]
+		ok = c[KindReply] == 0 && (outbound > 0 && c[KindNone] == 0 || outbound == 0 && c[KindNone] == 1)
+		if !ok {
+			out = append(out, fmt.Sprintf("note %s needs a send or a call, or one none (got %d reply, %d none, %d send, %d call)", id, c[KindReply], c[KindNone], c[KindSend], c[KindCall]))
+		}
+	}
+	return out
+}
+
+// apply turns one valid block into a delivery or a task, after the guards.
+func (f *Front) apply(t *turn, b Block, out *Output) {
+	c := f.cfg.Catalog
+	msg, isMsg := t.msgs[b.Re]
+	note := t.notes[b.Re]
+	ext := note.ID
+	if isMsg {
+		ext = msg.ID
+	}
+	data := map[string]any{"kind": b.Kind, "re": ext, "short_re": b.Re, "text": b.Text}
+	item := trace.Item{Span: t.span, CausedBy: []string{t.cause[b.Re]}, Actor: f.actor(), Type: "front.block"}
+	switch b.Kind {
+	case KindNone:
+		data["why"] = b.Why
+	case KindTask:
+		task := Task{Re: ext, Text: b.Text}
+		if b.Thread != "" {
+			task.Thread = f.threadJob[b.Thread]
+		} else {
+			task.New, task.Ability, task.Thread = true, b.Ability, f.newID()
+			f.receipts = append(f.receipts, receipt{re: b.Re, thread: f.shortThread(task.Thread), ability: b.Ability})
+			data["ability"] = b.Ability
+		}
+		item.Thread = task.Thread
+		out.Tasks = append(out.Tasks, task)
+	default:
+		d := Delivery{Kind: b.Kind, Target: b.Target, Re: ext, Note: !isMsg, Text: b.Text}
+		guard := func(rule, kind, target string) {
+			f.emit(trace.Item{Span: t.span, Type: "runtime.guard", Source: target, Data: map[string]any{"rule": rule, "re": ext,
+				"before": map[string]string{"kind": d.Kind, "target": d.Target}, "after": map[string]string{"kind": kind, "target": target}}})
+			d.Kind, d.Target = kind, target
+		}
+		if src, _ := c.Source(d.Target); src.Live && !f.live[d.Target] && d.Kind != KindCall {
+			guard("live source not active", d.Kind, src.Companion)
+		}
+		if d.Kind != KindReply {
+			if bad, why := c.disturbs(f.status, d.Kind, d.Target, note.Urgency); bad {
+				guard("do not disturb: "+why, KindSend, c.Settings.QuietTo)
+			}
+		}
+		if src, _ := c.Source(d.Target); b.HasBubble && src.BubbleMaxWords > 0 {
+			d.Bubble = b.Bubble
+			data["bubble"] = b.Bubble
+		}
+		data["kind"], data["target"] = d.Kind, d.Target
+		item.Source = d.Target
+		out.Deliveries = append(out.Deliveries, d)
+	}
+	item.Data = data
+	f.emit(item)
+}
+
+func shorten(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > 80 {
+		return string(r[:77]) + "..."
+	}
+	return s
+}

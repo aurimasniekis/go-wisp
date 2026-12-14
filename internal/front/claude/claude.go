@@ -1,0 +1,195 @@
+// Package claude runs the Front's session as one long-lived headless Claude
+// Code process (go-x claude/headless), isolated from the machine's
+// configuration: the Front's system prompt instead of Claude Code's, no
+// tools, MCP servers, settings files or slash commands, in an empty working
+// directory.
+package claude
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/aurimasniekis/go-x/claude/headless"
+
+	"github.com/aurimasniekis/go-wisp/internal/front"
+)
+
+// Config configures sessions.
+type Config struct {
+	// Bare runs the CLI with --bare. It needs ANTHROPIC_API_KEY: --bare
+	// never reads a subscription login.
+	Bare         bool
+	MaxBudgetUSD float64
+	// Options are extra headless options (tests: WithBinary).
+	Options []headless.Option
+	Log     *slog.Logger
+	// Now is the clock; time.Now when nil.
+	Now func() time.Time
+}
+
+// Starter returns a front.StartFunc that starts sessions with cfg.
+func Starter(cfg Config) front.StartFunc {
+	return func(ctx context.Context, model, prompt string) (front.Session, error) {
+		return Start(ctx, cfg, model, prompt)
+	}
+}
+
+// Session is one CLI process. It is not safe for concurrent use.
+type Session struct {
+	s        *headless.Session
+	dir      string
+	now      func() time.Time
+	id       string
+	lastCost float64
+}
+
+// ErrSessionChanged reports that the CLI switched sessions mid-run.
+var ErrSessionChanged = errors.New("claude: session id changed")
+
+// Start starts a session.
+func Start(ctx context.Context, cfg Config, model, prompt string) (*Session, error) {
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
+	}
+	log := cfg.Log
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	dir, err := os.MkdirTemp("", "wisp-front-")
+	if err != nil {
+		return nil, fmt.Errorf("claude: working dir: %w", err)
+	}
+	opts := []headless.Option{
+		headless.WithSystemPrompt(prompt),
+		headless.WithTools(),
+		headless.WithStrictMCPConfig(),
+		headless.WithSettingSources(),
+		headless.WithDisableSlashCommands(),
+		headless.WithExcludeDynamicSections(),
+		headless.WithPartialMessages(),
+		headless.WithDir(dir),
+		headless.WithLogger(log),
+	}
+	if model != "" {
+		opts = append(opts, headless.WithModel(model))
+	}
+	if cfg.Bare {
+		opts = append(opts, headless.WithBare())
+	}
+	if cfg.MaxBudgetUSD > 0 {
+		opts = append(opts, headless.WithMaxBudgetUSD(cfg.MaxBudgetUSD))
+	}
+	s, err := headless.New().Start(ctx, append(opts, cfg.Options...)...)
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return nil, fmt.Errorf("claude: start: %w", err)
+	}
+	return &Session{s: s, dir: dir, now: now}, nil
+}
+
+// Turn sends text and reads the turn to its result.
+func (s *Session) Turn(ctx context.Context, text string) (front.Answer, error) {
+	t0 := s.now()
+	if _, err := s.s.SendText(ctx, text); err != nil {
+		return front.Answer{}, fmt.Errorf("claude: send: %w", err)
+	}
+	a, cum, err := read(s.s.Turn(ctx), t0, s.now, s.lastCost)
+	if cum > 0 {
+		s.lastCost = cum
+	}
+	if err != nil {
+		return a, err
+	}
+	a.SessionID = s.s.SessionID()
+	if s.id == "" {
+		s.id = a.SessionID
+	} else if a.SessionID != s.id {
+		return a, fmt.Errorf("%w: %s → %s", ErrSessionChanged, s.id, a.SessionID)
+	}
+	return a, nil
+}
+
+// Close ends the process and removes its working directory.
+func (s *Session) Close() error {
+	return errors.Join(s.s.Close(), os.RemoveAll(s.dir))
+}
+
+// firstWords matches output whose first block has started its body, or a
+// self-closing none, which says nothing.
+var firstWords = regexp.MustCompile(`^\s*<[a-z]+[^>]*[^/]>\s*\S|^\s*<[a-z]+[^>]*/>`)
+
+// read reads one turn's messages up to the result. It returns the
+// session's cumulative cost too: total_cost_usd counts the whole session,
+// so a turn's cost is the difference.
+func read(msgs func(func(headless.Message, error) bool), t0 time.Time, now func() time.Time, lastCost float64) (front.Answer, float64, error) {
+	var a front.Answer
+	var cum float64
+	var texts []string
+	var streamed strings.Builder
+	for m, err := range msgs {
+		if err != nil {
+			a.Total = now().Sub(t0)
+			return a, cum, fmt.Errorf("claude: turn: %w", err)
+		}
+		switch m := m.(type) {
+		case *headless.SystemInit:
+			a.Model = m.Model
+		case *headless.StreamEvent:
+			if d, ok := m.TextDelta(); ok && d != "" && m.ParentToolUseID == "" {
+				at := now().Sub(t0)
+				if a.TTFT == 0 {
+					a.TTFT = at
+				}
+				streamed.WriteString(d)
+				if a.FirstWords == 0 && firstWords.MatchString(streamed.String()) {
+					a.FirstWords = at
+				}
+			}
+		case *headless.AssistantMessage:
+			if m.ParentToolUseID != "" {
+				continue
+			}
+			for _, b := range m.Content {
+				switch b := b.(type) {
+				case headless.ThinkingBlock:
+					a.Thinking = append(a.Thinking, b.Thinking)
+				case headless.RedactedThinkingBlock:
+					a.Thinking = append(a.Thinking, "(redacted)")
+				}
+			}
+			if a.TTFT == 0 && m.Text() != "" {
+				a.TTFT = now().Sub(t0)
+			}
+			if a.FirstWords == 0 && firstWords.MatchString(m.Text()) {
+				a.FirstWords = now().Sub(t0)
+			}
+			texts = append(texts, m.Text())
+		case *headless.CompactBoundary:
+			a.Compacted = true
+		case *headless.Result:
+			a.Total = now().Sub(t0)
+			a.Usage = front.Usage{Input: m.Usage.InputTokens, Output: m.Usage.OutputTokens,
+				CacheRead: m.Usage.CacheReadInputTokens, CacheWrite: m.Usage.CacheCreationInputTokens}
+			cum = m.TotalCostUSD
+			a.CostUSD = m.TotalCostUSD - lastCost
+			if a.CostUSD < 0 { // the CLI reported a per-turn cost
+				a.CostUSD = m.TotalCostUSD
+			}
+			a.Raw = m.Result
+			if strings.TrimSpace(a.Raw) == "" {
+				a.Raw = strings.Join(texts, "\n")
+			}
+			if m.IsError {
+				return a, cum, fmt.Errorf("claude: turn: %w", m.Err())
+			}
+		}
+	}
+	return a, cum, nil
+}

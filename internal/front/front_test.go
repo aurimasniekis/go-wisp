@@ -1,0 +1,349 @@
+package front_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/persona"
+	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
+)
+
+// script is a fake session: it answers each turn with the next answer and
+// records what it was sent.
+type script struct {
+	mu      sync.Mutex
+	answers []string
+	sent    []string
+	starts  int
+	fail    bool
+}
+
+func (s *script) start(context.Context, string, string) (front.Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.starts++
+	return s, nil
+}
+
+func (s *script) Turn(_ context.Context, text string) (front.Answer, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sent = append(s.sent, text)
+	if s.fail {
+		s.fail = false
+		return front.Answer{}, errors.New("process died")
+	}
+	if len(s.answers) == 0 {
+		return front.Answer{}, errors.New("script: no answer left")
+	}
+	a := s.answers[0]
+	s.answers = s.answers[1:]
+	return front.Answer{Raw: a, SessionID: "sess-1", Model: "claude-test", Thinking: []string{"hmm"}}, nil
+}
+
+func (s *script) Close() error { return nil }
+
+func (s *script) last() string { return s.sent[len(s.sent)-1] }
+
+var at = time.Date(2026, 12, 14, 9, 30, 0, 0, time.UTC)
+
+func newFront(t *testing.T, routing string, answers ...string) (*front.Front, *script, *trace.Mem) {
+	t.Helper()
+	d := setup.Default()
+	d.Operators = []persona.Operator{{ID: "me", Name: "Sam Rivera", CallAs: "Sam"}}
+	d.Catalog.Settings.Routing = routing
+	c, p, o, err := d.For("me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &script{answers: answers}
+	mem := &trace.Mem{}
+	f, err := front.New(front.Config{Catalog: c, Persona: p, Operator: o, Start: s.start, Sink: mem, Now: func() time.Time { return at }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f, s, mem
+}
+
+func msg(id, source, text string) front.Msg {
+	return front.Msg{ID: id, Source: source, Text: text, At: at}
+}
+
+func TestTurn(t *testing.T) {
+	t.Parallel()
+	f, s, mem := newFront(t, front.Declared,
+		`<reply to="telegram_voice" re="m1">Sent it to your Telegram chat.</reply>
+<send to="telegram_chat" re="m1">https://example.com/plan</send>
+<send to="desktop_text" re="n1">The backup finished.</send>`)
+	out, err := f.Handle(t.Context(), front.Input{
+		Status: front.Status{"place": "home", "activity": "at_desk"},
+		Msgs:   []front.Msg{msg("tg-77", "telegram_voice", "send me the plan link")},
+		Notes:  []front.Note{{ID: "note-9", Thread: "job-1", Kind: front.NoteTell, Text: "Nightly backup finished.", At: at}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := s.last()
+	for _, want := range []string{`<operator place="home" activity="at_desk"/>`, `<msg id="m1" source="telegram_voice" at="09:30:00">send me the plan link</msg>`,
+		`<note id="n1" from="mind" thread="t1" kind="tell" urgency="normal" at="09:30:00">Nightly backup finished.</note>`} {
+		if !strings.Contains(env, want) {
+			t.Errorf("envelope misses %s:\n%s", want, env)
+		}
+	}
+	if len(out.Problems) != 0 || len(out.Deliveries) != 3 {
+		t.Fatalf("output %+v", out)
+	}
+	if d := out.Deliveries[0]; d.Re != "tg-77" || d.Kind != front.KindReply || d.Target != "telegram_voice" || d.Note {
+		t.Errorf("reply %+v", d)
+	}
+	if d := out.Deliveries[2]; d.Re != "note-9" || !d.Note || d.Target != "desktop_text" {
+		t.Errorf("note send %+v", d)
+	}
+	want := []string{"operator.status", "front.session", "operator.message", "brain.note", "front.turn", "front.thinking", "front.output",
+		"front.block", "front.block", "front.block"}
+	if got := mem.Types(); !slices.Equal(got, want) {
+		t.Errorf("items %v, want %v", got, want)
+	}
+	for _, it := range mem.Items() {
+		if it.Trace != "me" || it.ID == "" {
+			t.Errorf("item %s: trace %q id %q", it.Type, it.Trace, it.ID)
+		}
+		if it.Type == "front.output" && (it.Actor.Session != "sess-1" || it.Actor.Model != "claude-test") {
+			t.Errorf("output actor %+v", it.Actor)
+		}
+	}
+
+	// The status is sent again only when it changes.
+	s.answers = []string{`<none re="m2" why="thanks"/>`}
+	if _, err := f.Handle(t.Context(), front.Input{Status: front.Status{"place": "home", "activity": "at_desk"},
+		Msgs: []front.Msg{msg("tg-78", "telegram_chat", "thanks")}}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(s.last(), "<operator") || !strings.Contains(s.last(), `<msg id="m2"`) {
+		t.Errorf("second envelope:\n%s", s.last())
+	}
+	if s.starts != 1 {
+		t.Errorf("%d sessions started, want 1", s.starts)
+	}
+}
+
+func TestRetry(t *testing.T) {
+	t.Parallel()
+	f, s, mem := newFront(t, front.Declared,
+		`Sure, I'll remind you at five.`,
+		`<reply to="web_chat" re="m1">Sure, I'll remind you at five.</reply><task re="m1" ability="reminders">remind Sam at 17:00 to call the dentist</task>`)
+	out, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("w1", "web_chat", "remind me at five to call the dentist")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.sent) != 2 || !strings.HasPrefix(s.sent[1], "<retry>") || !strings.Contains(s.sent[1], "text outside any block") {
+		t.Fatalf("retry not sent: %q", s.sent)
+	}
+	if len(out.Problems) != 0 || len(out.Deliveries) != 1 || len(out.Tasks) != 1 {
+		t.Fatalf("output %+v", out)
+	}
+	if !slices.Contains(mem.Types(), "front.rejected") {
+		t.Error("no front.rejected item")
+	}
+}
+
+func TestStillMalformed(t *testing.T) {
+	t.Parallel()
+	f, _, mem := newFront(t, front.Declared,
+		`<reply to="web_chat" re="m1">Hi.</reply> and more`,
+		`<reply to="web_chat" re="m1">Hi.</reply><reply to="fax" re="m2">Yes.</reply>`)
+	out, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("a", "web_chat", "hi"), msg("b", "web_chat", "ok?")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Deliveries) != 1 || out.Deliveries[0].Re != "a" {
+		t.Errorf("deliveries %+v: want only the valid reply", out.Deliveries)
+	}
+	if len(out.Problems) != 2 || !strings.Contains(out.Problems[0], `unknown source "fax"`) || !strings.Contains(out.Problems[1], "message m2") {
+		t.Errorf("problems %q", out.Problems)
+	}
+	if n := strings.Count(strings.Join(mem.Types(), " "), "front.problem"); n != 2 {
+		t.Errorf("%d front.problem items, want 2", n)
+	}
+}
+
+func TestDoNotDisturb(t *testing.T) {
+	t.Parallel()
+	f, _, mem := newFront(t, front.Declared,
+		`<call via="telegram_call" re="n1">Quick one about the invoice.</call><call via="telegram_call" re="n2">The server is down.</call>`)
+	out, err := f.Handle(t.Context(), front.Input{
+		Status: front.Status{"activity": "in_meeting"},
+		Notes: []front.Note{
+			{ID: "x1", Kind: front.NoteCall, Text: "Call about the invoice.", At: at},
+			{ID: "x2", Kind: front.NoteCall, Urgency: "high", Text: "Production is down.", At: at},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := out.Deliveries[0]; d.Kind != front.KindSend || d.Target != "telegram_chat" {
+		t.Errorf("normal call in a meeting: %+v, want a send to telegram_chat", d)
+	}
+	if d := out.Deliveries[1]; d.Kind != front.KindCall || d.Target != "telegram_call" {
+		t.Errorf("high urgency call: %+v, want the call", d)
+	}
+	if n := strings.Count(strings.Join(mem.Types(), " "), "runtime.guard"); n != 1 {
+		t.Errorf("%d guard items, want 1", n)
+	}
+}
+
+func TestLiveSource(t *testing.T) {
+	t.Parallel()
+	f, s, _ := newFront(t, front.Declared,
+		`<reply to="telegram_call" re="m1">Hi Sam.</reply>`,
+		`<reply to="telegram_call" re="m2">It's at five.</reply>`)
+	if _, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("c1", "telegram_call", "hi")}}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(s.last(), `<status source="telegram_call" state="active"/>`) {
+		t.Errorf("a message from a call should mark it active:\n%s", s.last())
+	}
+	// The call ends, then a late answer still targets it.
+	if _, err := f.Handle(t.Context(), front.Input{Live: map[string]bool{"telegram_call": false}}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("c2", "telegram_chat", "when is it?")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(s.last(), `<status source="telegram_call" state="ended"/>`) {
+		t.Errorf("the ended call should reach the next turn:\n%s", s.last())
+	}
+	if d := out.Deliveries[0]; d.Target != "telegram_chat" {
+		t.Errorf("reply to an ended call went to %s, want telegram_chat", d.Target)
+	}
+}
+
+func TestImplied(t *testing.T) {
+	t.Parallel()
+	f, _, _ := newFront(t, front.Implied,
+		`<reply re="m1">It's on your Telegram.</reply><send re="m1">https://example.com</send><send re="n1">Parcel's here.</send>`)
+	out, err := f.Handle(t.Context(), front.Input{
+		Status: front.Status{"activity": "driving"},
+		Msgs:   []front.Msg{msg("v1", "telegram_voice", "send me the link")},
+		Notes:  []front.Note{{ID: "p1", Kind: front.NoteTell, Text: "Parcel delivered.", At: at}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, d := range out.Deliveries {
+		got = append(got, d.Kind+">"+d.Target)
+	}
+	if want := []string{"reply>telegram_voice", "send>telegram_chat", "send>telegram_voice"}; !slices.Equal(got, want) {
+		t.Errorf("targets %v, want %v", got, want)
+	}
+}
+
+func TestThreads(t *testing.T) {
+	t.Parallel()
+	f, s, _ := newFront(t, front.Declared,
+		`<reply to="web_chat" re="m1">Sure, I'll move it.</reply><task re="m1" ability="calendar">move the dentist to Friday</task>`,
+		`<send to="web_chat" re="n1">Friday at ten or two?</send>`,
+		`<reply to="web_chat" re="m2">Okay, ten it is.</reply><task re="m2" thread="t1">ten</task><task re="m2" thread="t9">?</task>`,
+		// An unknown thread is sent back once; the same answer again stays a problem.
+		`<reply to="web_chat" re="m2">Okay, ten it is.</reply><task re="m2" thread="t1">ten</task><task re="m2" thread="t9">?</task>`,
+	)
+	out, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("w1", "web_chat", "move the dentist to Friday")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Tasks) != 1 || !out.Tasks[0].New || out.Tasks[0].Ability != "calendar" || out.Tasks[0].Thread == "" || out.Tasks[0].Re != "w1" {
+		t.Fatalf("task %+v", out.Tasks)
+	}
+	job := out.Tasks[0].Thread
+
+	// The job asks back; the receipt and the note name the same short thread.
+	if _, err := f.Handle(t.Context(), front.Input{Notes: []front.Note{{ID: "q1", Thread: job, Kind: front.NoteAsk, Text: "10:00 or 14:00?", At: at}}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`<started re="m1" thread="t1" ability="calendar"/>`, `<note id="n1" from="mind" thread="t1" kind="ask"`} {
+		if !strings.Contains(s.last(), want) {
+			t.Errorf("envelope misses %s:\n%s", want, s.last())
+		}
+	}
+
+	out, err = f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("w2", "web_chat", "ten")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Tasks) != 1 || out.Tasks[0].Thread != job || out.Tasks[0].New {
+		t.Errorf("continuation %+v, want thread %s", out.Tasks, job)
+	}
+	if len(out.Problems) != 1 || !strings.Contains(out.Problems[0], `no thread "t9"`) {
+		t.Errorf("problems %q", out.Problems)
+	}
+}
+
+func TestSessionFailure(t *testing.T) {
+	t.Parallel()
+	f, s, mem := newFront(t, front.Declared, `<reply to="web_chat" re="m1">Hi.</reply>`)
+	s.fail = true
+	if _, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("a", "web_chat", "hi")}}); err == nil {
+		t.Fatal("want the session error")
+	}
+	if !slices.Contains(mem.Types(), "front.problem") {
+		t.Error("no front.problem item")
+	}
+	out, err := f.Handle(t.Context(), front.Input{Status: front.Status{"place": "home"}, Msgs: []front.Msg{msg("b", "web_chat", "hi again")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.starts != 2 || out.Deliveries[0].Re != "b" || !strings.Contains(s.last(), `<msg id="m1"`) {
+		t.Errorf("new session: %d starts, envelope:\n%s", s.starts, s.last())
+	}
+}
+
+func TestInputErrors(t *testing.T) {
+	t.Parallel()
+	f, _, _ := newFront(t, front.Declared)
+	for name, in := range map[string]front.Input{
+		"unknown source":   {Msgs: []front.Msg{msg("a", "fax", "hi")}},
+		"repeated id":      {Msgs: []front.Msg{msg("a", "web_chat", "hi"), msg("a", "web_chat", "hi")}},
+		"bad status value": {Status: front.Status{"place": "moon"}},
+		"bad note kind":    {Notes: []front.Note{{ID: "n", Kind: "shout", Text: "x"}}},
+		"not live":         {Live: map[string]bool{"web_chat": true}},
+	} {
+		if _, err := f.Handle(t.Context(), in); err == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
+}
+
+func TestParse(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		in             string
+		blocks, errors int
+		stray          bool
+	}{
+		{`<reply to="web_chat" re="m1">Hi &amp; bye</reply>`, 1, 0, false},
+		{`<reply to="desktop_voice" re="m1">Hi<bubble>Hi</bubble></reply><none re="n1" why="hold"/>`, 2, 0, false},
+		{`hello <reply to="web_chat" re="m1">Hi</reply>`, 1, 0, true},
+		{`<reply to="web_chat">Hi</reply>`, 1, 1, false},
+		{`<shout re="m1">Hi</shout>`, 0, 1, false},
+		{`<reply to="web_chat" re="m1">Hi`, 1, 1, false},
+		{`<send to="web_chat" re="m1">Hi<bubble>x</bubble></send>`, 1, 1, false},
+		{`<task re="m1" ability="reminders" to="x">do</task>`, 1, 1, false},
+	} {
+		p := front.Parse(tc.in)
+		if len(p.Blocks) != tc.blocks || len(p.Errors) != tc.errors || (len(p.Stray) > 0) != tc.stray {
+			t.Errorf("%s: %d blocks, errors %q, stray %q", tc.in, len(p.Blocks), p.Errors, p.Stray)
+		}
+	}
+	if b := front.Parse(`<reply to="desktop_voice" re="m1">Hello there<bubble>Hello</bubble></reply>`).Blocks[0]; b.Text != "Hello there" || b.Bubble != "Hello" {
+		t.Errorf("bubble split: %+v", b)
+	}
+}

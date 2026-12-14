@@ -1,0 +1,53 @@
+# Example setup for Wisp's Front. Copy it to wisp.setup.yaml (gitignored), edit
+# it, then store it in the database:
+#
+#   wisp seed --setup wisp.setup.yaml     # only into an empty database
+#   wisp import --setup wisp.setup.yaml   # replaces the stored setup
+#
+# After that the database is the source of truth. Every section here replaces
+# the built-in one as a whole (internal/setup/default.yaml has them all);
+# leave a section out to keep the built-in one. Paths are relative to this
+# file. docs/front.md explains each section.
+
+# Who the assistant talks to. Required.
+operator:
+  id: me
+  name: Sam Rivera
+  call_as: Sam
+  pronouns: they/them
+  languages: [English]
+  about:
+    - works from home most days
+  prefs:
+    - 24-hour clock, metric units, euros
+  # The persona to use: "default", or the id of a bundle listed below.
+  persona: default
+
+# Persona bundles: directories with a persona.yaml (docs/personas.md). Keep
+# your own outside this repository, or in the gitignored personas/<id>/.
+# personas:
+#   - path: personas/my-persona
+#   - path: ../my-private-repo/personas/my-persona
+
+# Settings. Leave out to keep the built-in ones.
+front:
+  model: haiku
+  routing: declared       # declared: the model names targets; implied: the Front does
+  retries: 1              # how often a malformed answer is sent back
+  quiet_to: telegram_chat # where calls and voice go while do-not-disturb is on
+  call_via: telegram_call
+  # Implied routing: where notes go, first match wins; the last has no when.
+  note_routes:
+    - {when: {quiet: "true"}, to: telegram_chat}
+    - {when: {activity: driving}, to: telegram_voice}
+    - {when: {activity: at_desk}, to: desktop_text}
+    - {to: telegram_chat}
+
+# What the Mind and the Crew can do. List what yours really do.
+abilities:
+  - {id: reminders, summary: "set, move or cancel reminders and to-dos", example: "remind the operator to water the plants at 18:00"}
+  - {id: lookup, summary: "fresh information: weather, news, opening hours, a web search", example: "check tomorrow's weather"}
+
+# Also replaceable, as whole lists: sources, status, unsayable, register.
+# base: my-base.yaml        # a different base personality
+# prompt: my-prompt.md      # a different prompt template

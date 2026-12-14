@@ -1,0 +1,110 @@
+package front
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+// envelope is one turn as the model sees it: the operator's status (when it
+// changed), live-source lines, receipts for started tasks, then messages and
+// notes, oldest first. Ids are the session's short ones.
+type envelope struct {
+	status  Status   // nil when unchanged
+	fields  []string // status field order
+	live    []liveLine
+	started []receipt
+	msgs    []envMsg
+	notes   []envNote
+}
+
+type liveLine struct {
+	source string
+	active bool
+}
+
+// receipt tells the model which thread a task it handed over runs on.
+type receipt struct {
+	re, thread, ability string
+}
+
+type envMsg struct {
+	id, source, text string
+	at               time.Time
+	sttConf          float64
+}
+
+type envNote struct {
+	id, thread, kind, urgency, text string
+	at                              time.Time
+}
+
+func (e envelope) render() string {
+	var b strings.Builder
+	if e.status != nil {
+		b.WriteString("<operator")
+		for _, f := range e.fields {
+			if v, ok := e.status[f]; ok {
+				fmt.Fprintf(&b, " %s=%q", f, attr(v))
+			}
+		}
+		b.WriteString("/>\n")
+	}
+	for _, l := range e.live {
+		state := "ended"
+		if l.active {
+			state = "active"
+		}
+		fmt.Fprintf(&b, "<status source=%q state=%q/>\n", attr(l.source), state)
+	}
+	for _, r := range e.started {
+		fmt.Fprintf(&b, "<started re=%q thread=%q ability=%q/>\n", attr(r.re), attr(r.thread), attr(r.ability))
+	}
+	type line struct {
+		at    time.Time
+		order int
+		text  string
+	}
+	var lines []line
+	for _, m := range e.msgs {
+		conf := ""
+		if m.sttConf > 0 {
+			conf = fmt.Sprintf(` stt_conf="%.2f"`, m.sttConf)
+		}
+		lines = append(lines, line{m.at, len(lines), fmt.Sprintf("<msg id=%q source=%q at=%q%s>%s</msg>",
+			attr(m.id), attr(m.source), m.at.Format(time.TimeOnly), conf, body(m.text))})
+	}
+	for _, n := range e.notes {
+		thread := ""
+		if n.thread != "" {
+			thread = fmt.Sprintf(" thread=%q", attr(n.thread))
+		}
+		lines = append(lines, line{n.at, len(lines), fmt.Sprintf("<note id=%q from=\"mind\"%s kind=%q urgency=%q at=%q>%s</note>",
+			attr(n.id), thread, attr(n.kind), attr(n.urgency), n.at.Format(time.TimeOnly), body(n.text))})
+	}
+	slices.SortStableFunc(lines, func(a, b line) int {
+		return cmp.Or(a.at.Compare(b.at), cmp.Compare(a.order, b.order))
+	})
+	for _, l := range lines {
+		b.WriteString(l.text)
+		b.WriteString("\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+var (
+	bodyEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+	attrEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "'")
+)
+
+func body(s string) string { return bodyEscaper.Replace(strings.TrimSpace(s)) }
+
+func attr(s string) string { return attrEscaper.Replace(s) }
+
+// retryText sends a malformed answer back with what was wrong.
+func retryText(problems []string) string {
+	return "<retry>Your last answer was not delivered: " + bodyEscaper.Replace(strings.Join(problems, "; ")) +
+		". Answer the same messages and notes again, complete, in blocks only.</retry>"
+}

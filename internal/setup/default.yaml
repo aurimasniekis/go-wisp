@@ -1,0 +1,146 @@
+# The built-in setup. A setup file replaces any of these sections as a whole
+# (docs/front.md, "Setup"); wisp.setup.example.yaml shows the format.
+
+front:
+  model: haiku
+  routing: declared
+  retries: 1
+  quiet_to: telegram_chat
+  call_via: telegram_call
+  # Implied routing only: where a note goes, first match wins.
+  note_routes:
+    - {when: {quiet: "true"}, to: telegram_chat}
+    - {when: {activity: sleeping}, to: telegram_chat}
+    - {when: {activity: in_meeting}, to: telegram_chat}
+    - {when: {audio: call_elsewhere}, to: telegram_chat}
+    - {when: {activity: driving}, to: telegram_voice}
+    - {when: {place: car}, to: telegram_voice}
+    - {when: {place: away}, to: telegram_chat}
+    - {when: {activity: walking}, to: telegram_chat}
+    - {when: {activity: workout}, to: telegram_chat}
+    - {when: {activity: at_desk}, to: desktop_text}
+    - {to: telegram_chat}
+
+sources:
+  - id: web_chat
+    channel: web
+    summary: web app chat
+    in: text
+    out: text
+    rules: {max_words: 120, markdown: true, links: true, codes: true, notes: "short chat messages; light markdown and links fine"}
+    companion: web_chat
+  - id: telegram_chat
+    channel: telegram
+    summary: Telegram text chat
+    in: text
+    out: text
+    rules: {max_words: 80, markdown: true, links: true, codes: true, notes: "texting on a phone: a few short lines, light markdown at most, links fine"}
+    companion: telegram_chat
+  - id: telegram_voice
+    channel: telegram
+    summary: "Telegram voice notes (you get a transcript; your reply becomes a voice note)"
+    in: speech
+    out: speech
+    rules: {max_words: 40, notes: "spoken voice note: no markdown, no links, no codes"}
+    companion: telegram_chat
+  - id: telegram_call
+    channel: telegram
+    summary: Telegram voice call (live)
+    in: speech
+    out: speech
+    live: true
+    rules: {max_words: 40, max_sentences: 3, notes: "live call: at most 3 short sentences, no links, no codes"}
+    companion: telegram_chat
+  - id: telegram_video_call
+    channel: telegram
+    summary: "Telegram video call (live; your avatar is the video)"
+    in: speech
+    out: speech
+    live: true
+    rules: {max_words: 40, max_sentences: 3, notes: "same as telegram_call; your avatar is the video, you cannot see the operator"}
+    companion: telegram_chat
+  - id: desktop_voice
+    channel: desktop
+    summary: "desktop companion push-to-talk (spoken reply, optional speech bubble)"
+    in: speech
+    out: speech
+    rules: {max_words: 40, notes: "spoken aloud by the desktop companion; optional <bubble> of at most 12 words"}
+    bubble_max_words: 12
+    companion: desktop_text
+  - id: desktop_text
+    channel: desktop
+    summary: "desktop companion typed chat (reply shows as a bubble)"
+    in: text
+    out: text
+    rules: {max_words: 60, links: true, codes: true, notes: "speech bubble: plain text, no markdown"}
+    companion: desktop_text
+  - id: api
+    channel: api
+    summary: programmatic API client
+    in: text
+    out: text
+    rules: {max_words: 80, links: true, codes: true, notes: "terse and factual, no persona flourishes"}
+    companion: api
+
+status:
+  - name: place
+    doc: where the operator is
+    values:
+      - {name: home, hint: any source fits}
+      - {name: office, hint: any source fits}
+      - {name: away, hint: "not at the desktop: use Telegram, not desktop sources", avoid: [desktop_voice, desktop_text]}
+      - {name: car, hint: "in a car: not at the desktop", avoid: [desktop_voice, desktop_text]}
+  - name: activity
+    doc: what the operator is doing
+    values:
+      - {name: at_desk, hint: "at the computer: desktop sources fit best for news"}
+      - {name: walking, hint: "on foot: Telegram, short", avoid: [desktop_voice, desktop_text]}
+      - {name: driving, hint: "driving: only short spoken lines (≤20 words); put links and detail in telegram_chat; never the desktop", avoid: [desktop_voice, desktop_text, web_chat]}
+      - {name: in_meeting, hint: "in a meeting: text only, never call unless urgency is high", avoid: [telegram_voice, telegram_call, telegram_video_call, desktop_voice], do_not_disturb: true}
+      - {name: workout, hint: "working out: Telegram, very short", avoid: [desktop_voice, desktop_text]}
+      - {name: sleeping, hint: "asleep: say nothing unless it truly matters; at most a silent text, never voice or a call", avoid: [telegram_voice, telegram_call, telegram_video_call, desktop_voice], do_not_disturb: true}
+      - {name: idle, hint: nothing special}
+  - name: audio
+    doc: what the operator hears
+    values:
+      - {name: none, hint: nothing special}
+      - {name: music, hint: "listening to music: keep spoken replies brief"}
+      - {name: podcast, hint: "listening to a podcast: keep spoken replies brief"}
+      - {name: call_elsewhere, hint: "on another call: text only, no voice, no calls", avoid: [telegram_voice, telegram_call, telegram_video_call, desktop_voice], do_not_disturb: true}
+  - name: quiet
+    doc: quiet hours
+    values:
+      - {name: "true", hint: "quiet hours: no voice, no calls; only silent text, and only if it can't wait", avoid: [telegram_voice, telegram_call, telegram_video_call, desktop_voice], do_not_disturb: true}
+      - {name: "false", hint: normal hours}
+  - name: since
+    doc: when the status started (HH:MM)
+
+# What the Mind and the Crew can do. A placeholder: list what yours really do.
+abilities:
+  - {id: reminders, summary: "set, move or cancel reminders and to-dos; add to shopping lists", example: "remind the operator to call the dentist at 17:00"}
+  - {id: calendar, summary: "read the calendar; add, move or cancel events", example: "move the dentist appointment to next week"}
+  - {id: messages, summary: "send a message or email to someone the operator names, from their contacts", example: "text their sister that the operator is running ten minutes late"}
+  - {id: music, summary: "play, pause, skip or queue music on the operator's devices", example: "play something calm on the desk speaker"}
+  - {id: home, summary: "car and home state and events: where the car is, whether doors are locked, devices on or off", example: "check whether the front door is locked"}
+  - {id: lookup, summary: "fresh information: weather, news, prices, opening hours, a web search", example: "find out whether the nearest pharmacy is open now"}
+
+unsayable:
+  - {name: 'ids', pattern: '\b(ids?|identifiers?|ulids?|uuids?|slugs?)\b'}
+  - {name: 'codes, tokens, keys or passwords', pattern: '\b(codes?|tokens?|api keys?|hash(es)?|passwords?|passcodes?)\b'}
+  - {name: 'links', pattern: '\b(links?|urls?|web ?address(es)?)\b'}
+  - {name: 'email addresses', pattern: '\be-?mail( address(es)?)?\b|\be-?mails\b'}
+  - {name: 'file paths or file names', pattern: '\b(file ?paths?|paths?|file ?names?)\b'}
+  - {name: 'account, order, tracking or reference numbers', pattern: '\b(serial|account|order|tracking|invoice|reference|ticket|booking) (numbers?|no\.?)\b'}
+
+register:
+  - {name: '"Great question"', pattern: '\b(great|good|excellent) question\b'}
+  - {name: '"I''d be happy to help", "I''m here to help", "How can I assist you"', pattern: '\b(i''?d|i would|i''?m|i am) (be )?(happy|glad|delighted|here) to (help|assist)\b|\bhappy to help\b|\bhow (can|may) i (help|assist)( you)?( today)?\b|\bassist you\b'}
+  - {name: '"Certainly!", "Absolutely!"', pattern: '(^|[.!?]\s+)(certainly|absolutely)!'}
+  - {name: '"Let me know if you need anything else", "Feel free to…", "Don''t hesitate…"', pattern: '\blet me know if (you (need|have|want)|there''?s) (anything|any|more)\b|\bfeel free to\b|\bdon''?t hesitate\b|\bis there anything else\b|\banything else i can\b'}
+  - {name: '"I hope this helps"', pattern: '\bhope (this|that) helps\b'}
+  - {name: '"As an AI"', pattern: '\bas an ai\b|\bi''?m (just )?an ai\b|\blanguage model\b'}
+  - {name: '"Here''s a breakdown/overview/summary", "In summary", "It''s worth noting"', pattern: '\bhere''?s (a|an) (quick |brief |short )?(breakdown|overview|summary|rundown)\b|\bin summary\b|\bto summari[sz]e\b|\bit''?s (worth|important to) not(e|ing)\b'}
+  - {name: '"a wide range of", "various tasks"', pattern: '\b(a wide range|a variety) of\b|\bvarious tasks\b'}
+  - {name: 'emoji (spoken)', pattern: '[\x{1F300}-\x{1FAFF}\x{2600}-\x{27BF}]', spoken_only: true}
+  - {name: 'asides in brackets (spoken)', pattern: '\(', spoken_only: true}
+  - {name: '"see below", "click here" (spoken)', pattern: '\b(see|listed|shown|as) (below|above)\b|\bclick\b|\btap (here|the link)\b', spoken_only: true}

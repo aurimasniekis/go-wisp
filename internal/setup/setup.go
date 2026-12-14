@@ -1,0 +1,217 @@
+// Package setup is the Front's configuration as data: sources, status,
+// abilities, phrase lists, settings, the base personality, the personas and
+// the operators. A setup YAML file seeds an empty database once; after that
+// the database is the source of truth ("Setup" in docs/front.md).
+package setup
+
+import (
+	"bytes"
+	_ "embed"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/persona"
+	defaultpersona "github.com/aurimasniekis/go-wisp/personas/default"
+)
+
+//go:embed default.yaml
+var defaultYAML []byte
+
+// DefaultPersona is the id of the built-in persona.
+const DefaultPersona = "default"
+
+// File is the setup YAML format. Every section it has replaces the built-in
+// section as a whole; the sections it leaves out keep the built-in ones.
+// Paths are relative to the file.
+type File struct {
+	Front    *front.Settings   `yaml:"front"`
+	Operator *persona.Operator `yaml:"operator"`
+	// Personas are bundles to load, besides the built-in default.
+	Personas []PersonaRef `yaml:"personas"`
+	// Base is a base personality file; empty keeps the built-in one.
+	Base string `yaml:"base"`
+	// Prompt is a prompt template file; empty keeps the built-in one.
+	Prompt    string              `yaml:"prompt"`
+	Sources   []front.Source      `yaml:"sources"`
+	Status    []front.StatusField `yaml:"status"`
+	Abilities []front.Ability     `yaml:"abilities"`
+	Unsayable []front.Phrase      `yaml:"unsayable"`
+	Register  []front.Phrase      `yaml:"register"`
+}
+
+// PersonaRef points to a persona bundle directory.
+type PersonaRef struct {
+	Path string `yaml:"path"`
+}
+
+// Data is a complete, resolved setup.
+type Data struct {
+	Catalog front.Catalog
+	Base    persona.Persona
+	// Personas are unmerged; the built-in default is always among them.
+	Personas  []persona.Persona
+	Operators []persona.Operator
+}
+
+// Default returns the built-in setup. It has no operator.
+func Default() Data {
+	var f File
+	if err := decode(defaultYAML, &f); err != nil {
+		panic(fmt.Sprintf("setup: built-in default: %v", err)) // covered by tests
+	}
+	p, err := persona.Parse(defaultpersona.YAML)
+	if err != nil {
+		panic(fmt.Sprintf("setup: built-in persona: %v", err)) // covered by tests
+	}
+	return Data{
+		Catalog: front.Catalog{Settings: *f.Front, Sources: f.Sources, Status: f.Status,
+			Abilities: f.Abilities, Unsayable: f.Unsayable, Register: f.Register},
+		Base:     persona.Base(),
+		Personas: []persona.Persona{p},
+	}
+}
+
+// ReadFile reads a setup file, lays it over the built-in setup and checks
+// the result.
+func ReadFile(path string) (Data, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return Data{}, fmt.Errorf("setup: %w", err)
+	}
+	var f File
+	if err := decode(b, &f); err != nil {
+		return Data{}, fmt.Errorf("setup: %s: %w", path, err)
+	}
+	d, err := f.over(Default(), filepath.Dir(path))
+	if err != nil {
+		return d, fmt.Errorf("setup: %s: %w", path, err)
+	}
+	return d, d.Validate()
+}
+
+// over lays f over d, reading the files f names relative to dir.
+func (f File) over(d Data, dir string) (Data, error) {
+	rel := func(p string) string {
+		if filepath.IsAbs(p) {
+			return p
+		}
+		return filepath.Join(dir, p)
+	}
+	c := &d.Catalog
+	if f.Front != nil {
+		c.Settings = *f.Front
+	}
+	if f.Sources != nil {
+		c.Sources = f.Sources
+	}
+	if f.Status != nil {
+		c.Status = f.Status
+	}
+	if f.Abilities != nil {
+		c.Abilities = f.Abilities
+	}
+	if f.Unsayable != nil {
+		c.Unsayable = f.Unsayable
+	}
+	if f.Register != nil {
+		c.Register = f.Register
+	}
+	if f.Prompt != "" {
+		b, err := os.ReadFile(rel(f.Prompt))
+		if err != nil {
+			return d, fmt.Errorf("prompt: %w", err)
+		}
+		c.Prompt = string(b)
+	}
+	if f.Base != "" {
+		b, err := os.ReadFile(rel(f.Base))
+		if err != nil {
+			return d, fmt.Errorf("base: %w", err)
+		}
+		if d.Base, err = persona.Parse(b); err != nil {
+			return d, fmt.Errorf("base: %w", err)
+		}
+	}
+	for _, ref := range f.Personas {
+		p, err := persona.LoadBundle(rel(ref.Path))
+		if err != nil {
+			return d, err
+		}
+		d.Personas = append(d.Personas, p)
+	}
+	if f.Operator != nil {
+		d.Operators = []persona.Operator{*f.Operator}
+	}
+	return d, nil
+}
+
+func decode(b []byte, v any) error {
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	return dec.Decode(v)
+}
+
+// Validate reports every inconsistency in d.
+func (d *Data) Validate() error {
+	errs := []error{d.Catalog.Validate()}
+	if err := d.Base.Validate(); err != nil {
+		errs = append(errs, fmt.Errorf("setup: base: %w", err))
+	}
+	ids := map[string]bool{}
+	for _, p := range d.Personas {
+		if ids[p.ID] {
+			errs = append(errs, fmt.Errorf("setup: persona %q is listed twice", p.ID))
+		}
+		ids[p.ID] = true
+		if _, err := persona.Merge(d.Base, p); err != nil {
+			errs = append(errs, fmt.Errorf("setup: %w", err))
+		}
+	}
+	if len(d.Operators) == 0 {
+		errs = append(errs, errors.New("setup: there is no operator"))
+	}
+	ops := map[string]bool{}
+	for i := range d.Operators {
+		o := &d.Operators[i]
+		if o.Persona == "" {
+			o.Persona = DefaultPersona
+		}
+		if err := o.Validate(); err != nil {
+			errs = append(errs, fmt.Errorf("setup: %w", err))
+		}
+		if ops[o.ID] {
+			errs = append(errs, fmt.Errorf("setup: operator %q is listed twice", o.ID))
+		}
+		ops[o.ID] = true
+		if !ids[o.Persona] {
+			errs = append(errs, fmt.Errorf("setup: operator %q uses unknown persona %q", o.ID, o.Persona))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// For returns what a Front for an operator needs: the catalog, the merged
+// persona and the operator. An empty id means the first operator.
+func (d Data) For(operatorID string) (front.Catalog, persona.Persona, persona.Operator, error) {
+	for _, o := range d.Operators {
+		if operatorID != "" && o.ID != operatorID {
+			continue
+		}
+		if o.Persona == "" {
+			o.Persona = DefaultPersona
+		}
+		for _, p := range d.Personas {
+			if p.ID == o.Persona {
+				m, err := persona.Merge(d.Base, p)
+				return d.Catalog, m, o, err
+			}
+		}
+		return d.Catalog, persona.Persona{}, o, fmt.Errorf("setup: operator %q uses unknown persona %q", o.ID, o.Persona)
+	}
+	return d.Catalog, persona.Persona{}, persona.Operator{}, fmt.Errorf("setup: no operator %q", operatorID)
+}
