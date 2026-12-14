@@ -2,10 +2,13 @@
 
 Wisp is a self-hosted personal assistant: the operator talks to one assistant persona across the web,
 Telegram (text, voice notes, voice and video calls), a desktop companion and an API. It is being rebuilt from
-scratch. **Today the Front and the first brain are built** ([`docs/front.md`](docs/front.md),
-[`docs/brain.md`](docs/brain.md)): their setup in SQLite, the hub joining them (`internal/hub`) and a terminal
-chat; the brain's sessions get the operator's MCP servers from the setup. Workers, stored state and the
-gateways are not built.
+scratch. **Built today:** the Front and the brain ([`docs/front.md`](docs/front.md),
+[`docs/brain.md`](docs/brain.md)) joined by the hub; interactive Claude Code workers with terminal
+recordings; voice (speech to text, text to speech, the voice-line store; [`docs/voice.md`](docs/voice.md));
+the Telegram gateway with chat and calls ([`docs/gateways.md`](docs/gateways.md)); and `wisp serve`, the
+console: its API, web UI, accounts and roles, SSO, secrets, playground, health and metrics
+([`docs/console.md`](docs/console.md)). Not built: Telegram voice notes (waiting on Ogg Opus in go-x), the
+desktop companion, and the speech providers still unreleased in go-x.
 
 **Read first:** [`docs/dev/conventions.md`](docs/dev/conventions.md) has the house style, where each choice
 comes from, the open questions and every deliberate deviation from the sibling projects.
@@ -18,26 +21,32 @@ The assistant has three layers:
   work to the brain ([`docs/front.md`](docs/front.md)).
 - **Brain**: does the work: several sessions per operator, each one job, woken by the Front, schedules, Pulse
   events, the API and its workers ([`docs/brain.md`](docs/brain.md)).
-- **Workers**: interactive Claude Code sessions the brain starts for coding and other long work.
+- **Workers**: interactive Claude Code sessions the brain starts for coding and other long work, in
+  terminals (go-x `herdr/core`) that are recorded for live view and replay.
 
-They run in four kinds of process:
+They run as:
 
-- **server**: the Go binary `wisp` (`cmd/wisp`). It holds the Front, the brain, the gateway, memory
-  and one SQLite file.
-- **node**: Node agents that run the Claude Code sessions for the brain and its workers.
-- **companion**: the Rust desktop companion (`companion/`): the persona's avatar, microphone and push-to-talk.
-- **UI**: the TypeScript web UI (`ui/`).
+- **server**: the Go binary `wisp` (`cmd/wisp`). It holds the Front, the brain, the workers, the gateways,
+  voice, the console's API and one SQLite file. The brain's sessions run in a container (`make brain-image`).
+- **UI**: the TypeScript web UI (`ui/`), served by `wisp serve`.
+- **companion**: the Rust desktop companion (`companion/`, not built yet): the persona's avatar, microphone
+  and push-to-talk.
 
 The persona itself is data (a persona bundle), not code.
 
 ## Layout
 
-- `cmd/wisp/`: the single Go binary: `seed`, `import`, `chat`, `items`; `serve`, `node` and `ctl` come later.
-- `internal/`: the Go packages (`front`, `front/claude`, `setup`, `persona`, `trace`, `store`).
+- `cmd/wisp/`: the single Go binary: `serve`, `seed`, `import`, `chat`, `items`, `account`, `feedback`,
+  `telegram`, `openapi`, `hook`.
+- `internal/`: the Go packages. The assistant: `front`, `brain`, `hub`, `live`, `worker`, `assistant`,
+  `tools`, `persona`, `status`. Voice and gateways: `voice`, `audiostore`, `telegram`. The console: `api`,
+  `signin`, `accounts`, `secrets`, `config`, `prompts`, `setup`, `conversation`, `feedback`, `playground`,
+  `terralink`, `obs`. Storage and items: `store`, `trace`.
 - `migrations/`: SQLite schema migrations, embedded in the binary.
 - `personas/default/`: the neutral default persona bundle (the only tracked one).
 - `companion/`: Rust desktop companion (Cargo workspace, later). `rust-toolchain.toml` pins the toolchain.
-- `ui/`: TypeScript web UI (later). `package.json` pins pnpm; `.node-version` pins Node.
+- `ui/`: TypeScript web UI (React, Mantine, TanStack Router and Query; the API client is generated from
+  `api/openapi.json`). `package.json` pins pnpm; `.node-version` pins Node.
 - `scripts/`: repository automation (`leak-check.py`).
 - `docs/`: design docs; `docs/dev/` for contributor docs.
 
@@ -52,9 +61,13 @@ make serve   # build the UI and wisp, seed data/wisp.db if empty, run the consol
 make serve-dev  # the same API, with the UI from Vite (hot reload) on localhost:5173
 ```
 
-`make check` runs `fmt-check`, `vet`, `lint` (golangci-lint, actionlint), `gen-check`, `race`, `vuln`,
-`leak-check`, `companion-check`, `ui-check` and `build`. The companion and UI checks skip, with a message,
-until `companion/Cargo.toml` or `ui/pnpm-lock.yaml` exists. CI runs the same targets.
+`make check` runs `fmt-check`, `vet`, `lint` (golangci-lint, actionlint), `gen-check`, `leak-check`, `race`,
+`vuln`, `companion-check`, `ui-check` and `build`. The companion check skips, with a message, until
+`companion/Cargo.toml` exists. CI runs the same targets.
+
+`make gen` regenerates `api/openapi.json` and the rest; then `cd ui && pnpm gen:api` regenerates the UI's API
+types and the route tree. `gen-check` compares against the committed tree, so it fails while generated files
+are uncommitted.
 
 ## Rules
 
@@ -75,6 +88,8 @@ until `companion/Cargo.toml` or `ui/pnpm-lock.yaml` exists. CI runs the same tar
 ## Conventions
 
 - Go 1.27.5 (`go.mod`, no `toolchain` line), one module `github.com/aurimasniekis/go-wisp`, stdlib first.
+  Generic code belongs in go-x (`github.com/aurimasniekis/go-x`), not here; ask for a missing piece there.
+  TDLib and NTgCalls bindings stay in go-wisp (`internal/telegram`).
   Tests use stdlib `testing`, table-driven with `t.Run`; no testify.
 - Lint: golangci-lint v2 (`.golangci.yml`), formatted with gofmt. Version pins for every tool are in the
   `Makefile` and nowhere else.
@@ -87,8 +102,9 @@ until `companion/Cargo.toml` or `ui/pnpm-lock.yaml` exists. CI runs the same tar
 
 ## Git
 
-- Work on a branch named `<type>/<topic>` (for example `feat/gateway-telegram`) and open a pull request
-  against `main`; never push to `main` directly. Push only when the operator allows it.
+- Until the first release, commit straight to `main`; there is no remote yet. After it, work on a branch
+  named `<type>/<topic>` (for example `feat/gateway-telegram`) and open a pull request against `main`. Push
+  only when the operator allows it.
 - Commits and pull request titles are Conventional Commits (`feat(gateway): …`, `fix(store): …`; repo-wide
   changes use `build`, `ci`, `docs`, `test` or `chore`). Pull requests are squash-merged.
 - Sign off every commit (`git commit -s`, DCO).
