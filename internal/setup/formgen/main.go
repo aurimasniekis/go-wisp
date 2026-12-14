@@ -267,7 +267,7 @@ func (g *gen) fields(t reflect.Type, stack []reflect.Type) []Field {
 		id := name(t) + "." + key
 		f := g.typ(sf.Type, id, stack)
 		f.Key, f.Label, f.Doc = key, label(key), g.doc(t, sf.Name)
-		f.Optional = strings.Contains(","+opts+",", ",omitempty,")
+		f.Optional = strings.Contains(","+opts+",", ",omitempty,") || strings.Contains(","+opts+",", ",omitzero,")
 		apply(&f, overrides[id])
 		if f.Item != nil {
 			apply(f.Item, overrides[id+"[]"])

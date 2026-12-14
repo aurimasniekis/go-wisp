@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -335,7 +336,13 @@ func TestRepoClone(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(plain, "notes.txt"), []byte("n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r := newRig(t, func(c *Config) { c.Repos = map[string]string{"app": src, "notes": plain} })
+	// "notes" and a second rule come from the brain settings (Rules), read on each start.
+	r := newRig(t, func(c *Config) {
+		c.Repos = map[string]string{"app": src}
+		c.Rules = func(context.Context) (Rules, error) {
+			return Rules{Allow: []string{"Bash(go test:*)", "Bash(make:*)"}, Repos: map[string]string{"notes": plain}}, nil
+		}
+	})
 	in, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "go", Repo: "app"})
 	if err != nil {
 		t.Fatal(err)
@@ -349,6 +356,9 @@ func TestRepoClone(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(in2.Dir, "notes.txt")); err != nil {
 		t.Fatalf("not a copy: %v", err)
+	}
+	if !slices.Equal(in2.Rules, []string{"Bash(go test:*)", "Bash(make:*)"}) {
+		t.Errorf("rules %q, want both, once", in2.Rules)
 	}
 	if _, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "go", Repo: "nope"}); err == nil ||
 		!strings.Contains(err.Error(), "use one of") {
@@ -366,7 +376,7 @@ func TestHookRelay(t *testing.T) {
 	}
 	// Launch it again to see its launch secrets: the registration is renewed.
 	r.m.hooks.Unregister(in.ID)
-	launch, _, err := r.m.launch(in.ID, in.Dir)
+	launch, _, err := r.m.launch(in.ID, in.Dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

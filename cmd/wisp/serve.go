@@ -113,7 +113,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err := hl.Checker.Add(healthChecks(conn, dataDir, vp.Holder)...); err != nil {
 		return err
 	}
-	if d.Workers, err = openWorkers(ctx, wf, dataDir, lookupFrom(ctx, d.Secrets), log); err != nil {
+	if d.Workers, err = openWorkers(ctx, wf, conn, dataDir, lookupFrom(ctx, d.Secrets), log); err != nil {
 		return err
 	}
 	if d.Workers != nil {

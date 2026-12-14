@@ -238,7 +238,7 @@ func safe(s string) string {
 
 // prepare makes the worker's directory: a clone of a named git
 // repository, a copy of a named directory, or an empty directory.
-func (m *Manager) prepare(ctx context.Context, repo, dir string) error {
+func (m *Manager) prepare(ctx context.Context, repos map[string]string, repo, dir string) error {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return fmt.Errorf("worker: %w", err)
 	}
@@ -248,10 +248,10 @@ func (m *Manager) prepare(ctx context.Context, repo, dir string) error {
 		}
 		return nil
 	}
-	src, ok := m.cfg.Repos[repo]
+	src, ok := repos[repo]
 	if !ok {
-		names := make([]string, 0, len(m.cfg.Repos))
-		for n := range m.cfg.Repos {
+		names := make([]string, 0, len(repos))
+		for n := range repos {
 			names = append(names, n)
 		}
 		if len(names) == 0 {

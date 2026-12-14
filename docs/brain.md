@@ -253,6 +253,9 @@ brain:
     - {id: parcel, subject: evt.parcel.*.delivered, description: "Tell the operator what came."}
     - {id: leaving, state: home.away, cond: "= true", description: "Check the windows are closed."}
   mcp: [orbit, pulse]          # servers from the mcp section that every session gets
+  workers:                     # read at each worker's start: a change applies to the next one
+    repos: {wisp: /srv/src/go-wisp}   # what a session may name: cloned if git, copied otherwise
+    allow: ["Bash(go test:*)"]        # rules every worker gets; the rest asks the operator
 
 mcp:                           # the operator's MCP servers, by name
   orbit:
@@ -284,9 +287,11 @@ The brain's sessions stay headless; only workers are interactive.
   serve (`herdr/core` `Home` under `<data>/herdr`; when the data directory's path is too long for the core's
   sockets, under a private short directory in the temporary directory instead), one terminal per worker, 200×50,
   in `<data>/work/<thread>/<worker>`: a clone of the git repository the session named, a copy of a named directory,
-  or an empty directory. The repositories a session may name are serve's `--worker-repo name=path` flags.
+  or an empty directory. The repositories a session may name are the brain settings' `workers.repos`
+  (name: absolute path), read at each start, so a change in the console applies to the next worker. `wisp serve
+  --workers=false` turns workers off.
 - **Settings.** Rendered per job (go-x `claude/settings`, under `<data>/workers/<worker>/config`): the directory
-  trusted, edits in it accepted (`acceptEdits`), the rules every worker gets (`--worker-allow`, such as
+  trusted, edits in it accepted (`acceptEdits`), the rules every worker gets (`workers.allow`, such as
   `Bash(go test:*)`), its launch files protected from edits, and `AskUserQuestion` and plan mode denied, so a
   question ends the turn in plain text. Everything else goes to the PermissionRequest hook. The credential is the
   brain's (`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`) and reaches Claude Code only through the launch
@@ -330,9 +335,8 @@ Every worker's terminal is recorded whole, from start to exit, the way SpaceMan 
 
 ## Later
 
-- **Workers:** the repositories and rules in the brain's setup section instead of serve flags; workers for the
-  live assistants (only the playground's brain has them so far); pruning recordings and working directories with
-  their conversation; an operator's takeover of a worker's terminal from the console.
+- **Workers:** pruning recordings and working directories with their conversation; an operator's takeover of a
+  worker's terminal from the console.
 - **Pulse:** a NATS subscription per operator through their Pulse grants, feeding events and states into
   the router.
 - **Stored state:** sessions and holds in SQLite, so the brain picks up where it was after a restart.

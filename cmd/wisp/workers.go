@@ -3,36 +3,31 @@ package main
 import (
 	"context"
 	"flag"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/aurimasniekis/go-x/claude/settings"
 
 	"github.com/aurimasniekis/go-wisp/internal/assistant"
 	"github.com/aurimasniekis/go-wisp/internal/brain"
+	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/store"
 	"github.com/aurimasniekis/go-wisp/internal/worker"
 )
 
 // workerOpts are serve's worker flags.
 type workerOpts struct {
-	on    *bool
-	allow listFlag
-	repos listFlag
+	on *bool
 }
 
 func workerFlags(fs *flag.FlagSet) *workerOpts {
-	o := &workerOpts{on: fs.Bool("workers", true, "give brain sessions workers: Claude Code in recorded herdr terminals (needs hc and herdr-core)")}
-	fs.Var(&o.allow, "worker-allow", "a permission rule every worker gets, such as 'Bash(go test:*)' (repeatable); anything else outside its directory asks the operator")
-	fs.Var(&o.repos, "worker-repo", "a repository workers may start in, as name=path (repeatable)")
-	return o
+	return &workerOpts{on: fs.Bool("workers", true, "give brain sessions workers: Claude Code in recorded herdr terminals (needs hc and herdr-core); their repositories and rules are the brain settings' workers section")}
 }
 
 // openWorkers starts the worker manager under dataDir, or returns nil
 // (with a warning) when workers are off or cannot run here.
-func openWorkers(ctx context.Context, o *workerOpts, dataDir string, lookup assistant.Lookup, log *slog.Logger) (*worker.Manager, error) {
+func openWorkers(ctx context.Context, o *workerOpts, conn *store.DB, dataDir string, lookup assistant.Lookup, log *slog.Logger) (*worker.Manager, error) {
 	if !*o.on {
 		return nil, nil
 	}
@@ -47,23 +42,25 @@ func openWorkers(ctx context.Context, o *workerOpts, dataDir string, lookup assi
 	if err != nil {
 		return nil, err
 	}
-	repos := map[string]string{}
-	for _, r := range o.repos {
-		name, path, ok := strings.Cut(r, "=")
-		if !ok || name == "" || path == "" {
-			return nil, fmt.Errorf("--worker-repo %q: use name=path", r)
-		}
-		if repos[name], err = filepath.Abs(path); err != nil {
-			return nil, err
-		}
-	}
-	m, err := worker.Open(ctx, worker.Config{Dir: dir, Hook: []string{self}, Allow: o.allow, Repos: repos,
+	m, err := worker.Open(ctx, worker.Config{Dir: dir, Hook: []string{self}, Rules: workerRules(conn),
 		Auth: func() (settings.Auth, error) { return assistant.Credential(lookup) }, Log: log.With("component", "workers")})
 	if err != nil {
 		log.Warn("brain workers are off: they did not start", "err", err)
 		return nil, nil
 	}
 	return m, nil
+}
+
+// workerRules reads the workers' repositories and rules from the brain
+// settings on each start.
+func workerRules(conn *store.DB) func(ctx context.Context) (worker.Rules, error) {
+	return func(ctx context.Context) (worker.Rules, error) {
+		d, err := setup.FromResources(ctx, conn.Read())
+		if err != nil {
+			return worker.Rules{}, err
+		}
+		return worker.Rules{Allow: d.Brain.Workers.Allow, Repos: d.Brain.Workers.Repos}, nil
+	}
 }
 
 // brainWorkers is m for the brain: nil (no worker tools) without one.
@@ -73,9 +70,3 @@ func brainWorkers(m *worker.Manager) brain.Workers {
 	}
 	return m
 }
-
-// listFlag is a repeatable string flag.
-type listFlag []string
-
-func (l *listFlag) String() string     { return strings.Join(*l, ",") }
-func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }

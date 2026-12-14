@@ -148,6 +148,10 @@ type Config struct {
 	Allow []string
 	// Repos are the repositories sessions may name, by name.
 	Repos map[string]string
+	// Rules, when set, gives more rules and repositories on each start (the
+	// brain settings' workers section), so a change applies to the next
+	// worker; its repositories win over Repos of the same name.
+	Rules func(ctx context.Context) (Rules, error)
 	// PermissionTimeout is how long a permission request waits for an
 	// answer before it is denied; DefaultPermissionTimeout when zero.
 	PermissionTimeout time.Duration
@@ -479,14 +483,18 @@ func (m *Manager) Start(ctx context.Context, spec Spec) (Info, error) {
 	now := m.cfg.Now().UTC()
 	id := "w-" + strings.ToLower(ids.NewAt(now).String())
 	dir := filepath.Join(m.cfg.Dir, "work", safe(spec.Thread), id)
-	if err := m.prepare(ctx, spec.Repo, dir); err != nil {
+	rs, err := m.rules(ctx)
+	if err != nil {
+		return Info{}, err
+	}
+	if err := m.prepare(ctx, rs.Repos, spec.Repo, dir); err != nil {
 		return Info{}, err
 	}
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return Info{}, fmt.Errorf("worker: %w", err)
 	}
-	launch, rules, err := m.launch(id, real)
+	launch, rules, err := m.launch(id, real, rs.Allow)
 	if err != nil {
 		m.hooks.Unregister(id)
 		return Info{}, err
@@ -521,11 +529,40 @@ func (m *Manager) Start(ctx context.Context, spec Spec) (Info, error) {
 	return snap, nil
 }
 
+// Rules are the permission rules every worker gets and the repositories
+// sessions may name.
+type Rules struct {
+	Allow []string
+	Repos map[string]string
+}
+
+// rules is the configured rules with those of Config.Rules added.
+func (m *Manager) rules(ctx context.Context) (Rules, error) {
+	rs := Rules{Allow: slices.Clone(m.cfg.Allow), Repos: maps.Clone(m.cfg.Repos)}
+	if rs.Repos == nil {
+		rs.Repos = map[string]string{}
+	}
+	if m.cfg.Rules == nil {
+		return rs, nil
+	}
+	more, err := m.cfg.Rules(ctx)
+	if err != nil {
+		return Rules{}, fmt.Errorf("worker: rules: %w", err)
+	}
+	for _, r := range more.Allow {
+		if !slices.Contains(rs.Allow, r) {
+			rs.Allow = append(rs.Allow, r)
+		}
+	}
+	maps.Copy(rs.Repos, more.Repos)
+	return rs, nil
+}
+
 // launch renders the worker's settings: its directory trusted, edits in
 // it accepted, the configured rules allowed, everything else asked through
 // the PermissionRequest hook; AskUserQuestion and plan mode are denied, so
 // a question ends the turn in plain text.
-func (m *Manager) launch(id, dir string) (settings.Launch, []string, error) {
+func (m *Manager) launch(id, dir string, allowRules []string) (settings.Launch, []string, error) {
 	reg, err := m.hooks.Register(id)
 	if err != nil {
 		return settings.Launch{}, nil, fmt.Errorf("worker: hooks: %w", err)
@@ -555,7 +592,7 @@ func (m *Manager) launch(id, dir string) (settings.Launch, []string, error) {
 	s.Permissions.DenyInsteadOfPrompting = new(false) // the hook asks instead
 	s.Permissions.DefaultMode = settings.ModeAcceptEdits
 	allow := []string{}
-	for _, r := range m.cfg.Allow {
+	for _, r := range allowRules {
 		s.Permissions.Allow = append(s.Permissions.Allow, settings.PermissionRule(r))
 		allow = append(allow, r)
 	}

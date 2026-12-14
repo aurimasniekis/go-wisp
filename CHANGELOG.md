@@ -48,7 +48,8 @@ generated from Conventional Commits by the release workflow.
   in the chat until go-x has an Ogg Opus codec.
 - Brain workers ([docs/brain.md](docs/brain.md#workers)): sessions start interactive Claude Code in recorded
   200×50 terminals of an isolated herdr core (`internal/worker`, go-x `claude/interactive`), each in a fresh
-  clone or copy of a repository serve names (`--worker-repo`, `--worker-allow`, `--workers`). The tools
+  clone or copy of a repository the brain settings name (`workers.repos` and `workers.allow`, read at each
+  start; `wisp serve --workers=false` turns them off). The tools
   `start_worker`, `worker_status`, `worker_read`, `worker_send`, `decide_permission` and `worker_stop`; turns,
   dialogs, permission requests (relayed by `wisp hook`, denied when unanswered) and exits wake the session and
   are `brain.worker` items. Every terminal is recorded whole (go-x `term/recording`, 256 MiB cap) and served at
