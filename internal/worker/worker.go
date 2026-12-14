@@ -198,6 +198,8 @@ type job struct {
 	seq     int
 	// stopping is set by Stop, so the end is reported as stopped.
 	stopping bool
+	// rec is the recording's writer while it records.
+	rec *recording.Writer
 }
 
 type request struct {
@@ -366,6 +368,20 @@ func (m *Manager) Hub() *recording.Hub { return &m.hub }
 // RecordingDir is where a worker's recording is.
 func (m *Manager) RecordingDir(id string) string {
 	return filepath.Join(m.cfg.Dir, "recordings", id)
+}
+
+// Flush writes what the worker's recording buffers, so a reader of the
+// stored recording sees every record published so far.
+func (m *Manager) Flush(id string) {
+	m.mu.Lock()
+	var w *recording.Writer
+	if j := m.workers[id]; j != nil {
+		w = j.rec
+	}
+	m.mu.Unlock()
+	if w != nil {
+		_ = w.Flush()
+	}
 }
 
 // Listen calls fn with every event of the operator's workers until stop.
@@ -576,7 +592,15 @@ func (m *Manager) record(ctx context.Context, id string, sess *interactive.Sessi
 		m.cfg.Log.Warn("worker: recording", "worker", id, "err", err)
 		return
 	}
-	defer func() { _ = w.Close() }()
+	m.mu.Lock()
+	m.workers[id].rec = w
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.workers[id].rec = nil
+		m.mu.Unlock()
+		_ = w.Close()
+	}()
 	if err := sess.Record(ctx, w, interactive.RecordTo(&m.hub, id)); err != nil && ctx.Err() == nil {
 		m.cfg.Log.Warn("worker: recording", "worker", id, "err", err)
 	}

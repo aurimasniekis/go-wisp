@@ -660,6 +660,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The brain's workers, newest first */
+        get: operations["list-workers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A worker */
+        get: operations["get-worker"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workers/{id}/recording": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A worker's terminal recording, in pages of records */
+        get: operations["get-worker-recording"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -730,6 +781,7 @@ export interface components {
             /** Format: int64 */
             turns: number;
             watches?: components["schemas"]["BrainWatch"][];
+            workers?: string[];
         };
         BrainSub: {
             filter?: {
@@ -1030,6 +1082,16 @@ export interface components {
              */
             readonly $schema?: string;
             items: components["schemas"]["Thread"][];
+            next_before?: string;
+        };
+        ListWorker: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/ListWorker.json
+             */
+            readonly $schema?: string;
+            items: components["schemas"]["Worker"][];
             next_before?: string;
         };
         LiveInBody: {
@@ -1347,6 +1409,49 @@ export interface components {
             /** Format: int64 */
             recorded: number;
         };
+        RecordingPage: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/RecordingPage.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description Sequence jumps and gap records in the whole recording
+             */
+            gaps: number;
+            more: boolean;
+            /**
+             * Format: int64
+             * @description Pass as after to continue
+             */
+            next_after: number;
+            /** @description Records in sequence order: open, o (output, base64), size, gap, trunc and close */
+            records: components["schemas"]["RecordingRecord"][];
+            /** @description A segment ended in an incomplete frame (the writer was interrupted or is writing) */
+            truncated: boolean;
+        };
+        RecordingRecord: {
+            /** Format: int64 */
+            cols?: number;
+            d?: string;
+            /** Format: int64 */
+            exit_code?: number;
+            k: string;
+            label?: string;
+            meta?: {
+                [key: string]: string;
+            };
+            reason?: string;
+            /** Format: int64 */
+            rows?: number;
+            /** Format: int64 */
+            seq: number;
+            /** Format: int64 */
+            t: number;
+            why?: string;
+        };
         RenameInBody: {
             /**
              * Format: uri
@@ -1588,6 +1693,43 @@ export interface components {
             text: string;
             /** @description A session's thread; empty starts a new session if a routine takes it */
             thread?: string;
+        };
+        Worker: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/Worker.json
+             */
+            readonly $schema?: string;
+            blocked?: string;
+            dir: string;
+            /** Format: date-time */
+            ended?: string;
+            /** Format: int64 */
+            exit_code?: number;
+            goal: string;
+            id: string;
+            operator: string;
+            pending?: components["schemas"]["WorkerPermission"][];
+            phase: string;
+            reason?: string;
+            repo?: string;
+            rules?: string[];
+            session?: string;
+            /** Format: date-time */
+            started: string;
+            thread: string;
+            title?: string;
+            /** Format: int64 */
+            turn: number;
+        };
+        WorkerPermission: {
+            /** Format: date-time */
+            asked: string;
+            id: string;
+            input?: unknown;
+            summary: string;
+            tool: string;
         };
     };
     responses: never;
@@ -3175,6 +3317,106 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RecordOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "list-workers": {
+        parameters: {
+            query?: {
+                /** @description Only this operator's workers */
+                operator?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListWorker"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "get-worker": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The worker id, w-… */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Worker"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "get-worker-recording": {
+        parameters: {
+            query?: {
+                /** @description Only records with a sequence number above this */
+                after?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The worker id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingPage"];
                 };
             };
             /** @description Error */

@@ -197,6 +197,12 @@
               "$ref": "#/components/schemas/BrainWatch"
             },
             "type": "array"
+          },
+          "workers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -1081,6 +1087,33 @@
         ],
         "type": "object"
       },
+      "ListWorker": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/ListWorker.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Worker"
+            },
+            "type": "array"
+          },
+          "next_before": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "LiveInBody": {
         "additionalProperties": false,
         "properties": {
@@ -1949,6 +1982,107 @@
         ],
         "type": "object"
       },
+      "RecordingPage": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/RecordingPage.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "gaps": {
+            "description": "Sequence jumps and gap records in the whole recording",
+            "format": "int64",
+            "type": "integer"
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "next_after": {
+            "description": "Pass as after to continue",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "records": {
+            "description": "Records in sequence order: open, o (output, base64), size, gap, trunc and close",
+            "items": {
+              "$ref": "#/components/schemas/RecordingRecord"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "description": "A segment ended in an incomplete frame (the writer was interrupted or is writing)",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "records",
+          "truncated",
+          "gaps",
+          "next_after",
+          "more"
+        ],
+        "type": "object"
+      },
+      "RecordingRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "cols": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "d": {
+            "contentEncoding": "base64",
+            "type": "string"
+          },
+          "exit_code": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "k": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "meta": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "rows": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "seq": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "t": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "t",
+          "k"
+        ],
+        "type": "object"
+      },
       "RenameInBody": {
         "additionalProperties": false,
         "properties": {
@@ -2624,6 +2758,119 @@
         },
         "required": [
           "text"
+        ],
+        "type": "object"
+      },
+      "Worker": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/Worker.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "blocked": {
+            "type": "string"
+          },
+          "dir": {
+            "type": "string"
+          },
+          "ended": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "exit_code": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "operator": {
+            "type": "string"
+          },
+          "pending": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerPermission"
+            },
+            "type": "array"
+          },
+          "phase": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "rules": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "session": {
+            "type": "string"
+          },
+          "started": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "thread": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "turn": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "operator",
+          "thread",
+          "goal",
+          "dir",
+          "started",
+          "phase",
+          "turn"
+        ],
+        "type": "object"
+      },
+      "WorkerPermission": {
+        "additionalProperties": false,
+        "properties": {
+          "asked": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "input": {},
+          "summary": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tool",
+          "summary",
+          "asked"
         ],
         "type": "object"
       }
@@ -4958,6 +5205,159 @@
         "summary": "Record the system lines missing in the current voice",
         "tags": [
           "Voice"
+        ]
+      }
+    },
+    "/workers": {
+      "get": {
+        "operationId": "list-workers",
+        "parameters": [
+          {
+            "description": "Only this operator's workers",
+            "explode": false,
+            "in": "query",
+            "name": "operator",
+            "schema": {
+              "description": "Only this operator's workers",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListWorker"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "The brain's workers, newest first",
+        "tags": [
+          "Workers"
+        ]
+      }
+    },
+    "/workers/{id}": {
+      "get": {
+        "operationId": "get-worker",
+        "parameters": [
+          {
+            "description": "The worker id, w-…",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The worker id, w-…",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Worker"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "A worker",
+        "tags": [
+          "Workers"
+        ]
+      }
+    },
+    "/workers/{id}/recording": {
+      "get": {
+        "operationId": "get-worker-recording",
+        "parameters": [
+          {
+            "description": "The worker id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The worker id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only records with a sequence number above this",
+            "explode": false,
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "description": "Only records with a sequence number above this",
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 5000,
+              "format": "int64",
+              "maximum": 20000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingPage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "A worker's terminal recording, in pages of records",
+        "tags": [
+          "Workers"
         ]
       }
     }

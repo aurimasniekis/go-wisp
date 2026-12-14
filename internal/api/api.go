@@ -28,6 +28,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/signin"
 	"github.com/aurimasniekis/go-wisp/internal/store"
 	"github.com/aurimasniekis/go-wisp/internal/voice"
+	"github.com/aurimasniekis/go-wisp/internal/worker"
 )
 
 func init() {
@@ -61,6 +62,8 @@ type Deps struct {
 	Lines  *voice.Lines
 	Audio  *audiostore.Store
 	Health *obs.Health
+	// Workers are the brain's workers; nil turns them off.
+	Workers *worker.Manager
 }
 
 // Config is the OpenAPI description's configuration.
@@ -87,6 +90,8 @@ func Handler(d *Deps) (http.Handler, huma.API) {
 	mux.Handle("GET "+Prefix+"/watch", changefeed.Handler(d.DB.Read(), d.Bus))
 	mux.HandleFunc("GET "+Prefix+"/playground/{operator}/events", d.playgroundEvents)
 	mux.HandleFunc("GET "+Prefix+"/audio/{id}", d.audio)
+	mux.HandleFunc("GET "+Prefix+"/workers/{id}/recording/stream", d.workerStream)
+	mux.HandleFunc("GET "+Prefix+"/workers/{id}/recording/asciicast", d.workerAsciicast)
 	return d.Authenticate(mux), a
 }
 
@@ -108,6 +113,7 @@ func register(a huma.API, d *Deps) {
 	registerPlayground(a, d)
 	registerAccounts(a, d)
 	registerVoice(a, d)
+	registerWorkers(a, d)
 }
 
 // --- authentication ---

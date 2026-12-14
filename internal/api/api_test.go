@@ -38,7 +38,10 @@ type client struct {
 	sign  *signin.Service
 }
 
-func newServer(t *testing.T) *client {
+func newServer(t *testing.T) *client { t.Helper(); return newServerWith(t, nil) }
+
+// newServerWith is newServer with mod changing the API's dependencies.
+func newServerWith(t *testing.T, mod func(*api.Deps)) *client {
 	t.Helper()
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -75,8 +78,12 @@ func newServer(t *testing.T) *client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, _ := api.Handler(&api.Deps{DB: db, Config: config.New(db, feed, setup.Checker()), Prompts: prompts.New(db, feed),
-		Secrets: secrets.New(db, kr, feed), Feedback: feedback.NewStore(db, feed), Bus: bus, Version: "test", SignIn: sign, Kinds: setup.Kinds})
+	deps := &api.Deps{DB: db, Config: config.New(db, feed, setup.Checker()), Prompts: prompts.New(db, feed),
+		Secrets: secrets.New(db, kr, feed), Feedback: feedback.NewStore(db, feed), Bus: bus, Version: "test", SignIn: sign, Kinds: setup.Kinds}
+	if mod != nil {
+		mod(deps)
+	}
+	h, _ := api.Handler(deps)
 	mux := http.NewServeMux()
 	mux.Handle(api.Prefix+"/auth/", sign.Handler())
 	mux.Handle(api.Prefix+"/", h)

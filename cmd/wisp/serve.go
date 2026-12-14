@@ -45,6 +45,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	uiDir := fs.String("ui-dir", "", "serve the web UI from this directory instead of the embedded build")
 	withTerralink := fs.Bool("terralink", false, "serve the Terralink Link, for managing the configuration with Terraform")
 	withPlayground := fs.Bool("playground", true, "serve the playground, which runs operators' assistants on demand (real model calls)")
+	wf := workerFlags(fs)
 	metricsAddr := fs.String("metrics-addr", "", "also serve the Prometheus metrics on this address, without authentication (for a local scraper)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -107,6 +108,12 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err := hl.Checker.Add(healthChecks(conn, dataDir, vp.Holder)...); err != nil {
 		return err
 	}
+	if d.Workers, err = openWorkers(ctx, wf, dataDir, lookupFrom(ctx, d.Secrets), log); err != nil {
+		return err
+	}
+	if d.Workers != nil {
+		defer d.Workers.Close()
+	}
 	go keepVoice(ctx, vp.Holder, bus, log)
 	go hl.Run(ctx, 15*time.Second)
 
@@ -119,7 +126,8 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	if *withPlayground {
 		items := trace.NewDBSink(conn, log)
 		defer items.Close()
-		d.Playground = playground.New(playground.Config{DB: conn, Items: items, Lookup: lookupFrom(ctx, d.Secrets), Voice: vp.Holder, Log: log})
+		d.Playground = playground.New(playground.Config{DB: conn, Items: items, Lookup: lookupFrom(ctx, d.Secrets), Voice: vp.Holder,
+			Workers: brainWorkers(d.Workers), Log: log})
 		defer func() { _ = d.Playground.Close() }()
 		go keepPlaygrounds(ctx, d.Playground, bus, log)
 	}
@@ -182,8 +190,9 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 }
 
 // uiCSP is the web UI's policy, as go-spaceman's: scripts only from the
-// build, and inline styles, which Mantine sets on elements.
-const uiCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
+// build (and WebAssembly, for the terminal's ghostty-web), and inline
+// styles, which Mantine sets on elements.
+const uiCSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
 	"font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
 
 func csp(r *http.Request, _ string) string {
