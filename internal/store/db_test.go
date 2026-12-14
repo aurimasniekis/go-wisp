@@ -17,7 +17,7 @@ func TestOpenMigrates(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "data", "wisp.db")
 	for range 2 { // the second open finds nothing to apply
-		db, err := store.Open(t.Context(), store.Options{Path: path, Migrations: migrations.Main()})
+		db, err := store.Open(t.Context(), store.Options{Path: path, Migrations: migrations.Main(), Extra: migrations.Go()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -62,19 +62,19 @@ func TestOpenRefusesUnknownMigration(t *testing.T) {
 
 func TestTxRollsBack(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(t.Context(), store.Options{Path: filepath.Join(t.TempDir(), "wisp.db"), Migrations: migrations.Main()})
+	db, err := store.Open(t.Context(), store.Options{Path: filepath.Join(t.TempDir(), "wisp.db"), Migrations: migrations.Main(), Extra: migrations.Go()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	_ = db.Tx(t.Context(), "test", func(tx *store.Tx) error {
-		if _, err := tx.ExecContext(t.Context(), `INSERT INTO setup(key, value, updated_at) VALUES ('k', '{}', 1)`); err != nil {
+		if _, err := tx.ExecContext(t.Context(), `INSERT INTO meta(key, value, updated_at) VALUES ('k', '{}', 1)`); err != nil {
 			t.Fatal(err)
 		}
 		return os.ErrClosed
 	})
 	var n int
-	if err := db.Read().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM setup`).Scan(&n); err != nil || n != 0 {
+	if err := db.Read().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM meta`).Scan(&n); err != nil || n != 0 {
 		t.Errorf("rows after rollback: %d, %v", n, err)
 	}
 }

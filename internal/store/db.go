@@ -26,8 +26,10 @@ type Tx = sqlitedb.Tx
 
 // Options configures Open.
 type Options struct {
-	Path       string
+	Path string
+	// Migrations are SQL migration files; Extra are migrations in Go.
 	Migrations fs.FS
+	Extra      []sqlmigrate.Migration
 	Log        *slog.Logger
 }
 
@@ -42,8 +44,8 @@ func Open(ctx context.Context, o Options) (*DB, error) {
 		return nil, fmt.Errorf("store: %w", err)
 	}
 	db := &DB{sdb}
-	if o.Migrations != nil {
-		if err := db.migrate(ctx, o.Migrations, o.Log); err != nil {
+	if o.Migrations != nil || len(o.Extra) > 0 {
+		if err := db.migrate(ctx, o.Migrations, o.Extra, o.Log); err != nil {
 			_ = db.Close()
 			return nil, err
 		}
@@ -51,11 +53,15 @@ func Open(ctx context.Context, o Options) (*DB, error) {
 	return db, nil
 }
 
-func (db *DB) migrate(ctx context.Context, fsys fs.FS, log *slog.Logger) error {
-	ms, err := sqlmigrate.Load(fsys)
-	if err != nil {
-		return fmt.Errorf("store: %w", err)
+func (db *DB) migrate(ctx context.Context, fsys fs.FS, extra []sqlmigrate.Migration, log *slog.Logger) error {
+	var ms []sqlmigrate.Migration
+	if fsys != nil {
+		var err error
+		if ms, err = sqlmigrate.Load(fsys); err != nil {
+			return fmt.Errorf("store: %w", err)
+		}
 	}
+	ms = append(ms, extra...)
 	m, err := sqlmigrate.New(ms, sqlmigrate.WithLogger(log))
 	if err != nil {
 		return fmt.Errorf("store: %w", err)

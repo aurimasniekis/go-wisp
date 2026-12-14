@@ -10,12 +10,49 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/aurimasniekis/go-x/apperr"
+
+	"github.com/aurimasniekis/go-wisp/internal/brain"
+	"github.com/aurimasniekis/go-wisp/internal/config"
+	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
+	"github.com/aurimasniekis/go-wisp/internal/prompts"
 	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/tools"
 )
 
 // ErrNotSeeded reports a database without a setup.
 var ErrNotSeeded = errors.New("setup: the database has no setup yet; run wisp seed")
+
+// Resource kinds ("Configuration as resources" in docs/console.md).
+const (
+	KindOperator    = "operator"
+	KindPersona     = "persona"
+	KindSource      = "source"
+	KindStatusField = "status_field"
+	KindAbility     = "ability"
+	KindPhraseList  = "phrase_list"
+	KindMCPServer   = "mcp_server"
+	KindRoutine     = "routine"
+	KindSettings    = "settings"
+)
+
+// Kinds lists every resource kind of the setup.
+var Kinds = []string{KindOperator, KindPersona, KindSource, KindStatusField, KindAbility, KindPhraseList, KindMCPServer, KindRoutine, KindSettings}
+
+// Ids of fixed resources.
+const (
+	BasePersona      = "base" // the persona resource holding the base personality
+	SettingsFront    = "front"
+	SettingsBrain    = "brain"
+	PhrasesUnsayable = "unsayable"
+	PhrasesRegister  = "register"
+)
+
+// PhraseList is the document of a phrase_list resource.
+type PhraseList struct {
+	Phrases []front.Phrase `json:"phrases"`
+}
 
 // Seeded says when and from what the stored setup came.
 type Seeded struct {
@@ -25,91 +62,277 @@ type Seeded struct {
 	Hash string `json:"hash"`
 }
 
+// Checker returns the config.Store check: every write must leave a setup
+// that loads and validates.
+func Checker() func(ctx context.Context, q config.Querier) error {
+	return func(ctx context.Context, q config.Querier) error {
+		d, err := FromResources(ctx, q)
+		if err != nil {
+			return apperr.Wrap(apperr.CodeInvalid, err, "%s", err.Error())
+		}
+		if err := d.Validate(); err != nil {
+			return apperr.Wrap(apperr.CodeInvalid, err, "%s", err.Error())
+		}
+		return nil
+	}
+}
+
+func doc(v any) json.RawMessage {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(fmt.Sprintf("setup: encode %T: %v", v, err)) // plain data; covered by tests
+	}
+	return b
+}
+
+// Writes returns d as resource writes.
+func Writes(d Data) []config.Write {
+	var ws []config.Write
+	add := func(kind, id string, pos int, v any) {
+		ws = append(ws, config.Write{Kind: kind, ID: id, Position: pos, Doc: doc(v)})
+	}
+	for i, o := range d.Operators {
+		add(KindOperator, o.ID, i, o)
+	}
+	add(KindPersona, BasePersona, 0, d.Base)
+	for i, p := range d.Personas {
+		add(KindPersona, p.ID, i+1, p)
+	}
+	c := d.Catalog
+	for i, s := range c.Sources {
+		add(KindSource, s.ID, i, s)
+	}
+	for i, f := range c.Status {
+		add(KindStatusField, f.Name, i, f)
+	}
+	for i, a := range c.Abilities {
+		add(KindAbility, a.ID, i, a)
+	}
+	add(KindPhraseList, PhrasesUnsayable, 0, PhraseList{Phrases: nonNil(c.Unsayable)})
+	add(KindPhraseList, PhrasesRegister, 1, PhraseList{Phrases: nonNil(c.Register)})
+	for i, name := range d.MCP.Names() {
+		add(KindMCPServer, name, i, d.MCP[name])
+	}
+	b := d.Brain
+	for i, r := range b.Routines {
+		add(KindRoutine, r.ID, i, r)
+	}
+	b.Routines = nil
+	add(KindSettings, SettingsFront, 0, c.Settings)
+	add(KindSettings, SettingsBrain, 1, b)
+	return ws
+}
+
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
+// FromResources reads the setup from the resources and the prompts, through q
+// (a transaction or the reader pool). It does not validate.
+func FromResources(ctx context.Context, q config.Querier) (Data, error) {
+	var d Data
+	read := func(kind string, fn func(r config.Resource) error) error {
+		rs, err := config.List(ctx, q, kind)
+		if err != nil {
+			return err
+		}
+		for _, r := range rs {
+			if err := fn(r); err != nil {
+				return fmt.Errorf("setup: %s %q: %w", kind, r.ID, err)
+			}
+		}
+		return nil
+	}
+	c := &d.Catalog
+	d.MCP = tools.Set{}
+	err := errors.Join(
+		read(KindOperator, func(r config.Resource) error {
+			var o persona.Operator
+			err := json.Unmarshal(r.Doc, &o)
+			d.Operators = append(d.Operators, o)
+			return err
+		}),
+		read(KindPersona, func(r config.Resource) error {
+			var p persona.Persona
+			if err := json.Unmarshal(r.Doc, &p); err != nil {
+				return err
+			}
+			if r.ID == BasePersona {
+				d.Base = p
+			} else {
+				d.Personas = append(d.Personas, p)
+			}
+			return nil
+		}),
+		read(KindSource, func(r config.Resource) error {
+			var s front.Source
+			err := json.Unmarshal(r.Doc, &s)
+			c.Sources = append(c.Sources, s)
+			return err
+		}),
+		read(KindStatusField, func(r config.Resource) error {
+			var f front.StatusField
+			err := json.Unmarshal(r.Doc, &f)
+			c.Status = append(c.Status, f)
+			return err
+		}),
+		read(KindAbility, func(r config.Resource) error {
+			var a front.Ability
+			err := json.Unmarshal(r.Doc, &a)
+			c.Abilities = append(c.Abilities, a)
+			return err
+		}),
+		read(KindPhraseList, func(r config.Resource) error {
+			var l PhraseList
+			if err := json.Unmarshal(r.Doc, &l); err != nil {
+				return err
+			}
+			switch r.ID {
+			case PhrasesUnsayable:
+				c.Unsayable = l.Phrases
+			case PhrasesRegister:
+				c.Register = l.Phrases
+			default:
+				return errors.New("unknown phrase list")
+			}
+			return nil
+		}),
+		read(KindMCPServer, func(r config.Resource) error {
+			var s tools.Server
+			err := json.Unmarshal(r.Doc, &s)
+			d.MCP[r.ID] = s
+			return err
+		}),
+		read(KindSettings, func(r config.Resource) error {
+			switch r.ID {
+			case SettingsFront:
+				return json.Unmarshal(r.Doc, &c.Settings)
+			case SettingsBrain:
+				return json.Unmarshal(r.Doc, &d.Brain)
+			default:
+				return errors.New("unknown settings document")
+			}
+		}),
+	)
+	if err != nil {
+		return d, err
+	}
+	// Routines after the brain settings, which would otherwise replace them.
+	if err := read(KindRoutine, func(r config.Resource) error {
+		var rt brain.Routine
+		err := json.Unmarshal(r.Doc, &rt)
+		d.Brain.Routines = append(d.Brain.Routines, rt)
+		return err
+	}); err != nil {
+		return d, err
+	}
+	d.Prompts = map[string]string{}
+	for _, id := range []string{prompts.Front, prompts.Brain} {
+		v, err := prompts.Latest(ctx, q, id)
+		if errors.Is(err, apperr.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return d, fmt.Errorf("setup: prompt %s: %w", id, err)
+		}
+		d.Prompts[id] = v.Ref()
+		switch id {
+		case prompts.Front:
+			c.Prompt = v.Body
+		case prompts.Brain:
+			d.BrainPrompt = v.Body
+		}
+	}
+	return d, nil
+}
+
+// Stores are what Save and Load work with.
+type Stores struct {
+	DB      *store.DB
+	Config  *config.Store
+	Prompts *prompts.Store
+}
+
+// NewStores returns Stores without a change feed (the CLI's).
+func NewStores(db *store.DB) Stores {
+	return Stores{DB: db, Config: config.New(db, nil, Checker()), Prompts: prompts.New(db, nil)}
+}
+
 // Seed stores d only when the database has no setup yet, and reports
 // whether it did.
-func Seed(ctx context.Context, db *store.DB, d Data, from string) (bool, error) {
-	if _, err := Info(ctx, db); err == nil {
+func Seed(ctx context.Context, st Stores, d Data, from string) (bool, error) {
+	if _, err := Info(ctx, st.DB); err == nil {
 		return false, nil
 	} else if !errors.Is(err, ErrNotSeeded) {
 		return false, err
 	}
-	return true, Save(ctx, db, d, from)
+	return true, Save(ctx, st, d, from)
 }
 
-// Save replaces the stored setup with d. Items are kept.
-func Save(ctx context.Context, db *store.DB, d Data, from string) error {
+// Save replaces the stored setup with d: every resource, and a new version
+// of each prompt whose text differs from its latest one. Items,
+// conversations and feedback are kept.
+func Save(ctx context.Context, st Stores, d Data, from string) error {
 	if err := d.Validate(); err != nil {
 		return err
 	}
-	now := time.Now()
-	sections := []struct {
-		key   string
-		value any
-	}{
-		{"front", d.Catalog.Settings}, {"brain", d.Brain}, {"mcp", d.MCP}, {"prompt", d.Catalog.Prompt}, {"sources", d.Catalog.Sources},
-		{"status", d.Catalog.Status}, {"abilities", d.Catalog.Abilities},
-		{"unsayable", d.Catalog.Unsayable}, {"register", d.Catalog.Register},
+	const by = "setup"
+	if err := savePrompts(ctx, st.Prompts, by, d); err != nil {
+		return err
+	}
+	if err := st.Config.Replace(ctx, by, Kinds, Writes(d)); err != nil {
+		return err
 	}
 	whole, err := json.Marshal(d)
 	if err != nil {
 		return fmt.Errorf("setup: %w", err)
 	}
 	sum := sha256.Sum256(whole)
-	return db.Tx(ctx, "setup.save", func(tx *store.Tx) error {
-		for _, q := range []string{`DELETE FROM operators`, `DELETE FROM personas`, `DELETE FROM setup`} {
-			if _, err := tx.ExecContext(ctx, q); err != nil {
-				return err
-			}
-		}
-		put := func(q string, args ...any) error {
-			_, err := tx.ExecContext(ctx, q, args...)
-			return err
-		}
-		for _, s := range sections {
-			b, err := json.Marshal(s.value)
-			if err != nil {
-				return fmt.Errorf("setup: %s: %w", s.key, err)
-			}
-			if err := put(`INSERT INTO setup (key, value, updated_at) VALUES (?, ?, ?)`, s.key, string(b), now.UnixMilli()); err != nil {
-				return err
-			}
-		}
-		layers := append([]persona.Persona{d.Base}, d.Personas...)
-		for i, p := range layers {
-			layer := "persona"
-			if i == 0 {
-				layer = "base"
-			}
-			b, err := json.Marshal(p)
-			if err != nil {
-				return err
-			}
-			if err := put(`INSERT INTO personas (id, layer, doc, updated_at) VALUES (?, ?, ?, ?)`, p.ID, layer, string(b), now.UnixMilli()); err != nil {
-				return fmt.Errorf("setup: persona %q: %w", p.ID, err)
-			}
-		}
-		for _, o := range d.Operators {
-			b, err := json.Marshal(o)
-			if err != nil {
-				return err
-			}
-			if err := put(`INSERT INTO operators (id, persona_id, doc, updated_at) VALUES (?, ?, ?, ?)`, o.ID, o.Persona, string(b), now.UnixMilli()); err != nil {
-				return fmt.Errorf("setup: operator %q: %w", o.ID, err)
-			}
-		}
-		b, err := json.Marshal(Seeded{At: now, From: from, Hash: hex.EncodeToString(sum[:])})
-		if err != nil {
-			return err
-		}
-		return put(`INSERT INTO setup (key, value, updated_at) VALUES ('seeded', ?, ?)`, string(b), now.UnixMilli())
+	b, err := json.Marshal(Seeded{At: time.Now(), From: from, Hash: hex.EncodeToString(sum[:])})
+	if err != nil {
+		return err
+	}
+	return st.DB.Tx(ctx, "setup.seeded", func(tx *store.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO meta (key, value, updated_at) VALUES ('seeded', ?, ?)
+			ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, string(b), tx.NowMicros())
+		return err
 	})
+}
+
+func savePrompts(ctx context.Context, ps *prompts.Store, by string, d Data) error {
+	for _, p := range []struct{ id, name, desc, body string }{
+		{prompts.Front, "Front", "The Front's prompt template (docs/front.md).", or(d.Catalog.Prompt, front.DefaultPrompt)},
+		{prompts.Brain, "Brain", "The brain sessions' instructions (docs/brain.md).", or(d.BrainPrompt, brain.Prompt)},
+	} {
+		_, err := ps.Get(ctx, p.id)
+		switch {
+		case errors.Is(err, apperr.ErrNotFound):
+			_, err = ps.Create(ctx, by, p.id, p.name, p.desc, p.body)
+		case err == nil:
+			_, err = ps.PublishBody(ctx, by, p.id, p.body, "from the setup")
+		}
+		if err != nil {
+			return fmt.Errorf("setup: prompt %s: %w", p.id, err)
+		}
+	}
+	return nil
+}
+
+func or(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
 }
 
 // Info returns where the stored setup came from, or ErrNotSeeded.
 func Info(ctx context.Context, db *store.DB) (Seeded, error) {
 	var s Seeded
 	var v string
-	err := db.Read().QueryRowContext(ctx, `SELECT value FROM setup WHERE key = 'seeded'`).Scan(&v)
+	err := db.Read().QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'seeded'`).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s, ErrNotSeeded
 	}
@@ -119,77 +342,14 @@ func Info(ctx context.Context, db *store.DB) (Seeded, error) {
 	return s, json.Unmarshal([]byte(v), &s)
 }
 
-// Load reads the stored setup.
+// Load reads and validates the stored setup.
 func Load(ctx context.Context, db *store.DB) (Data, error) {
-	var d Data
 	if _, err := Info(ctx, db); err != nil {
+		return Data{}, err
+	}
+	d, err := FromResources(ctx, db.Read())
+	if err != nil {
 		return d, err
 	}
-	c := &d.Catalog
-	targets := map[string]any{"front": &c.Settings, "prompt": &c.Prompt, "sources": &c.Sources, "status": &c.Status,
-		"abilities": &c.Abilities, "unsayable": &c.Unsayable, "register": &c.Register}
-	// A setup stored before the brain and mcp sections existed keeps the
-	// built-in ones.
-	def := Default()
-	d.Brain, d.MCP = def.Brain, def.MCP
-	targets["brain"], targets["mcp"] = &d.Brain, &d.MCP
-	later := map[string]bool{"brain": true, "mcp": true}
-	for key, v := range targets {
-		var raw string
-		err := db.Read().QueryRowContext(ctx, `SELECT value FROM setup WHERE key = ?`, key).Scan(&raw)
-		if later[key] && errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return d, fmt.Errorf("setup: section %s: %w", key, err)
-		}
-		if err := json.Unmarshal([]byte(raw), v); err != nil {
-			return d, fmt.Errorf("setup: section %s: %w", key, err)
-		}
-	}
-	err := rows(ctx, db, `SELECT layer, doc FROM personas ORDER BY layer = 'persona', id`, func(layer, doc string) error {
-		var p persona.Persona
-		if err := json.Unmarshal([]byte(doc), &p); err != nil {
-			return err
-		}
-		if layer == "base" {
-			d.Base = p
-		} else {
-			d.Personas = append(d.Personas, p)
-		}
-		return nil
-	})
-	if err != nil {
-		return d, fmt.Errorf("setup: personas: %w", err)
-	}
-	err = rows(ctx, db, `SELECT id, doc FROM operators ORDER BY id`, func(_, doc string) error {
-		var o persona.Operator
-		if err := json.Unmarshal([]byte(doc), &o); err != nil {
-			return err
-		}
-		d.Operators = append(d.Operators, o)
-		return nil
-	})
-	if err != nil {
-		return d, fmt.Errorf("setup: operators: %w", err)
-	}
 	return d, d.Validate()
-}
-
-func rows(ctx context.Context, db *store.DB, q string, fn func(a, b string) error) error {
-	rs, err := db.Read().QueryContext(ctx, q)
-	if err != nil {
-		return err
-	}
-	defer rs.Close()
-	for rs.Next() {
-		var a, b string
-		if err := rs.Scan(&a, &b); err != nil {
-			return err
-		}
-		if err := fn(a, b); err != nil {
-			return err
-		}
-	}
-	return rs.Err()
 }

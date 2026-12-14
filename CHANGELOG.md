@@ -20,6 +20,13 @@ generated from Conventional Commits by the release workflow.
   back to the Front, a turn's notes together. `wisp chat` runs both when the setup's `brain` section names a
   container image (`make brain-image`), with `/event`, `/state`, `/wake` and `/sessions` to drive the brain by
   hand.
+- The stored setup is configuration resources: one row per operator, persona, source, status field, ability,
+  phrase list, MCP server, routine and settings document, each with a revision. Every write is checked against
+  the whole setup in its transaction and recorded in a go-x `changefeed`. The Front's and the brain's prompts are
+  versioned like go-spaceman's (a draft, immutable published versions, rollback, diff); `wisp seed` and imports
+  publish a new version only when the text changed. Secrets are sealed in the database with a go-x `keyring`
+  (key-encryption key from `WISP_KEK_FILE` or `WISP_KEK`) and never read back through the API
+  ([docs/console.md](docs/console.md)).
 - `operator.zone`: the operator's time zone; the Front and the brain show times in it.
 - The database is opened with go-x `sqlitedb` and migrated with go-x `sqlmigrate`. Databases made before this
   change must be made again (`wisp seed`).

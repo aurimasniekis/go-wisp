@@ -1,6 +1,7 @@
 package setup_test
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,8 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aurimasniekis/go-x/apperr"
 	"gopkg.in/yaml.v3"
 
+	"github.com/aurimasniekis/go-wisp/internal/config"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
@@ -141,11 +144,12 @@ func TestReadFileErrors(t *testing.T) {
 
 func TestSeedAndLoad(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(t.Context(), store.Options{Path: filepath.Join(t.TempDir(), "wisp.db"), Migrations: migrations.Main()})
+	db, err := store.Open(t.Context(), store.Options{Path: filepath.Join(t.TempDir(), "wisp.db"), Migrations: migrations.Main(), Extra: migrations.Go()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	st := setup.NewStores(db)
 	if _, err := setup.Load(t.Context(), db); !errors.Is(err, setup.ErrNotSeeded) {
 		t.Fatalf("empty database: %v", err)
 	}
@@ -156,13 +160,13 @@ func TestSeedAndLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.MCP, d.Brain.MCP = servers, []string{"calendar"}
-	seeded, err := setup.Seed(t.Context(), db, d, "first.yaml")
+	seeded, err := setup.Seed(t.Context(), st, d, "first.yaml")
 	if err != nil || !seeded {
 		t.Fatalf("seed: %v, %v", seeded, err)
 	}
 	other := setup.Default()
 	other.Operators = []persona.Operator{{ID: "else", Name: "Someone Else"}}
-	if seeded, err := setup.Seed(t.Context(), db, other, "second.yaml"); err != nil || seeded {
+	if seeded, err := setup.Seed(t.Context(), st, other, "second.yaml"); err != nil || seeded {
 		t.Errorf("second seed: %v, %v; want it skipped", seeded, err)
 	}
 	got, err := setup.Load(t.Context(), db)
@@ -184,20 +188,84 @@ func TestSeedAndLoad(t *testing.T) {
 		t.Errorf("info %+v, %v", info, err)
 	}
 
-	if err := setup.Save(t.Context(), db, other, "second.yaml"); err != nil {
+	if err := setup.Save(t.Context(), st, other, "second.yaml"); err != nil {
 		t.Fatal(err)
 	}
 	got, err = setup.Load(t.Context(), db)
-	if err != nil || got.Operators[0].ID != "else" || len(got.Operators) != 1 {
-		t.Errorf("after import: %+v, %v", got.Operators, err)
+	if err != nil || got.Operators[0].ID != "else" || len(got.Operators) != 1 || len(got.MCP) != 0 {
+		t.Errorf("after import: %+v %+v, %v", got.Operators, got.MCP, err)
 	}
-
-	// A setup stored before the brain and mcp sections existed gets the
-	// built-in ones.
-	if _, err := db.Write().ExecContext(t.Context(), `DELETE FROM setup WHERE key IN ('brain', 'mcp')`); err != nil {
+	// The prompts are stored once; an import with the same text adds no
+	// version.
+	if got.Prompts["front"] != "front@1" || got.Prompts["brain"] != "brain@1" || got.Catalog.Prompt != front.DefaultPrompt {
+		t.Errorf("prompts %v", got.Prompts)
+	}
+	other.BrainPrompt = "Do the work."
+	if err := setup.Save(t.Context(), st, other, "third.yaml"); err != nil {
 		t.Fatal(err)
 	}
-	if got, err = setup.Load(t.Context(), db); err != nil || got.Brain.Model != "sonnet" || len(got.MCP) != 0 {
-		t.Errorf("without brain and mcp sections: %+v %+v, %v", got.Brain, got.MCP, err)
+	if got, err = setup.Load(t.Context(), db); err != nil || got.Prompts["brain"] != "brain@2" || got.BrainPrompt != "Do the work." {
+		t.Errorf("after a new brain prompt: %v %q, %v", got.Prompts, got.BrainPrompt, err)
 	}
+}
+
+func TestResourceWrites(t *testing.T) {
+	t.Parallel()
+	db, err := store.Open(t.Context(), store.Options{Path: filepath.Join(t.TempDir(), "wisp.db"), Migrations: migrations.Main(), Extra: migrations.Go()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	st := setup.NewStores(db)
+	d := setup.Default()
+	d.Operators = []persona.Operator{operator()}
+	if _, err := setup.Seed(t.Context(), st, d, "x.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	op, err := st.Config.Get(ctx, setup.KindOperator, "me")
+	if err != nil || op.Revision != 1 {
+		t.Fatalf("operator %+v, %v", op, err)
+	}
+	put := func(w config.Write) error {
+		_, err := st.Config.Apply(ctx, "test", w)
+		return err
+	}
+	// A write that breaks the setup is refused as a whole.
+	if err := put(config.Write{Kind: setup.KindOperator, ID: "me", IfMatch: 1, Doc: json.RawMessage(`{"id":"me","name":"Sam","persona":"nobody"}`)}); apperr.CodeOf(err) != apperr.CodeInvalid {
+		t.Errorf("unknown persona: %v", err)
+	}
+	if err := put(config.Write{Kind: setup.KindSource, ID: "telegram_call", Delete: true}); apperr.CodeOf(err) != apperr.CodeInvalid {
+		t.Errorf("deleting a source the front settings name: %v", err)
+	}
+	// A stale revision is refused.
+	if err := put(config.Write{Kind: setup.KindOperator, ID: "me", IfMatch: 7, Doc: op.Doc}); apperr.CodeOf(err) != apperr.CodePrecondition {
+		t.Errorf("stale revision: %v", err)
+	}
+	if err := put(config.Write{Kind: setup.KindOperator, ID: "me", Create: true, Doc: op.Doc}); apperr.CodeOf(err) != apperr.CodeAlreadyExists {
+		t.Errorf("create over an existing one: %v", err)
+	}
+	if err := put(config.Write{Kind: setup.KindOperator, ID: "bad id", Doc: op.Doc}); apperr.CodeOf(err) != apperr.CodeInvalid {
+		t.Errorf("bad id: %v", err)
+	}
+	// A good write bumps the revision and shows in the loaded setup.
+	o := operator()
+	o.CallAs = "Sammy"
+	rs, err := st.Config.Apply(ctx, "test", config.Write{Kind: setup.KindOperator, ID: "me", IfMatch: 1, Doc: mustJSON(t, o)})
+	if err != nil || rs[0].Revision != 2 || rs[0].UpdatedBy != "test" {
+		t.Fatalf("write %+v, %v", rs, err)
+	}
+	got, err := setup.Load(ctx, db)
+	if err != nil || got.Operators[0].CallAs != "Sammy" {
+		t.Errorf("loaded %+v, %v", got.Operators, err)
+	}
+}
+
+func mustJSON(t *testing.T, v any) json.RawMessage {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

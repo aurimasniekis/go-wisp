@@ -32,13 +32,13 @@ func setupCmd(ctx context.Context, args []string, out io.Writer, replace bool) e
 	}
 	defer func() { _ = conn.Close() }()
 	if replace {
-		if err := setup.Save(ctx, conn, d, *path); err != nil {
+		if err := setup.Save(ctx, setup.NewStores(conn), d, *path); err != nil {
 			return err
 		}
 		_, err = fmt.Fprintf(out, "imported %s into %s\n", *path, *db)
 		return err
 	}
-	seeded, err := setup.Seed(ctx, conn, d, *path)
+	seeded, err := setup.Seed(ctx, setup.NewStores(conn), d, *path)
 	if err != nil {
 		return err
 	}

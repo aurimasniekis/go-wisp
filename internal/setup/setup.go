@@ -59,6 +59,11 @@ type Data struct {
 	Catalog front.Catalog
 	Brain   brain.Settings
 	MCP     tools.Set
+	// BrainPrompt is the brain's instructions; empty means the built-in ones.
+	BrainPrompt string
+	// Prompts names the stored prompt versions the setup holds ("front@3"),
+	// by prompt id; empty for a setup read from a file.
+	Prompts map[string]string
 	Base    persona.Persona
 	// Personas are unmerged; the built-in default is always among them.
 	Personas  []persona.Persona
@@ -179,6 +184,9 @@ func (d *Data) Validate() error {
 	}
 	ids := map[string]bool{}
 	for _, p := range d.Personas {
+		if p.ID == BasePersona {
+			errs = append(errs, fmt.Errorf("setup: persona id %q is reserved for the base personality", p.ID))
+		}
 		if ids[p.ID] {
 			errs = append(errs, fmt.Errorf("setup: persona %q is listed twice", p.ID))
 		}

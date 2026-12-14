@@ -83,7 +83,7 @@ func chatCmd(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 		defer func() { _ = stop() }()
 		h, err := hub.New(hub.Config{Front: fcfg, Deliver: ch.deliver,
 			Brain: brain.Config{Engine: eng, Model: d.Brain.Model, Location: loc, TurnTimeout: d.Brain.TurnTimeout,
-				AskWait: d.Brain.AskWait, Routines: d.Brain.Routines}})
+				AskWait: d.Brain.AskWait, Routines: d.Brain.Routines, Prompt: d.BrainPrompt}})
 		if err != nil {
 			return err
 		}

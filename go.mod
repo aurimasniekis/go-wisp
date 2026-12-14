@@ -18,7 +18,13 @@ require (
 )
 
 require (
+	github.com/aurimasniekis/go-x/apperr v0.2.0 // indirect
+	github.com/aurimasniekis/go-x/changefeed v0.1.0 // indirect
 	github.com/aurimasniekis/go-x/claude/hooks v0.1.0 // indirect
+	github.com/aurimasniekis/go-x/keyring v0.2.0 // indirect
+	github.com/aurimasniekis/go-x/pubsub v0.1.0 // indirect
+	github.com/aurimasniekis/go-x/sqlkeystore v0.1.0 // indirect
+	github.com/aurimasniekis/go-x/sse v0.1.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/uuid v1.6.0 // indirect

@@ -1,0 +1,15 @@
+DROP INDEX feedback_state;
+DROP INDEX feedback_conversation;
+DROP TABLE feedback;
+DROP INDEX items_conversation;
+ALTER TABLE items DROP COLUMN conversation;
+DROP INDEX conversations_open;
+DROP INDEX conversations_operator;
+DROP TABLE conversations;
+DROP TABLE secrets;
+DROP INDEX prompt_versions_number;
+DROP INDEX prompt_versions_draft;
+DROP TABLE prompt_versions;
+DROP TABLE prompts;
+DROP TABLE resources;
+DROP TABLE meta;

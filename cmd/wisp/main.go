@@ -78,5 +78,5 @@ func dbFlag(fs *flag.FlagSet) *string {
 }
 
 func openDB(ctx context.Context, path string) (*store.DB, error) {
-	return store.Open(ctx, store.Options{Path: path, Migrations: migrations.Main(), Log: slog.New(slog.DiscardHandler)})
+	return store.Open(ctx, store.Options{Path: path, Migrations: migrations.Main(), Extra: migrations.Go(), Log: slog.New(slog.DiscardHandler)})
 }
