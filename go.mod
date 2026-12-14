@@ -20,7 +20,9 @@ require (
 	github.com/aurimasniekis/go-x/sqlitedb v0.2.0
 	github.com/aurimasniekis/go-x/sqlkeystore v0.1.0
 	github.com/aurimasniekis/go-x/sqlmigrate v0.2.0
+	github.com/aurimasniekis/go-x/sse v0.1.0
 	github.com/aurimasniekis/go-x/ulid v0.1.1
+	github.com/aurimasniekis/terraform-provider-terralink/sdk v0.2.0
 	github.com/danielgtaylor/huma/v2 v2.41.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	gopkg.in/yaml.v3 v3.0.1
@@ -29,7 +31,6 @@ require (
 
 require (
 	github.com/aurimasniekis/go-x/claude/hooks v0.1.0 // indirect
-	github.com/aurimasniekis/go-x/sse v0.1.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/uuid v1.6.0 // indirect

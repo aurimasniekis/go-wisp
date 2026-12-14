@@ -38,6 +38,8 @@ github.com/aurimasniekis/go-x/sse v0.1.0 h1:lbS4c3GM2hzE0Qr7eCyQUlIzzoKEYhaHU9HK
 github.com/aurimasniekis/go-x/sse v0.1.0/go.mod h1:vA+zW3eYIT+R3fPyp0tE36KbmxDN7hTdqOzcfI+rbE8=
 github.com/aurimasniekis/go-x/ulid v0.1.1 h1:/aFNjCDDlPVsX5pb+8D1bM4aFK0ighBEFbf6pv9/vh4=
 github.com/aurimasniekis/go-x/ulid v0.1.1/go.mod h1:H4cYmZBfLasMW2SiXcs8coroj5xrpennzc1MJ+sKqGg=
+github.com/aurimasniekis/terraform-provider-terralink/sdk v0.2.0 h1:s2769D3F4vswK55hS4Ek013tE/WvlRf/Swgp/86Q2E0=
+github.com/aurimasniekis/terraform-provider-terralink/sdk v0.2.0/go.mod h1:KXFQ59q9gMi9FcNQ0fOCGiKZtnkNYLOcLbxaR9rUbiI=
 github.com/danielgtaylor/huma/v2 v2.41.0 h1:LqEFny+YOmAsLMxXa5mfT9sHAjhOd65pihHU49NOgYU=
 github.com/danielgtaylor/huma/v2 v2.41.0/go.mod h1:qScIxkbYjBqNOg21sN4nhT69CC9X8ydMr+/OdJSWqW8=
 github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=

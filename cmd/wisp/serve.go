@@ -26,6 +26,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/prompts"
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/terralink"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/ui"
 )
@@ -41,6 +42,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	addr := fs.String("addr", "127.0.0.1:8740", "address to listen on")
 	dev := fs.Bool("dev", false, "development: requests from this machine need no token, and a key-encryption key is kept next to the database")
 	uiDir := fs.String("ui-dir", "", "serve the web UI from this directory instead of the embedded build")
+	withTerralink := fs.Bool("terralink", false, "serve the Terralink Link, for managing the configuration with Terraform")
 	withPlayground := fs.Bool("playground", true, "serve the playground, which runs operators' assistants on demand (real model calls)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -99,6 +101,19 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	mux := http.NewServeMux()
 	mux.Handle(api.Prefix+"/", apiHandler)
 	mux.Handle("/", site)
+	if *withTerralink {
+		f, err := terralink.New(terralink.Stores{Config: d.Config, Prompts: d.Prompts, Secrets: d.Secrets, Kinds: setup.Kinds, Actor: api.Actor})
+		if err != nil {
+			return err
+		}
+		tl, err := terralink.Handler(f, api.Prefix, d.Authenticate)
+		if err != nil {
+			return err
+		}
+		mux.Handle(api.Prefix+"/terralink/", tl)
+		mux.Handle(api.Prefix+"/.well-known/terralink", tl)
+		log.Info("terralink link enabled", "link", terralink.ID, "version", f.Version(), "digest", f.Digest())
+	}
 	h := httpmw.Chain(
 		httpmw.RequestID(httpmw.RequestIDConfig{}),
 		httpmw.AccessLog(httpmw.AccessLogConfig{Logger: log}),

@@ -40,6 +40,9 @@ generated from Conventional Commits by the release workflow.
 - The playground's server side: `wisp serve` runs an operator's assistant on demand for the playground page,
   with or without the brain, streams every turn's deliveries and tasks to the page, and flags its conversations
   as playground ones. `wisp chat` and the playground take secrets from the secrets store, then the environment.
+- Terraform through Terralink: `wisp serve --terralink` publishes the `wisp` Link, with a resource type per
+  configuration kind (`id`, a JSON `document`, `position`, `revision`), prompts and write-only secrets, checked by
+  the Terralink conformance suite. A resource's document must carry the resource's own id.
 - `operator.zone`: the operator's time zone; the Front and the brain show times in it.
 - The database is opened with go-x `sqlitedb` and migrated with go-x `sqlmigrate`. Databases made before this
   change must be made again (`wisp seed`).

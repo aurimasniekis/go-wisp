@@ -155,11 +155,14 @@ func FromResources(ctx context.Context, q config.Querier) (Data, error) {
 			var o persona.Operator
 			err := json.Unmarshal(r.Doc, &o)
 			d.Operators = append(d.Operators, o)
-			return err
+			return errors.Join(err, sameID(o.ID, r.ID))
 		}),
 		read(KindPersona, func(r config.Resource) error {
 			var p persona.Persona
 			if err := json.Unmarshal(r.Doc, &p); err != nil {
+				return err
+			}
+			if err := sameID(p.ID, r.ID); err != nil {
 				return err
 			}
 			if r.ID == BasePersona {
@@ -173,19 +176,19 @@ func FromResources(ctx context.Context, q config.Querier) (Data, error) {
 			var s front.Source
 			err := json.Unmarshal(r.Doc, &s)
 			c.Sources = append(c.Sources, s)
-			return err
+			return errors.Join(err, sameID(s.ID, r.ID))
 		}),
 		read(KindStatusField, func(r config.Resource) error {
 			var f front.StatusField
 			err := json.Unmarshal(r.Doc, &f)
 			c.Status = append(c.Status, f)
-			return err
+			return errors.Join(err, sameID(f.Name, r.ID))
 		}),
 		read(KindAbility, func(r config.Resource) error {
 			var a front.Ability
 			err := json.Unmarshal(r.Doc, &a)
 			c.Abilities = append(c.Abilities, a)
-			return err
+			return errors.Join(err, sameID(a.ID, r.ID))
 		}),
 		read(KindPhraseList, func(r config.Resource) error {
 			var l PhraseList
@@ -229,7 +232,7 @@ func FromResources(ctx context.Context, q config.Querier) (Data, error) {
 		var rt brain.Routine
 		err := json.Unmarshal(r.Doc, &rt)
 		d.Brain.Routines = append(d.Brain.Routines, rt)
-		return err
+		return errors.Join(err, sameID(rt.ID, r.ID))
 	}); err != nil {
 		return d, err
 	}
@@ -251,6 +254,14 @@ func FromResources(ctx context.Context, q config.Querier) (Data, error) {
 		}
 	}
 	return d, nil
+}
+
+// sameID checks that a document names the resource it is stored as.
+func sameID(doc, id string) error {
+	if doc != id {
+		return fmt.Errorf("the document's id (or name) is %q, not the resource's id", doc)
+	}
+	return nil
 }
 
 // Stores are what Save and Load work with.

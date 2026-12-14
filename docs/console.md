@@ -259,37 +259,46 @@ servers' `${NAME}` values from the secrets store first, then from the environmen
 Terraform manages the configuration through Terralink (`terraform-provider-terralink`, SDK `v0.2.0`), as go-orbit
 PR #40 tried it. There is no provider of our own.
 
-- **The link:** go-wisp publishes a Link named `wisp` at `/api/v1/terralink/`. It is off unless the setting is on.
-  Schema and discovery are readable without signing in. Every other call needs an API token, and each handler
-  checks the permission it needs.
-- **Handlers:** they call the same services as the API, so validation, the revision check, audit and the change
+- **The link:** go-wisp publishes a Link named `wisp` under the API prefix (`/api/v1/.well-known/terralink` and
+  `/api/v1/terralink/…`). It is off unless `wisp serve --terralink`. Discovery and schemas are readable without
+  signing in; every other call needs the API token (or, in `--dev`, a call from this machine).
+- **Handlers:** they call the same stores as the API, so the whole-setup check, the revision check and the change
   feed behave the same.
-- **Resources:** one per configuration resource above. `revision` is a computed attribute that is sent back as
-  `If-Match`. `id` is stable and import is supported.
-- **Prompts:** Terraform manages the latest published version. An apply saves a draft and publishes it.
-- **Secrets:** a write-only `value` with a `value_version`. Bumping the version sends a new value. The value never
-  appears in state, plans or logs.
-- **Tests:** `linktest` conformance runs in `make check`. A real Terraform run comes when the provider can be
-  released again.
+- **Configuration resources:** one type per kind (`tl_wisp_operator`, `tl_wisp_persona`, `tl_wisp_source`,
+  `tl_wisp_status_field`, `tl_wisp_ability`, `tl_wisp_phrase_list`, `tl_wisp_mcp_server`, `tl_wisp_routine`,
+  `tl_wisp_settings`), all with the same attributes: `id`, `document` (the resource's JSON, from `jsonencode`;
+  stored exactly as sent), an optional `position`, and a computed `revision` that is sent back as `If-Match`. A
+  document's own `id` (or a status field's `name`) must equal the resource's id. Import is supported.
+- **Prompts:** `tl_wisp_prompt` manages the latest published version of `front` or `brain`. An apply publishes
+  the body as the next version unless it is already the latest. Deleting it only stops managing it.
+- **Secrets:** `tl_wisp_secret` has a write-only `value` with a `value_version`. Bumping the version sends a new
+  value. The value never appears in state, plans or logs.
+- **Tests:** the `linktest` conformance suite runs with the Go tests (43 checks). A real Terraform run comes when
+  the provider can be released again.
 
 ```hcl
 provider "tl" {
   link     = "wisp"
-  endpoint = "https://wisp.example.com/api/v1/terralink"
+  endpoint = "https://wisp.example.com/api/v1"
   headers  = { Authorization = "Bearer ${var.wisp_token}" }
 }
 
-resource "tl_wisp_mcp_server" "orbit" {
-  id         = "orbit"
-  definition = jsonencode({ type = "http", url = "https://orbit.example.com/mcp",
-                            headers = { Authorization = "Bearer $${ORBIT_TOKEN}" } })
-  deny       = ["delete_forever", "empty_trash"]
+resource "tl_wisp_mcp_server" "notes" {
+  id       = "notes"
+  document = jsonencode({ type = "http", url = "https://notes.example.com/mcp",
+                          headers = { Authorization = "Bearer $${NOTES_TOKEN}" },
+                          deny = ["delete_note"] })
 }
 
-resource "tl_wisp_secret" "orbit" {
-  id            = "ORBIT_TOKEN"
-  value         = var.orbit_token   # write-only
+resource "tl_wisp_secret" "notes" {
+  id            = "NOTES_TOKEN"
+  value         = var.notes_token   # write-only
   value_version = 1
+}
+
+resource "tl_wisp_prompt" "brain" {
+  id   = "brain"
+  body = file("prompts/brain.md")
 }
 ```
 

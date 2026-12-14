@@ -81,7 +81,7 @@ func Handler(d *Deps) (http.Handler, huma.API) {
 	register(a, d)
 	mux.Handle("GET "+Prefix+"/watch", changefeed.Handler(d.DB.Read(), d.Bus))
 	mux.HandleFunc("GET "+Prefix+"/playground/{operator}/events", d.playgroundEvents)
-	return d.authenticate(mux), a
+	return d.Authenticate(mux), a
 }
 
 // Describe returns the API's OpenAPI description without serving it.
@@ -112,7 +112,9 @@ func Actor(ctx context.Context) string {
 	return a
 }
 
-func (d *Deps) authenticate(next http.Handler) http.Handler {
+// Authenticate lets in requests with the API token, or from this machine in
+// dev mode, and records who is calling (Actor).
+func (d *Deps) Authenticate(next http.Handler) http.Handler {
 	want := sha256.Sum256([]byte(d.Token))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		actor := ""
