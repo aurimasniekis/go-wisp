@@ -202,10 +202,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The web chat with an operator's live assistant (what this server keeps) */
+        /** The web chat (or the API channel) with an operator's live assistant: what this server keeps */
         get: operations["list-chat"];
         put?: never;
-        /** Write to an operator's live assistant on web_chat; its answers arrive on the stream */
+        /** Write to an operator's live assistant on web_chat or api */
         post: operations["send-chat"];
         delete?: never;
         options?: never;
@@ -1131,6 +1131,17 @@ export interface components {
             note: string;
             once: boolean;
         };
+        ChatSent: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/ChatSent.json
+             */
+            readonly $schema?: string;
+            message: components["schemas"]["WebchatMessage"];
+            /** @description With wait: what the persona answered on this channel */
+            replies?: components["schemas"]["WebchatMessage"][];
+        };
         CodeInBody: {
             /**
              * Format: uri
@@ -1923,7 +1934,15 @@ export interface components {
              * @example /api/v1/schemas/SayInBody.json
              */
             readonly $schema?: string;
+            /**
+             * @description The web chat, or the API channel (terse answers, for programs)
+             * @default web_chat
+             * @enum {string}
+             */
+            source: "web_chat" | "api";
             text: string;
+            /** @description Answer after the turn, with what the persona said (up to 2 minutes); otherwise at once, the answers arriving on the stream */
+            wait?: boolean;
         };
         SecretsSecret: {
             /**
@@ -2185,12 +2204,6 @@ export interface components {
             thread?: string;
         };
         WebchatMessage: {
-            /**
-             * Format: uri
-             * @description A URL to the JSON Schema for this object.
-             * @example /api/v1/schemas/WebchatMessage.json
-             */
-            readonly $schema?: string;
             /** Format: date-time */
             at: string;
             by?: string;
@@ -2200,6 +2213,7 @@ export interface components {
             re?: string;
             /** Format: int64 */
             seq: number;
+            source?: string;
             text: string;
         };
         Worker: {
@@ -2744,6 +2758,8 @@ export interface operations {
     "list-chat": {
         parameters: {
             query?: {
+                /** @description The web chat, or the API channel */
+                source?: "web_chat" | "api";
                 /** @description Only messages after this sequence number */
                 after?: number;
             };
@@ -2796,7 +2812,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WebchatMessage"];
+                    "application/json": components["schemas"]["ChatSent"];
                 };
             };
             /** @description Error */

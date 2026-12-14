@@ -9,7 +9,8 @@ generated from Conventional Commits by the release workflow.
 ### Added
 
 - Web chat ([docs/gateways.md](docs/gateways.md#web-chat)): a Chat page that talks to an operator's live
-  assistant on `web_chat`, with answers and later notes streamed in; area `chat` for operators.
+  assistant on `web_chat`, with answers and later notes streamed in; area `chat` for operators. The same
+  endpoints serve the `api` source for programs, with `wait` to get the answer in the response.
 - Worker takeover ([docs/brain.md](docs/brain.md#takeover)): an admin types into a live worker's terminal from its
   page; the brain stops typing and waking on its turns until it is handed back, then reads the screen and carries on.
 - Conversation retention ([docs/console.md](docs/console.md#conversations)): `keep` in the conversations settings

@@ -14,7 +14,7 @@ describe('chat page', () => {
   it('sends a message and shows the stream', async () => {
     const calls = mockApi({
       'GET /config/operator': { items: [resource('operator', 'me', { id: 'me' })] },
-      'POST /chat/me/messages': line(1, 'operator', 'hello', { by: 'sam' }),
+      'POST /chat/me/messages': { message: line(1, 'operator', 'hello', { by: 'sam' }) },
     })
     renderAt('/chat')
     await waitFor(() => expect(FakeEventSource.last('/chat/me/stream')).toBeTruthy())
@@ -24,7 +24,7 @@ describe('chat page', () => {
 
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'hello' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ text: 'hello' }))
+    await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ text: 'hello', source: 'web_chat' }))
 
     act(() => es.emit('message', line(1, 'operator', 'hello', { by: 'sam' })))
     expect(await screen.findByText('The assistant is thinking…')).toBeInTheDocument()
@@ -34,5 +34,10 @@ describe('chat page', () => {
     // A repeat after a reconnect is not shown twice.
     act(() => es.emit('message', line(2, 'persona', 'Hi Sam.', { kind: 'reply', re: 'm1' })))
     expect(screen.getAllByText('Hi Sam.')).toHaveLength(1)
+
+    // The API channel has its own stream.
+    fireEvent.click(screen.getByText('API'))
+    await waitFor(() => expect(FakeEventSource.last('source=api')).toBeTruthy())
+    expect(screen.queryByText('Hi Sam.')).toBeNull()
   })
 })

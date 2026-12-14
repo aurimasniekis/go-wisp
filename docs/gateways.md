@@ -32,6 +32,15 @@ assistant, brain and memory as Telegram, not the playground's.
 - Area `chat`: operators read and write the chats of the operators they see; the first message starts the live
   assistants if Telegram hasn't.
 
+**The API channel** (source `api`, channel `api`) is the same gateway for programs, with an API token: pass
+`source: "api"` (and `?source=api` to the list and the stream). With `wait: true` the request returns after the
+turn, with what the persona answered (`replies`), or 504 after 2 minutes, the answer then arriving on the stream:
+
+```sh
+curl -s -H "Authorization: Bearer $WISP_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"text":"is the backup done?","source":"api","wait":true}' https://wisp.example.com/api/v1/chat/me/messages
+```
+
 ## Telegram
 
 The persona uses a real Telegram **user account**, not a bot: bots cannot make or take calls, and one identity

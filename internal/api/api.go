@@ -72,8 +72,9 @@ type Deps struct {
 	Telegram *telegram.Service
 	// Live is the live assistants, for the brain page; nil shows none.
 	Live *live.Manager
-	// Chat is the web chat with the live assistants; nil turns it off.
-	Chat *webchat.Gateway
+	// Chats are the web chat and API gateways of the live assistants, by
+	// the source they write as (web_chat, api); none turns the chat off.
+	Chats map[string]*webchat.Gateway
 	// Audit is the audit log; nil records nothing and turns its endpoints off.
 	Audit *auditlog.Log
 }

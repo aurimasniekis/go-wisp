@@ -488,6 +488,34 @@
         ],
         "type": "object"
       },
+      "ChatSent": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/ChatSent.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "message": {
+            "$ref": "#/components/schemas/WebchatMessage"
+          },
+          "replies": {
+            "description": "With wait: what the persona answered on this channel",
+            "items": {
+              "$ref": "#/components/schemas/WebchatMessage"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      },
       "CodeInBody": {
         "additionalProperties": false,
         "properties": {
@@ -2661,10 +2689,23 @@
             "readOnly": true,
             "type": "string"
           },
+          "source": {
+            "default": "web_chat",
+            "description": "The web chat, or the API channel (terse answers, for programs)",
+            "enum": [
+              "web_chat",
+              "api"
+            ],
+            "type": "string"
+          },
           "text": {
             "maxLength": 8000,
             "minLength": 1,
             "type": "string"
+          },
+          "wait": {
+            "description": "Answer after the turn, with what the persona said (up to 2 minutes); otherwise at once, the answers arriving on the stream",
+            "type": "boolean"
           }
         },
         "required": [
@@ -3426,15 +3467,6 @@
       "WebchatMessage": {
         "additionalProperties": false,
         "properties": {
-          "$schema": {
-            "description": "A URL to the JSON Schema for this object.",
-            "examples": [
-              "/api/v1/schemas/WebchatMessage.json"
-            ],
-            "format": "uri",
-            "readOnly": true,
-            "type": "string"
-          },
           "at": {
             "format": "date-time",
             "type": "string"
@@ -3457,6 +3489,9 @@
           "seq": {
             "format": "int64",
             "type": "integer"
+          },
+          "source": {
+            "type": "string"
           },
           "text": {
             "type": "string"
@@ -4342,6 +4377,21 @@
             }
           },
           {
+            "description": "The web chat, or the API channel",
+            "explode": false,
+            "in": "query",
+            "name": "source",
+            "schema": {
+              "default": "web_chat",
+              "description": "The web chat, or the API channel",
+              "enum": [
+                "web_chat",
+                "api"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "description": "Only messages after this sequence number",
             "explode": false,
             "in": "query",
@@ -4376,7 +4426,7 @@
             "description": "Error"
           }
         },
-        "summary": "The web chat with an operator's live assistant (what this server keeps)",
+        "summary": "The web chat (or the API channel) with an operator's live assistant: what this server keeps",
         "tags": [
           "Chat"
         ]
@@ -4408,7 +4458,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/WebchatMessage"
+                  "$ref": "#/components/schemas/ChatSent"
                 }
               }
             },
@@ -4425,7 +4475,7 @@
             "description": "Error"
           }
         },
-        "summary": "Write to an operator's live assistant on web_chat; its answers arrive on the stream",
+        "summary": "Write to an operator's live assistant on web_chat or api",
         "tags": [
           "Chat"
         ]

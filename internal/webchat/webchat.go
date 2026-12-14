@@ -1,7 +1,8 @@
 // Package webchat is the console's chat with an operator's live assistant
-// (docs/gateways.md, "Web chat"): the gateway of the web channel. What the
-// operator writes is a message on web_chat; what the persona delivers there
-// is kept in a per-operator log the page follows, by sequence number.
+// (docs/gateways.md, "Web chat"), and the API channel's gateway, which works
+// the same way. What the operator writes is a message on the channel's
+// source; what the persona delivers on the channel is kept in a
+// per-operator log that the page or client follows, by sequence number.
 package webchat
 
 import (
@@ -14,8 +15,11 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
 
-// Source is the web chat's source id.
-const Source = "web_chat"
+// The sources the gateways write as, and their channels.
+const (
+	Source    = "web_chat"
+	APISource = "api"
+)
 
 // keep is how many messages each operator's log keeps.
 const keep = 500
@@ -41,11 +45,14 @@ type Message struct {
 	Kind string `json:"kind,omitempty"`
 	// Re is the message it answers.
 	Re string `json:"re,omitempty"`
+	// Source is the source a persona message was delivered on.
+	Source string `json:"source,omitempty"`
 }
 
 // Gateway is the web channel's gateway. It is safe for concurrent use.
 type Gateway struct {
-	now func() time.Time
+	channel string
+	now     func() time.Time
 
 	mu   sync.Mutex
 	logs map[string]*chatLog
@@ -57,15 +64,17 @@ type chatLog struct {
 	more chan struct{} // closed when a message is added
 }
 
-// New returns a Gateway.
-func New() *Gateway { return &Gateway{now: time.Now, logs: map[string]*chatLog{}} }
+// New returns the gateway of a channel: "web" or "api".
+func New(channel string) *Gateway {
+	return &Gateway{channel: channel, now: time.Now, logs: map[string]*chatLog{}}
+}
 
-// Channel is "web".
-func (g *Gateway) Channel() string { return "web" }
+// Channel is the channel it serves.
+func (g *Gateway) Channel() string { return g.channel }
 
 // Deliver adds what the persona says on a web source to the operator's log.
 func (g *Gateway) Deliver(_ context.Context, op persona.Operator, d front.Delivery, _ string) error {
-	g.add(op.ID, Message{From: FromPersona, Text: d.Text, Kind: d.Kind, Re: d.Re})
+	g.add(op.ID, Message{From: FromPersona, Text: d.Text, Kind: d.Kind, Re: d.Re, Source: d.Target})
 	return nil
 }
 

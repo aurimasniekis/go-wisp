@@ -16,7 +16,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/webchat"
 )
 
-var msgID = regexp.MustCompile(`<msg id="([^"]+)" source="web_chat"`)
+var msgID = regexp.MustCompile(`<msg id="([^"]+)" source="(web_chat|api)"`)
 
 // echo answers each web chat message on web_chat.
 type echo struct{}
@@ -26,7 +26,8 @@ func (echo) Turn(_ context.Context, prompt string) (front.Answer, error) {
 	if len(m) == 0 {
 		return front.Answer{Raw: "<nothing/>", SessionID: "s1", Model: "test"}, nil
 	}
-	return front.Answer{Raw: fmt.Sprintf(`<reply to="web_chat" re=%q>Hello from the assistant.</reply>`, m[len(m)-1][1]), SessionID: "s1", Model: "test"}, nil
+	last := m[len(m)-1]
+	return front.Answer{Raw: fmt.Sprintf(`<reply to=%q re=%q>Hello from the assistant.</reply>`, last[2], last[1]), SessionID: "s1", Model: "test"}, nil
 }
 
 func (echo) Close() error { return nil }
@@ -39,8 +40,11 @@ func TestChat(t *testing.T) {
 			o.State, o.Volume = nil, ""
 			return assistant.Start(ctx, sd, o)
 		}})
-		d.Live, d.Chat = lm, webchat.New()
-		lm.AddGateway(d.Chat)
+		d.Live = lm
+		d.Chats = map[string]*webchat.Gateway{webchat.Source: webchat.New("web"), webchat.APISource: webchat.New("api")}
+		for _, g := range d.Chats {
+			lm.AddGateway(g)
+		}
 	})
 	t.Cleanup(func() { _ = lm.Close() })
 
@@ -48,10 +52,11 @@ func TestChat(t *testing.T) {
 		t.Fatalf("an unknown operator: %d %v", code, out)
 	}
 	code, _, out := c.do(http.MethodPost, "/chat/me/messages", map[string]any{"text": "  hello  "})
-	if code != http.StatusOK || out["text"] != "hello" || out["from"] != "operator" || out["id"] == "" {
+	msg, _ := out["message"].(map[string]any)
+	if code != http.StatusOK || msg["text"] != "hello" || msg["from"] != "operator" || msg["id"] == "" {
 		t.Fatalf("send: %d %v", code, out)
 	}
-	sent := out["id"]
+	sent := msg["id"]
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		_, _, out = c.do(http.MethodGet, "/chat/me/messages", nil)
@@ -71,6 +76,21 @@ func TestChat(t *testing.T) {
 	_, _, out = c.do(http.MethodGet, "/chat/me/messages?after=1", nil)
 	if items, _ := out["items"].([]any); len(items) != 1 {
 		t.Fatalf("after 1: %v", out)
+	}
+
+	// The API channel, answering after the turn.
+	code, _, out = c.do(http.MethodPost, "/chat/me/messages", map[string]any{"text": "status?", "source": "api", "wait": true})
+	replies, _ := out["replies"].([]any)
+	if code != http.StatusOK || len(replies) != 1 || replies[0].(map[string]any)["source"] != "api" {
+		t.Fatalf("send on api with wait: %d %v", code, out)
+	}
+	_, _, out = c.do(http.MethodGet, "/chat/me/messages?source=api", nil)
+	if items, _ := out["items"].([]any); len(items) != 2 {
+		t.Fatalf("api messages: %v", out)
+	}
+	_, _, out = c.do(http.MethodGet, "/chat/me/messages", nil)
+	if items, _ := out["items"].([]any); len(items) != 2 {
+		t.Fatalf("the web chat got the api's lines: %v", out)
 	}
 }
 

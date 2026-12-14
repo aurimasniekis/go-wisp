@@ -1,4 +1,4 @@
-import { Badge, Box, Button, Card, Group, Select, Stack, Text, Textarea } from '@mantine/core'
+import { Badge, Box, Button, Card, Group, SegmentedControl, Select, Stack, Text, Textarea } from '@mantine/core'
 import { IconSend } from '@tabler/icons-react'
 import { useMutation } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
@@ -18,8 +18,10 @@ type Message = Schemas['WebchatMessage']
 
 type Conn = 'connecting' | 'live' | 'down'
 
+type Source = 'web_chat' | 'api'
+
 /** The operator's web chat as it arrives: the stream sends what this server keeps, then each new line. */
-function useChat(operator: string | null) {
+function useChat(operator: string | null, source: Source) {
   const [msgs, setMsgs] = useState<Message[]>([])
   const [conn, setConn] = useState<Conn>('connecting')
   const visible = useTabVisible()
@@ -27,10 +29,10 @@ function useChat(operator: string | null) {
   useEffect(() => {
     setMsgs([])
     last.current = 0
-  }, [operator])
+  }, [operator, source])
   useEffect(() => {
     if (!operator || !visible) return
-    const es = new EventSource(`${API_PREFIX}/chat/${encodeURIComponent(operator)}/stream?after=${last.current}`)
+    const es = new EventSource(`${API_PREFIX}/chat/${encodeURIComponent(operator)}/stream?source=${source}&after=${last.current}`)
     es.onopen = () => setConn('live')
     es.onerror = () => setConn(es.readyState === EventSource.CLOSED ? 'down' : 'connecting')
     es.addEventListener('message', (ev) => {
@@ -40,7 +42,7 @@ function useChat(operator: string | null) {
       setMsgs((all) => [...all, m])
     })
     return () => es.close()
-  }, [operator, visible])
+  }, [operator, source, visible])
   return { msgs, conn }
 }
 
@@ -61,14 +63,15 @@ function Chat() {
   const operators = useResources('operator')
   const [picked, setPicked] = useState<string | null>(null)
   const operator = picked ?? operators.data?.[0]?.id ?? null
-  const { msgs, conn } = useChat(operator)
+  const [source, setSource] = useState<Source>('web_chat')
+  const { msgs, conn } = useChat(operator, source)
   const [text, setText] = useState('')
   const end = useRef<HTMLDivElement>(null)
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: 'nearest' })
   }, [msgs.length])
   const send = useMutation({
-    mutationFn: async (t: string) => unwrap(await api.POST('/chat/{operator}/messages', { params: { path: { operator: operator! } }, body: { text: t } })),
+    mutationFn: async (t: string) => unwrap(await api.POST('/chat/{operator}/messages', { params: { path: { operator: operator! } }, body: { text: t, source } })),
     onSuccess: () => setText(''),
   })
   // Waiting for an answer: the last line is the operator's.
@@ -78,10 +81,11 @@ function Chat() {
 
   return (
     <Stack>
-      <PageHeader title="Chat" description="Talk to an operator's live assistant on the web chat source: the same assistant, brain and memory as on Telegram, not the playground's." />
+      <PageHeader title="Chat" description="Talk to an operator's live assistant: the same assistant, brain and memory as on Telegram, not the playground's. The API channel is what programs see (terse answers)." />
       <ErrorAlert error={operators.error} />
       <Group>
         <Select label="Operator" data={(operators.data ?? []).map((o) => ({ value: o.id, label: o.id }))} value={operator} onChange={setPicked} allowDeselect={false} w={240} />
+        <SegmentedControl mt={22} aria-label="Channel" value={source} onChange={(v) => setSource(v as Source)} data={[{ value: 'web_chat', label: 'Web chat' }, { value: 'api', label: 'API' }]} />
         {operator && <Badge mt={22} variant="dot" color={conn === 'live' ? 'location' : conn === 'down' ? 'urgent' : 'gray'}>{conn === 'live' ? 'connected' : conn === 'down' ? 'disconnected' : 'connecting'}</Badge>}
       </Group>
       <Card p="sm" className={classes.pane} component="section" aria-label="Web chat">

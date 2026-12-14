@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"slices"
@@ -22,10 +23,31 @@ var errNoChat = apperr.New(apperr.CodeUnavailable, "web chat is off on this serv
 // ChatMessage is a line of the web chat.
 type ChatMessage = webchat.Message
 
-// chatOperator checks the chat runs and the operator has a live assistant,
-// starting the live assistants on first use.
+// ChatSent is a message written, and with wait the answers to it.
+type ChatSent struct {
+	Message ChatMessage   `json:"message"`
+	Replies []ChatMessage `json:"replies,omitempty" doc:"With wait: what the persona answered on this channel"`
+}
+
+// chatWait is how long a send with wait waits for the turn.
+const chatWait = 2 * time.Minute
+
+// chat returns the gateway of a source.
+func (d *Deps) chat(source string) (*webchat.Gateway, error) {
+	if source == "" {
+		source = webchat.Source
+	}
+	g := d.Chats[source]
+	if g == nil {
+		return nil, errNoChat
+	}
+	return g, nil
+}
+
+// chatOperator checks the operator has a live assistant, starting the
+// live assistants on first use.
 func (d *Deps) chatOperator(operator string) error {
-	if d.Chat == nil || d.Live == nil {
+	if d.Live == nil {
 		return errNoChat
 	}
 	if err := d.Live.Ensure(); err != nil {
@@ -41,14 +63,17 @@ func registerChat(a huma.API, d *Deps) {
 	tag := "Chat"
 	type listIn struct {
 		Operator string `path:"operator"`
+		Source   string `query:"source" enum:"web_chat,api" default:"web_chat" doc:"The web chat, or the API channel"`
 		After    int64  `query:"after" minimum:"0" doc:"Only messages after this sequence number"`
 	}
-	huma.Register(a, op("list-chat", http.MethodGet, "/chat/{operator}/messages", "The web chat with an operator's live assistant (what this server keeps)", tag),
+	huma.Register(a, op("list-chat", http.MethodGet, "/chat/{operator}/messages",
+		"The web chat (or the API channel) with an operator's live assistant: what this server keeps", tag),
 		func(_ context.Context, in *listIn) (*body[list[ChatMessage]], error) {
-			if d.Chat == nil {
-				return nil, fail(errNoChat)
+			g, err := d.chat(in.Source)
+			if err != nil {
+				return nil, fail(err)
 			}
-			msgs, _ := d.Chat.Messages(in.Operator, in.After)
+			msgs, _ := g.Messages(in.Operator, in.After)
 			if msgs == nil {
 				msgs = []ChatMessage{}
 			}
@@ -57,37 +82,64 @@ func registerChat(a huma.API, d *Deps) {
 	type sayIn struct {
 		Operator string `path:"operator"`
 		Body     struct {
-			Text string `json:"text" minLength:"1" maxLength:"8000"`
+			Text   string `json:"text" minLength:"1" maxLength:"8000"`
+			Source string `json:"source,omitempty" enum:"web_chat,api" default:"web_chat" doc:"The web chat, or the API channel (terse answers, for programs)"`
+			Wait   bool   `json:"wait,omitempty" doc:"Answer after the turn, with what the persona said (up to 2 minutes); otherwise at once, the answers arriving on the stream"`
 		}
 	}
 	huma.Register(a, op("send-chat", http.MethodPost, "/chat/{operator}/messages",
-		"Write to an operator's live assistant on web_chat; its answers arrive on the stream", tag),
-		func(ctx context.Context, in *sayIn) (*body[ChatMessage], error) {
+		"Write to an operator's live assistant on web_chat or api", tag),
+		func(ctx context.Context, in *sayIn) (*body[ChatSent], error) {
 			text := strings.TrimSpace(in.Body.Text)
 			if text == "" {
 				return nil, fail(apperr.New(apperr.CodeInvalid, "empty message"))
 			}
+			source := cmp.Or(in.Body.Source, webchat.Source)
+			g, err := d.chat(source)
+			if err != nil {
+				return nil, fail(err)
+			}
 			if err := d.chatOperator(in.Operator); err != nil {
 				return nil, fail(err)
 			}
-			msg := d.Chat.Said(in.Operator, Actor(ctx), text)
+			msg := g.Said(in.Operator, Actor(ctx), text)
+			done := make(chan struct{})
 			go func() {
+				defer close(done)
 				// The turn outlives the request; the answer arrives as a delivery.
-				_, err := d.Live.Message(context.WithoutCancel(ctx), in.Operator, front.Msg{ID: msg.ID, Source: webchat.Source, Text: text})
+				_, err := d.Live.Message(context.WithoutCancel(ctx), in.Operator, front.Msg{ID: msg.ID, Source: source, Text: text})
 				if err != nil {
-					d.Chat.Problem(in.Operator, msg.ID, "That did not reach the assistant: "+err.Error())
+					g.Problem(in.Operator, msg.ID, "That did not reach the assistant: "+err.Error())
 				}
 			}()
-			return &body[ChatMessage]{msg}, nil
+			out := ChatSent{Message: msg}
+			if !in.Body.Wait {
+				return &body[ChatSent]{out}, nil
+			}
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(chatWait):
+				return nil, fail(apperr.New(apperr.CodeDeadlineExceeded, "no answer within %s; it will arrive on the stream", chatWait))
+			}
+			later, _ := g.Messages(in.Operator, msg.Seq)
+			for _, m := range later {
+				if m.Re == msg.ID {
+					out.Replies = append(out.Replies, m)
+				}
+			}
+			return &body[ChatSent]{out}, nil
 		})
 }
 
-// chatStream serves an operator's web chat as server-sent events:
-// "message" events (a ChatMessage, id its sequence number) after the
-// after query or Last-Event-ID.
+// chatStream serves an operator's web chat (or with source=api, its API
+// channel) as server-sent events: "message" events (a ChatMessage, id its
+// sequence number) after the after query or Last-Event-ID.
 func (d *Deps) chatStream(w http.ResponseWriter, r *http.Request) {
-	if d.Chat == nil {
-		writeProblem(w, r, errNoChat)
+	g, err := d.chat(r.URL.Query().Get("source"))
+	if err != nil {
+		writeProblem(w, r, err)
 		return
 	}
 	operator := r.PathValue("operator")
@@ -97,7 +149,6 @@ func (d *Deps) chatStream(w http.ResponseWriter, r *http.Request) {
 		pos = sse.LastEventID(r)
 	}
 	if pos != "" {
-		var err error
 		if after, err = strconv.ParseInt(pos, 10, 64); err != nil || after < 0 {
 			writeProblem(w, r, apperr.New(apperr.CodeInvalid, "after: a sequence number"))
 			return
@@ -111,7 +162,7 @@ func (d *Deps) chatStream(w http.ResponseWriter, r *http.Request) {
 	hb := time.NewTicker(20 * time.Second)
 	defer hb.Stop()
 	for {
-		msgs, more := d.Chat.Messages(operator, after)
+		msgs, more := g.Messages(operator, after)
 		for _, m := range msgs {
 			if err := sw.Event("message", strconv.FormatInt(m.Seq, 10), m); err != nil {
 				return

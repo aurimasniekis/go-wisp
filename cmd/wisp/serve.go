@@ -127,8 +127,10 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Items: metrics.Items(liveItems), Bus: bus, Log: log})
 	defer stopTelegram()
 	d.Telegram, d.Live = tg, lm
-	d.Chat = webchat.New()
-	lm.AddGateway(d.Chat)
+	d.Chats = map[string]*webchat.Gateway{webchat.Source: webchat.New("web"), webchat.APISource: webchat.New("api")}
+	for _, g := range d.Chats {
+		lm.AddGateway(g)
+	}
 	if err := hl.Checker.Add(telegramCheck(tg), ssoCheck(d.SignIn)); err != nil {
 		return err
 	}
