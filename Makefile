@@ -25,7 +25,7 @@ HAS_COMPANION := $(wildcard companion/Cargo.toml)
 HAS_UI := $(wildcard ui/pnpm-lock.yaml)
 
 .PHONY: all tools build test test-go race vet lint golint lint-actions fmt fmt-check gen gen-check generate \
-	generate-check vuln leak-check companion-check ui-deps ui ui-check test-companion test-ui check release-snapshot brain-image clean
+	generate-check vuln leak-check companion-check ui-deps ui ui-check test-companion test-ui check release-snapshot brain-image clean serve
 
 all: build
 
@@ -93,6 +93,20 @@ gen-check: gen
 # The names the bootstrap task uses; `gen` and `gen-check` are the house names (go-orbit, go-playhead, go-x).
 generate: gen
 generate-check: gen-check
+
+# ---- Running the console locally ----
+# make serve builds the UI and wisp, seeds DB from SETUP when DB has no setup yet, and runs the console in
+# development mode on ADDR (no token from this machine; secrets use a dev key next to DB). SERVE_FLAGS adds
+# flags, such as SERVE_FLAGS=--terralink.
+DB ?= data/wisp.db
+SETUP ?= $(if $(wildcard wisp.setup.yaml),wisp.setup.yaml,wisp.setup.example.yaml)
+ADDR ?= 127.0.0.1:8740
+SERVE_FLAGS ?=
+
+serve: ui build
+	@mkdir -p $(dir $(DB))
+	$(BIN) seed --db $(DB) --setup $(SETUP)
+	$(BIN) serve --dev --db $(DB) --addr $(ADDR) --ui-dir ui/dist $(SERVE_FLAGS)
 
 # ---- Companion (Rust) and UI (TypeScript) ----
 companion-check:

@@ -48,6 +48,7 @@ Don't create empty or placeholder folders: a folder is added with its first real
 ```sh
 make tools   # once per clone: pinned golangci-lint, govulncheck, actionlint in .bin/
 make check   # everything CI runs
+make serve   # build the UI and wisp, seed data/wisp.db if empty, run the console on 127.0.0.1:8740 (--dev)
 ```
 
 `make check` runs `fmt-check`, `vet`, `lint` (golangci-lint, actionlint), `gen-check`, `race`, `vuln`,
