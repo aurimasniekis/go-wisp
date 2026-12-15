@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -458,5 +459,56 @@ func TestLouder(t *testing.T) {
 	bad := voice.Settings{TTS: voice.TTS{Provider: "x", Key: "${K}", Voice: "v", Volume: 300}}
 	if err := bad.Validate(); err == nil {
 		t.Error("volume 300: want an error")
+	}
+}
+
+// TestGenerate: written lines are spoken and stored under the category;
+// repeats, stored ones and overlong ones are skipped, and the prompt carries
+// the persona, the category and the lines the voice already has.
+func TestGenerate(t *testing.T) {
+	f := newFixture(t, settings())
+	ctx := t.Context()
+	if _, err := f.svc.Speak(ctx, f.target(), "Hey there!"); err != nil { // stored, in no category
+		t.Fatal(err)
+	}
+	var prompt string
+	write := func(_ context.Context, p string) (string, float64, error) {
+		prompt = p
+		return "Here you go:\n" + `["[warmly] Hi, I'm here.", "[Warmly] hi, I'm here!", "Hey there!", "` + strings.Repeat("long ", 40) + `", "What's up?"]`, 0.04, nil
+	}
+	res, err := f.svc.Generate(ctx, voice.GenerateRequest{Category: "greeting", Count: 2,
+		Speaker: voice.Speaker{Name: "Kit", Summary: "A calm helper.", Samples: []string{"Sure thing."}}, Target: f.target()}, write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Kit", "A calm helper.", `"Sure thing."`, "Category: greeting", "JSON array"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt lacks %q", want)
+		}
+	}
+	var made, skipped []string
+	for _, g := range res.Lines {
+		if g.Line != "" {
+			made = append(made, g.Text)
+		} else {
+			skipped = append(skipped, g.Skipped)
+		}
+	}
+	if !slices.Equal(made, []string{"[warmly] Hi, I'm here.", "What's up?"}) || !slices.Equal(skipped, []string{"a repeat", "already stored", "over 160 characters"}) || res.WriterCostUSD != 0.04 {
+		t.Fatalf("made %q, skipped %q: %+v", made, skipped, res)
+	}
+	lines, err := f.lines.List(ctx, voice.LineQuery{Voice: "v1", Category: "greeting"})
+	if err != nil || len(lines) != 2 {
+		t.Fatalf("greeting lines %+v, %v", lines, err)
+	}
+	// A second request is told what the voice already has.
+	if _, err := f.svc.Generate(ctx, voice.GenerateRequest{Category: "greeting", Count: 1, Target: f.target()}, write); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(prompt, `already has these`) || !strings.Contains(prompt, `"[warmly] Hi, I'm here."`) {
+		t.Errorf("the second prompt doesn't list the stored lines:\n%s", prompt)
+	}
+	if _, err := f.svc.Generate(ctx, voice.GenerateRequest{Category: "weather", Count: 1}, write); err == nil {
+		t.Error("an unknown category: want an error")
 	}
 }

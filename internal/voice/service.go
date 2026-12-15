@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"time"
 
@@ -301,24 +302,28 @@ func (s *Service) speak(ctx context.Context, t Target, text, category, name stri
 	return sp, nil
 }
 
-// Greet speaks one of texts at random (stored as a greeting line, so it
-// plays at once the next time); with no texts, a random stored greeting
-// line of the voice. It returns what was said.
+// Greet speaks a greeting at random: one of texts (the persona's) or of the
+// voice's stored greeting lines (made by Generate, say). A text is stored as
+// a greeting line once made, so it plays at once the next time. It returns
+// what was said.
 func (s *Service) Greet(ctx context.Context, t Target, texts []string) (Spoken, string, error) {
-	if len(texts) == 0 {
-		l, ok, err := s.cfg.Lines.Category(ctx, s.cfg.Settings.TTS.Voice, CategoryGreeting)
-		if err != nil || !ok {
-			return Spoken{}, "", errors.Join(err, ErrNothingToSay)
+	pool := slices.Clone(texts)
+	if stored, err := s.cfg.Lines.List(ctx, LineQuery{Voice: s.cfg.Settings.TTS.Voice, Category: CategoryGreeting, Limit: 100}); err == nil {
+		seen := map[string]bool{}
+		for _, x := range pool {
+			seen[Key(x)] = true
 		}
-		start := s.cfg.Now()
-		sp, err := s.play(ctx, l)
-		if err != nil {
-			return Spoken{}, "", err
+		for _, l := range stored {
+			if !seen[l.Key] {
+				seen[l.Key] = true
+				pool = append(pool, l.Text)
+			}
 		}
-		s.spokenItem(t, l.Text, sp, start, "whole")
-		return sp, l.Text, nil
 	}
-	text := texts[rand.IntN(len(texts))] //nolint:gosec // variety, not security
+	if len(pool) == 0 {
+		return Spoken{}, "", ErrNothingToSay
+	}
+	text := pool[rand.IntN(len(pool))] //nolint:gosec // variety, not security
 	sp, err := s.speak(ctx, t, text, CategoryGreeting, "")
 	return sp, text, err
 }

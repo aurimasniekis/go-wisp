@@ -66,10 +66,13 @@ type Deps struct {
 	// Kinds are the configuration kinds the API serves.
 	Kinds []string
 	// Voice, Lines and Audio serve voice and stored audio; nil turns them off.
-	Voice  *voice.Holder
-	Lines  *voice.Lines
-	Audio  *audiostore.Store
-	Health *obs.Health
+	Voice *voice.Holder
+	// LineWriter writes stock voice lines; nil uses claude -p with
+	// voice.DefaultWriterModel.
+	LineWriter voice.Writer
+	Lines      *voice.Lines
+	Audio      *audiostore.Store
+	Health     *obs.Health
 	// Workers are the brain's workers; nil turns them off.
 	Workers *worker.Manager
 	// Telegram is the Telegram gateway; nil turns its endpoints off.

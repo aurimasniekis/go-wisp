@@ -1,5 +1,5 @@
-import { ActionIcon, Alert, Badge, Button, Card, Group, SimpleGrid, Stack, Text, Textarea, TextInput, Tooltip } from '@mantine/core'
-import { IconMicrophone, IconTrash, IconVolume } from '@tabler/icons-react'
+import { ActionIcon, Alert, Badge, Button, Card, Group, NumberInput, Select, SimpleGrid, Stack, Text, Textarea, TextInput, Tooltip } from '@mantine/core'
+import { IconMicrophone, IconSparkles, IconTrash, IconVolume } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useState } from 'react'
@@ -127,6 +127,7 @@ function Voice() {
               ))}
             </Stack>
           </Card>
+          <StockLines />
           <Card p="sm">
             <Text fw={600} size="sm" mb="xs">Try a line</Text>
             <Group align="flex-end">
@@ -152,5 +153,62 @@ function Voice() {
         <ErrorAlert error={del.error} />
       </ConfirmModal>
     </>
+  )
+}
+
+type Generated = Schemas['VoiceGenerateResult']
+
+/**
+ * Stock lines: said word for word where a moment needs a voice at once (a call's greeting). A model writes new ones for
+ * a category in the persona's voice; each is spoken and stored.
+ */
+function StockLines() {
+  const qc = useQueryClient()
+  const cats = useQuery({ queryKey: ['voice', 'categories'], queryFn: async ({ signal }) => unwrap(await api.GET('/voice/categories', { signal })).categories })
+  const all = useQuery({ queryKey: linesKey(''), queryFn: async ({ signal }) => unwrap(await api.GET('/voice/lines', { signal })).items })
+  const [category, setCategory] = useState<string | null>('greeting')
+  const [count, setCount] = useState<number>(5)
+  const [result, setResult] = useState<Generated | null>(null)
+  const gen = useMutation({
+    mutationFn: async () => unwrap(await api.POST('/voice/lines/generate', { body: { category: category ?? '', count } })),
+    onSuccess: (r) => {
+      setResult(r)
+      const made = r.lines.filter((l) => l.line).length
+      notifyOk(`Made ${made} ${category} line${made === 1 ? '' : 's'}`)
+      void qc.invalidateQueries({ queryKey: ['voice'] })
+    },
+  })
+  const have = (c: string) => (all.data ?? []).filter((l) => l.category === c).length
+  const about = cats.data?.find((c) => c.name === category)?.about
+  return (
+    <Card p="sm">
+      <Text fw={600} size="sm" mb={4}>Stock lines</Text>
+      <Text size="xs" c="dimmed" mb="xs">
+        Said word for word where a moment needs a voice at once: a call plays a greeting as it connects. A model (Opus) writes new
+        ones for a category in the persona's voice, with audio tags; each is spoken and stored. It takes a minute or so.
+      </Text>
+      <Group gap={6} mb="xs">
+        {(cats.data ?? []).map((c) => <Badge key={c.name} variant={c.name === category ? 'filled' : 'light'} color="mcp">{c.name} · {have(c.name)}</Badge>)}
+      </Group>
+      <Group align="flex-end">
+        <Select label="Category" data={(cats.data ?? []).map((c) => c.name)} value={category} onChange={setCategory} w={160} allowDeselect={false} />
+        <NumberInput label="How many" min={1} max={12} value={count} onChange={(v) => setCount(typeof v === 'number' ? v : 5)} w={110} />
+        <Button leftSection={<IconSparkles size={14} />} disabled={!category} loading={gen.isPending} onClick={() => gen.mutate()}>Write and record</Button>
+      </Group>
+      {about && <Text size="xs" c="dimmed" mt={4}>{about}</Text>}
+      <ErrorAlert error={gen.error} />
+      {result && (
+        <Stack gap={4} mt="xs">
+          {result.lines.map((l, i) => (
+            <Group key={i} gap="xs" wrap="nowrap">
+              {l.audio ? <AudioClip id={l.audio} label={l.text} /> : <Badge variant="light" color={l.error ? 'urgent' : 'gray'}>{l.error ? 'failed' : 'skipped'}</Badge>}
+              <Text size="sm" style={{ flex: 1 }}>{l.text}</Text>
+              {(l.skipped || l.error) && <Text size="xs" c="dimmed">{l.skipped || l.error}</Text>}
+            </Group>
+          ))}
+          <Text size="xs" c="dimmed">Writing cost ${result.writer_cost_usd.toFixed(3)}; the speech is billed by the provider.</Text>
+        </Stack>
+      )}
+    </Card>
   )
 }

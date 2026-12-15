@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mockApi, renderAt } from '@/test/render'
 
@@ -28,6 +28,27 @@ describe('voice page', () => {
     expect(await screen.findByText('Build is green!')).toBeInTheDocument()
     const players = document.querySelectorAll('audio')
     expect([...players].map((a) => a.getAttribute('src'))).toEqual(expect.arrayContaining(['/api/v1/audio/aud_1', '/api/v1/audio/aud_2']))
+  })
+})
+
+describe('stock lines', () => {
+  it('writes and records lines of a category and shows what was made', async () => {
+    const calls = mockApi({
+      'GET /voice/status': { tts: side('ok'), stt: side('ok'), providers: { tts: ['elevenlabs'], stt: [] }, system_lines: [] },
+      'GET /voice/lines': { items: [{ id: 'vl_9', voice: 'v1', key: 'hi', text: 'Hi!', category: 'greeting', audio_id: 'aud_9', duration_ms: 800, plays: 0, created_at: '2026-01-01T10:00:00Z' }] },
+      'GET /voice/categories': { categories: [{ name: 'greeting', about: 'Said as a call connects.' }, { name: 'goodbye', about: 'Said as a call ends.' }] },
+      'POST /voice/lines/generate': {
+        lines: [{ text: "[warmly] Hey, I'm here.", line: 'vl_10', audio: 'aud_10' }, { text: 'Hi!', skipped: 'already stored' }],
+        writer_cost_usd: 0.031,
+      },
+    })
+    renderAt('/voice')
+    expect(await screen.findByText('greeting · 1')).toBeInTheDocument()
+    expect(screen.getByText('Said as a call connects.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Write and record' }))
+    expect(await screen.findByText("[warmly] Hey, I'm here.")).toBeInTheDocument()
+    expect(screen.getByText('already stored')).toBeInTheDocument()
+    expect(calls.find((c) => c.path === '/voice/lines/generate')?.body).toEqual({ category: 'greeting', count: 5 })
   })
 })
 

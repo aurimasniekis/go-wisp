@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/aurimasniekis/go-wisp/internal/audiostore"
 	"github.com/aurimasniekis/go-wisp/internal/obs"
+	"github.com/aurimasniekis/go-wisp/internal/persona"
+	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/internal/voice"
 )
@@ -167,6 +170,56 @@ func registerVoice(a huma.API, d *Deps) {
 			return &body[recordOut]{recordOut{Recorded: n}}, nil
 		})
 
+	type generateIn struct {
+		Body struct {
+			Category string `json:"category" minLength:"1" maxLength:"64" doc:"One of the categories GET /voice/categories lists"`
+			Count    int    `json:"count" minimum:"1" maximum:"12"`
+			// Operator picks whose persona the lines are written for; empty is the first operator's.
+			Operator string `json:"operator,omitempty" maxLength:"64"`
+		}
+	}
+	huma.Register(a, op("generate-voice-lines", http.MethodPost, "/voice/lines/generate",
+		"Have a model write new stock lines of a category in the persona's voice, then speak and store each one (takes a minute or so)", tag),
+		func(ctx context.Context, in *generateIn) (*body[voice.GenerateResult], error) {
+			s, err := svc()
+			if err != nil {
+				return nil, err
+			}
+			sd, err := setup.Load(ctx, d.DB)
+			if err != nil {
+				return nil, fail(err)
+			}
+			opID := in.Body.Operator
+			if opID == "" && len(sd.Operators) > 0 {
+				opID = sd.Operators[0].ID
+			}
+			_, p, _, err := sd.For(opID)
+			if err != nil {
+				return nil, fail(apperr.New(apperr.CodeInvalid, "operator %q: %v", opID, err))
+			}
+			if _, ok := voice.CategoryAbout(in.Body.Category); !ok {
+				return nil, fail(apperr.New(apperr.CodeInvalid, "no category %q", in.Body.Category))
+			}
+			w := d.LineWriter
+			if w == nil {
+				w = voice.ClaudeWriter(voice.DefaultWriterModel, 1)
+			}
+			res, err := s.Generate(ctx, voice.GenerateRequest{Category: in.Body.Category, Count: in.Body.Count, Speaker: speakerOf(p),
+				Target: voice.Target{Operator: "console", Source: "console", Sink: trace.Discard}}, w)
+			if err != nil {
+				return nil, fail(speakErr(err))
+			}
+			return &body[voice.GenerateResult]{res}, nil
+		})
+	type categoriesOut struct {
+		Categories []voice.Category `json:"categories"`
+	}
+	huma.Register(a, op("list-voice-categories", http.MethodGet, "/voice/categories",
+		"The stock-line categories lines can be written for", tag),
+		func(context.Context, *struct{}) (*body[categoriesOut], error) {
+			return &body[categoriesOut]{categoriesOut{voice.Categories}}, nil
+		})
+
 	huma.Register(a, op("get-health", http.MethodGet, "/health",
 		"The server's health checks: each check's status, since when, its last error, and the recent changes", "System"),
 		func(ctx context.Context, in *struct {
@@ -223,4 +276,13 @@ func (d *Deps) audio(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("ETag", `"`+a.SHA256+`"`)
 	w.Header().Set("X-Audio-Duration-Ms", strconv.FormatInt(a.DurationMS, 10))
 	http.ServeContent(w, r, a.ID+"."+a.Format, a.CreatedAt.Truncate(time.Second), obj)
+}
+
+// speakerOf is a persona as the line writer sees it.
+func speakerOf(p persona.Persona) voice.Speaker {
+	sp := voice.Speaker{Name: p.Name, Summary: p.Summary, Samples: p.Lines.Good}
+	for _, t := range p.Traits {
+		sp.Traits = append(sp.Traits, fmt.Sprintf("%s (%s): %s", t.Name, t.Level, t.Practice))
+	}
+	return sp
 }

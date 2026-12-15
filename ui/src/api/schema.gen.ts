@@ -864,6 +864,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/voice/categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The stock-line categories lines can be written for */
+        get: operations["list-voice-categories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/voice/lines": {
         parameters: {
             query?: never;
@@ -875,6 +892,23 @@ export interface paths {
         get: operations["list-voice-lines"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/voice/lines/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Have a model write new stock lines of a category in the persona's voice, then speak and store each one (takes a minute or so) */
+        post: operations["generate-voice-lines"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1303,6 +1337,15 @@ export interface components {
             note: string;
             once: boolean;
         };
+        CategoriesOut: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/CategoriesOut.json
+             */
+            readonly $schema?: string;
+            categories: components["schemas"]["VoiceCategory"][];
+        };
         ChatSent: {
             /**
              * Format: uri
@@ -1608,6 +1651,19 @@ export interface components {
             parent?: string;
             /** @enum {string} */
             rating?: "good" | "bad" | "";
+        };
+        GenerateInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/GenerateInBody.json
+             */
+            readonly $schema?: string;
+            /** @description One of the categories GET /voice/categories lists */
+            category: string;
+            /** Format: int64 */
+            count: number;
+            operator?: string;
         };
         InputInBody: {
             /**
@@ -2428,6 +2484,28 @@ export interface components {
             /** Format: date-time */
             ts: string;
             type: string;
+        };
+        VoiceCategory: {
+            about: string;
+            name: string;
+        };
+        VoiceGenerateResult: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/VoiceGenerateResult.json
+             */
+            readonly $schema?: string;
+            lines: components["schemas"]["VoiceGenerated"][];
+            /** Format: double */
+            writer_cost_usd: number;
+        };
+        VoiceGenerated: {
+            audio?: string;
+            error?: string;
+            line?: string;
+            skipped?: string;
+            text: string;
         };
         VoiceLine: {
             /**
@@ -4570,6 +4648,35 @@ export interface operations {
             };
         };
     };
+    "list-voice-categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoriesOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
     "list-voice-lines": {
         parameters: {
             query?: {
@@ -4593,6 +4700,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ListLine"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "generate-voice-lines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceGenerateResult"];
                 };
             };
             /** @description Error */

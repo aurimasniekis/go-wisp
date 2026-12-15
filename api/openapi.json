@@ -748,6 +748,30 @@
         ],
         "type": "object"
       },
+      "CategoriesOut": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/CategoriesOut.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/VoiceCategory"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "categories"
+        ],
+        "type": "object"
+      },
       "ChatSent": {
         "additionalProperties": false,
         "properties": {
@@ -1618,6 +1642,41 @@
         },
         "required": [
           "conversation"
+        ],
+        "type": "object"
+      },
+      "GenerateInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/GenerateInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "category": {
+            "description": "One of the categories GET /voice/categories lists",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "count": {
+            "format": "int64",
+            "maximum": 12,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "operator": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "category",
+          "count"
         ],
         "type": "object"
       },
@@ -3872,6 +3931,75 @@
           "trace",
           "actor",
           "type"
+        ],
+        "type": "object"
+      },
+      "VoiceCategory": {
+        "additionalProperties": false,
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "about"
+        ],
+        "type": "object"
+      },
+      "VoiceGenerateResult": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/VoiceGenerateResult.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/VoiceGenerated"
+            },
+            "type": "array"
+          },
+          "writer_cost_usd": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lines",
+          "writer_cost_usd"
+        ],
+        "type": "object"
+      },
+      "VoiceGenerated": {
+        "additionalProperties": false,
+        "properties": {
+          "audio": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "line": {
+            "type": "string"
+          },
+          "skipped": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
         ],
         "type": "object"
       },
@@ -7265,6 +7393,37 @@
         ]
       }
     },
+    "/voice/categories": {
+      "get": {
+        "operationId": "list-voice-categories",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CategoriesOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "The stock-line categories lines can be written for",
+        "tags": [
+          "Voice"
+        ]
+      }
+    },
     "/voice/lines": {
       "get": {
         "operationId": "list-voice-lines",
@@ -7332,6 +7491,47 @@
           }
         },
         "summary": "Stored voice lines, newest first",
+        "tags": [
+          "Voice"
+        ]
+      }
+    },
+    "/voice/lines/generate": {
+      "post": {
+        "operationId": "generate-voice-lines",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceGenerateResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Have a model write new stock lines of a category in the persona's voice, then speak and store each one (takes a minute or so)",
         "tags": [
           "Voice"
         ]
