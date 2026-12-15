@@ -4178,9 +4178,6 @@
           "reason": {
             "type": "string"
           },
-          "repo": {
-            "type": "string"
-          },
           "rules": {
             "items": {
               "type": "string"

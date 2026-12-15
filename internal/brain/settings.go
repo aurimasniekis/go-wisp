@@ -3,7 +3,6 @@ package brain
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -29,18 +28,14 @@ type Settings struct {
 	// those marked for the brain (tools.ForBrain), worked out when the setup
 	// is read. A setup file may still list them here.
 	MCP []string `yaml:"mcp" json:"-"`
-	// Workers are the repositories workers may start in and the
-	// permission rules every worker gets; a change applies to the next
-	// worker.
+	// Workers are the permission rules and model every worker gets; a
+	// change applies to the next worker.
+	// Workers always start in a fresh empty directory.
 	Workers WorkerSettings `yaml:"workers" json:"workers,omitzero"`
 }
 
 // WorkerSettings is the brain settings' workers section.
 type WorkerSettings struct {
-	// Repos are the repositories a session may start a worker in, by name:
-	// an absolute path on the server, cloned when it is a git repository
-	// and copied otherwise.
-	Repos map[string]string `yaml:"repos" json:"repos,omitempty"`
 	// Allow are permission rules every worker gets, such as
 	// "Bash(go test:*)"; anything else outside its directory asks the
 	// operator.
@@ -64,14 +59,6 @@ func (w WorkerSettings) ModelOrDefault() string {
 // Check reports every problem in w.
 func (w WorkerSettings) Check() error {
 	var errs []error
-	for name, path := range w.Repos {
-		if name == "" || strings.ContainsAny(name, " \t/") {
-			errs = append(errs, fmt.Errorf("brain: workers.repos: %q is not a name (no spaces or slashes)", name))
-		}
-		if !filepath.IsAbs(path) {
-			errs = append(errs, fmt.Errorf("brain: workers.repos.%s: %q is not an absolute path", name, path))
-		}
-	}
 	for _, r := range w.Allow {
 		if strings.TrimSpace(r) == "" {
 			errs = append(errs, errors.New("brain: workers.allow has an empty rule"))

@@ -73,7 +73,7 @@ func workerRules(conn *store.DB, lookup assistant.Lookup, log *slog.Logger) func
 		if err != nil {
 			return worker.Rules{}, err
 		}
-		return worker.Rules{Allow: d.Brain.Workers.Allow, Repos: d.Brain.Workers.Repos, MCP: servers, Model: d.Brain.Workers.ModelOrDefault()}, nil
+		return worker.Rules{Allow: d.Brain.Workers.Allow, MCP: servers, Model: d.Brain.Workers.ModelOrDefault()}, nil
 	}
 }
 

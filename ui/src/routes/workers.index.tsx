@@ -33,7 +33,7 @@ function Workers() {
                 <Table.Tr key={w.id}>
                   <Table.Td><AnchorLink to="/workers/$workerId" params={{ workerId: w.id }} size="sm" className="mono">{w.id}</AnchorLink></Table.Td>
                   <Table.Td><PhaseBadge w={w} />{(w.pending ?? []).length > 0 && <Text size="xs" c="time.4">asks permission</Text>}</Table.Td>
-                  <Table.Td><Text size="sm" lineClamp={2}>{w.goal}</Text>{w.repo && <Text size="xs" c="dimmed">in {w.repo}</Text>}</Table.Td>
+                  <Table.Td><Text size="sm" lineClamp={2}>{w.goal}</Text></Table.Td>
                   <Table.Td><Text size="sm">{w.operator}</Text></Table.Td>
                   <Table.Td><Text size="xs" c="dimmed" title={fmtDateTime(w.started)}>{fmtAgo(w.started)}</Text></Table.Td>
                 </Table.Tr>

@@ -2535,7 +2535,6 @@ export interface components {
             pending?: components["schemas"]["WorkerPermission"][];
             phase: string;
             reason?: string;
-            repo?: string;
             rules?: string[];
             session?: string;
             /** Format: date-time */

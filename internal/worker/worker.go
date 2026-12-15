@@ -83,9 +83,6 @@ type Spec struct {
 	Thread string
 	// Goal is the first message.
 	Goal string
-	// Repo names a repository in Config.Repos to work in (a clone of a git
-	// repository, else a copy); empty starts in an empty directory.
-	Repo string
 	// Files are copied into the directory's attachments/ folder.
 	Files []File
 }
@@ -111,7 +108,6 @@ type Info struct {
 	Operator string `json:"operator"`
 	Thread   string `json:"thread"`
 	Goal     string `json:"goal"`
-	Repo     string `json:"repo,omitempty"`
 	Dir      string `json:"dir"`
 	// Session is the Claude Code session id.
 	Session string     `json:"session,omitempty"`
@@ -167,11 +163,8 @@ type Config struct {
 	// Allow are permission rules every worker gets, such as
 	// "Bash(go test:*)"; everything else outside its directory asks.
 	Allow []string
-	// Repos are the repositories sessions may name, by name.
-	Repos map[string]string
-	// Rules, when set, gives more rules and repositories on each start (the
-	// brain settings' workers section), so a change applies to the next
-	// worker; its repositories win over Repos of the same name.
+	// Rules, when set, gives more rules on each start (the brain settings'
+	// workers section), so a change applies to the next worker.
 	Rules func(ctx context.Context) (Rules, error)
 	// PermissionTimeout is how long a permission request waits for an
 	// answer before it is denied; DefaultPermissionTimeout when zero.
@@ -546,8 +539,10 @@ func (m *Manager) Start(ctx context.Context, spec Spec) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
-	if err := m.prepare(ctx, rs.Repos, spec.Repo, dir); err != nil {
-		return Info{}, err
+	// Every worker starts in a fresh empty directory: it clones or fetches
+	// what its job needs there.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return Info{}, fmt.Errorf("worker: %w", err)
 	}
 	if err := giveFiles(dir, spec.Files); err != nil {
 		_ = os.RemoveAll(dir)
@@ -562,7 +557,7 @@ func (m *Manager) Start(ctx context.Context, spec Spec) (Info, error) {
 		m.hooks.Unregister(id)
 		return Info{}, err
 	}
-	in := Info{ID: id, Operator: spec.Operator, Thread: spec.Thread, Goal: spec.Goal, Repo: spec.Repo, Dir: real, Started: now,
+	in := Info{ID: id, Operator: spec.Operator, Thread: spec.Thread, Goal: spec.Goal, Dir: real, Started: now,
 		Phase: PhaseStarting, Rules: rules}
 	jctx, cancel := context.WithCancel(m.ctx)
 	j := &job{info: in, cancel: cancel, pending: map[string]*request{}}
@@ -592,11 +587,9 @@ func (m *Manager) Start(ctx context.Context, spec Spec) (Info, error) {
 	return snap, nil
 }
 
-// Rules are the permission rules every worker gets and the repositories
-// sessions may name.
+// Rules are the permission rules every worker gets.
 type Rules struct {
 	Allow []string
-	Repos map[string]string
 	// MCP gives workers MCP servers (tools.Set.Profile): their
 	// configuration, deny rules and secrets. Their tools are allowed.
 	MCP settings.Profile
@@ -606,10 +599,7 @@ type Rules struct {
 
 // rules is the configured rules with those of Config.Rules added.
 func (m *Manager) rules(ctx context.Context) (Rules, error) {
-	rs := Rules{Allow: slices.Clone(m.cfg.Allow), Repos: maps.Clone(m.cfg.Repos), Model: m.cfg.Model}
-	if rs.Repos == nil {
-		rs.Repos = map[string]string{}
-	}
+	rs := Rules{Allow: slices.Clone(m.cfg.Allow), Model: m.cfg.Model}
 	if m.cfg.Rules == nil {
 		return rs, nil
 	}
@@ -622,7 +612,6 @@ func (m *Manager) rules(ctx context.Context) (Rules, error) {
 			rs.Allow = append(rs.Allow, r)
 		}
 	}
-	maps.Copy(rs.Repos, more.Repos)
 	rs.MCP = more.MCP
 	if more.Model != "" {
 		rs.Model = more.Model

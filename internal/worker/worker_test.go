@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -321,53 +320,24 @@ func TestReopenMarksLost(t *testing.T) {
 	}
 }
 
-func TestRepoClone(t *testing.T) {
-	src := t.TempDir()
-	run := func(args ...string) {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = src
-		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-	}
-	run("init", "-q")
-	if err := os.WriteFile(filepath.Join(src, "README"), []byte("hi"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	run("add", "README")
-	run("commit", "-qm", "init")
-	plain := t.TempDir()
-	if err := os.WriteFile(filepath.Join(plain, "notes.txt"), []byte("n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// "notes" and a second rule come from the brain settings (Rules), read on each start.
+// TestFreshDirAndRules: a worker starts in a fresh empty directory, with the
+// configured rules and those the brain settings add, each once.
+func TestFreshDirAndRules(t *testing.T) {
 	r := newRig(t, func(c *Config) {
-		c.Repos = map[string]string{"app": src}
+		c.Allow = []string{"Bash(go test:*)"}
 		c.Rules = func(context.Context) (Rules, error) {
-			return Rules{Allow: []string{"Bash(go test:*)", "Bash(make:*)"}, Repos: map[string]string{"notes": plain}}, nil
+			return Rules{Allow: []string{"Bash(go test:*)", "Bash(make:*)"}}, nil
 		}
 	})
-	in, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "go", Repo: "app"})
+	in, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "go"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(in.Dir, ".git")); err != nil {
-		t.Fatalf("not a clone: %v", err)
+	if ents, err := os.ReadDir(in.Dir); err != nil || len(ents) != 0 {
+		t.Fatalf("not a fresh empty directory: %v %v", ents, err)
 	}
-	in2, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "go", Repo: "notes"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(in2.Dir, "notes.txt")); err != nil {
-		t.Fatalf("not a copy: %v", err)
-	}
-	if !slices.Equal(in2.Rules, []string{"Bash(go test:*)", "Bash(make:*)"}) {
-		t.Errorf("rules %q, want both, once", in2.Rules)
-	}
-	if _, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "go", Repo: "nope"}); err == nil ||
-		!strings.Contains(err.Error(), "use one of") {
-		t.Fatalf("unknown repo: %v", err)
+	if !slices.Equal(in.Rules, []string{"Bash(go test:*)", "Bash(make:*)"}) {
+		t.Errorf("rules %q, want both, once", in.Rules)
 	}
 }
 

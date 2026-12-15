@@ -125,7 +125,7 @@ func FromItem(it trace.Item) (Out, bool) {
 		return out("tool", "called", it, pick("name", "is_error")), true
 	case "brain.worker":
 		ev, _ := d["event"].(string)
-		m := pick("worker", "phase", "turn", "repo", "blocked_on", "reason", "exit_code", "allowed", "by")
+		m := pick("worker", "phase", "turn", "blocked_on", "reason", "exit_code", "allowed", "by")
 		if p, ok := d["permission"].(map[string]any); ok {
 			if id, ok := p["id"]; ok {
 				m["permission"] = id

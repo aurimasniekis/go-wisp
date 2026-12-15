@@ -127,7 +127,7 @@ export function describe(it: Item): { title: string; text?: string; lang?: CodeL
 function workerTitle(d: Record<string, unknown>): string {
   const w = `Worker ${str(d.worker)}`
   switch (str(d.event)) {
-    case 'started': return `${w} started${d.repo ? ` in ${str(d.repo)}` : ''}`
+    case 'started': return `${w} started`
     case 'turn': return `${w} ended turn ${str(d.turn)}`
     case 'blocked': return `${w} waits on a ${str(d.blocked_on) || 'dialog'}`
     case 'permission': return `${w} asks permission`

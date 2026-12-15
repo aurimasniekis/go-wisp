@@ -169,7 +169,7 @@ The `brain` MCP server is bound to the session that calls it.
 | `cancel(id)`, `list_mine()` | Manages what the session holds. |
 | `finish(summary, outcome)` | Ends the job. It is refused while a question is open, and in a job the operator started, until the operator has been told something. `outcome` is `done` (the default) or `failed`, which is refused until the session asked for advice with `stuck`. The summary goes to the items, not to the operator. |
 | `stuck(problem, tried)` | Advice when the session is about to tell the operator it couldn't do the job (see [Advisor](#advisor)). |
-| `start_worker(goal, repo, attachments)`, `worker_status`, `worker_read(history)`, `worker_send(text, attachments)`, `decide_permission(permission, allow, always)`, `worker_stop` | The session's workers (see [Workers](#workers)), when serve runs them. A session sees and drives only its own. `attachments` copies the operator's files into the worker's `attachments/`, at the start or later. |
+| `start_worker(goal, attachments)`, `worker_status`, `worker_read(history)`, `worker_send(text, attachments)`, `decide_permission(permission, allow, always)`, `worker_stop` | The session's workers (see [Workers](#workers)), when serve runs them. A session sees and drives only its own. `attachments` copies the operator's files into the worker's `attachments/`, at the start or later. |
 | `attachment(id)` | A file the operator sent ([gateways.md](gateways.md#files)): an image (up to 5 MiB) as an image, a text file (up to 200 KiB) as text, anything else described, for a worker. Only the session's operator's files. |
 | `share_file(worker, path)` | Keeps a file from one of the session's workers' folders (up to 20 MiB; links are followed, nothing outside the folder) as one of the operator's files, to send with `note`. |
 
@@ -321,7 +321,7 @@ worker goal, no tool input or output.
 | `wake.unrouted` | a wake no session takes | origin, subject |
 | `note.created`, `ask.ended` | the brain tells or asks the operator | kind, urgency, via, files; outcome |
 | `tool.called` | a brain tool call | name, is_error |
-| `worker.<event>` | a worker starts, ends a turn, is blocked, asks permission, … | worker, phase, turn, repo, blocked_on, reason, exit_code, permission, allowed |
+| `worker.<event>` | a worker starts, ends a turn, is blocked, asks permission, … | worker, phase, turn, blocked_on, reason, exit_code, permission, allowed |
 | `call.<state>` | a Telegram call rings, goes live, ends | call, direction, reason |
 | `file.received` | the operator sends a file | attachment, kind, mime, size |
 | `guard.applied`, `problem.reported` | a runtime rule acts; something fails | rule; area |
@@ -373,7 +373,6 @@ brain:
     - {id: parcel, subject: evt.parcel.*.delivered, description: "Tell the operator what came."}
     - {id: leaving, state: home.away, cond: "= true", description: "Check the windows are closed."}
   workers:                     # read at each worker's start: a change applies to the next one
-    repos: {wisp: /srv/src/go-wisp}   # what a session may name: cloned if git, copied otherwise
     allow: ["Bash(go test:*)"]        # rules every worker gets; auto mode settles the rest, or asks the operator
     model: claude-opus-5-5            # the workers' model (the default); an alias or a full id
 
@@ -428,10 +427,9 @@ The brain's sessions stay headless; only workers are interactive.
 - **Running.** `internal/worker` drives the workers with go-x `claude/interactive`. One isolated herdr core per
   serve (`herdr/core` `Home` under `<data>/herdr`; when the data directory's path is too long for the core's
   sockets, under a private short directory in the temporary directory instead), one terminal per worker, 120×40,
-  in `<data>/work/<thread>/<worker>`: a clone of the git repository the session named, a copy of a named directory,
-  or an empty directory. The repositories a session may name are the brain settings' `workers.repos`
-  (name: absolute path), read at each start, so a change in the console applies to the next worker. `wisp serve
-  --workers=false` turns workers off.
+  in a fresh empty directory, `<data>/work/<thread>/<worker>`: a worker clones or fetches what its job needs there
+  (there are no configured repositories). The brain settings' `workers` section (rules and model) is read at each
+  start, so a change in the console applies to the next worker. `wisp serve --workers=false` turns workers off.
 - **MCP servers.** A worker gets the servers ticked **Workers** (`for: [workers]`), read at each start, and only
   those (strict). Their tools are allowed (`mcp__<server>`), but their deny lists; their secrets are staged for the
   launch like the hook token, never in the terminal's environment or a settings file. A server whose secret is not

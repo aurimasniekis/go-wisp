@@ -218,7 +218,7 @@ func (g *gen) typ(t reflect.Type, at string, stack []reflect.Type) Field {
 	if t == reflect.TypeFor[tools.Server]() {
 		f := g.typ(reflect.TypeFor[settings.MCPServer](), at, stack)
 		f.Fields = append([]Field{{Key: "for", Label: "Available for", Type: "list", Optional: true,
-			Doc:  "Who may use it. The brain's sessions get every server ticked Brain; workers (Claude Code in a repository) every one ticked Workers.",
+			Doc:  "Who may use it. The brain's sessions get every server ticked Brain; workers (Claude Code in its own folder) every one ticked Workers.",
 			Item: &Field{Type: "string", Enum: tools.Uses, Labels: map[string]string{tools.ForBrain: "Brain", tools.ForWorkers: "Workers (Claude Code)"}}}}, f.Fields...)
 		f.Fields = append([]Field{{Key: "summary", Label: "What it is", Type: "string", Optional: true,
 			Doc: "For the assistant, in a few words: \"Spotify playback and listening history\". The Front lists the brain's services by it."}}, f.Fields...)

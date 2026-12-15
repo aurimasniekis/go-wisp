@@ -10,7 +10,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -236,42 +235,6 @@ func safe(s string) string {
 		return "_"
 	}
 	return s
-}
-
-// prepare makes the worker's directory: a clone of a named git
-// repository, a copy of a named directory, or an empty directory.
-func (m *Manager) prepare(ctx context.Context, repos map[string]string, repo, dir string) error {
-	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
-		return fmt.Errorf("worker: %w", err)
-	}
-	if repo == "" {
-		if err := os.Mkdir(dir, 0o700); err != nil {
-			return fmt.Errorf("worker: %w", err)
-		}
-		return nil
-	}
-	src, ok := repos[repo]
-	if !ok {
-		names := make([]string, 0, len(repos))
-		for n := range repos {
-			names = append(names, n)
-		}
-		if len(names) == 0 {
-			return fmt.Errorf("worker: no repository is configured; start without one (repo \"\") or add one to the brain settings (workers.repos)")
-		}
-		return fmt.Errorf("worker: unknown repository %q: use one of %s", repo, strings.Join(names, ", "))
-	}
-	if _, err := os.Stat(filepath.Join(src, ".git")); err == nil {
-		cmd := exec.CommandContext(ctx, "git", "clone", "--quiet", "--", src, dir) //nolint:gosec // a configured repository
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("worker: clone %s: %v: %s", repo, err, strings.TrimSpace(string(out)))
-		}
-		return nil
-	}
-	if err := os.CopyFS(dir, os.DirFS(src)); err != nil {
-		return fmt.Errorf("worker: copy %s: %w", repo, err)
-	}
-	return nil
 }
 
 // GiveFiles copies files into a worker's directory, under attachments/.

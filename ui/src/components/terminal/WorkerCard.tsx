@@ -145,7 +145,7 @@ export function WorkerCard({ id, maxHeight = '60vh', link = true }: { id: string
             {w && <PhaseBadge w={w} />}
             {w && w.turn > 0 && <Text size="xs" c="dimmed">turn {w.turn}</Text>}
           </Group>
-          {w && <Text size="xs" c="dimmed" title={fmtDateTime(w.started)}>started {fmtAgo(w.started)}{w.repo ? ` · ${w.repo}` : ''}</Text>}
+          {w && <Text size="xs" c="dimmed" title={fmtDateTime(w.started)}>started {fmtAgo(w.started)}</Text>}
         </Group>
         <ErrorAlert error={q.error} />
         {w && <Text size="sm" lineClamp={3}>{w.goal}</Text>}
