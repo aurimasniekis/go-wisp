@@ -20,6 +20,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- `wisp config list|get|put|delete`: one setup resource at a time from the terminal, checked like the console's.
 - MCP server checks: wisp connects to each MCP server with its secrets and lists its tools (HTTP and SSE every
   5 minutes and after a change, stdio on request). The Health page lists every server, the MCP servers page shows
   each one's state, its tools and a Test button, and a new `mcp` health check degrades when one fails.

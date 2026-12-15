@@ -238,6 +238,8 @@ the document; keys a form doesn't know are kept.
 
 - `wisp seed --setup wisp.setup.yaml` fills an empty database.
 - `wisp import` replaces the stored setup.
+- `wisp config list|get|put|delete <kind> <id>` reads and changes one resource from the terminal, with the same
+  checks as the console, recorded as by `cli`. A running `wisp serve` picks the change up when it restarts.
 - `wisp export` writes the stored setup back as YAML.
 
 The current `setup`, `personas` and `operators` tables move into the resources in one migration.

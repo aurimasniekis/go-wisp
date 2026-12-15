@@ -25,6 +25,7 @@ Usage:
   wisp version                 print the version
   wisp seed   [flags]          store a setup file in an empty database
   wisp import [flags]          replace the stored setup with a setup file
+  wisp config <command>        read and change the stored setup, one resource at a time
   wisp chat   [flags]          talk to the Front from the terminal
   wisp items  [flags]          print the stored items as JSON lines
   wisp serve  [flags]          run the console: the API and the web UI
@@ -66,6 +67,8 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		return serveCmd(ctx, args[1:], out)
 	case "openapi":
 		return openapiCmd(out)
+	case "config":
+		return configCmd(ctx, args[1:], in, out)
 	case "feedback":
 		return feedbackCmd(ctx, args[1:], out)
 	case "account":
