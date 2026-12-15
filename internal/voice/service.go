@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -328,6 +329,82 @@ func (s *Service) Greet(ctx context.Context, t Target, texts []string) (Spoken, 
 	return sp, text, err
 }
 
+// SpeakStream speaks text for a live call: a stored line whole, at once;
+// otherwise streamed, each piece of audio going to play as it arrives (the
+// first long before the whole line would be made), and the finished take
+// stored for next time. Without a streaming provider, or when the stream
+// fails before any audio, it speaks the whole line instead. play is called
+// from this goroutine; SpeakStream returns once all of it has been passed on.
+func (s *Service) SpeakStream(ctx context.Context, t Target, text string, play func(audio.PCM)) (Spoken, error) {
+	tts := s.cfg.Settings.TTS
+	if speech.Blank(speech.StripTags(text)) {
+		return Spoken{}, ErrNothingToSay
+	}
+	whole := func() (Spoken, error) {
+		sp, err := s.speak(ctx, t, text, "", "")
+		if err == nil {
+			play(sp.Line.Audio)
+		}
+		return sp, err
+	}
+	if s.stream == nil || s.line == nil {
+		return whole()
+	}
+	if _, ok, err := s.cfg.Lines.Find(ctx, tts.Voice, Key(text)); err != nil || ok || !s.tts.usable() {
+		return whole() // stored (or the side is down: whole reports it)
+	}
+	start := s.cfg.Now()
+	rctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	st, err := s.stream.SynthesizeStream(rctx)
+	if err != nil {
+		s.cfg.Log.Warn("voice: stream; speaking the whole line", "err", err)
+		return whole()
+	}
+	defer func() { _ = st.Close() }()
+	go func() {
+		if err := st.Write(rctx, text); err == nil {
+			_ = st.CloseSend(rctx)
+		}
+	}()
+	line := &speech.Line{Text: text}
+	var first time.Duration
+	for c, err := range st.Chunks(rctx) {
+		if err != nil {
+			if len(line.Audio.Samples) == 0 {
+				s.cfg.Log.Warn("voice: stream; speaking the whole line", "err", err)
+				return whole()
+			}
+			s.tts.fail(s.ttsBy, err)
+			s.problem(t, "tts", s.ttsBy, err, "cut short")
+			return Spoken{}, fmt.Errorf("voice: stream: %w", err)
+		}
+		if len(c.Audio.Samples) == 0 {
+			continue
+		}
+		if len(line.Audio.Samples) == 0 {
+			first = s.cfg.Now().Sub(start)
+			line.Audio.Rate = c.Audio.Rate
+		}
+		line.Audio.Samples = append(line.Audio.Samples, c.Audio.Samples...)
+		line.Align = append(line.Align, c.Align...)
+		play(c.Audio)
+	}
+	if len(line.Audio.Samples) == 0 {
+		return whole()
+	}
+	s.tts.ok(s.ttsBy, false)
+	s.obs.Request("tts", s.ttsBy, "ok", first)
+	s.obs.Billed(s.ttsBy, len([]rune(text)), 0)
+	sp, err := s.store(ctx, line, text, "", "", tts.Model)
+	if err != nil {
+		s.cfg.Log.Warn("voice: store a streamed take", "err", err)
+		sp = Spoken{Line: line}
+	}
+	s.spokenItemWith(t, text, sp, start, "stream", map[string]any{"first_audio_ms": first.Milliseconds()})
+	return sp, nil
+}
+
 // Store keeps a finished line (a streamed take) in the voice-line store.
 func (s *Service) Store(ctx context.Context, line *speech.Line, model string) (Spoken, error) {
 	return s.store(ctx, line, line.Text, "", "", model)
@@ -358,9 +435,18 @@ func (s *Service) play(ctx context.Context, l Line) (Spoken, error) {
 }
 
 func (s *Service) spokenItem(t Target, text string, sp Spoken, start time.Time, mode string) {
+	s.spokenItemWith(t, text, sp, start, mode, nil)
+}
+
+func (s *Service) spokenItemWith(t Target, text string, sp Spoken, start time.Time, mode string, extra map[string]any) {
 	tts := s.cfg.Settings.TTS
-	data := map[string]any{"text": text, "provider": s.ttsBy, "voice": tts.Voice, "model": tts.lineModel(), "line": sp.LineID,
+	model := tts.lineModel()
+	if mode == "stream" {
+		model = tts.Model
+	}
+	data := map[string]any{"text": text, "provider": s.ttsBy, "voice": tts.Voice, "model": model, "line": sp.LineID,
 		"audio": sp.AudioID, "cached": sp.Cached, "mode": mode, "took_ms": s.cfg.Now().Sub(start).Milliseconds()}
+	maps.Copy(data, extra)
 	if sp.Line != nil {
 		data["duration_ms"] = sp.Line.Audio.Duration().Milliseconds()
 	}

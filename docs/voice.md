@@ -70,8 +70,11 @@ second time and starts at once.
   the voice already has and lines over 160 characters are skipped. Writing costs about $0.02.
 - **What is stored:** the text as written (with tags), the key, voice, model, category, the audio, its
   character alignment (for lip sync later), duration, how often it was played and when last.
-- **Streamed takes** (calls) are stored when they finish, under the whole reply's text, so a reply that repeats
-  is served from the store next time.
+- **Streamed takes** (calls): a reply that isn't stored is streamed (`tts.model`): its audio plays as it
+  arrives, the first piece long before the whole line would be made (`first_audio_ms` on the `speech.spoken`
+  item, `mode: stream`). The finished take is stored under the reply's text, so a reply that repeats is served
+  from the store next time. Without a streaming provider, or when the stream fails before any audio, the whole
+  line is made instead.
 - **Lookup first.** Before generating, the service looks the line up. A whole-line request (voice note) that
   matches plays the stored take. A streamed reply that turns out to be a stored line (known only once the
   reply's text is complete) plays the stored take instead of the rest of the stream.

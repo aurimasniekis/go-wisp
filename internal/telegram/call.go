@@ -521,7 +521,9 @@ func (c *call) say(ctx context.Context, turn, text string) error {
 		c.sideDown("tts")
 		return errors.New("telegram: text to speech is down; the reply goes to the chat")
 	}
-	sp, err := svc.Speak(ctx, c.target(turn), text)
+	// Streamed: the reply starts playing with its first audio, not once it
+	// has all been made.
+	_, err := svc.SpeakStream(ctx, c.target(turn), text, c.play)
 	if errors.Is(err, voice.ErrNothingToSay) {
 		return nil
 	}
@@ -529,7 +531,6 @@ func (c *call) say(ctx context.Context, turn, text string) error {
 		c.sideDown("tts")
 		return err
 	}
-	c.play(sp.Line.Audio)
 	return nil
 }
 

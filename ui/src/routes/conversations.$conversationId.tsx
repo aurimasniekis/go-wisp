@@ -140,7 +140,7 @@ function callRows(s: NonNullable<ReturnType<typeof callStats>>): [string, string
   rows.push(
     [`Heard → answer playing (${s.answers.length})`, both(s.answers)],
     ['Last words → transcript', both(s.commits)],
-    ['Making the audio', both(s.tts)],
+    ['Audio starting', both(s.tts)],
   )
   return rows
 }

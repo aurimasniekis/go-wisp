@@ -117,6 +117,10 @@ func register() {
 			current.mu.Lock()
 			defer current.mu.Unlock()
 			return current.synth, nil
+		}, Stream: func(voice.TTS, string) (speech.StreamSynthesizer, error) {
+			current.mu.Lock()
+			defer current.mu.Unlock()
+			return current.synth, nil
 		}})
 		voice.RegisterSTT("test", voice.STTProvider{Recording: func(voice.STT, string) (speech.Transcriber, error) {
 			current.mu.Lock()
@@ -510,5 +514,46 @@ func TestGenerate(t *testing.T) {
 	}
 	if _, err := f.svc.Generate(ctx, voice.GenerateRequest{Category: "weather", Count: 1}, write); err == nil {
 		t.Error("an unknown category: want an error")
+	}
+}
+
+// TestSpeakStream: a new line streams, its audio passed on as it arrives,
+// and is stored with the streaming model; said again it plays whole, stored;
+// a stream that fails before any audio falls back to the whole line.
+func TestSpeakStream(t *testing.T) {
+	f := newFixture(t, settings())
+	ctx := t.Context()
+	var got []int16
+	play := func(p audio.PCM) { got = append(got, p.Samples...) }
+	sp, err := f.svc.SpeakStream(ctx, f.target(), "On it, give me a second.", play)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sp.Cached || sp.LineID == "" || len(got) == 0 || len(got) != len(sp.Line.Audio.Samples) {
+		t.Fatalf("streamed %d samples, line %+v", len(got), sp)
+	}
+	it := f.items("speech.spoken")
+	if len(it) != 1 || data(it[0])["mode"] != "stream" || data(it[0])["model"] != "m-stream" || data(it[0])["first_audio_ms"] == nil {
+		t.Fatalf("spoken %+v", it)
+	}
+	l, err := f.lines.Get(ctx, sp.LineID)
+	if err != nil || l.Model != "m-stream" {
+		t.Fatalf("stored %+v, %v", l, err)
+	}
+	got = nil
+	again, err := f.svc.SpeakStream(ctx, f.target(), "on it, give me a second", play)
+	if err != nil || !again.Cached || again.LineID != sp.LineID || len(got) == 0 {
+		t.Fatalf("again %+v, %v (%d samples)", again, err, len(got))
+	}
+
+	current.mu.Lock()
+	f.synth.Err, f.synth.FailAfter = errors.New("socket closed"), 0
+	current.mu.Unlock()
+	got = nil
+	if _, err := f.svc.SpeakStream(ctx, f.target(), "A different line.", play); err == nil {
+		t.Fatal("with the provider failing both ways: want an error")
+	}
+	if len(got) != 0 {
+		t.Fatal("played audio from a failed line")
 	}
 }

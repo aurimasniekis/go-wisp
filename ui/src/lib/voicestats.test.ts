@@ -15,9 +15,10 @@ describe('callStats', () => {
       at(9, 'speech.spoken', { took_ms: 500 }),
       at(20, 'speech.heard', { mode: 'live', commit_ms: 700 }),
       at(30, 'speech.heard', { mode: 'live' }),
-      at(32, 'speech.spoken', { took_ms: 300 }),
+      at(34, 'speech.spoken', { mode: 'stream', took_ms: 2500, first_audio_ms: 500 }),
     ])
-    expect(s).toEqual({ greeting: 2500, firstHeard: 6000, answers: [3000, 2000], commits: [900, 700], tts: [0, 500, 300] })
+    // The streamed answer was recorded at 34 s, once all of it had arrived, but started playing at 32 s.
+    expect(s).toEqual({ greeting: 2500, firstHeard: 6000, answers: [3000, 2000], commits: [900, 700], tts: [0, 500, 500] })
   })
   it('is undefined without live speech', () => {
     expect(callStats([at(0, 'speech.heard', { mode: 'whole' })])).toBeUndefined()

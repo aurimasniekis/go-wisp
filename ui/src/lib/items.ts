@@ -37,7 +37,7 @@ export function describe(it: Item): { title: string; text?: string; lang?: CodeL
       return { title: `Heard${d.simulated ? ' (simulated)' : ''}${d.provider && !d.simulated ? ` · ${str(d.provider)}` : ''}${timing}`, text: str(d.text) }
     }
     case 'speech.spoken':
-      return { title: `Spoken${d.cached ? ' (stored voice line)' : ''} · ${str(d.provider)}${d.voice ? ` · voice ${str(d.voice)}` : ''}${typeof d.took_ms === 'number' ? ` · ${fmtMs(d.took_ms)}` : ''}`, text: str(d.text) }
+      return { title: `Spoken${d.cached ? ' (stored voice line)' : str(d.mode) === 'stream' ? ' (streamed)' : ''} · ${str(d.provider)}${d.voice ? ` · voice ${str(d.voice)}` : ''}${typeof d.first_audio_ms === 'number' ? ` · first audio ${fmtMs(d.first_audio_ms)}` : ''}${typeof d.took_ms === 'number' ? ` · ${typeof d.first_audio_ms === 'number' ? 'all ' : ''}${fmtMs(d.took_ms)}` : ''}`, text: str(d.text) }
     case 'speech.problem':
       return { title: `Speech problem · ${str(d.side) === 'tts' ? 'text to speech' : 'speech to text'}${d.provider ? ` · ${str(d.provider)}` : ''}`, text: `${str(d.error)}${d.action ? ` (${str(d.action)})` : ''}` }
     case 'telegram.message':
