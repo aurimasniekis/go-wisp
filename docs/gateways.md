@@ -20,8 +20,12 @@ setup, the Front, the brain and the hub, with deliveries routed to the gateways 
 
 ## Web chat
 
-The console's **Chat** page talks to an operator's live assistant on `web_chat` (channel `web`): the same
-assistant, brain and memory as Telegram, not the playground's.
+The console's **chat** talks to an operator's live assistant on `web_chat` (channel `web`): the same assistant,
+brain and memory as Telegram, not the playground's. It is a messenger on every page: a bubble at the bottom right
+(counting the answers that came while it was closed) opens a window there. The window resizes from its top and left
+edges and its top-left corner, takes the whole screen on a phone, and minimizes with Esc. It keeps its size, its
+operator (a menu when there are several) and its channel (web chat, or API: what programs see) across pages and
+reloads. An old `/chat` link opens it.
 
 - `POST /api/v1/chat/{operator}/messages {text, files}` adds the message and returns it at once; the turn runs after,
   so a slow turn doesn't hold the request. Its answers, and anything the persona sends on `web_chat` later (a

@@ -38,6 +38,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Changed
 
+- The web chat is now a messenger on every page instead of a Chat page. A bubble at the bottom right counts new answers and opens a window there that resizes from its edges, fills the screen on a phone and remembers its size, operator and channel. An old `/chat` link opens it.
 - Workers always start in a fresh empty folder and clone or fetch what their job needs there. Repositories are gone: the brain settings' `workers.repos`, `start_worker`'s `repo` argument and a worker's `repo`. The brain had read `repo` as a GitHub repository, and the start was refused.
 - Worker terminals are 120×40 instead of 200×50. Older recordings keep their own size.
 - With workers, the brain coordinates: it calls the operator's services (MCP) itself and hands what they don't cover (web lookups, research, writing, code, files, commands) to a worker. Workers run on Opus 5.5 (`claude-opus-5-5`) unless the brain settings' `workers.model` names another.

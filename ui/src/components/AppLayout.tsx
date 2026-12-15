@@ -8,6 +8,7 @@ import { auth } from '@/api/auth'
 import { useFeedback, useMe } from '@/api/queries'
 import { onPath, visibleHubs, visibleNav } from '@/lib/nav'
 import { useWatch, type LiveState } from '@/lib/watch'
+import { ChatDock } from './chat/ChatDock'
 import { Logo } from './Logo'
 import { StepUpModal } from './StepUpModal'
 
@@ -137,7 +138,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
         </AppShell.Section>
       </AppShell.Navbar>
 
-      <AppShell.Main>{children}</AppShell.Main>
+      {/* Room below the page for the chat bubble. */}
+      <AppShell.Main pb={96}>{children}</AppShell.Main>
+      <ChatDock />
       <StepUpModal />
     </AppShell>
   )

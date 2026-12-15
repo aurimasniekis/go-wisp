@@ -481,12 +481,12 @@ The UI uses go-spaceman's stack with go-orbit's colours.
 **Layout:**
 
 - **Shell:** go-spaceman's: a slim top bar (live-feed badge, scheme toggle, account menu) and a collapsible
-  sidebar.
+  sidebar. On every page, the chat: a messenger bubble at the bottom right that opens a resizable window, talking
+  to an operator's live assistant ([gateways.md](gateways.md#web-chat)).
 - **Navigation:**
   - Overview;
   - Conversations;
   - Feedback, with a count of open feedback;
-  - Chat: the web chat with an operator's live assistant ([gateways.md](gateways.md#web-chat));
   - Playground;
   - Brain: what the brain did, has planned and is doing:
     - the period's numbers (24 hours, 7 days or 30 days, `GET /brain/stats`): sessions by origin, turns with

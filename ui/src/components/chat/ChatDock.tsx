@@ -1,0 +1,270 @@
+import { ActionIcon, Box, Group, Indicator, Menu, Paper, Text, Textarea, Tooltip, UnstyledButton } from '@mantine/core'
+import { useLocalStorage, useMediaQuery } from '@mantine/hooks'
+import { IconCheck, IconChevronDown, IconDots, IconMessageCircle, IconMinus, IconSend } from '@tabler/icons-react'
+import { useMutation } from '@tanstack/react-query'
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { api, unwrap, type Schemas } from '@/api/client'
+import { useResources } from '@/api/queries'
+import { API_PREFIX } from '@/api/session'
+import { ErrorAlert } from '@/components/ErrorAlert'
+import { AttachButton, filesClasses, MessageFiles, PendingChips, useDrop } from '@/components/files/Files'
+import { pastedFiles, useAttachments } from '@/components/files/useAttachments'
+import { fmtTime } from '@/lib/format'
+import { useTabVisible } from '@/lib/useTabVisible'
+import classes from './ChatDock.module.css'
+
+type Message = Schemas['WebchatMessage']
+type Conn = 'connecting' | 'live' | 'down'
+export type Source = 'web_chat' | 'api'
+
+/** Where the chat window is and what it shows, kept across pages and reloads. */
+export interface DockState {
+  open: boolean
+  w: number
+  h: number
+  operator?: string
+  source: Source
+}
+
+export const DOCK_KEY = 'wisp.chat'
+const DEFAULT: DockState = { open: false, w: 380, h: 560, source: 'web_chat' }
+const MIN_W = 320
+const MIN_H = 360
+
+/** The chat window's state; every caller shares it (and a /chat link opens it). */
+export function useDock() {
+  return useLocalStorage<DockState>({ key: DOCK_KEY, defaultValue: DEFAULT, getInitialValueInEffect: false })
+}
+
+/** The operator's web chat as it arrives: the stream sends what this server keeps, then each new line. */
+function useChat(operator: string | null, source: Source) {
+  const [msgs, setMsgs] = useState<Message[]>([])
+  const [conn, setConn] = useState<Conn>('connecting')
+  const visible = useTabVisible()
+  const last = useRef(0)
+  useEffect(() => {
+    setMsgs([])
+    last.current = 0
+  }, [operator, source])
+  useEffect(() => {
+    if (!operator || !visible || typeof EventSource === 'undefined') return
+    const es = new EventSource(`${API_PREFIX}/chat/${encodeURIComponent(operator)}/stream?source=${source}&after=${last.current}`)
+    es.onopen = () => setConn('live')
+    es.onerror = () => setConn(es.readyState === EventSource.CLOSED ? 'down' : 'connecting')
+    es.addEventListener('message', (ev) => {
+      const m = JSON.parse((ev as MessageEvent<string>).data) as Message
+      if (m.seq <= last.current) return
+      last.current = m.seq
+      setMsgs((all) => [...all, m])
+    })
+    return () => es.close()
+  }, [operator, source, visible])
+  return { msgs, conn }
+}
+
+function Line({ m, operator, first }: { m: Message; operator: string; first: boolean }) {
+  if (m.from === 'system') return <div className={classes.sys}>{m.text}</div>
+  const mine = m.from === 'operator'
+  return (
+    <div className={`${classes.row} ${mine ? classes.mine : ''} ${first ? classes.first : ''}`}>
+      <Tooltip label={`${fmtTime(m.at)}${mine && m.by ? ` · ${m.by}` : ''}${m.kind === 'send' ? ' · on its own' : ''}`} position={mine ? 'left' : 'right'} openDelay={400}>
+        <div className={mine ? classes.me : classes.it}>
+          <MessageFiles operator={operator} files={m.files} />
+          {m.text && <Text size="sm" className={classes.text}>{m.text}</Text>}
+        </div>
+      </Tooltip>
+    </div>
+  )
+}
+
+/** Dragging the window's top or left edge (or its top-left corner) resizes it; it stays anchored bottom right. */
+function useResize(state: DockState, set: (s: DockState) => void) {
+  return (edges: { x: boolean; y: boolean }) => (e: ReactPointerEvent) => {
+    e.preventDefault()
+    const start = { x: e.clientX, y: e.clientY, w: state.w, h: state.h }
+    const move = (ev: PointerEvent) => {
+      const maxW = window.innerWidth - 32
+      const maxH = window.innerHeight - 72
+      set({
+        ...state,
+        w: edges.x ? Math.round(Math.min(maxW, Math.max(MIN_W, start.w + start.x - ev.clientX))) : state.w,
+        h: edges.y ? Math.round(Math.min(maxH, Math.max(MIN_H, start.h + start.y - ev.clientY))) : state.h,
+      })
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      document.body.style.userSelect = ''
+    }
+    document.body.style.userSelect = 'none'
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+}
+
+/**
+ * The web chat as a messenger: a bubble at the bottom right of every page that opens a window, resizable from its
+ * top and left edges, talking to an operator's live assistant on web_chat (docs/gateways.md, "Web chat"). While it is
+ * closed the bubble counts the answers that came.
+ */
+export function ChatDock() {
+  const [state, setState] = useDock()
+  const mobile = useMediaQuery('(max-width: 48em)') ?? false
+  const operators = useResources('operator')
+  const operator = (state.operator && operators.data?.some((o) => o.id === state.operator) ? state.operator : operators.data?.[0]?.id) ?? null
+  const { msgs, conn } = useChat(operator, state.source)
+  const [seen, setSeen] = useState(0)
+  const lastSeq = msgs.length ? msgs[msgs.length - 1].seq : 0
+  // What came while the window was closed; the first load counts as read.
+  const loaded = useRef(false)
+  useEffect(() => {
+    if (!loaded.current && msgs.length) {
+      loaded.current = true
+      setSeen(lastSeq)
+    }
+  }, [msgs.length, lastSeq])
+  useEffect(() => {
+    if (state.open) setSeen(lastSeq)
+  }, [state.open, lastSeq])
+  const unread = state.open ? 0 : msgs.filter((m) => m.seq > seen && m.from !== 'operator').length
+
+  const [text, setText] = useState('')
+  const end = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (state.open) end.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [msgs.length, state.open])
+  useEffect(() => {
+    if (state.open) input.current?.focus()
+  }, [state.open])
+  const files = useAttachments(operator, state.source)
+  const drop = useDrop(files.add, !!operator)
+  const send = useMutation({
+    mutationFn: async (t: string) =>
+      unwrap(await api.POST('/chat/{operator}/messages', { params: { path: { operator: operator! } }, body: { text: t, source: state.source, files: files.ids.length ? files.ids : undefined } })),
+    onSuccess: () => {
+      setText('')
+      files.clear()
+    },
+  })
+  const waiting = msgs.length > 0 && msgs[msgs.length - 1].from === 'operator'
+  const canSend = !!operator && (!!text.trim() || files.ids.length > 0) && !files.uploading && !send.isPending
+  const submit = () => canSend && send.mutate(text.trim())
+  const resize = useResize(state, setState)
+  const set = (patch: Partial<DockState>) => setState({ ...state, ...patch })
+
+  if (!state.open) {
+    return (
+      <Box className={classes.launcher}>
+        <Indicator label={unread} size={18} color="urgent" disabled={unread === 0} offset={6}>
+          <Tooltip label="Chat with the assistant" position="left">
+            <ActionIcon size={56} radius="xl" variant="filled" aria-label={unread ? `Open the chat, ${unread} new` : 'Open the chat'} onClick={() => set({ open: true })} className={classes.bubble}>
+              <IconMessageCircle size={28} />
+            </ActionIcon>
+          </Tooltip>
+        </Indicator>
+      </Box>
+    )
+  }
+
+  const status = conn === 'live' ? 'connected' : conn === 'down' ? 'disconnected' : 'connecting'
+  return (
+    <Paper shadow="xl" withBorder radius={mobile ? 0 : 'lg'} className={`${classes.window} ${drop.over ? filesClasses.drop : ''}`} component="section" aria-label="Web chat"
+      style={mobile ? undefined : { width: state.w, height: state.h }} data-mobile={mobile || undefined} {...drop.props}
+      onKeyDown={(e) => { if (e.key === 'Escape') set({ open: false }) }}>
+      {!mobile && (
+        <>
+          <div className={classes.edgeTop} onPointerDown={resize({ x: false, y: true })} aria-hidden />
+          <div className={classes.edgeLeft} onPointerDown={resize({ x: true, y: false })} aria-hidden />
+          <div className={classes.corner} onPointerDown={resize({ x: true, y: true })} aria-hidden />
+        </>
+      )}
+      <Group className={classes.header} justify="space-between" wrap="nowrap" gap="xs">
+        <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
+          <Indicator position="bottom-end" size={9} offset={4} color={conn === 'live' ? 'location' : conn === 'down' ? 'urgent' : 'gray'} withBorder>
+            <div className={classes.avatar}><IconMessageCircle size={18} /></div>
+          </Indicator>
+          <Box style={{ minWidth: 0 }}>
+            <Menu position="bottom-start" disabled={(operators.data?.length ?? 0) < 2}>
+              <Menu.Target>
+                <UnstyledButton aria-label="Operator">
+                  <Group gap={4} wrap="nowrap">
+                    <Text size="sm" fw={600} truncate>{operator ?? 'No operator'}</Text>
+                    {(operators.data?.length ?? 0) > 1 && <IconChevronDown size={12} />}
+                  </Group>
+                </UnstyledButton>
+              </Menu.Target>
+              <Menu.Dropdown>
+                {operators.data?.map((o) => (
+                  <Menu.Item key={o.id} onClick={() => set({ operator: o.id })} rightSection={o.id === operator ? <IconCheck size={14} /> : undefined}>{o.id}</Menu.Item>
+                ))}
+              </Menu.Dropdown>
+            </Menu>
+            <Text size="xs" c="dimmed" truncate>{state.source === 'api' ? 'API channel' : 'Web chat'} · {status}</Text>
+          </Box>
+        </Group>
+        <Group gap={2} wrap="nowrap">
+          <Menu position="bottom-end" width={240}>
+            <Menu.Target>
+              <ActionIcon variant="subtle" color="gray" aria-label="Chat options"><IconDots size={16} /></ActionIcon>
+            </Menu.Target>
+            <Menu.Dropdown>
+              <Menu.Label>Channel</Menu.Label>
+              <Menu.Item onClick={() => set({ source: 'web_chat' })} rightSection={state.source === 'web_chat' ? <IconCheck size={14} /> : undefined}>Web chat</Menu.Item>
+              <Menu.Item onClick={() => set({ source: 'api' })} rightSection={state.source === 'api' ? <IconCheck size={14} /> : undefined}>API (what programs see)</Menu.Item>
+              {!mobile && (
+                <>
+                  <Menu.Divider />
+                  <Menu.Item onClick={() => set({ w: DEFAULT.w, h: DEFAULT.h })}>Reset the size</Menu.Item>
+                </>
+              )}
+            </Menu.Dropdown>
+          </Menu>
+          <Tooltip label="Minimize (Esc)">
+            <ActionIcon variant="subtle" color="gray" aria-label="Minimize the chat" onClick={() => set({ open: false })}><IconMinus size={16} /></ActionIcon>
+          </Tooltip>
+        </Group>
+      </Group>
+      <Box className={classes.lines} role="log" aria-label="Chat messages">
+        <ErrorAlert error={operators.error} />
+        {msgs.length === 0 && (
+          <Text size="sm" c="dimmed" ta="center" mt="xl" px="md">
+            Talk to {operator ?? 'the'} assistant: the same assistant, brain and memory as on Telegram. What is said here is kept until wisp restarts, and in the conversations.
+          </Text>
+        )}
+        {msgs.map((m, i) => <Line key={m.seq} m={m} operator={operator!} first={i === 0 || msgs[i - 1].from !== m.from} />)}
+        {waiting && (
+          <div className={classes.row}>
+            <div className={`${classes.it} ${classes.typing}`} aria-label="The assistant is thinking…"><span /><span /><span /></div>
+          </div>
+        )}
+        <div ref={end} />
+      </Box>
+      <Box className={classes.composer}>
+        <ErrorAlert error={send.error} />
+        <PendingChips items={files.items} onRemove={files.remove} />
+        <Group gap={4} align="flex-end" wrap="nowrap">
+          <AttachButton onFiles={files.add} disabled={!operator} />
+          <Textarea ref={input} aria-label="Message" placeholder="Aa" autosize minRows={1} maxRows={6} radius="xl" style={{ flex: 1 }} value={text}
+            onChange={(e) => setText(e.currentTarget.value)}
+            onPaste={(e) => {
+              const f = pastedFiles(e)
+              if (f.length) {
+                e.preventDefault()
+                files.add(f)
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault()
+                submit()
+              }
+            }} />
+          <ActionIcon size={36} radius="xl" variant={canSend ? 'filled' : 'subtle'} aria-label="Send" disabled={!canSend} loading={send.isPending} onClick={submit}>
+            <IconSend size={18} />
+          </ActionIcon>
+        </Group>
+      </Box>
+    </Paper>
+  )
+}

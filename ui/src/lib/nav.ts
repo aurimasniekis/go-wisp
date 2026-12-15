@@ -1,10 +1,10 @@
 import {
-  IconActivity, IconBrain, IconBrandTelegram, IconHeartbeat, IconMicrophone, IconFlask, IconLayoutDashboard, IconMessageCircle, IconMessages, IconMessageStar, IconAdjustments, IconShieldLock, IconListDetails, IconTerminal2,
+  IconActivity, IconBrain, IconBrandTelegram, IconHeartbeat, IconMicrophone, IconFlask, IconLayoutDashboard, IconMessages, IconMessageStar, IconAdjustments, IconShieldLock, IconListDetails, IconTerminal2,
 } from '@tabler/icons-react'
 import type { Me } from '@/api/client'
 
 export type Path =
-  | '/' | '/conversations' | '/feedback' | '/chat' | '/playground' | '/brain' | '/workers' | '/voice' | '/telegram' | '/health' | '/audit'
+  | '/' | '/conversations' | '/feedback' | '/playground' | '/brain' | '/workers' | '/voice' | '/telegram' | '/health' | '/audit'
   | '/operators' | '/personas' | '/front' | '/brain-settings' | '/sources' | '/status' | '/phrases' | '/prompts'
   | '/mcp-servers' | '/routines' | '/settings'
   | '/accounts' | '/tokens' | '/secrets' | '/sso-providers'
@@ -44,7 +44,6 @@ export const nav: NavItem[] = [
   { to: '/', label: 'Overview', icon: IconLayoutDashboard },
   { to: '/conversations', label: 'Conversations', icon: IconMessages },
   { to: '/feedback', label: 'Feedback', icon: IconMessageStar, feedbackBadge: true },
-  { to: '/chat', label: 'Chat', icon: IconMessageCircle },
   { to: '/playground', label: 'Playground', icon: IconFlask },
   { to: '/brain', label: 'Brain', icon: IconBrain },
   { to: '/workers', label: 'Workers', icon: IconTerminal2 },
