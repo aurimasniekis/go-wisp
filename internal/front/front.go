@@ -142,6 +142,9 @@ type Output struct {
 	Turn       string
 	Deliveries []Delivery
 	Tasks      []Task
+	// Hangup are the live sources (calls) to end once the deliveries have
+	// gone out.
+	Hangup []string
 	// Problems lists what stayed wrong after the retries.
 	Problems []string
 }
@@ -716,6 +719,20 @@ func (f *Front) inspect(t *turn, blocks []Block) []string {
 	return retry
 }
 
+// onLiveCall says whether a block answers a message from an active live
+// source, on that source when it is a reply.
+func (f *Front) onLiveCall(t *turn, b Block) bool {
+	m, ok := t.msgs[b.Re]
+	if !ok {
+		return false
+	}
+	src, _ := f.cfg.Catalog.Source(m.Source)
+	if !src.Live || !f.live[src.ID] {
+		return false
+	}
+	return b.Kind == KindNone || b.Kind == KindReply && b.Target == src.ID
+}
+
 // shortIDs are the session's short ids so far.
 func (f *Front) shortIDs() map[string]bool {
 	ids := map[string]bool{}
@@ -798,6 +815,8 @@ func (f *Front) blockProblem(t *turn, b Block) string {
 	switch {
 	case !isMsg && !isNote:
 		return tag + ": no message or note in this turn has that id"
+	case b.Hangup && !f.onLiveCall(t, b):
+		return tag + `: hangup="yes" only answers a message from a call that is still on, with a reply on that call or a none`
 	case b.Kind == KindNone:
 		return ""
 	case b.Kind == KindTask:
@@ -928,6 +947,10 @@ func (f *Front) apply(t *turn, b Block, out *Output) {
 		data["kind"], data["target"] = d.Kind, d.Target
 		item.Source = d.Target
 		out.Deliveries = append(out.Deliveries, d)
+	}
+	if b.Hangup && isMsg && !slices.Contains(out.Hangup, msg.Source) {
+		out.Hangup = append(out.Hangup, msg.Source)
+		data["hangup"] = true
 	}
 	item.Data = data
 	f.emit(item)

@@ -569,6 +569,22 @@ func (g *Gateway) Deliver(ctx context.Context, op persona.Operator, d front.Deli
 	return fmt.Errorf("telegram: unknown source %q", d.Target)
 }
 
+// Hangup ends the operator's call once what is playing in it has been
+// heard: the Front's goodbye.
+func (g *Gateway) Hangup(_ context.Context, op persona.Operator, source, _ string) error {
+	if source != SourceCall && source != SourceVideoCall {
+		return fmt.Errorf("telegram: %q is not a call", source)
+	}
+	g.mu.Lock()
+	c := g.byOp[op.ID]
+	g.mu.Unlock()
+	if c == nil {
+		return ErrNoCall
+	}
+	go c.hangupAfterPlaying("the assistant hung up") //nolint:gosec // on the call's own context: it outlives the turn that asked
+	return nil
+}
+
 func (g *Gateway) send(ctx context.Context, op persona.Operator, source, turn, text string) error {
 	user, ok := g.userID(op.ID)
 	if !ok {

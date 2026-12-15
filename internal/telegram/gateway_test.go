@@ -577,6 +577,35 @@ func TestCallGreeting(t *testing.T) {
 	}
 }
 
+// TestCallHangup: the assistant ends the call after its goodbye has played.
+func TestCallHangup(t *testing.T) {
+	rec := speechtest.NewRecognizer("tgtest", speechtest.Session{})
+	synth := &speechtest.Synthesizer{Rate: 16000}
+	f := newGateway(t, voiceFor(t, both(), synth, rec))
+	m := f.connect(t)
+	op := f.a.Operators()[0]
+	if err := f.g.Deliver(t.Context(), op, front.Delivery{Kind: front.KindReply, Target: SourceCall, Text: "Bye, drive safe."}, "turn-x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.g.Hangup(t.Context(), op, SourceCall, "turn-x"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the hang-up", func() bool { st := f.callStates(); return len(st) > 0 && st[len(st)-1] == "ended" })
+	if m.loudFrames() == 0 {
+		t.Fatal("hung up before the goodbye played")
+	}
+	ended := f.a.itemsOf("telegram.call")
+	if r := data(ended[len(ended)-1])["reason"]; r != "the assistant hung up" {
+		t.Fatalf("reason %v", r)
+	}
+	if d := f.client.snapshot().discarded; len(d) != 1 {
+		t.Fatalf("discarded %v", d)
+	}
+	if err := f.g.Hangup(t.Context(), op, SourceCall, ""); !errors.Is(err, ErrNoCall) {
+		t.Fatalf("no call: %v", err)
+	}
+}
+
 func TestCallTextToSpeechDown(t *testing.T) {
 	rec := speechtest.NewRecognizer("tgtest", speechtest.Session{Steps: []speechtest.Step{
 		{Event: speech.Event{Kind: speech.Final, Text: "hello"}, AfterWrites: 1},

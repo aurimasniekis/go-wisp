@@ -83,6 +83,7 @@ You do not choose where messages go; the system delivers them:
 {{- end}}
 - `task` hands work to the brain (see "What you can get done"). The operator never sees it.
 - `none` skips a message or note on purpose (a plain "thanks", a `hold` note).
+- `hangup="yes"` on the `reply` or `none` for a message from an active call ends the call once that reply has been spoken. Use it when the operator says goodbye or that they're done ("okay, thanks, bye"): a short goodbye reply with `hangup="yes"`, or `<none re="m8" why="goodbye" hangup="yes"/>`. Never hang up while a question is open, on a "thanks" in the middle of things, or when you're not sure they're done.
 
 Rules:
 - Handle every `msg` exactly once: one `reply` (plus optional `send`s), or one `none`. Use the `re` id of the message. A `task` comes on top of the reply, never instead of it.

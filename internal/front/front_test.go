@@ -331,6 +331,30 @@ func TestGreeted(t *testing.T) {
 	}
 }
 
+// TestHangup: a goodbye on an active call ends it; hangup on a chat
+// message is sent back.
+func TestHangup(t *testing.T) {
+	t.Parallel()
+	f, s, _ := newFront(t, front.Declared,
+		`<reply to="telegram_call" re="m1" hangup="yes">Bye, drive safe.</reply>`,
+		`<none re="m2" why="thanks" hangup="yes"/>`,
+		`<none re="m2" why="thanks"/>`)
+	out, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("c1", "telegram_call", "okay thanks, bye")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Deliveries) != 1 || out.Deliveries[0].Target != "telegram_call" || !slices.Equal(out.Hangup, []string{"telegram_call"}) {
+		t.Fatalf("goodbye: %+v", out)
+	}
+	out, err = f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("t1", "telegram_chat", "thanks")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Hangup) != 0 || !strings.Contains(s.last(), "<retry>") || !strings.Contains(s.last(), "hangup") {
+		t.Fatalf("hangup on a chat: %+v\n%s", out, s.last())
+	}
+}
+
 func TestImplied(t *testing.T) {
 	t.Parallel()
 	f, _, _ := newFront(t, front.Implied,

@@ -36,6 +36,9 @@ type Block struct {
 	// Bubble is the optional desktop speech bubble of a reply.
 	Bubble    string `json:"bubble,omitempty"`
 	HasBubble bool   `json:"has_bubble,omitempty"`
+	// Hangup ends the live call the message came from, once the reply has
+	// been spoken (on a reply or a none).
+	Hangup bool `json:"hangup,omitempty"`
 }
 
 // AllText returns the text and the bubble.
@@ -64,10 +67,10 @@ var (
 	bubbleRe  = regexp.MustCompile(`(?s)<bubble>(.*?)</bubble>`)
 	knownTags = map[string]bool{KindReply: true, KindSend: true, KindCall: true, KindNone: true, KindTask: true}
 	allowed   = map[string][]string{
-		KindReply: {"to", "re", "as"},
+		KindReply: {"to", "re", "as", "hangup"},
 		KindSend:  {"to", "re", "as"},
 		KindCall:  {"via", "re"},
-		KindNone:  {"re", "why"},
+		KindNone:  {"re", "why", "hangup"},
 		KindTask:  {"re", "ability", "thread", "as"},
 	}
 )
@@ -131,6 +134,8 @@ func Parse(out string) Parsed {
 			case "ability": // an older prompt's; ignored
 			case "thread":
 				b.Thread = val
+			case "hangup":
+				b.Hangup = strings.EqualFold(val, "yes") || strings.EqualFold(val, "true")
 			}
 			if !slices.Contains(allowed[name], key) {
 				r.Errors = append(r.Errors, fmt.Sprintf("<%s> has unexpected attribute %s", name, key))

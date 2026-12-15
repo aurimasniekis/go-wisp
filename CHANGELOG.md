@@ -52,6 +52,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- The assistant can end a call: when the operator says goodbye, the Front marks its answer `hangup="yes"` and the call ends once the goodbye has played.
 - A call greets the operator 2.5 s after it connects, unless they speak first, with one of the persona's `lines.greetings` (the base has three plain ones), played from the voice-line store once made; the Front is told what it said and doesn't greet again. Before, a call stayed silent until the operator spoke.
 - Call timings on a call's conversation page: connected → greeting and → first words heard, heard → answer playing, last words → transcript, and making the audio. A call's transcripts and state now belong to its conversation and show inside the turn they started.
 - Tool calls' inputs and outputs and items' raw records show as a JSON tree you can fold, or as formatted JSON, with a copy button. JSON inside a tool's text result is opened too, and the Steps table sums a tool's output up by its keys instead of printing it whole.

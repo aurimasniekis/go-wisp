@@ -363,6 +363,33 @@ func (m *Manager) route(ctx context.Context, operator string, out front.Output) 
 			m.problem(r, out.Turn, alt, err)
 		}
 	}
+	for _, source := range out.Hangup {
+		if err := m.hangup(ctx, r, source, out.Turn); err != nil {
+			m.problem(r, out.Turn, front.Delivery{Kind: "hangup", Target: source}, err)
+		}
+	}
+}
+
+// HangingUp is a gateway that can end a live source (a call) itself.
+type HangingUp interface {
+	// Hangup ends the operator's call on source once what is playing has
+	// been heard.
+	Hangup(ctx context.Context, op persona.Operator, source, turn string) error
+}
+
+func (m *Manager) hangup(ctx context.Context, r *run, source, turn string) error {
+	src, ok := r.a.Catalog.Source(source)
+	if !ok {
+		return fmt.Errorf("unknown source %q", source)
+	}
+	m.mu.Lock()
+	g := m.gateways[src.Channel]
+	m.mu.Unlock()
+	h, ok := g.(HangingUp)
+	if !ok {
+		return fmt.Errorf("the %s gateway can't hang up", src.Channel)
+	}
+	return h.Hangup(ctx, r.a.Operator, source, turn)
 }
 
 var errNoGateway = errors.New("no gateway runs for this channel")

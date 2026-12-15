@@ -148,8 +148,9 @@ function workerTitle(d: Record<string, unknown>): string {
 export function blockTitle(d: Record<string, unknown>): string {
   const kind = str(d.kind)
   if (kind === 'task') return `Task for the brain${d.ability ? ` (${str(d.ability)})` : ''}`
-  if (kind === 'none') return 'No reply'
-  return `${kind || 'block'}${d.target ? ` → ${str(d.target)}` : ''}`
+  const end = d.hangup ? ', then hung up' : ''
+  if (kind === 'none') return `No reply${end}`
+  return `${kind || 'block'}${d.target ? ` → ${str(d.target)}` : ''}${end}`
 }
 
 /** mcp__server__tool reads as server · tool. */

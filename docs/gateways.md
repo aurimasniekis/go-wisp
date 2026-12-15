@@ -143,7 +143,9 @@ reason). Operators that could not be found are listed on the console page.
 - **Outgoing call** (a `call` delivery via `telegram_call`): the account calls the operator; when the call
   connects, the delivery's text is the opening line. Unanswered after `ring_timeout` (45 s), the text goes to the
   chat instead.
-- **Hanging up:** either side; the source stops being live and the conversation notes it. A call that fails
+- **Hanging up:** either side; the source stops being live and the conversation notes it. The assistant hangs
+  up when the Front marks its answer to a goodbye with `hangup="yes"` (`Output.Hangup`): the call ends once that
+  reply has played, plus 0.8 s, with the reason "the assistant hung up". A call that fails
   to connect becomes a problem item.
 - **Files** (photos, documents, audio, video, animations): see [Files](#files).
 - **Voice notes** in are transcribed and passed on as `telegram_voice` messages; out they are spoken and sent

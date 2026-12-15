@@ -583,6 +583,38 @@ func (c *call) player() {
 	}
 }
 
+// hangupAfter is how long a call stays up after its last line has played,
+// so the line isn't cut off at the other end.
+const hangupAfter = 800 * time.Millisecond
+
+// hangupAfterPlaying ends the call once what is queued has played (at most
+// a minute's wait).
+func (c *call) hangupAfterPlaying(reason string) {
+	deadline := time.Now().Add(time.Minute)
+	for {
+		c.mu.Lock()
+		left, ended := len(c.queue), c.ended
+		c.mu.Unlock()
+		if ended {
+			return
+		}
+		if left == 0 || time.Now().After(deadline) {
+			break
+		}
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	select {
+	case <-c.ctx.Done():
+		return
+	case <-time.After(hangupAfter):
+	}
+	c.hangup(context.Background(), reason)
+}
+
 // hangup ends the call from this side.
 func (c *call) hangup(ctx context.Context, reason string) {
 	c.mu.Lock()
