@@ -4,17 +4,19 @@ import {
   flexRender, getCoreRowModel, getFilteredRowModel, getSortedRowModel, useReactTable,
   type ColumnDef, type Row, type SortingState,
 } from '@tanstack/react-table'
-import type { ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { useView } from '@/lib/viewPrefs'
 
 export type { ColumnDef } from '@tanstack/react-table'
+
+const NO_SORT: SortingState = []
 
 /**
  * A sortable, filterable table (SM-UI-001: TanStack Table on Mantine). Column headers sort on click or Enter and
  * announce their order (aria-sort); the filter matches every column's text. The sort order and filter text are view
  * preferences kept per `view` (lib/viewPrefs, TanStack Store).
  */
-export function DataTable<T>({ view, data, columns, empty, filterLabel, onRowClick, rowLabel, getRowId, defaultSort = [], toolbar, caption }: {
+export function DataTable<T>({ view, data, columns, empty, filterLabel, onRowClick, rowLabel, getRowId, defaultSort = NO_SORT, toolbar, caption }: {
   view: string
   data: T[]
   // column value types vary per column
@@ -31,10 +33,18 @@ export function DataTable<T>({ view, data, columns, empty, filterLabel, onRowCli
   caption?: string
 }) {
   const [prefs, setPrefs] = useView(view, { sort: defaultSort, filter: '' })
+  // The table recomputes its rows when the sort's identity changes: keep it while its contents are the same, since
+  // callers pass defaults inline.
+  const sortKey = JSON.stringify(prefs.sort)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const sorting = useMemo(() => prefs.sort, [sortKey])
   const table = useReactTable({
     data, columns, getRowId,
-    state: { sorting: prefs.sort, globalFilter: prefs.filter },
-    onSortingChange: (u) => setPrefs({ sort: typeof u === 'function' ? u(prefs.sort) : u }),
+    state: { sorting, globalFilter: prefs.filter },
+    // There are no pages: without this, every recomputed row model queues a page reset, a state update and so
+    // another render, which loops while the data or sort keep changing identity (it froze the tab).
+    autoResetPageIndex: false,
+    onSortingChange: (u) => setPrefs({ sort: typeof u === 'function' ? u(sorting) : u }),
     onGlobalFilterChange: (u) => setPrefs({ filter: String(typeof u === 'function' ? u(prefs.filter) : u ?? '') }),
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),

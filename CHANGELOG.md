@@ -6,6 +6,11 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+### Fixed
+
+- The conversations list could freeze the browser tab, on opening it or a conversation: tables queued a page
+  reset on every recomputed row model, which re-rendered them in a loop. Tables have no pages, so that's off.
+
 ### Added
 
 - Deepgram speech to text ([docs/voice.md](docs/voice.md)), with go-x `deepgram`: live for calls and batch for

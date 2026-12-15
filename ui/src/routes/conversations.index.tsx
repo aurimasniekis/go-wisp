@@ -1,5 +1,6 @@
 import { Button, Center, Chip, Group, Select, Text, Tooltip } from '@mantine/core'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { useMemo } from 'react'
 import type { Conversation } from '@/api/client'
 import { useConversations, useResources, type ConversationFilters } from '@/api/queries'
 import { ConversationBadges } from '@/components/conversation/ConversationBadges'
@@ -54,7 +55,7 @@ function Conversations() {
   const q = useConversations(filters)
   const operators = useResources('operator').data ?? []
   const sources = useResources('source').data ?? []
-  const rows = q.data?.pages.flatMap((p) => p.items) ?? []
+  const rows = useMemo(() => q.data?.pages.flatMap((p) => p.items) ?? [], [q.data])
   const any = Object.values(filters).some((v) => v !== undefined)
 
   return (
