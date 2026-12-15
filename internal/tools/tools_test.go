@@ -97,7 +97,7 @@ func TestCheck(t *testing.T) {
 		t.Error(err)
 	}
 	err := set.Check("brain", []string{"orbit", "calendar", "orbit"})
-	if err == nil || !strings.Contains(err.Error(), `"calendar" is not in the mcp section`) || !strings.Contains(err.Error(), `"orbit" is listed twice`) {
+	if err == nil || !strings.Contains(err.Error(), `"calendar", which doesn't exist`) || !strings.Contains(err.Error(), `"orbit" twice`) {
 		t.Errorf("err = %v", err)
 	}
 }

@@ -137,8 +137,24 @@ func (c *Checker) CheckAll(ctx context.Context) {
 		next[name] = c.check(ctx, d, name, s)
 	}
 	c.mu.Lock()
+	prev := c.last
 	c.last = next
 	c.mu.Unlock()
+	for name, r := range next {
+		c.logChange(prev[name], r)
+	}
+}
+
+// logChange logs a server's state when it changes.
+func (c *Checker) logChange(prev, r Result) {
+	if prev.State == r.State && prev.Error == r.Error {
+		return
+	}
+	if r.State == StateFailed || r.State == StateNoSecret {
+		c.cfg.Log.Warn("mcp: server down", "server", r.Name, "state", r.State, "err", r.Error)
+		return
+	}
+	c.cfg.Log.Info("mcp: server", "server", r.Name, "state", r.State, "tools", len(r.Tools), "latency_ms", r.LatencyMS)
 }
 
 // Check checks one server now, stdio included.
@@ -153,8 +169,10 @@ func (c *Checker) Check(ctx context.Context, name string) (Result, error) {
 	}
 	r := c.check(ctx, d, name, s)
 	c.mu.Lock()
+	prev := c.last[name]
 	c.last[name] = r
 	c.mu.Unlock()
+	c.logChange(prev, r)
 	return r, nil
 }
 

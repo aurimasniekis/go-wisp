@@ -120,16 +120,17 @@ func (set Set) Validate() error {
 	return errors.Join(errs...)
 }
 
-// Check reports the names that are not in set, as used by section.
+// Check reports the names that are not in set, as used by section (its
+// name in the message: "the brain settings", say).
 func (set Set) Check(section string, names []string) error {
 	var errs []error
 	seen := map[string]bool{}
 	for _, n := range names {
 		if _, ok := set[n]; !ok {
-			errs = append(errs, fmt.Errorf("%s: mcp server %q is not in the mcp section", section, n))
+			errs = append(errs, fmt.Errorf("%s use MCP server %q, which doesn't exist: take it out there first, or add the server", section, n))
 		}
 		if seen[n] {
-			errs = append(errs, fmt.Errorf("%s: mcp server %q is listed twice", section, n))
+			errs = append(errs, fmt.Errorf("%s list MCP server %q twice", section, n))
 		}
 		seen[n] = true
 	}
@@ -144,7 +145,7 @@ func (set Set) Check(section string, names []string) error {
 // never its value.
 func (set Set) Profile(names []string, getenv func(string) string) (settings.Profile, error) {
 	p := settings.Profile{StrictMCP: true}
-	if err := set.Check("launch", names); err != nil {
+	if err := set.Check("the launch's servers", names); err != nil {
 		return p, err
 	}
 	var deny []settings.PermissionRule

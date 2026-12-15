@@ -8,6 +8,8 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- A setup change refused because something uses an MCP server that doesn't exist now says what uses it ("the brain
+  settings (mcp) use MCP server …: take it out there first"), once.
 - A brain MCP server that can't be set up (its secret not set, say) no longer stops the operator's whole live
   assistant, and with it Telegram: the brain starts without that server, and a `brain.problem` item, the
   Telegram page and the new `assistants` health check say why. Adding a missing secret now restarts the live

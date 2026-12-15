@@ -216,12 +216,12 @@ func decode(b []byte, v any) error {
 
 // Validate reports every inconsistency in d.
 func (d *Data) Validate() error {
-	errs := []error{d.Catalog.Validate(), d.Brain.Validate(), d.MCP.Validate(), d.MCP.Check("brain", d.Brain.MCP),
+	errs := []error{d.Catalog.Validate(), d.Brain.Validate(), d.MCP.Validate(), d.MCP.Check("the brain settings (mcp)", d.Brain.MCP),
 		d.Conversations.Validate(), d.Voice.Validate(), d.Telegram.Validate(), signin.ValidateSSO(d.SSOProviders, d.SignIn), status.Compile(d.Catalog.Status)}
 	for _, a := range d.Catalog.Abilities {
 		for _, name := range a.MCP {
 			if !slices.Contains(d.Brain.MCP, name) {
-				errs = append(errs, fmt.Errorf("setup: ability %s: mcp server %q is not one of the brain's (brain.mcp)", a.ID, name))
+				errs = append(errs, fmt.Errorf("setup: ability %s uses MCP server %q, which the brain settings (mcp) don't list: take it out of the ability first, or add it there", a.ID, name))
 			}
 		}
 	}
@@ -256,7 +256,7 @@ func (d *Data) Validate() error {
 			o.Persona = DefaultPersona
 		}
 		if p := o.Pulse; p != nil {
-			if err := d.MCP.Check("operator "+o.ID+" pulse", []string{p.MCP}); err != nil {
+			if err := d.MCP.Check("operator "+o.ID+"'s pulse settings", []string{p.MCP}); err != nil {
 				errs = append(errs, err)
 			}
 			if p.Every < 0 || p.Every > 0 && p.Every < time.Second {

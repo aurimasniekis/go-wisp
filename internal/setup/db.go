@@ -75,10 +75,10 @@ func Checker() func(ctx context.Context, q config.Querier) error {
 	return func(ctx context.Context, q config.Querier) error {
 		d, err := FromResources(ctx, q)
 		if err != nil {
-			return apperr.Wrap(apperr.CodeInvalid, err, "%s", err.Error())
+			return apperr.New(apperr.CodeInvalid, "%s", err.Error())
 		}
 		if err := d.Validate(); err != nil {
-			return apperr.Wrap(apperr.CodeInvalid, err, "%s", err.Error())
+			return apperr.New(apperr.CodeInvalid, "%s", err.Error())
 		}
 		return nil
 	}
