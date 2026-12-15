@@ -1,5 +1,5 @@
-import { ActionIcon, Alert, Badge, Button, Group, Modal, PasswordInput, Stack, Text, TextInput, Tooltip } from '@mantine/core'
-import { IconKey, IconLock, IconPencil, IconPlus, IconTrash } from '@tabler/icons-react'
+import { ActionIcon, Alert, Badge, Button, CloseButton, FileButton, Group, Modal, PasswordInput, Stack, Text, TextInput, Tooltip } from '@mantine/core'
+import { IconFileUpload, IconKey, IconLock, IconPencil, IconPlus, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
@@ -79,6 +79,17 @@ function SecretDialog({ dialog, onClose }: { dialog: Exclude<Dialog, { mode: 'de
   const [name, setName] = useState(editing?.name ?? '')
   const [description, setDescription] = useState(editing?.description ?? '')
   const [value, setValue] = useState('')
+  // A value read from a file (a .creds file, a key): kept as it is, line breaks and all, which a one-line input can't.
+  const [file, setFile] = useState<string | null>(null)
+  const load = async (f: File | null) => {
+    if (!f) return
+    setValue(await f.text())
+    setFile(f.name)
+  }
+  const forget = () => {
+    setValue('')
+    setFile(null)
+  }
   const nameError = name && !SECRET_NAME.test(name) ? 'An environment variable name: letters, digits and _' : undefined
 
   const save = useMutation({
@@ -98,7 +109,7 @@ function SecretDialog({ dialog, onClose }: { dialog: Exclude<Dialog, { mode: 'de
     },
   })
   const close = () => {
-    setValue('')
+    forget()
     onClose()
   }
   const ok = editing ? true : !!name && !nameError && !!value
@@ -112,9 +123,26 @@ function SecretDialog({ dialog, onClose }: { dialog: Exclude<Dialog, { mode: 'de
               description="Refer to it as ${NAME} in an MCP server's definition." onChange={(e) => setName(e.currentTarget.value)} />
           )}
           <TextInput label="Description" value={description} maxLength={500} onChange={(e) => setDescription(e.currentTarget.value)} />
-          <PasswordInput label={editing ? 'New value' : 'Value'} required={!editing} value={value} leftSection={<IconKey size={14} />}
-            autoComplete="new-password" spellCheck={false} onChange={(e) => setValue(e.currentTarget.value)}
-            description={editing ? `Leave empty to keep version ${editing.version}; a new value rotates it.` : 'Sealed on the server and never shown again.'} />
+          {file ? (
+            <Stack gap={2}>
+              <Text size="sm" fw={500}>{editing ? 'New value' : 'Value'}</Text>
+              <Group gap="xs" wrap="nowrap">
+                <IconFileUpload size={14} />
+                <Text size="sm" style={{ flex: 1 }}>From {file}: {value.length} characters, {value.split('\n').length} lines</Text>
+                <CloseButton size="sm" aria-label="Clear the value" onClick={forget} />
+              </Group>
+              <Text size="xs" c="dimmed">Kept exactly as the file has it. Sealed on the server and never shown again.</Text>
+            </Stack>
+          ) : (
+            <Group gap="xs" align="flex-end" wrap="nowrap">
+              <PasswordInput label={editing ? 'New value' : 'Value'} required={!editing} value={value} leftSection={<IconKey size={14} />} style={{ flex: 1 }}
+                autoComplete="new-password" spellCheck={false} onChange={(e) => setValue(e.currentTarget.value)}
+                description={editing ? `Leave empty to keep version ${editing.version}; a new value rotates it.` : 'Sealed on the server and never shown again. For a file (a .creds, a key), load it.'} />
+              <FileButton onChange={(f) => void load(f)}>
+                {(props) => <Button {...props} variant="default" leftSection={<IconFileUpload size={14} />}>Load from file</Button>}
+              </FileButton>
+            </Group>
+          )}
           <ProblemAlert error={save.error} onReload={editing ? close : undefined} />
           <Group justify="flex-end" gap="xs">
             <Button variant="default" onClick={close}>Cancel</Button>

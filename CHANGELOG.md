@@ -31,6 +31,8 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- A secret's value can be loaded from a file on the Secrets page (a Pulse `.creds`, a key), kept with its line
+  breaks, which the one-line value field can't take.
 - Files on the web chat, the API channel and the playground: attach them with the paperclip, a drop or a paste
   (screenshots and copied files), up to 10 a message and 20 MiB each (`POST /api/v1/attachments/{operator}`, then
   `files` on the message). They reach the assistant as Telegram's do: the brain looks at an image or reads a text
