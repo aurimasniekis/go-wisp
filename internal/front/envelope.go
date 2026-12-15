@@ -37,8 +37,8 @@ type envMsg struct {
 }
 
 type envNote struct {
-	id, thread, kind, urgency, via, text, def string
-	at, expires                               time.Time
+	id, thread, kind, urgency, via, text, def, files string
+	at, expires                                      time.Time
 }
 
 func (e envelope) render() string {
@@ -87,6 +87,9 @@ func (e envelope) render() string {
 		}
 		if n.def != "" {
 			extra += fmt.Sprintf(" default=%q", attr(n.def))
+		}
+		if n.files != "" {
+			extra += fmt.Sprintf(" files=%q", attr(n.files))
 		}
 		if !n.expires.IsZero() {
 			extra += fmt.Sprintf(" expires=%q", expiry(n.expires, n.at))

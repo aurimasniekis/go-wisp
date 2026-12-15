@@ -268,6 +268,9 @@ func (sc *sessionClient) SendCallSignalingData(ctx context.Context, id int32, da
 func (sc *sessionClient) SendVoiceNote(ctx context.Context, userID int64, v td.VoiceNote, caption string) (int64, error) {
 	return sc.c().SendVoiceNote(ctx, userID, v, caption)
 }
+func (sc *sessionClient) SendFile(ctx context.Context, userID int64, path string, photo bool, caption string) (int64, error) {
+	return sc.c().SendFile(ctx, userID, path, photo, caption)
+}
 func (sc *sessionClient) Download(ctx context.Context, fileID int32) (string, error) {
 	return sc.c().Download(ctx, fileID)
 }

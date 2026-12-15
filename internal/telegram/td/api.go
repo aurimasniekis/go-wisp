@@ -258,6 +258,28 @@ type VoiceNote struct {
 	Caption  *FormattedText
 }
 
+// FileMessage is a file to send from disk: as a photo (Telegram shows and
+// recompresses it) or as a document (sent as it is).
+type FileMessage struct {
+	Path    string
+	Photo   bool
+	Caption *FormattedText
+}
+
+// SendFile sends a photo or a document from a local file. TDLib uploads it
+// after this returns: the file must stay until then.
+func (c *Client) SendFile(ctx context.Context, chatID int64, f FileMessage) (Message, error) {
+	input := map[string]any{"@type": "inputFileLocal", "path": f.Path}
+	content := map[string]any{"@type": "inputMessageDocument", "document": input}
+	if f.Photo {
+		content = map[string]any{"@type": "inputMessagePhoto", "photo": input}
+	}
+	if f.Caption != nil {
+		content["caption"] = f.Caption
+	}
+	return c.SendMessage(ctx, chatID, content)
+}
+
 // SendVoiceNote sends a voice note from a local file.
 func (c *Client) SendVoiceNote(ctx context.Context, chatID int64, v VoiceNote) (Message, error) {
 	content := map[string]any{

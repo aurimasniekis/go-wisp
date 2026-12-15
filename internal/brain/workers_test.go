@@ -22,6 +22,7 @@ type fakeWorkers struct {
 	decided []string
 	stopped []string
 	files   []worker.File
+	dir     string // each worker's directory, when set
 }
 
 func newFakeWorkers() *fakeWorkers { return &fakeWorkers{ws: map[string]*worker.Info{}} }
@@ -29,7 +30,7 @@ func newFakeWorkers() *fakeWorkers { return &fakeWorkers{ws: map[string]*worker.
 func (f *fakeWorkers) Start(_ context.Context, spec worker.Spec) (worker.Info, error) {
 	f.mu.Lock()
 	f.n++
-	in := &worker.Info{ID: fmt.Sprintf("w-%d", f.n), Operator: spec.Operator, Thread: spec.Thread, Goal: spec.Goal, Phase: worker.PhaseStarting}
+	in := &worker.Info{ID: fmt.Sprintf("w-%d", f.n), Operator: spec.Operator, Thread: spec.Thread, Goal: spec.Goal, Phase: worker.PhaseStarting, Dir: f.dir}
 	f.files = append(f.files, spec.Files...)
 	f.ws[in.ID] = in
 	fn := f.fn

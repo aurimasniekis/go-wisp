@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -149,16 +151,35 @@ func (t *tools) workerRead(ctx context.Context, in workerReadIn) (any, error) {
 }
 
 type workerSendIn struct {
-	Worker string `json:"worker" jsonschema:"the worker id"`
-	Text   string `json:"text" jsonschema:"the message"`
+	Worker      string   `json:"worker" jsonschema:"the worker id"`
+	Text        string   `json:"text" jsonschema:"the message"`
+	Attachments []string `json:"attachments,omitempty" jsonschema:"ids of the operator's files (f-...) to copy into the worker's attachments/ folder first"`
 }
 
 func (t *tools) workerSend(ctx context.Context, in workerSendIn) (any, error) {
-	w, _, err := t.mine("worker_send", in.Worker)
+	w, info, err := t.mine("worker_send", in.Worker)
 	if err != nil {
 		return nil, err
 	}
-	if err := w.Send(ctx, in.Worker, in.Text); err != nil {
+	text := in.Text
+	if len(in.Attachments) > 0 {
+		files, err := t.attachmentFiles(in.Attachments)
+		if err != nil {
+			return nil, t.refuse("worker_send", err)
+		}
+		var names []string
+		for i, f := range files {
+			if _, err := os.Stat(filepath.Join(info.Dir, "attachments", f.Name)); err == nil {
+				files[i].Name = in.Attachments[i] + "-" + f.Name // a file it already has keeps its name
+			}
+			names = append(names, "attachments/"+files[i].Name)
+		}
+		if err := worker.GiveFiles(info.Dir, files); err != nil {
+			return nil, t.refuse("worker_send", err)
+		}
+		text += "\n\nFiles for you: " + strings.Join(names, ", ")
+	}
+	if err := w.Send(ctx, in.Worker, text); err != nil {
 		return nil, t.refuse("worker_send", err)
 	}
 	return "Sent. End your turn: you are woken when the worker ends its turn.", nil

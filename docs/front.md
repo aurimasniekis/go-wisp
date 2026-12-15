@@ -51,6 +51,9 @@ into the next one. Each turn runs these steps:
    - Message, note and thread ids are short (`m4`, `n2`, `t1`) and local to the session. The Front maps
      them to the gateway's and the jobs' own ids, so the model never sees a long id it could garble.
    - `<started>` is a receipt for a task the Front handed over on an earlier turn; it needs no answer.
+   - A note with files names them (`files="chart.png (photo)"`); the files go with the Front's first written
+     delivery for it, or on their own in the chat ([gateways.md](gateways.md#files)). A message's files are lines
+     in its text, `[photo f-…: shot.png, 120 KB]`, which the Front hands to the brain.
 2. **Session.** The envelope goes to the operator's session. The session's prompt is rendered when it starts,
    from the setup (below): sources, status fields, abilities, persona and operator.
    - The session starts when the assistant does, not with the first message, so that message doesn't wait for

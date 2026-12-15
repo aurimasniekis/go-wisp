@@ -37,6 +37,27 @@ describe('conversation page', () => {
     expect(screen.getByText('overall fine')).toBeInTheDocument()
   })
 
+  it('shows the files a message names and a delivery carries', async () => {
+    mockApi({
+      'GET /conversations/C1': {
+        ...conv, more: false, feedback_items: [],
+        items: [
+          item('I1', 'operator.message', { span: 'S', source: 'telegram_chat', actor: { kind: 'operator' }, data: { text: 'what is this?\n[photo f-01abc: shot.png, 120 KB]' } }),
+          item('I2', 'front.turn', { span: 'S', data: { envelope: '<msgs/>' } }),
+          item('I3', 'front.block', { span: 'S', source: 'telegram_chat', data: { kind: 'send', target: 'telegram_chat', text: "Here's the report.",
+            files: [{ id: 'f-02def', kind: 'document', name: 'report.pdf', mime: 'application/pdf', size: 9000 }] } }),
+        ],
+      },
+      'GET /feedback': { items: [] },
+    })
+    renderAt('/conversations/C1')
+    expect(await screen.findByText("Here's the report.")).toBeInTheDocument()
+    expect(screen.getAllByText('what is this?').length).toBeGreaterThan(0)
+    expect(screen.getByRole('img', { name: 'shot.png' }).getAttribute('src')).toContain('/attachments/me/f-01abc')
+    expect(screen.getByRole('link', { name: 'report.pdf' }).getAttribute('href')).toContain('/attachments/me/f-02def')
+    expect(screen.queryByText(/\[photo f-01abc/)).toBeNull()
+  })
+
   it('follows an open conversation live, and stops when it ends', async () => {
     const asked = item('I1', 'operator.message', { span: 'S', source: 'web_chat', actor: { kind: 'operator' }, data: { text: 'Is it raining?' } })
     const reply = item('I2', 'front.block', { span: 'S', source: 'web_chat', data: { kind: 'reply', target: 'web_chat', text: 'Dry all day.' } })

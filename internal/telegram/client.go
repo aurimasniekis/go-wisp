@@ -27,6 +27,10 @@ type Client interface {
 	// SendVoiceNote sends an Ogg Opus file as a voice note, with plain
 	// text as its caption, and returns the message's id.
 	SendVoiceNote(ctx context.Context, userID int64, v td.VoiceNote, caption string) (int64, error)
+	// SendFile sends a file from disk as a photo or a document, with
+	// Markdown text as its caption (none when empty), and returns the
+	// message's id.
+	SendFile(ctx context.Context, userID int64, path string, photo bool, caption string) (int64, error)
 }
 
 // MediaEvents receive a call's media events. They must not block.
@@ -90,6 +94,22 @@ func (t *tdClient) SendVoiceNote(ctx context.Context, userID int64, v td.VoiceNo
 		v.Caption = &ft
 	}
 	m, err := t.c.SendVoiceNote(ctx, userID, v)
+	return m.ID, err
+}
+
+func (t *tdClient) SendFile(ctx context.Context, userID int64, path string, photo bool, caption string) (int64, error) {
+	if err := t.c.OpenPrivateChat(ctx, userID); err != nil {
+		return 0, err
+	}
+	f := td.FileMessage{Path: path, Photo: photo}
+	if caption != "" {
+		ft, err := t.c.ParseMarkdown(caption)
+		if err != nil {
+			ft = td.Plain(caption)
+		}
+		f.Caption = &ft
+	}
+	m, err := t.c.SendFile(ctx, userID, f)
 	return m.ID, err
 }
 

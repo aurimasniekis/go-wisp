@@ -1,6 +1,8 @@
 package brain
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -46,5 +48,70 @@ func TestAttachments(t *testing.T) {
 	r.task(t, front.Task{Thread: "J1", New: true, Text: "look at what I sent"})
 	if len(fw.files) != 1 || fw.files[0].Name != "invoice.pdf" || !strings.HasSuffix(fw.files[0].Path, "/invoice.pdf") {
 		t.Fatalf("worker files = %+v", fw.files)
+	}
+}
+
+// TestShareFiles: a session keeps a file from its worker's folder and sends
+// it with a note; nothing outside the folder can be kept; files go to a
+// running worker with worker_send.
+func TestShareFiles(t *testing.T) {
+	store := attachment.New(t.TempDir())
+	fw := newFakeWorkers()
+	fw.dir = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(fw.dir, "out"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	png := "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+	if err := os.WriteFile(filepath.Join(fw.dir, "out", "chart.png"), []byte(png), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(secret, []byte("not for the operator"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(fw.dir, "out", "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	sent, err := store.Save(attachment.Attachment{Operator: "op1", Kind: "document", Name: "brief.txt", MIME: "text/plain"}, strings.NewReader("the brief"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newRig(t, Config{Workers: fw, Attachments: store})
+	var kept string
+	r.on("chart", func(t *testing.T, n int, text string, call func(string, string, map[string]any) string) {
+		call("brain", "start_worker", map[string]any{"goal": "Draw the sales chart."})
+		for _, bad := range []string{"../secret.txt", "out/link.txt", "/etc/hosts", "out", "out/none.png"} {
+			if out := call("brain", "share_file", map[string]any{"worker": "w-1", "path": bad}); !strings.HasPrefix(out, "ERROR") {
+				t.Errorf("share_file %s = %s", bad, out)
+			}
+		}
+		out := call("brain", "share_file", map[string]any{"worker": "w-1", "path": "out/chart.png"})
+		if !strings.HasPrefix(out, "Kept as f-") || !strings.Contains(out, "chart.png, photo") {
+			t.Fatalf("share_file = %s", out)
+		}
+		kept = strings.TrimSuffix(strings.Fields(out)[2], ":")
+		if out := call("brain", "note", map[string]any{"kind": "hold", "text": "x", "files": []string{kept}}); !strings.HasPrefix(out, "ERROR") {
+			t.Errorf("files on a hold note = %s", out)
+		}
+		if out := call("brain", "note", map[string]any{"kind": "tell", "text": "The chart is done.", "files": []string{kept, "f-nope"}}); !strings.HasPrefix(out, "ERROR") {
+			t.Errorf("an unknown file = %s", out)
+		}
+		if out := call("brain", "note", map[string]any{"kind": "tell", "text": "The chart is done.", "files": []string{kept}}); !strings.Contains(out, "1 file") {
+			t.Errorf("note = %s", out)
+		}
+		if out := call("brain", "worker_send", map[string]any{"worker": "w-1", "text": "Use this brief too.", "attachments": []string{sent.ID}}); strings.HasPrefix(out, "ERROR") {
+			t.Errorf("worker_send = %s", out)
+		}
+	})
+	r.task(t, front.Task{Thread: "J1", New: true, Text: "make me the chart"})
+	n := r.Notes()
+	if len(n) != 1 || len(n[0].Files) != 1 || n[0].Files[0].ID != kept || n[0].Files[0].Kind != "photo" || n[0].Files[0].Source != "worker" {
+		t.Fatalf("notes = %+v", n)
+	}
+	if b, err := os.ReadFile(filepath.Join(fw.dir, "attachments", "brief.txt")); err != nil || string(b) != "the brief" {
+		t.Errorf("the worker's file: %q %v", b, err)
+	}
+	if len(fw.sent) != 1 || !strings.Contains(fw.sent[0], "Files for you: attachments/brief.txt") {
+		t.Errorf("sent = %v", fw.sent)
 	}
 }

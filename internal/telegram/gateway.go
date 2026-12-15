@@ -541,6 +541,9 @@ func (g *Gateway) outbox(ogg []byte) (string, error) {
 func (g *Gateway) Deliver(ctx context.Context, op persona.Operator, d front.Delivery, turn string) error {
 	switch d.Target {
 	case SourceChat:
+		if len(d.Files) > 0 {
+			return g.sendFiles(ctx, op, turn, d.Text, d.Files)
+		}
 		return g.send(ctx, op, SourceChat, turn, d.Text)
 	case SourceVoice:
 		return g.sendVoice(ctx, op, turn, d.Text)
@@ -571,6 +574,56 @@ func (g *Gateway) send(ctx context.Context, op persona.Operator, source, turn, t
 	g.emit(op.ID, turn, source, "telegram.message", map[string]any{"direction": "out", "kind": "text", "message": id,
 		"chars": len([]rune(text))})
 	return nil
+}
+
+// Telegram's limits for a file sent: a photo's size (larger ones go as
+// documents) and a caption's length (a longer text goes first, on its own).
+const (
+	maxPhoto   = 10 << 20
+	maxCaption = 1024
+)
+
+// sendFiles sends files to the operator's chat, the text as the caption of
+// a single file or on its own before several.
+func (g *Gateway) sendFiles(ctx context.Context, op persona.Operator, turn, text string, files []attachment.Attachment) error {
+	if g.cfg.Attachments == nil {
+		return errors.New("telegram: files are off")
+	}
+	user, ok := g.userID(op.ID)
+	if !ok {
+		return ErrNotResolved
+	}
+	caption := ""
+	if len(files) == 1 && len([]rune(text)) <= maxCaption {
+		caption, text = text, ""
+	}
+	if strings.TrimSpace(text) != "" {
+		if err := g.send(ctx, op, SourceChat, turn, text); err != nil {
+			return err
+		}
+	}
+	var errs []error
+	for _, f := range files {
+		a, path, err := g.cfg.Attachments.Path(op.ID, f.ID)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("telegram: file %s: %w", f.ID, err))
+			continue
+		}
+		photo := a.Kind == "photo" && a.MIME != "image/gif" && a.Size <= maxPhoto
+		id, err := g.cfg.Client.SendFile(ctx, user, path, photo, caption)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("telegram: send %s: %w", a.Name, err))
+			continue
+		}
+		kind := "document"
+		if photo {
+			kind = "photo"
+		}
+		g.emit(op.ID, turn, SourceChat, "telegram.message", map[string]any{"direction": "out", "kind": kind, "message": id,
+			"attachment": a.ID, "size": a.Size, "chars": len([]rune(caption))})
+		caption = ""
+	}
+	return errors.Join(errs...)
 }
 
 // Close ends the calls and stops taking input.

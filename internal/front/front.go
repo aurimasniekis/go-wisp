@@ -90,6 +90,9 @@ type Note struct {
 	Default string
 	Expires time.Time
 	At      time.Time // now when zero
+	// Files go to the operator with the note's first written delivery, or
+	// on their own when it has none.
+	Files []attachment.Attachment
 }
 
 // Input is everything that arrived for the operator since the last turn.
@@ -268,6 +271,8 @@ type turn struct {
 	cause map[string]string // short id → item id
 	// reports are the last answer's findings of the live checks.
 	reports []map[string]any
+	// filed are the notes whose files went out with a delivery.
+	filed map[string]bool
 }
 
 // Handle runs one turn. Input with no messages or notes only updates the
@@ -294,7 +299,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 	f.lastTurn = f.cfg.Now()
 	recap := f.takeRecap()
 
-	t := &turn{span: f.newID(), msgs: map[string]Msg{}, notes: map[string]Note{}, cause: map[string]string{}}
+	t := &turn{span: f.newID(), msgs: map[string]Msg{}, notes: map[string]Note{}, cause: map[string]string{}, filed: map[string]bool{}}
 	env := envelope{fields: f.fieldOrder()}
 	now := f.cfg.Now()
 	for _, m := range in.Msgs {
@@ -329,8 +334,9 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 			short = f.shortThread(n.Thread)
 		}
 		t.cause[id] = f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorBrain}, Type: "brain.note", Thread: n.Thread,
-			Data: map[string]any{"id": n.ID, "short": id, "kind": n.Kind, "urgency": n.Urgency, "text": n.Text, "at": n.At}})
-		env.notes = append(env.notes, envNote{id: id, thread: short, kind: n.Kind, urgency: n.Urgency, via: n.Via, text: n.Text, def: n.Default, expires: n.Expires, at: n.At})
+			Data: noteData(n, id)})
+		env.notes = append(env.notes, envNote{id: id, thread: short, kind: n.Kind, urgency: n.Urgency, via: n.Via, text: n.Text, def: n.Default,
+			expires: n.Expires, at: n.At, files: fileNames(n.Files)})
 	}
 	if len(f.status) > 0 && !f.status.Equal(f.shown) {
 		env.status = f.status
@@ -391,6 +397,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 	for _, b := range blocks {
 		f.apply(t, b, &out)
 	}
+	f.fileLeftovers(t, blocks, &out)
 	for _, p := range problems {
 		f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.problem", Data: map[string]any{"problem": p}})
 	}
@@ -784,6 +791,11 @@ func (f *Front) apply(t *turn, b Block, out *Output) {
 		if src, _ := c.Source(d.Target); b.HasBubble && src.BubbleMaxWords > 0 {
 			d.Bubble = b.Bubble
 			data["bubble"] = b.Bubble
+		}
+		if src, _ := c.Source(d.Target); !isMsg && len(note.Files) > 0 && !t.filed[b.Re] && d.Kind != KindCall && !src.Spoken() {
+			d.Files = note.Files
+			data["files"] = fileRefs(note.Files)
+			t.filed[b.Re] = true
 		}
 		data["kind"], data["target"] = d.Kind, d.Target
 		item.Source = d.Target

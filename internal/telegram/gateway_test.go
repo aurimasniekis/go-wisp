@@ -71,6 +71,20 @@ func (f *fakeClient) SendVoiceNote(_ context.Context, user int64, v td.VoiceNote
 	return int64(len(f.sent)), nil
 }
 
+func (f *fakeClient) SendFile(_ context.Context, user int64, path string, photo bool, caption string) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if user != samUser {
+		return 0, errors.New("wrong user")
+	}
+	kind := "document"
+	if photo {
+		kind = "photo"
+	}
+	f.sent = append(f.sent, fmt.Sprintf("%s %s: %s", kind, filepath.Base(path), caption))
+	return int64(len(f.sent)), nil
+}
+
 func (f *fakeClient) Download(_ context.Context, id int32) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -631,6 +645,40 @@ func TestFiles(t *testing.T) {
 	}
 	if len(f.a.itemsOf("telegram.problem")) != 1 {
 		t.Errorf("problems: %+v", f.a.itemsOf("telegram.problem"))
+	}
+}
+
+// TestFilesOut: a delivery's files go to the chat, a photo as a photo and
+// anything else as a document; one file takes the text as its caption,
+// several follow it.
+func TestFilesOut(t *testing.T) {
+	f := newGateway(t, nil)
+	store := attachment.New(t.TempDir())
+	f.g.cfg.Attachments = store
+	png, err := store.Upload(attachment.Attachment{Operator: "me", Name: "chart.png", Source: "worker"}, strings.NewReader("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pdf, err := store.Upload(attachment.Attachment{Operator: "me", Name: "report.pdf", Source: "worker"}, strings.NewReader("%PDF-1.7"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := f.a.Operators()[0]
+	if err := f.g.Deliver(t.Context(), op, front.Delivery{Kind: front.KindSend, Target: SourceChat, Text: "Here's the chart.", Files: []attachment.Attachment{png}}, "t1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.g.Deliver(t.Context(), op, front.Delivery{Kind: front.KindSend, Target: SourceChat, Text: "Both files.", Files: []attachment.Attachment{png, pdf}}, "t2"); err != nil {
+		t.Fatal(err)
+	}
+	f.client.mu.Lock()
+	sent := f.client.sent
+	f.client.mu.Unlock()
+	want := []string{"photo chart.png: Here's the chart.", "Both files.", "photo chart.png: ", "document report.pdf: "}
+	if fmt.Sprint(sent) != fmt.Sprint(want) {
+		t.Errorf("sent %q, want %q", sent, want)
+	}
+	if n := len(f.a.itemsOf("telegram.message")); n != 4 {
+		t.Errorf("%d message items, want 4", n)
 	}
 }
 

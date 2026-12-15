@@ -12,7 +12,7 @@ import { useConversationView } from './context'
 import { ItemRow } from './ItemRow'
 import classes from './Timeline.module.css'
 import { MessageFiles } from '@/components/files/Files'
-import { fileLines } from '@/lib/upload'
+import { fileLines, type Attachment } from '@/lib/upload'
 
 // The terminal (ghostty-web and its WebAssembly) loads only when a conversation has a worker.
 const WorkerCard = lazy(() => import('@/components/terminal/WorkerCard').then((m) => ({ default: m.WorkerCard })))
@@ -63,6 +63,10 @@ function Toggle({ open, onClick, children }: { open: boolean; onClick: () => voi
 
 const has = (items: Item[], id?: string) => !!id && items.some((i) => i.id === id)
 
+/** The files an item's data names (a note's, a delivery's). */
+const filesOf = (v: unknown) =>
+  Array.isArray(v) ? v.filter((f): f is Attachment => !!f && typeof f === 'object' && typeof (f as Attachment).id === 'string') : undefined
+
 /** What came in: the operator's words, prominent, or a note from the brain. */
 function Input({ item }: { item: Item }) {
   const d = dataOf(item)
@@ -78,7 +82,7 @@ function Input({ item }: { item: Item }) {
         {conf !== undefined && ` · heard with ${Math.round(conf * 100)}% confidence`}
       </Text>
       <Box className={classes.bubbleIn}>
-        {operator && <MessageFiles operator={operator} files={said.files} />}
+        {operator && <MessageFiles operator={operator} files={said.files.length ? said.files : filesOf(d.files)} />}
         {said.text && <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>{said.text}</Text>}
       </Box>
     </ItemRow>
@@ -88,6 +92,7 @@ function Input({ item }: { item: Item }) {
 /** What the turn delivered, prominent: the words that went out and where. */
 function Block({ item }: { item: Item }) {
   const d = dataOf(item)
+  const { operator } = useConversationView()
   const kind = str(d.kind)
   if (kind === 'none') {
     return <ItemRow item={item}><Text size="sm" c="dimmed" fs="italic">No reply{d.why ? `: ${str(d.why)}` : ''}</Text></ItemRow>
@@ -96,7 +101,8 @@ function Block({ item }: { item: Item }) {
     <ItemRow item={item}>
       <Text size="xs" c="dimmed" ta="right" mb={2}>{blockTitle(d)}</Text>
       <Box className={kind === 'task' ? classes.bubbleTask : classes.bubbleOut}>
-        <Text size="sm">{str(d.text)}</Text>
+        {operator && <MessageFiles operator={operator} files={filesOf(d.files)} />}
+        {(!!d.text || !d.files) && <Text size="sm">{str(d.text)}</Text>}
         {!!d.bubble && <Text size="xs" c="dimmed" mt={4}>Bubble: {str(d.bubble)}</Text>}
       </Box>
     </ItemRow>

@@ -75,10 +75,11 @@ func (t *tools) refuse(tool string, err error) error {
 }
 
 type noteIn struct {
-	Kind    string `json:"kind" jsonschema:"tell, call or hold"`
-	Urgency string `json:"urgency,omitempty" jsonschema:"low, normal (default) or high"`
-	Via     string `json:"via,omitempty" jsonschema:"a hint: text, voice or call"`
-	Text    string `json:"text" jsonschema:"plain words for a person, by value: no ids, links or paths"`
+	Kind    string   `json:"kind" jsonschema:"tell, call or hold"`
+	Urgency string   `json:"urgency,omitempty" jsonschema:"low, normal (default) or high"`
+	Via     string   `json:"via,omitempty" jsonschema:"a hint: text, voice or call"`
+	Text    string   `json:"text" jsonschema:"plain words for a person, by value: no ids, links or paths"`
+	Files   []string `json:"files,omitempty" jsonschema:"files to send with it (f-... ids: ones the operator sent, or from share_file), at most 10"`
 }
 
 func (t *tools) note(_ context.Context, in noteIn) (any, error) {
@@ -93,7 +94,13 @@ func (t *tools) note(_ context.Context, in noteIn) (any, error) {
 	if err != nil {
 		return nil, t.refuse("note", err)
 	}
+	if n.Files, err = t.noteFiles(in.Kind, in.Files); err != nil {
+		return nil, t.refuse("note", err)
+	}
 	t.send(n)
+	if len(n.Files) > 0 {
+		return fmt.Sprintf("Noted for the operator, with %d file(s).", len(n.Files)), nil
+	}
 	return "Noted for the operator.", nil
 }
 

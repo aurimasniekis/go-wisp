@@ -156,15 +156,16 @@ The `brain` MCP server is bound to the session that calls it.
 
 | Tool | |
 |---|---|
-| `note(kind, text, urgency, via)` | Tells the operator something through the Front. `kind` is `tell`, `call` (time-critical) or `hold` (for when they are free). `via` is a hint: `text`, `voice` or `call`. |
+| `note(kind, text, urgency, via, files)` | Tells the operator something through the Front. `kind` is `tell`, `call` (time-critical) or `hold` (for when they are free). `via` is a hint: `text`, `voice` or `call`. `files` (up to 10 of the operator's file ids, not on `hold`) go with it ([Files](gateways.md#files)). |
 | `ask(question, urgency, default, wait)` | Asks one question (see [Questions](#questions)). |
 | `subscribe(subject, filter, note, repeat)` | Wakes the session on matching Pulse events, once by default. |
 | `watch_state(name, condition, note, repeat)` | Wakes the session when a state matches. |
 | `wake_at(at \| in_minutes \| cron, note)` | Wakes the session later. A timer wakes the session, not the operator; reminders for the operator are the reminders tool's job. |
 | `cancel(id)`, `list_mine()` | Manages what the session holds. |
 | `finish(summary)` | Ends the job. It is refused while a question is open, and in a job the operator started, until the operator has been told something. The summary goes to the items, not to the operator. |
-| `start_worker(goal, repo, attachments)`, `worker_status`, `worker_read(history)`, `worker_send(text)`, `decide_permission(permission, allow, always)`, `worker_stop` | The session's workers (see [Workers](#workers)), when serve runs them. A session sees and drives only its own. `attachments` copies files the operator sent into the worker's `attachments/`. |
+| `start_worker(goal, repo, attachments)`, `worker_status`, `worker_read(history)`, `worker_send(text, attachments)`, `decide_permission(permission, allow, always)`, `worker_stop` | The session's workers (see [Workers](#workers)), when serve runs them. A session sees and drives only its own. `attachments` copies the operator's files into the worker's `attachments/`, at the start or later. |
 | `attachment(id)` | A file the operator sent ([gateways.md](gateways.md#files)): an image (up to 5 MiB) as an image, a text file (up to 200 KiB) as text, anything else described, for a worker. Only the session's operator's files. |
+| `share_file(worker, path)` | Keeps a file from one of the session's workers' folders (up to 20 MiB; links are followed, nothing outside the folder) as one of the operator's files, to send with `note`. |
 
 ## Questions
 

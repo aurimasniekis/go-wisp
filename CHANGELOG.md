@@ -36,6 +36,9 @@ generated from Conventional Commits by the release workflow.
   `files` on the message). They reach the assistant as Telegram's do: the brain looks at an image or reads a text
   file, and hands anything to a worker. The chat, playground and conversation pages show a message's files, images
   as thumbnails that open full size.
+- Files to the operator: a brain session keeps a file a worker made (`share_file`) and sends it with a note
+  (`note` `files`); the Front sends it with its words, Telegram as a photo or a document, the web chat and the
+  playground with the message. `worker_send` hands files to a running worker.
 - Workers get the MCP servers ticked **Workers**, their tools allowed but the denied ones, their secrets staged for the launch.
 - Who may use an MCP server is set on the server: `for: [brain, workers]`, the **Available for** checkboxes in the
   console. The brain settings' `mcp` list is gone; the `mcp_for` migration moves it onto the servers, and a setup

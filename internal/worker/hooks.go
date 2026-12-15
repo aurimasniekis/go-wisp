@@ -273,6 +273,9 @@ func (m *Manager) prepare(ctx context.Context, repos map[string]string, repo, di
 	return nil
 }
 
+// GiveFiles copies files into a worker's directory, under attachments/.
+func GiveFiles(dir string, files []File) error { return giveFiles(dir, files) }
+
 // giveFiles copies files into dir/attachments.
 func giveFiles(dir string, files []File) error {
 	if len(files) == 0 {

@@ -53,6 +53,11 @@ export function describe(it: Item): { title: string; text?: string; lang?: CodeL
     case 'runtime.guard': {
       const b = (d.before ?? {}) as Record<string, unknown>
       const a = (d.after ?? {}) as Record<string, unknown>
+      if (!d.before) {
+        // A delivery the runtime added (the files of a note the Front only called about).
+        const n = Array.isArray(d.files) ? d.files.length : 0
+        return { title: `Guard: ${str(d.rule)}`, text: `${n} file${n === 1 ? '' : 's'} sent on their own → ${str(a.target)}` }
+      }
       return { title: `Guard: ${str(d.rule)}`, text: `${str(b.kind)} → ${str(b.target)} became ${str(a.kind)} → ${str(a.target)}` }
     }
     case 'front.block':

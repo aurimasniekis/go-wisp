@@ -160,6 +160,13 @@ gives files to a worker ([brain.md](brain.md#session-tools)). The console serves
 `GET /api/v1/attachments/{operator}/{id}` (area `attachments`): images inline, anything else as a download, never
 as a page. They are deleted with the conversations (`keep`).
 
+**Files to the operator.** A brain session sends files with a note: its own operator's files, or one a worker
+made, kept with `share_file` ([brain.md](brain.md#session-tools)). The Front sees the note's file names
+(`files="chart.png (photo)"`) and the files go with its first written delivery for the note; when it only calls,
+they follow in the chat on their own (a `runtime.guard` item, `files go in writing`). Telegram sends a photo (a
+JPEG, PNG or WebP up to 10 MB) as a photo and anything else as a document; one file takes the text as its
+caption (up to 1024 characters), several follow it. The web chat and the playground show them with the message.
+
 ### Items
 
 `telegram.message` (in or out, the Telegram message id, kind: text, voice, file, and the length; never the
