@@ -378,7 +378,7 @@ func TestWorkerMCP(t *testing.T) {
 		Session:   &settings.Settings{Permissions: &settings.Permissions{Deny: []settings.PermissionRule{"mcp__notes__delete_note"}}},
 	}
 	r := newRig(t, func(c *Config) {
-		c.Rules = func(context.Context) (Rules, error) { return Rules{MCP: servers}, nil }
+		c.Rules = func(context.Context) (Rules, error) { return Rules{MCP: servers, Model: "claude-opus-5-5"}, nil }
 	})
 	in, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "go"})
 	if err != nil {
@@ -388,14 +388,14 @@ func TestWorkerMCP(t *testing.T) {
 		t.Errorf("rules %q lack the server", in.Rules)
 	}
 	r.m.hooks.Unregister(in.ID)
-	launch, _, err := r.m.launch(in.ID, in.Dir, nil, servers)
+	launch, _, err := r.m.launch(in.ID, in.Dir, nil, servers, "claude-opus-5-5")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if launch.SecretEnv["NOTES_TOKEN"] != "notes-secret" || launch.Env["NOTES_TOKEN"] != "" {
 		t.Error("the server's secret is not staged, or is in the plain environment")
 	}
-	var found, denied bool
+	var found, denied, model bool
 	_ = filepath.WalkDir(filepath.Join(r.m.cfg.Dir, "workers", in.ID), func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -403,6 +403,7 @@ func TestWorkerMCP(t *testing.T) {
 		b, _ := os.ReadFile(path)
 		found = found || strings.Contains(string(b), "notes.example.com")
 		denied = denied || strings.Contains(string(b), "mcp__notes__delete_note")
+		model = model || strings.Contains(string(b), `"claude-opus-5-5"`)
 		if strings.Contains(string(b), "notes-secret") {
 			t.Errorf("%s holds the secret value", path)
 		}
@@ -413,6 +414,9 @@ func TestWorkerMCP(t *testing.T) {
 	}
 	if !denied {
 		t.Error("the deny rule is not in the settings")
+	}
+	if !model && !strings.Contains(strings.Join(launch.Args, " "), "claude-opus-5-5") {
+		t.Error("the rules' model is in neither the settings nor the arguments")
 	}
 }
 
@@ -426,7 +430,7 @@ func TestHookRelay(t *testing.T) {
 	}
 	// Launch it again to see its launch secrets: the registration is renewed.
 	r.m.hooks.Unregister(in.ID)
-	launch, _, err := r.m.launch(in.ID, in.Dir, nil, settings.Profile{})
+	launch, _, err := r.m.launch(in.ID, in.Dir, nil, settings.Profile{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -349,6 +349,7 @@ brain:
   workers:                     # read at each worker's start: a change applies to the next one
     repos: {wisp: /srv/src/go-wisp}   # what a session may name: cloned if git, copied otherwise
     allow: ["Bash(go test:*)"]        # rules every worker gets; the rest asks the operator
+    model: claude-opus-5-5            # the workers' model (the default); an alias or a full id
 
 mcp:                           # the operator's MCP servers, by name
   orbit:
@@ -392,9 +393,9 @@ Code, git, curl, jq and ripgrep, running as an unprivileged user in `/work`.
 
 ## Workers
 
-With workers, a session **coordinates**: it does only quick calls to the operator's services itself (a reminder,
-playback, a state) and hands everything else (web lookups, research, writing, code, files, anything longer) to a
-**worker**: interactive Claude Code (`claude`, not `claude -p`)
+With workers, a session **coordinates**: it calls the operator's services (MCP) itself and hands what they don't
+cover (web lookups, research, writing, code, files, commands) to a **worker**, on Opus 5.5 (`claude-opus-5-5`)
+unless the brain settings' `workers.model` names another model: interactive Claude Code (`claude`, not `claude -p`)
 in a herdr-core terminal (go-x `herdr/core`), so the worker is the same program you would watch at your own desk.
 The brain's sessions stay headless; only workers are interactive.
 

@@ -555,7 +555,7 @@ func (m *Manager) Start(ctx context.Context, spec Spec) (Info, error) {
 	if err != nil {
 		return Info{}, fmt.Errorf("worker: %w", err)
 	}
-	launch, rules, err := m.launch(id, real, rs.Allow, rs.MCP)
+	launch, rules, err := m.launch(id, real, rs.Allow, rs.MCP, rs.Model)
 	if err != nil {
 		m.hooks.Unregister(id)
 		return Info{}, err
@@ -598,11 +598,13 @@ type Rules struct {
 	// MCP gives workers MCP servers (tools.Set.Profile): their
 	// configuration, deny rules and secrets. Their tools are allowed.
 	MCP settings.Profile
+	// Model, when set, replaces Config.Model.
+	Model string
 }
 
 // rules is the configured rules with those of Config.Rules added.
 func (m *Manager) rules(ctx context.Context) (Rules, error) {
-	rs := Rules{Allow: slices.Clone(m.cfg.Allow), Repos: maps.Clone(m.cfg.Repos)}
+	rs := Rules{Allow: slices.Clone(m.cfg.Allow), Repos: maps.Clone(m.cfg.Repos), Model: m.cfg.Model}
 	if rs.Repos == nil {
 		rs.Repos = map[string]string{}
 	}
@@ -620,6 +622,9 @@ func (m *Manager) rules(ctx context.Context) (Rules, error) {
 	}
 	maps.Copy(rs.Repos, more.Repos)
 	rs.MCP = more.MCP
+	if more.Model != "" {
+		rs.Model = more.Model
+	}
 	return rs, nil
 }
 
@@ -627,7 +632,7 @@ func (m *Manager) rules(ctx context.Context) (Rules, error) {
 // it accepted, the configured rules allowed, everything else asked through
 // the PermissionRequest hook; AskUserQuestion and plan mode are denied, so
 // a question ends the turn in plain text.
-func (m *Manager) launch(id, dir string, allowRules []string, servers settings.Profile) (settings.Launch, []string, error) {
+func (m *Manager) launch(id, dir string, allowRules []string, servers settings.Profile, model string) (settings.Launch, []string, error) {
 	reg, err := m.hooks.Register(id)
 	if err != nil {
 		return settings.Launch{}, nil, fmt.Errorf("worker: hooks: %w", err)
@@ -673,8 +678,8 @@ func (m *Manager) launch(id, dir string, allowRules []string, servers settings.P
 		s.Permissions.Deny = append(s.Permissions.Deny, servers.Session.Permissions.Deny...)
 	}
 	s.Hooks = hs.Hooks
-	if m.cfg.Model != "" {
-		s.Model = m.cfg.Model
+	if model != "" {
+		s.Model = model
 	}
 	p.SecretEnv = settings.Secrets(hookEnv)
 	for k, v := range servers.SecretEnv {

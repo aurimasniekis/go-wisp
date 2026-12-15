@@ -45,6 +45,20 @@ type WorkerSettings struct {
 	// "Bash(go test:*)"; anything else outside its directory asks the
 	// operator.
 	Allow []string `yaml:"allow" json:"allow,omitempty"`
+	// Model is the workers' model: an alias ("opus") or a full model id.
+	// Empty is DefaultWorkerModel.
+	Model string `yaml:"model,omitempty" json:"model,omitempty"`
+}
+
+// DefaultWorkerModel is the workers' model when the settings name none.
+const DefaultWorkerModel = "claude-opus-5-5"
+
+// ModelOrDefault is w's model, or DefaultWorkerModel.
+func (w WorkerSettings) ModelOrDefault() string {
+	if strings.TrimSpace(w.Model) == "" {
+		return DefaultWorkerModel
+	}
+	return strings.TrimSpace(w.Model)
 }
 
 // Check reports every problem in w.
