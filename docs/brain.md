@@ -427,7 +427,7 @@ The brain's sessions stay headless; only workers are interactive.
 
 - **Running.** `internal/worker` drives the workers with go-x `claude/interactive`. One isolated herdr core per
   serve (`herdr/core` `Home` under `<data>/herdr`; when the data directory's path is too long for the core's
-  sockets, under a private short directory in the temporary directory instead), one terminal per worker, 200×50,
+  sockets, under a private short directory in the temporary directory instead), one terminal per worker, 120×40,
   in `<data>/work/<thread>/<worker>`: a clone of the git repository the session named, a copy of a named directory,
   or an empty directory. The repositories a session may name are the brain settings' `workers.repos`
   (name: absolute path), read at each start, so a change in the console applies to the next worker. `wisp serve

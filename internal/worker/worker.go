@@ -32,8 +32,8 @@ import (
 
 // Defaults.
 const (
-	DefaultCols              = 200
-	DefaultRows              = 50
+	DefaultCols              = 120
+	DefaultRows              = 40
 	DefaultPermissionTimeout = 10 * time.Minute
 	DefaultMaxRecordingBytes = 256 << 20
 	DefaultStopGrace         = 10 * time.Second

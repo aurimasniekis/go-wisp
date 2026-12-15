@@ -35,6 +35,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Changed
 
+- Worker terminals are 120×40 instead of 200×50. Older recordings keep their own size.
 - With workers, the brain coordinates: it calls the operator's services (MCP) itself and hands what they don't cover (web lookups, research, writing, code, files, commands) to a worker. Workers run on Opus 5.5 (`claude-opus-5-5`) unless the brain settings' `workers.model` names another.
 - Abilities are gone. The Front answers only what it knows from the conversation and hands the brain everything else in plain words: anything that needs a tool, a service, fresh information or an action, or that is hard or long. The brain decides how, with a worker for longer jobs, and every session gets every MCP server for the brain. The Front's prompt names those services. The Abilities page, the `ability` kind (and its Terralink type) and per-ability MCP narrowing are removed; a migration deletes stored abilities, and a setup file's `abilities` section is ignored. Before, the Front refused anything the abilities didn't list.
 - The Settings page shows one settings document per tab (the open one in the URL), and forms show their groups on tabs instead of one long column.

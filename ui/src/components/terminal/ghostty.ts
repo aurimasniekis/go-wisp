@@ -32,8 +32,8 @@ const theme = {
   brightWhite: '#FFFFFF',
 }
 
-/** Creates a watch-only terminal: keyboard input is never sent anywhere. Workers' terminals are 200×50. */
-export async function createTerminal(el: HTMLElement, cols = 200, rows = 50): Promise<Terminal> {
+/** Creates a watch-only terminal: keyboard input is never sent anywhere. Workers' terminals are 120×40. */
+export async function createTerminal(el: HTMLElement, cols = 120, rows = 40): Promise<Terminal> {
   await loadGhostty()
   const term = new Terminal({
     cols,
