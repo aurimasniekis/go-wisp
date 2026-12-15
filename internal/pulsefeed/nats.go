@@ -114,8 +114,11 @@ func (s *natsSource) States(ctx context.Context) ([]Change, error) {
 		return nil, fmt.Errorf("state keys: %w", err)
 	}
 	cons, err := s.c.JetStream().CreateConsumer(ctx, pulse.DefaultStream, jetstream.ConsumerConfig{
-		Name:              statesConsumer(),
-		FilterSubjects:    []string{StatePrefix + ">"},
+		Name: statesConsumer(),
+		// One FilterSubject, not FilterSubjects: the create request then
+		// goes to $JS.API.CONSUMER.CREATE.<stream>.<name>.<filter>, the
+		// only form Pulse's grants allow.
+		FilterSubject:     StatePrefix + ">",
 		DeliverPolicy:     jetstream.DeliverLastPerSubjectPolicy,
 		AckPolicy:         jetstream.AckNonePolicy,
 		InactiveThreshold: StatesConsumerIdle,

@@ -144,7 +144,9 @@ func TestStatesNeverDeletes(t *testing.T) {
 		Users: []*server.User{
 			{Username: "admin", Password: "a"},
 			{Username: "wisp", Password: "w", Permissions: &server.Permissions{Publish: &server.SubjectPermission{
-				Allow: []string{">"}, Deny: []string{"$JS.API.CONSUMER.DELETE.>"}}}},
+				// As Pulse grants: consumers are created only with their filter
+				// in the subject, and never deleted.
+				Allow: []string{">"}, Deny: []string{"$JS.API.CONSUMER.DELETE.>", "$JS.API.CONSUMER.CREATE.*.*"}}}},
 		}})
 	if err != nil {
 		t.Fatal(err)
