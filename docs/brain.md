@@ -86,6 +86,10 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
   was saved active (wisp was killed). The cut turn's wakes and the ones still queued are saved and come again
   with the notice, under new ids (`data.again` names the first), so the task isn't lost and its reply still
   threads.
+- **The Front too:** an operator message or a brain note of the last 15 minutes that no Front block answers
+  (wisp stopped during its turn) is handed to the Front again once its channel's gateway is back (up to 2
+  minutes), so the operator isn't left waiting. Not a call's words (the call ended with the restart), not the
+  playground's, and not one the Front was given three times already (`internal/live/resume.go`).
 - Done and failed sessions are kept for a week, so a follow-up on their thread still reaches them.
 
 The playground's brain and `wisp chat` stay in memory.

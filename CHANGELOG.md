@@ -8,6 +8,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- A message or a brain note that wisp stopped before answering is answered after the restart, once its gateway is back, instead of being left unanswered.
 - A brain turn still running when wisp stopped could be saved as finished: the task was lost after the restart, with the operator told "I'll check" and nothing after. Such a turn now counts as cut, and its wakes, and the queued ones, come again after the restart.
 - The Brain page's sessions showed starting and ending times in 1970 ("58 years ago"): items keep milliseconds, and they were read as microseconds.
 - A `${WISP_KEK}` (or `${WISP_KEK_FILE}`) reference no longer reads wisp's key-encryption key from the environment.

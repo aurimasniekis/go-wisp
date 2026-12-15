@@ -160,6 +160,7 @@ func (m *Manager) Start(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("live: operator %s: %w", o.ID, err))
 		}
 	}
+	go m.resume(ctx)
 	return errors.Join(errs...)
 }
 

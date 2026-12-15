@@ -1,0 +1,104 @@
+package live_test
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aurimasniekis/go-wisp/internal/assistant"
+	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/live"
+	"github.com/aurimasniekis/go-wisp/internal/persona"
+	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
+	"github.com/aurimasniekis/go-wisp/migrations"
+)
+
+// TestResume: after a restart, a message and a brain note that wisp
+// stopped before answering are answered once the gateway is back; what was
+// answered, what is old and a call's words are not; and a second restart
+// gives nothing again.
+func TestResume(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "wisp.db"), Migrations: migrations.Main(), Extra: migrations.Go()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	d := setup.Default()
+	d.Operators = []persona.Operator{{ID: "me", Name: "Sam Example", Telegram: "@sam_example"}}
+	if _, err := setup.Seed(ctx, setup.NewStores(db), d, "test"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	put := func(ago time.Duration, typ, source string, data any) {
+		t.Helper()
+		at := now.Add(-ago)
+		if err := trace.Insert(ctx, db, trace.Item{ID: trace.NewID(at), TS: at, Trace: "me", Type: typ, Source: source, Data: data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(time.Hour, "operator.message", "telegram_chat", map[string]any{"id": "tg-old", "text": "an hour ago"})
+	put(3*time.Minute, "operator.message", "telegram_chat", map[string]any{"id": "tg-6", "text": "answered"})
+	put(3*time.Minute-time.Second, "front.block", "telegram_chat", map[string]any{"kind": "reply", "re": "tg-6", "text": "yes"})
+	put(2*time.Minute, "operator.message", "telegram_call", map[string]any{"id": "call-1", "text": "words in a call"})
+	put(time.Minute, "operator.message", "telegram_chat", map[string]any{"id": "tg-7", "text": "what is the reviewer working on?"})
+	put(50*time.Second, "brain.note", "", front.Note{ID: "note-1", Kind: front.NoteTell, Text: "The backup finished."})
+
+	sess := &script{answers: []string{
+		`<reply to="telegram_chat" re="m1">Sorry, it slipped: the reviewer works on PR 12.</reply>`,
+		`<send to="telegram_chat" re="n1">The backup finished.</send>`,
+	}}
+	start := func(items trace.Sink) *live.Manager {
+		return live.New(live.Config{DB: db, Items: items, Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {
+			o.FrontStart = func(context.Context, string, string) (front.Session, error) { return sess, nil }
+			return assistant.Start(ctx, d, o)
+		}})
+	}
+	items := trace.NewDBSink(db, nil)
+	m := start(items)
+	if err := m.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond) // the gateway comes back later
+	g := &gateway{}
+	m.AddGateway(g)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		g.mu.Lock()
+		n := len(g.got)
+		g.mu.Unlock()
+		if n >= 2 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	_ = m.Close()
+	items.Close()
+	g.mu.Lock()
+	got := g.got
+	g.mu.Unlock()
+	if len(got) != 2 || !strings.Contains(got[0].Text, "PR 12") || got[0].Re != "tg-7" || got[1].Text != "The backup finished." {
+		t.Fatalf("delivered: %+v", got)
+	}
+
+	// Answered now: a second restart gives nothing.
+	items2 := trace.NewDBSink(db, nil)
+	defer items2.Close()
+	m2 := start(items2)
+	defer m2.Close()
+	g2 := &gateway{}
+	m2.AddGateway(g2)
+	if err := m2.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	g2.mu.Lock()
+	defer g2.mu.Unlock()
+	if len(g2.got) != 0 {
+		t.Errorf("given again: %+v", g2.got)
+	}
+}
