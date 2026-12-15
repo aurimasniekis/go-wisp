@@ -53,7 +53,7 @@ func TestRestore(t *testing.T) {
 			call("brain", "ask", map[string]any{"question": "Every host?", "default": "yes"})
 		}
 	})
-	r.task(t, front.Task{New: true, Thread: "th-1", Ability: "x", Text: "watch the backups"})
+	r.task(t, front.Task{New: true, Thread: "th-1", Text: "watch the backups"})
 	if err := r.sup.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestRestoreInterrupted(t *testing.T) {
 			<-ctx.Done()
 		}
 	}
-	if err := r.sup.Task(front.Task{New: true, Thread: "th-2", Ability: "x", Text: "slow job"}); err != nil {
+	if err := r.sup.Task(front.Task{New: true, Thread: "th-2", Text: "slow job"}); err != nil {
 		t.Fatal(err)
 	}
 	<-started
@@ -154,7 +154,7 @@ func TestRestoreStuckTurn(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { close(release) })
-	if err := r.sup.Task(front.Task{New: true, Thread: "th-3", Ability: "x", Text: "what is the reviewer working on", Re: "tg-5"}); err != nil {
+	if err := r.sup.Task(front.Task{New: true, Thread: "th-3", Text: "what is the reviewer working on", Re: "tg-5"}); err != nil {
 		t.Fatal(err)
 	}
 	<-started

@@ -178,7 +178,7 @@ func TestQuestionRoundTrip(t *testing.T) {
 		`<send to="web_chat" re="n2">Done: milk at Maxima, six tonight.</send>`,
 	)
 	out := r.say(t, "remind me to buy milk at six")
-	if len(out.Tasks) != 1 || !out.Tasks[0].New || out.Tasks[0].Ability != "reminders" {
+	if len(out.Tasks) != 1 || !out.Tasks[0].New {
 		t.Fatalf("tasks = %+v", out.Tasks)
 	}
 	thread := out.Tasks[0].Thread

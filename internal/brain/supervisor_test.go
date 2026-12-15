@@ -225,7 +225,7 @@ func TestTaskTellFinish(t *testing.T) {
 		call("brain", "note", map[string]any{"kind": "tell", "text": "Reminder set for 6 pm."})
 		call("brain", "finish", map[string]any{"summary": "done"})
 	})
-	r.task(t, front.Task{Thread: "J1", New: true, Ability: "reminders", Text: "remind me to buy milk at 6"})
+	r.task(t, front.Task{Thread: "J1", New: true, Text: "remind me to buy milk at 6"})
 	if n := r.Notes(); len(n) != 1 || n[0].Kind != front.NoteTell || n[0].Thread != "J1" || n[0].Urgency != UrgencyNormal {
 		t.Fatalf("notes = %+v", n)
 	}
@@ -677,29 +677,19 @@ func TestMCPProblems(t *testing.T) {
 	}
 }
 
-// TestAbilityMCP: a session started for an ability with a server list is
-// denied the brain's other servers; other sessions get them all.
-func TestAbilityMCP(t *testing.T) {
-	r := newRig(t, Config{MCP: []string{"orbit", "pulse", "playhead"}, AbilityMCP: map[string][]string{"music": {"playhead"}}})
-	r.task(t, front.Task{New: true, Thread: "th-m", Ability: "music", Text: "play something calm"})
-	r.task(t, front.Task{New: true, Thread: "th-r", Ability: "reminders", Text: "remind me at six"})
+// TestServices: every session gets all the brain's servers, and its
+// envelope names them.
+func TestServices(t *testing.T) {
+	r := newRig(t, Config{MCP: []string{"orbit", "pulse", "playhead"}})
+	r.task(t, front.Task{New: true, Thread: "th-m", Text: "play something calm"})
 	r.eng.mu.Lock()
 	defer r.eng.mu.Unlock()
-	deny := map[string][]string{}
 	for _, s := range r.eng.starts {
-		deny[s.Thread] = s.Deny
+		if len(s.Deny) != 0 {
+			t.Errorf("session %s denied %q", s.Thread, s.Deny)
+		}
 	}
-	if got := deny["th-m"]; strings.Join(got, ",") != "mcp__orbit,mcp__pulse" {
-		t.Errorf("music session denied %q", got)
-	}
-	if got := deny["th-r"]; len(got) != 0 {
-		t.Errorf("reminders session denied %q", got)
-	}
-	// Each session's envelope names the services it has.
-	if env := strings.Join(r.eng.turns["th-m"], ""); !strings.Contains(env, `services="playhead"`) {
-		t.Errorf("music envelope: %s", env)
-	}
-	if env := strings.Join(r.eng.turns["th-r"], ""); !strings.Contains(env, `services="orbit pulse playhead"`) {
-		t.Errorf("reminders envelope: %s", env)
+	if env := strings.Join(r.eng.turns["th-m"], ""); !strings.Contains(env, `services="orbit pulse playhead"`) || strings.Contains(env, "ability") {
+		t.Errorf("envelope: %s", env)
 	}
 }

@@ -40,11 +40,6 @@ export const KINDS: Record<string, KindInfo> = {
     template: (id) => ({ name: id, doc: '', values: [{ name: '', hint: '' }] }),
     summary: (d) => [str(d.doc), count(d.values, 'value')].filter(Boolean).join(' · '),
   },
-  ability: {
-    kind: 'ability', title: 'Abilities', noun: 'ability', path: '/abilities', description: 'What the brain can do, as the Front\'s prompt describes it.',
-    template: (id) => ({ id, summary: '', example: '' }),
-    summary: (d) => str(d.summary),
-  },
   phrase_list: {
     kind: 'phrase_list', title: 'Phrases', noun: 'phrase list', path: '/phrases', description: 'Patterns the Front checks its answers against: unsayable and register.',
     template: () => ({ phrases: [{ name: '', pattern: '' }] }),

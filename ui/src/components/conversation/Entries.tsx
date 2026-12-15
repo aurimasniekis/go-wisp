@@ -229,7 +229,6 @@ export function BrainThreadCard({ thread }: { thread: BrainThread }) {
           <IconBrain size={16} aria-hidden />
           <Text size="sm" fw={600}>Brain session</Text>
           {!!s.origin && <Badge color="mcp">{str(s.origin)}</Badge>}
-          {!!s.ability && <Badge variant="default">{str(s.ability)}</Badge>}
           {!!s.routine && <Badge variant="default">routine {str(s.routine)}</Badge>}
           {problems > 0 && <Badge color="urgent" leftSection={<IconAlertTriangle size={12} />}>{problems} problem{problems === 1 ? '' : 's'}</Badge>}
           {thread.end ? <Badge color="gray">ended</Badge> : <Badge color="location" variant="dot">running</Badge>}

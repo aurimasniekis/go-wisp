@@ -19,7 +19,6 @@ type BrainSession struct {
 	Playground   bool       `json:"playground"`
 	Purpose      string     `json:"purpose"`
 	Origin       string     `json:"origin"`
-	Ability      string     `json:"ability,omitempty"`
 	Routine      string     `json:"routine,omitempty"`
 	Model        string     `json:"model,omitempty"`
 	StartedAt    time.Time  `json:"started_at"`
@@ -103,10 +102,10 @@ func BrainSessions(ctx context.Context, db *store.DB, q BrainQuery) ([]BrainSess
 			return nil, "", err
 		}
 		var sd struct {
-			Purpose, Origin, Ability, Routine, Model string
+			Purpose, Origin, Routine, Model string
 		}
 		_ = json.Unmarshal([]byte(start), &sd) // a bad item reads as empty
-		b.Purpose, b.Origin, b.Ability, b.Routine, b.Model = sd.Purpose, sd.Origin, sd.Ability, sd.Routine, sd.Model
+		b.Purpose, b.Origin, b.Routine, b.Model = sd.Purpose, sd.Origin, sd.Routine, sd.Model
 		b.StartedAt = time.UnixMilli(started).UTC() // items keep milliseconds
 		if ended.Valid {
 			t := time.UnixMilli(ended.Int64).UTC()

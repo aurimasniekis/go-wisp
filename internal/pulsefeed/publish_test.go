@@ -35,7 +35,7 @@ func TestFromItem(t *testing.T) {
 			map[string]any{"chars": float64(len(secret) + 1), "files": float64(1)}},
 		{with("front.block", map[string]any{"kind": "send", "target": "telegram_chat", "text": secret, "bubble": secret, "files": []fileRef{{"f-1", "a"}}}),
 			"evt.wisp.message.sent", map[string]any{"kind": "send", "target": "telegram_chat", "files": float64(1)}},
-		{with("front.block", map[string]any{"kind": "task", "ability": "home", "text": secret}), "evt.wisp.task.created", map[string]any{"ability": "home"}},
+		{with("front.block", map[string]any{"kind": "task", "text": secret}), "evt.wisp.task.created", map[string]any{}},
 		{with("brain.session", map[string]any{"purpose": secret, "prompt": secret, "origin": "routine", "routine": "r1", "model": "m"}),
 			"evt.wisp.session.started", map[string]any{"origin": "routine", "routine": "r1", "model": "m"}},
 		{with("brain.end", map[string]any{"summary": secret, "turns": 3, "cost_usd": 0.5}), "evt.wisp.session.finished", map[string]any{"turns": float64(3), "cost_usd": 0.5}},

@@ -22,7 +22,7 @@ export function BrainSessionList({ sessions, empty = 'No brain sessions yet.' }:
             </Accordion.Control>
             <Accordion.Panel>
               <Stack gap={4}>
-                <Text size="xs" c="dimmed">{s.origin}{s.ability ? ` · ${s.ability}` : ''}{s.routine ? ` · routine ${s.routine}` : ''} · started {fmtAgo(s.started)}</Text>
+                <Text size="xs" c="dimmed">{s.origin}{s.routine ? ` · routine ${s.routine}` : ''} · started {fmtAgo(s.started)}</Text>
                 <Text size="xs">{s.turns} turns · {s.notes} notes · {fmtCost(s.cost_usd)} · {holds} hold{holds === 1 ? '' : 's'}</Text>
                 {s.subs?.map((h) => <Text key={h.id} size="xs" className="mono">sub {h.subject}{h.once ? ' (once)' : ''}: {h.note}</Text>)}
                 {s.watches?.map((h) => <Text key={h.id} size="xs" className="mono">watch {h.name} {h.cond}{h.once ? ' (once)' : ''}: {h.note}</Text>)}

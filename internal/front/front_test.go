@@ -253,7 +253,7 @@ func TestImplied(t *testing.T) {
 func TestThreads(t *testing.T) {
 	t.Parallel()
 	f, s, _ := newFront(t, front.Declared,
-		`<reply to="web_chat" re="m1">Sure, I'll move it.</reply><task re="m1" ability="calendar">move the dentist to Friday</task>`,
+		`<reply to="web_chat" re="m1">Sure, I'll move it.</reply><task re="m1">move the dentist to Friday</task>`,
 		`<send to="web_chat" re="n1">Friday at ten or two?</send>`,
 		`<reply to="web_chat" re="m2">Okay, ten it is.</reply><task re="m2" thread="t1">ten</task><task re="m2" thread="t9">?</task>`,
 		// An unknown thread is sent back once; the same answer again stays a problem.
@@ -263,7 +263,7 @@ func TestThreads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Tasks) != 1 || !out.Tasks[0].New || out.Tasks[0].Ability != "calendar" || out.Tasks[0].Thread == "" || out.Tasks[0].Re != "w1" {
+	if len(out.Tasks) != 1 || !out.Tasks[0].New || out.Tasks[0].Thread == "" || out.Tasks[0].Re != "w1" {
 		t.Fatalf("task %+v", out.Tasks)
 	}
 	job := out.Tasks[0].Thread
@@ -272,7 +272,7 @@ func TestThreads(t *testing.T) {
 	if _, err := f.Handle(t.Context(), front.Input{Notes: []front.Note{{ID: "q1", Thread: job, Kind: front.NoteAsk, Text: "10:00 or 14:00?", At: at}}}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`<started re="m1" thread="t1" ability="calendar"/>`, `<note id="n1" from="brain" thread="t1" kind="ask"`} {
+	for _, want := range []string{`<started re="m1" thread="t1"/>`, `<note id="n1" from="brain" thread="t1" kind="ask"`} {
 		if !strings.Contains(s.last(), want) {
 			t.Errorf("envelope misses %s:\n%s", want, s.last())
 		}

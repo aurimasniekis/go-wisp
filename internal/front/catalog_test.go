@@ -5,41 +5,20 @@ import (
 	"testing"
 )
 
-func TestWithServices(t *testing.T) {
+// TestPromptServices: the prompt names the brain's services with their
+// summaries, and says to hand over anything that needs doing.
+func TestPromptServices(t *testing.T) {
 	t.Parallel()
-	c := Catalog{Abilities: []Ability{{ID: "lookup", Summary: "fresh information"}}}
-	if got := c.WithServices(nil); len(got.Abilities) != 1 {
-		t.Errorf("no services: %v", got.Abilities)
+	if got := (Catalog{}).promptServices(); got != "none" {
+		t.Errorf("no services: %q", got)
 	}
-	got := c.WithServices([]Service{{Name: "playhead", Summary: "Spotify playback"}, {Name: "orbit"}})
-	a, ok := got.Ability(ServicesAbility)
-	if !ok || !strings.Contains(a.Summary, "playhead (Spotify playback), orbit") || !strings.Contains(a.Example, "playhead") {
-		t.Fatalf("services ability: %+v", a)
+	c := Catalog{Services: []Service{{Name: "playhead", Summary: "Spotify playback"}, {Name: "orbit"}}}
+	if got := c.promptServices(); got != "playhead (Spotify playback), orbit" {
+		t.Errorf("services: %q", got)
 	}
-	if len(c.Abilities) != 1 {
-		t.Error("WithServices changed the catalog it was called on")
-	}
-	// A setup's own services ability wins.
-	own := Catalog{Abilities: []Ability{{ID: ServicesAbility, Summary: "mine"}}}
-	if a, _ := own.WithServices([]Service{{Name: "x"}}).Ability(ServicesAbility); a.Summary != "mine" {
-		t.Errorf("own ability replaced: %+v", a)
-	}
-}
-
-// TestWithGeneral: the general ability comes last, so anything that needs
-// doing can be handed over, and the prompt names it.
-func TestWithGeneral(t *testing.T) {
-	t.Parallel()
-	c := Catalog{Abilities: []Ability{{ID: "lookup", Summary: "fresh information"}}}
-	got := c.WithGeneral()
-	if len(got.Abilities) != 2 || got.Abilities[1].ID != GeneralAbility || len(c.Abilities) != 1 {
-		t.Fatalf("abilities: %+v", got.Abilities)
-	}
-	if !strings.Contains(got.promptAbilities(), "| `general` |") {
-		t.Errorf("prompt: %s", got.promptAbilities())
-	}
-	own := Catalog{Abilities: []Ability{{ID: GeneralAbility, Summary: "mine"}}}
-	if a := own.WithGeneral().Abilities; len(a) != 1 || a[0].Summary != "mine" {
-		t.Errorf("own ability replaced: %+v", a)
+	tpl := DefaultPrompt
+	if !strings.Contains(tpl, "{{.Services}}") || !strings.Contains(tpl, "the brain decides whether it needs a worker") ||
+		strings.Contains(tpl, "ability") {
+		t.Error("the prompt should hand everything over, with the services, and no abilities")
 	}
 }

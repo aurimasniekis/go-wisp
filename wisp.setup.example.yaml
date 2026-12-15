@@ -81,11 +81,6 @@ mcp: {}
 #    for: [brain]
 #    deny: [delete_forever, empty_trash]
 
-# What the brain can do. List what yours really does.
-abilities:
-  - {id: reminders, summary: "set, move or cancel reminders and to-dos", example: "remind the operator to water the plants at 18:00"}
-  - {id: lookup, summary: "fresh information: weather, news, opening hours, a web search", example: "check tomorrow's weather"}
-
 # Also replaceable, as whole lists: sources, status, unsayable, register.
 # A status field can be computed from Pulse states and events with an expr-lang expression that picks one of its
 # values (docs/front.md, "Status from states and events"); replacing status replaces the whole list, values and all:

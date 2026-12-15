@@ -465,9 +465,6 @@
       "BrainSessionView": {
         "additionalProperties": false,
         "properties": {
-          "ability": {
-            "type": "string"
-          },
           "claude_id": {
             "type": "string"
           },
@@ -848,9 +845,6 @@
       "ConversationBrainSession": {
         "additionalProperties": false,
         "properties": {
-          "ability": {
-            "type": "string"
-          },
           "conversation": {
             "type": "string"
           },
@@ -2493,9 +2487,6 @@
       "PlaygroundTaskView": {
         "additionalProperties": false,
         "properties": {
-          "ability": {
-            "type": "string"
-          },
           "new": {
             "type": "boolean"
           },

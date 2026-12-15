@@ -609,10 +609,9 @@ type SpeechView struct {
 
 // TaskView is a task as the page shows it.
 type TaskView struct {
-	Thread  string `json:"thread"`
-	New     bool   `json:"new"`
-	Ability string `json:"ability,omitempty"`
-	Text    string `json:"text"`
+	Thread string `json:"thread"`
+	New    bool   `json:"new"`
+	Text   string `json:"text"`
 	// Ran tells whether the brain took it; without the brain it is only
 	// shown.
 	Ran bool `json:"ran"`
@@ -631,7 +630,7 @@ func (r *Run) event(cause string, out front.Output, err error, with func(*Event)
 		with(&ev)
 	}
 	for _, t := range out.Tasks {
-		ev.Tasks = append(ev.Tasks, TaskView{Thread: t.Thread, New: t.New, Ability: t.Ability, Text: t.Text, Ran: r.brain})
+		ev.Tasks = append(ev.Tasks, TaskView{Thread: t.Thread, New: t.New, Text: t.Text, Ran: r.brain})
 	}
 	return r.log.add(ev)
 }

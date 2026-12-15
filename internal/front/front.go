@@ -122,8 +122,6 @@ type Delivery struct {
 type Task struct {
 	// Re is the Msg or Note id that led to it.
 	Re string
-	// Ability is what a new task asks for.
-	Ability string
 	// Thread is the job: a new id for a new task, the job's own id for a
 	// continuation.
 	Thread string
@@ -697,8 +695,6 @@ func (f *Front) blockProblem(t *turn, b Block) string {
 			if _, ok := f.threadJob[b.Thread]; !ok {
 				return fmt.Sprintf("%s: there is no thread %q", tag, b.Thread)
 			}
-		} else if _, ok := c.Ability(b.Ability); !ok {
-			return fmt.Sprintf("%s: a task needs a known ability or a thread, not %q", tag, b.Ability)
 		}
 		if b.Text == "" {
 			return tag + ": the task says nothing"
@@ -767,9 +763,8 @@ func (f *Front) apply(t *turn, b Block, out *Output) {
 		if b.Thread != "" {
 			task.Thread = f.threadJob[b.Thread]
 		} else {
-			task.New, task.Ability, task.Thread = true, b.Ability, f.newID()
-			f.receipts = append(f.receipts, receipt{re: b.Re, thread: f.shortThread(task.Thread), ability: b.Ability})
-			data["ability"] = b.Ability
+			task.New, task.Thread = true, f.newID()
+			f.receipts = append(f.receipts, receipt{re: b.Re, thread: f.shortThread(task.Thread)})
 		}
 		item.Thread = task.Thread
 		out.Tasks = append(out.Tasks, task)

@@ -32,7 +32,6 @@ const (
 	KindPersona     = "persona"
 	KindSource      = "source"
 	KindStatusField = "status_field"
-	KindAbility     = "ability"
 	KindPhraseList  = "phrase_list"
 	KindMCPServer   = "mcp_server"
 	KindRoutine     = "routine"
@@ -41,7 +40,7 @@ const (
 )
 
 // Kinds lists every resource kind of the setup.
-var Kinds = []string{KindOperator, KindPersona, KindSource, KindStatusField, KindAbility, KindPhraseList, KindMCPServer, KindRoutine, KindSSOProvider, KindSettings}
+var Kinds = []string{KindOperator, KindPersona, KindSource, KindStatusField, KindPhraseList, KindMCPServer, KindRoutine, KindSSOProvider, KindSettings}
 
 // Ids of fixed resources.
 const (
@@ -113,9 +112,6 @@ func Writes(d Data) []config.Write {
 	}
 	for i, f := range c.Status {
 		add(KindStatusField, f.Name, i, f)
-	}
-	for i, a := range c.Abilities {
-		add(KindAbility, a.ID, i, a)
 	}
 	add(KindPhraseList, PhrasesUnsayable, 0, PhraseList{Phrases: nonNil(c.Unsayable)})
 	add(KindPhraseList, PhrasesRegister, 1, PhraseList{Phrases: nonNil(c.Register)})
@@ -197,12 +193,6 @@ func FromResources(ctx context.Context, q config.Querier) (Data, error) {
 			err := json.Unmarshal(r.Doc, &f)
 			c.Status = append(c.Status, f)
 			return errors.Join(err, sameID(f.Name, r.ID))
-		}),
-		read(KindAbility, func(r config.Resource) error {
-			var a front.Ability
-			err := json.Unmarshal(r.Doc, &a)
-			c.Abilities = append(c.Abilities, a)
-			return errors.Join(err, sameID(a.ID, r.ID))
 		}),
 		read(KindPhraseList, func(r config.Resource) error {
 			var l PhraseList

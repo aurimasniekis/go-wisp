@@ -42,7 +42,7 @@ into the next one. Each turn runs these steps:
    ```text
    <operator place="car" activity="driving" since="08:12"/>
    <status source="telegram_call" state="active"/>
-   <started re="m3" thread="t2" ability="reminders"/>
+   <started re="m3" thread="t2"/>
    <msg id="m4" source="telegram_call" at="08:14:05" stt_conf="0.93">what did Tom's email say?</msg>
    <note id="n2" from="brain" thread="t1" kind="tell" urgency="normal" at="08:14:06">Backup finished.</note>
    ```
@@ -55,7 +55,7 @@ into the next one. Each turn runs these steps:
      delivery for it, or on their own in the chat ([gateways.md](gateways.md#files)). A message's files are lines
      in its text, `[photo f-…: shot.png, 120 KB]`, which the Front hands to the brain.
 2. **Session.** The envelope goes to the operator's session. The session's prompt is rendered when it starts,
-   from the setup (below): sources, status fields, abilities, persona and operator.
+   from the setup (below): sources, status fields, the brain's services, persona and operator.
    - The session starts when the assistant does, not with the first message, so that message doesn't wait for
      the CLI to start.
    - A session with no turn for `session_idle` (front settings; 30 minutes by default, the same as a
@@ -75,7 +75,7 @@ into the next one. Each turn runs these steps:
    <send to="SOURCE" re="m4">extra text, such as a link the call can't carry</send>
    <send to="SOURCE" re="n2">news from a note</send>
    <call via="telegram_call" re="n3">spoken opening line</call>
-   <task re="m5" ability="reminders">new work for the brain, in plain words</task>
+   <task re="m5">new work for the brain, in plain words</task>
    <task re="m6" thread="t1">an answer or change for job t1</task>
    <none re="m7" why="short reason"/>
    ```
@@ -86,7 +86,7 @@ into the next one. Each turn runs these steps:
    - every note gets a send or a call, or a single none;
    - ids are from this turn;
    - targets are known sources that can carry output;
-   - tasks name a known ability (the setup's, `services` and `general`) or a known thread.
+   - a task continuing a job names a known thread.
 5. **Retry.** A malformed answer is not delivered. It goes back once with `<retry>` and what was wrong, and the
    second answer replaces it. In the spike about 3% of turns needed a retry, almost all plain text without
    blocks, and the retry fixed almost all of them.
@@ -191,7 +191,6 @@ them.
 Everything the Front needs to know is data:
 - sources and their rules;
 - status fields and values;
-- abilities;
 - the phrase lists;
 - settings;
 - the base personality, the personas and the operator.
@@ -214,7 +213,6 @@ base: ""          # optional base personality file; default built in
 prompt: ""        # optional prompt template file; default built in
 sources: []       # every source and its style rules
 status: []        # status fields and values: hints, sources to avoid, do-not-disturb, and an optional expr
-abilities: []     # what the brain can do, for the prompt
 unsayable: []     # what the operator is never asked to give (ids, links, codes)
 register: []      # chatbot phrasing to avoid
 ```
@@ -227,7 +225,7 @@ The first migration creates:
 
 | Table | Holds |
 |---|---|
-| `setup` | One row per section key (`front`, `prompt`, `sources`, `status`, `abilities`, `unsayable`, `register`), as JSON, plus `seeded` (when, from which file, its hash). |
+| `setup` | One row per section key (`front`, `prompt`, `sources`, `status`, `unsayable`, `register`), as JSON, plus `seeded` (when, from which file, its hash). |
 | `personas` | The base personality and each persona, as JSON layers (`layer` is `base` or `persona`). Merged when a session starts. |
 | `operators` | Each operator, as JSON, with the persona they use. |
 | `items` | Every item the Front emits (see Items). |

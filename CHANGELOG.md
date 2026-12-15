@@ -30,7 +30,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Changed
 
-- The Front hands over anything that needs doing: a built-in `general` ability covers what no other names (research, files, code, workers), and it says it can't only for what no one could do from a computer. Before, it refused anything the abilities didn't list.
+- Abilities are gone. The Front answers only what it knows from the conversation and hands the brain everything else in plain words: anything that needs a tool, a service, fresh information or an action, or that is hard or long. The brain decides how, with a worker for longer jobs, and every session gets every MCP server for the brain. The Front's prompt names those services. The Abilities page, the `ability` kind (and its Terralink type) and per-ability MCP narrowing are removed; a migration deletes stored abilities, and a setup file's `abilities` section is ignored. Before, the Front refused anything the abilities didn't list.
 - The Settings page shows one settings document per tab (the open one in the URL), and forms show their groups on tabs instead of one long column.
 - The Pulse feed follows Pulse over NATS with the operator's own Pulse client (`pulse: {url, creds, api, subject}`),
   instead of polling its MCP server: events arrive live, state changes are verified with pulsed's signing keys, and

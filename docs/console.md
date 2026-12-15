@@ -212,7 +212,6 @@ ETag: updates need `If-Match`, and a stale one is a 412.
 | `persona` | `default` | Persona bundles. The base personality is the persona `base`. |
 | `source` | `telegram_chat` | Each source and its style rules. |
 | `status_field` | `activity` | Status fields, their values, hints and do-not-disturb flags. |
-| `ability` | `reminders` | What the brain can do, for the Front's prompt. |
 | `phrase_list` | `unsayable`, `register` | Patterns the Front checks. |
 | `mcp_server` | `orbit` | Claude Code server definition and deny list. |
 | `routine` | `morning` | Brain routines: cron, event or state trigger, and a description. |
@@ -234,8 +233,7 @@ the document; keys a form doesn't know are kept.
   changed.
 - Prompts: their own tables, as go-spaceman's.
 - Writes: each one is checked against the whole setup in its transaction. A source can't be deleted while a
-  route names it, and an ability's or a Pulse reader's MCP server must exist (and, for an ability, be for the
-  brain). Each write is audited and recorded in the change
+  route names it, and a Pulse reader's MCP server must exist. Each write is audited and recorded in the change
   feed.
 
 **Prompts** keep a draft and immutable numbered versions:
@@ -415,7 +413,7 @@ PR #40 tried it. There is no provider of our own.
 - **Handlers:** they call the same stores as the API, so the whole-setup check, the revision check and the change
   feed behave the same.
 - **Configuration resources:** one type per kind (`tl_wisp_operator`, `tl_wisp_persona`, `tl_wisp_source`,
-  `tl_wisp_status_field`, `tl_wisp_ability`, `tl_wisp_phrase_list`, `tl_wisp_mcp_server`, `tl_wisp_routine`,
+  `tl_wisp_status_field`, `tl_wisp_phrase_list`, `tl_wisp_mcp_server`, `tl_wisp_routine`,
   `tl_wisp_settings`), all with the same attributes: `id`, `document` (the resource's JSON, from `jsonencode`;
   stored exactly as sent), an optional `position`, and a computed `revision` that is sent back as `If-Match`. A
   document's own `id` (or a status field's `name`) must equal the resource's id. Import is supported.
@@ -488,7 +486,7 @@ The UI uses go-spaceman's stack with go-orbit's colours.
   - Voice: both speech sides, the system lines and the stored voice lines;
   - Telegram: the account's state, its login and log-out, and the operators found ([gateways.md](gateways.md));
   - Health: the checks and their recent changes;
-  - a **Configuration** hub: Operators, Personas, Front, Brain, Sources, Status, Abilities, Phrases, Prompts, MCP
+  - a **Configuration** hub: Operators, Personas, Front, Brain, Sources, Status, Phrases, Prompts, MCP
     servers, Routines, Settings (one tab per settings document, the open one in the URL: `?doc=voice`);
   - an **Access** hub: Accounts, API tokens, Secrets, SSO providers;
   - Audit: the audit log, filtered, with a check of its chain (admins).
@@ -533,7 +531,7 @@ each check's state, since when, its last error, and the recent changes.
 **MCP servers.** wisp checks the setup's MCP servers itself (`internal/mcpcheck`): it resolves a server's
 secrets, connects as an MCP client and lists its tools, within 15 s. The result is the state (`ok`, `failed`,
 `missing_secret`, `untested`), the error (with the server's secret values taken out), the tools, the latency and
-what uses the server (`brain`, `ability:<id>`, `pulse:<operator>`).
+what uses the server (`brain`, `workers`, `pulse:<operator>`).
 
 - HTTP and SSE servers are checked at start, every 5 minutes, and 2 s after a setup or secret change.
 - A stdio server is checked only on request, since that runs its command on wisp's host; the brain runs it in its

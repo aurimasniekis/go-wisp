@@ -10,7 +10,6 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as AbilitiesRouteImport } from './routes/abilities'
 import { Route as AccessRouteImport } from './routes/access'
 import { Route as AccountRouteImport } from './routes/account'
 import { Route as AccountsRouteImport } from './routes/accounts'
@@ -47,11 +46,6 @@ import { Route as WorkersWorkerIdRouteImport } from './routes/workers.$workerId'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AbilitiesRoute = AbilitiesRouteImport.update({
-  id: '/abilities',
-  path: '/abilities',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AccessRoute = AccessRouteImport.update({
@@ -218,7 +212,6 @@ const WorkersWorkerIdRoute = WorkersWorkerIdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/abilities': typeof AbilitiesRoute
   '/access': typeof AccessRoute
   '/account': typeof AccountRoute
   '/accounts': typeof AccountsRoute
@@ -254,7 +247,6 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/abilities': typeof AbilitiesRoute
   '/access': typeof AccessRoute
   '/account': typeof AccountRoute
   '/accounts': typeof AccountsRoute
@@ -291,7 +283,6 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/abilities': typeof AbilitiesRoute
   '/access': typeof AccessRoute
   '/account': typeof AccountRoute
   '/accounts': typeof AccountsRoute
@@ -329,7 +320,6 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
-    | '/abilities'
     | '/access'
     | '/account'
     | '/accounts'
@@ -365,7 +355,6 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
-    | '/abilities'
     | '/access'
     | '/account'
     | '/accounts'
@@ -401,7 +390,6 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
-    | '/abilities'
     | '/access'
     | '/account'
     | '/accounts'
@@ -438,7 +426,6 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  AbilitiesRoute: typeof AbilitiesRoute
   AccessRoute: typeof AccessRoute
   AccountRoute: typeof AccountRoute
   AccountsRoute: typeof AccountsRoute
@@ -480,13 +467,6 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/abilities': {
-      id: '/abilities'
-      path: '/abilities'
-      fullPath: '/abilities'
-      preLoaderRoute: typeof AbilitiesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/access': {
@@ -718,7 +698,6 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  AbilitiesRoute: AbilitiesRoute,
   AccessRoute: AccessRoute,
   AccountRoute: AccountRoute,
   AccountsRoute: AccountsRoute,

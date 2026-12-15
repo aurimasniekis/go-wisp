@@ -3,7 +3,7 @@
 // and passes their news on. docs/front.md describes it.
 //
 // Everything the Front knows about the world is data in a Catalog (sources,
-// status, abilities, phrase lists, settings), loaded from the database; the
+// status, phrase lists, settings), loaded from the database; the
 // prompt and the runtime's checks are both generated from it.
 package front
 
@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -86,68 +85,11 @@ type StatusField struct {
 	Values []StatusValue `yaml:"values,omitempty" json:"values,omitempty"`
 }
 
-// Ability is one kind of work the brain can do. The Front knows
-// it without doing it.
-type Ability struct {
-	ID      string `yaml:"id" json:"id"`
-	Summary string `yaml:"summary" json:"summary"`
-	// Example is a task in plain words the Front might hand over.
-	Example string `yaml:"example" json:"example"`
-	// MCP narrows the brain's MCP servers for a session started for this
-	// ability to these; empty leaves it every server available for the brain.
-	MCP []string `yaml:"mcp,omitempty" json:"mcp,omitempty"`
-}
-
-// ServicesAbility is the ability WithServices adds.
-const ServicesAbility = "services"
-
 // Service is one of the operator's own services the brain reaches (an MCP
 // server).
 type Service struct {
 	Name    string
 	Summary string
-}
-
-// WithServices returns c with a services ability naming the brain's
-// services, so the Front can hand over a request about one of them; c
-// itself when there are none or an ability already has that id.
-func (c Catalog) WithServices(svcs []Service) Catalog {
-	if len(svcs) == 0 {
-		return c
-	}
-	if _, ok := c.Ability(ServicesAbility); ok {
-		return c
-	}
-	names := make([]string, len(svcs))
-	for i, s := range svcs {
-		names[i] = s.Name
-		if s.Summary != "" {
-			names[i] += " (" + s.Summary + ")"
-		}
-	}
-	c.Abilities = append(slices.Clone(c.Abilities), Ability{ID: ServicesAbility,
-		Summary: "the operator's own services: " + strings.Join(names, ", ") + ". Use one, check whether it works, or find out what it can do",
-		Example: "check whether " + svcs[0].Name + " is working"})
-	return c
-}
-
-// GeneralAbility is the ability WithGeneral adds: anything the brain can
-// do that no other ability names.
-const GeneralAbility = "general"
-
-// WithGeneral returns c with the general ability last, so the Front hands
-// over anything that needs doing: the brain is a Claude Code agent, and the
-// other abilities only say what its services cover. c itself when an
-// ability already has that id.
-func (c Catalog) WithGeneral() Catalog {
-	if _, ok := c.Ability(GeneralAbility); ok {
-		return c
-	}
-	c.Abilities = append(slices.Clone(c.Abilities), Ability{ID: GeneralAbility,
-		Summary: "anything else that needs doing on a computer: research, writing, files, code and scripts (a demo, a fix, a test run), " +
-			"longer hands-on jobs done by a Claude Code worker, or a mix of the above",
-		Example: "write a small demo script, run it and tell me how it went"})
-	return c
 }
 
 // Phrase is a named pattern: something never to ask the operator for, or
@@ -219,7 +161,9 @@ type Catalog struct {
 	PromptRef string
 	Sources   []Source
 	Status    []StatusField
-	Abilities []Ability
+	// Services are the operator's services the brain reaches, for the
+	// prompt.
+	Services  []Service
 	Unsayable []Phrase
 	Register  []Phrase
 }
@@ -231,15 +175,6 @@ func (c Catalog) Source(id string) (Source, bool) {
 		return Source{}, false
 	}
 	return c.Sources[i], true
-}
-
-// Ability returns the ability with id.
-func (c Catalog) Ability(id string) (Ability, bool) {
-	i := slices.IndexFunc(c.Abilities, func(a Ability) bool { return a.ID == id })
-	if i < 0 {
-		return Ability{}, false
-	}
-	return c.Abilities[i], true
 }
 
 func (c Catalog) field(name string) (StatusField, bool) {
@@ -329,13 +264,6 @@ func (c Catalog) Validate() error {
 		}
 	}
 
-	abilities := map[string]bool{}
-	for _, a := range c.Abilities {
-		if a.ID == "" || a.Summary == "" || abilities[a.ID] {
-			bad("ability %q needs a unique id and a summary", a.ID)
-		}
-		abilities[a.ID] = true
-	}
 	for _, list := range [][]Phrase{c.Unsayable, c.Register} {
 		for _, p := range list {
 			if p.Name == "" {

@@ -257,7 +257,7 @@ func (ch *chat) print(out front.Output) {
 	for _, t := range out.Tasks {
 		what := "continue " + t.Thread
 		if t.New {
-			what = t.Ability + ", job " + t.Thread
+			what = "new job " + t.Thread
 		}
 		ch.printf("  [task: %s] %s\n", what, t.Text)
 	}

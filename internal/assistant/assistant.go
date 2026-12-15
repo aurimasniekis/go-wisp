@@ -155,12 +155,12 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 			Actor: trace.Actor{Kind: trace.ActorBrain}, Data: map[string]any{"error": p, "what": "MCP server left out"}})
 	}
 	a.Skipped = skipped
-	// The Front hears of the brain's services, so it can hand over a request about one.
-	var svcs []front.Service
+	// The Front hears of the brain's services, so it knows a request about one is the brain's.
+	c.Services = nil
 	for _, name := range d.Brain.MCP {
-		svcs = append(svcs, front.Service{Name: name, Summary: d.MCP[name].Summary})
+		c.Services = append(c.Services, front.Service{Name: name, Summary: d.MCP[name].Summary})
 	}
-	a.Catalog = c.WithServices(svcs).WithGeneral()
+	a.Catalog = c
 	fcfg.Catalog = a.Catalog
 	start := o.StartBrain
 	if start == nil {
@@ -175,7 +175,7 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	h, err := hub.New(hub.Config{Front: fcfg, Deliver: o.Deliver, Log: o.Log,
 		Brain: brain.Config{Engine: eng, Model: d.Brain.Model, Location: loc, TurnTimeout: d.Brain.TurnTimeout,
 			AskWait: d.Brain.AskWait, Routines: d.Brain.Routines, Prompt: d.BrainPrompt, PromptRef: d.Prompts[prompts.Brain],
-			Workers: o.Workers, Attachments: o.Attachments, Store: o.State, MCP: d.Brain.MCP, AbilityMCP: abilityMCP(d.Catalog.Abilities)}})
+			Workers: o.Workers, Attachments: o.Attachments, Store: o.State, MCP: d.Brain.MCP}})
 	if err != nil {
 		_ = stop()
 		return nil, err
@@ -457,15 +457,4 @@ func usableMCP(d setup.Data, names []string, lookup Lookup) (keep, skipped []str
 		keep = append(keep, name)
 	}
 	return keep, skipped
-}
-
-// abilityMCP is the abilities' MCP server lists, by ability.
-func abilityMCP(abilities []front.Ability) map[string][]string {
-	out := map[string][]string{}
-	for _, a := range abilities {
-		if len(a.MCP) > 0 {
-			out[a.ID] = a.MCP
-		}
-	}
-	return out
 }

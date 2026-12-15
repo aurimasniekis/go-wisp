@@ -27,7 +27,7 @@ type liveLine struct {
 
 // receipt tells the model which thread a task it handed over runs on.
 type receipt struct {
-	re, thread, ability string
+	re, thread string
 }
 
 type envMsg struct {
@@ -60,7 +60,7 @@ func (e envelope) render() string {
 		fmt.Fprintf(&b, "<status source=%q state=%q/>\n", attr(l.source), state)
 	}
 	for _, r := range e.started {
-		fmt.Fprintf(&b, "<started re=%q thread=%q ability=%q/>\n", attr(r.re), attr(r.thread), attr(r.ability))
+		fmt.Fprintf(&b, "<started re=%q thread=%q/>\n", attr(r.re), attr(r.thread))
 	}
 	type line struct {
 		at    time.Time

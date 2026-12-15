@@ -35,7 +35,7 @@ beforeEach(() => {
       seq: 1, at: '2026-01-01T10:01:00Z', kind: 'turn', cause: 'message', problems: [],
       message: { at: '2026-01-01T10:00:58Z', source: 'web_chat', text: (c.body as { text: string }).text },
       deliveries: [{ kind: 'reply', target: 'web_chat', text: `You said: ${(c.body as { text: string }).text}`, note: false }],
-      tasks: [{ thread: 't1', new: true, ability: 'reminders', text: 'Set a reminder', ran: false }],
+      tasks: [{ thread: 't1', new: true, text: 'Set a reminder', ran: false }],
     }),
   })
 })
@@ -131,7 +131,7 @@ describe('playground', () => {
       item: { id: 'i1', ts: 0, trace: 'me', thread: 'th1', type: 'brain.note', data: { kind: 'tell', text: 'Reminder set.' } } })
     es.emit('playground', { seq: 2, at: '2026-01-01T10:01:00Z', kind: 'turn', cause: 'message', problems: [],
       message: { at: '2026-01-01T10:00:58Z', source: 'web_chat', text: 'remind me at five' },
-      tasks: [{ thread: 'th1', new: true, ability: 'reminders', text: 'remind Sam at 17:00', ran: true }],
+      tasks: [{ thread: 'th1', new: true, text: 'remind Sam at 17:00', ran: true }],
       deliveries: [{ kind: 'reply', target: 'web_chat', text: 'Sure.' }] })
     expect(await within(chat).findByText('remind Sam at 17:00')).toBeInTheDocument()
     const lines = within(chat).getAllByText(/remind me at five|Sure\.|remind Sam at 17:00|Reminder set\./).map((n) => n.textContent)

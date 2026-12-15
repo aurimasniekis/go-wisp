@@ -54,7 +54,7 @@ func New(s Stores) (*link.Frozen, error) {
 		ID:      ID,
 		Name:    "Wisp Link",
 		Version: Version,
-		Summary: "Manages Wisp's configuration: operators, personas, sources, status fields, abilities, phrase lists, MCP servers, routines, settings, prompts and secrets.",
+		Summary: "Manages Wisp's configuration: operators, personas, sources, status fields, phrase lists, MCP servers, routines, settings, prompts and secrets.",
 		AuthNotesMD: "Create a Wisp API token and send it as `Authorization: Bearer <token>` in the provider block `headers`. " +
 			"The endpoint is the Wisp API prefix, for example `https://wisp.example.com/api/v1`.",
 	})
@@ -137,7 +137,6 @@ var kindDocs = map[string]string{
 	"persona":      "A personality. The id base holds the base personality every persona is merged onto.",
 	"source":       "A way the assistant talks: a chat, voice notes, calls, the desktop companion, the web.",
 	"status_field": "A field of the operator's status, such as place or activity.",
-	"ability":      "Something the brain can be asked to do.",
 	"phrase_list":  "The unsayable or register phrase list (ids unsayable and register).",
 	"mcp_server":   "An MCP server brain sessions can be given, with secrets referred to as ${NAME} and tools to deny.",
 	"routine":      "A standing routine that starts brain sessions on a schedule or an event.",

@@ -152,15 +152,6 @@ status:
   - name: since
     doc: when the status started (HH:MM)
 
-# What the brain can do. A placeholder: list what yours really does.
-abilities:
-  - {id: reminders, summary: "set, move or cancel reminders and to-dos; add to shopping lists", example: "remind the operator to call the dentist at 17:00"}
-  - {id: calendar, summary: "read the calendar; add, move or cancel events", example: "move the dentist appointment to next week"}
-  - {id: messages, summary: "send a message or email to someone the operator names, from their contacts", example: "text their sister that the operator is running ten minutes late"}
-  - {id: music, summary: "play, pause, skip or queue music on the operator's devices", example: "play something calm on the desk speaker"}
-  - {id: home, summary: "car and home state and events: where the car is, whether doors are locked, devices on or off", example: "check whether the front door is locked"}
-  - {id: lookup, summary: "fresh information: weather, news, prices, opening hours, a web search", example: "find out whether the nearest pharmacy is open now"}
-
 unsayable:
   - {name: 'ids', pattern: '\b(ids?|identifiers?|ulids?|uuids?|slugs?)\b'}
   - {name: 'codes, tokens, keys or passwords', pattern: '\b(codes?|tokens?|api keys?|hash(es)?|passwords?|passcodes?)\b'}

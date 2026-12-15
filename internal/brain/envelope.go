@@ -30,10 +30,9 @@ func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
 	fmt.Fprintf(&b, "<turn now=\"%s\" zone=\"%s\">\n", s.stamp(s.now()), escAttr.Replace(s.zone))
 	b.WriteString("<session")
 	attr(&b, "origin", ss.origin)
-	attr(&b, "ability", ss.ability)
 	attr(&b, "routine", ss.routine)
 	attr(&b, "started", s.stamp(ss.started))
-	attr(&b, "services", strings.Join(s.services(ss.ability), " "))
+	attr(&b, "services", strings.Join(s.cfg.MCP, " "))
 	fmt.Fprintf(&b, ">%s</session>\n<wakes>\n", escBody.Replace(ss.purpose))
 	for _, w := range wakes {
 		b.WriteString("<wake")

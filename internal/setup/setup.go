@@ -1,5 +1,5 @@
 // Package setup is the Front's and the brain's configuration as data:
-// sources, status, abilities, phrase lists, settings, the operator's MCP
+// sources, status, phrase lists, settings, the operator's MCP
 // servers, the base personality, the personas and the operators. A setup YAML file seeds an empty database once; after that
 // the database is the source of truth ("Setup" in docs/front.md).
 package setup
@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -59,12 +58,14 @@ type File struct {
 	// Base is a base personality file; empty keeps the built-in one.
 	Base string `yaml:"base"`
 	// Prompt is a prompt template file; empty keeps the built-in one.
-	Prompt    string              `yaml:"prompt"`
-	Sources   []front.Source      `yaml:"sources"`
-	Status    []front.StatusField `yaml:"status"`
-	Abilities []front.Ability     `yaml:"abilities"`
-	Unsayable []front.Phrase      `yaml:"unsayable"`
-	Register  []front.Phrase      `yaml:"register"`
+	Prompt  string              `yaml:"prompt"`
+	Sources []front.Source      `yaml:"sources"`
+	Status  []front.StatusField `yaml:"status"`
+	// Abilities is an older setup's section, read and ignored: the Front
+	// hands the brain anything that needs doing.
+	Abilities any            `yaml:"abilities,omitempty"`
+	Unsayable []front.Phrase `yaml:"unsayable"`
+	Register  []front.Phrase `yaml:"register"`
 }
 
 // PersonaRef points to a persona bundle directory.
@@ -106,7 +107,7 @@ func Default() Data {
 	}
 	return Data{
 		Catalog: front.Catalog{Settings: *f.Front, Sources: f.Sources, Status: f.Status,
-			Abilities: f.Abilities, Unsayable: f.Unsayable, Register: f.Register},
+			Unsayable: f.Unsayable, Register: f.Register},
 		Brain:    *f.Brain,
 		MCP:      f.MCP,
 		Base:     persona.Base(),
@@ -171,9 +172,6 @@ func (f File) over(d Data, dir string) (Data, error) {
 	if f.Status != nil {
 		c.Status = f.Status
 	}
-	if f.Abilities != nil {
-		c.Abilities = f.Abilities
-	}
 	if f.Unsayable != nil {
 		c.Unsayable = f.Unsayable
 	}
@@ -233,13 +231,6 @@ var secretRef = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*\}$`)
 func (d *Data) Validate() error {
 	errs := []error{d.Catalog.Validate(), d.Brain.Validate(), d.MCP.Validate(), d.MCP.Check("the brain settings (mcp)", d.Brain.MCP),
 		d.Conversations.Validate(), d.Voice.Validate(), d.Telegram.Validate(), signin.ValidateSSO(d.SSOProviders, d.SignIn), status.Compile(d.Catalog.Status)}
-	for _, a := range d.Catalog.Abilities {
-		for _, name := range a.MCP {
-			if !slices.Contains(d.Brain.MCP, name) {
-				errs = append(errs, fmt.Errorf("setup: ability %s uses MCP server %q, which isn't available for the brain: take it out of the ability first, or tick Brain on the server", a.ID, name))
-			}
-		}
-	}
 	for src := range d.Conversations.Sources {
 		if _, ok := d.Catalog.Source(src); !ok {
 			errs = append(errs, fmt.Errorf("setup: conversations: unknown source %q", src))

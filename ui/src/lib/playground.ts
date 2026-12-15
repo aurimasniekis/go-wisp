@@ -131,7 +131,7 @@ export function pgReducer(s: PgState, a: PgAction): PgState {
       if (asked) {
         for (const [i, t] of ev.tasks.entries()) {
           if (!threads[t.thread]) threads = { ...threads, [t.thread]: asked }
-          panes = push(panes, asked, { key: `e${ev.seq}.t${i}`, at: ev.at, from: 'task', text: t.text, kind: t.ability || undefined, thread: t.thread, ran: t.ran, note: !t.new })
+          panes = push(panes, asked, { key: `e${ev.seq}.t${i}`, at: ev.at, from: 'task', text: t.text, thread: t.thread, ran: t.ran, note: !t.new })
         }
       }
       return { ...s, seen: { ...s.seen, [ev.seq]: true }, panes, brain, threads, events: [...s.events, ev].sort((x, y) => x.seq - y.seq) }

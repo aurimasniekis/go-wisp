@@ -78,10 +78,7 @@ func TestConformance(t *testing.T) {
 	}
 
 	fixtures := conformance.Fixtures{Resources: map[string]conformance.ResourceFixture{
-		"ability": {
-			Create: map[string]any{"id": "weather", "document": doc(t, map[string]any{"id": "weather", "summary": "the weather", "example": "will it rain"})},
-			Update: map[string]any{"id": "weather", "document": doc(t, map[string]any{"id": "weather", "summary": "the weather forecast", "example": "will it rain"}), "position": 20},
-		},
+
 		"mcp_server": {
 			Create: map[string]any{"id": "notes", "document": doc(t, map[string]any{"type": "http", "url": "https://notes.example.com/mcp"})},
 			Update: map[string]any{"id": "notes", "document": doc(t, map[string]any{"type": "http", "url": "https://notes.example.com/mcp",
@@ -120,7 +117,7 @@ func TestConformance(t *testing.T) {
 		want         int
 	}{
 		{http.MethodGet, "/.well-known/terralink", http.StatusOK},
-		{http.MethodPost, "/terralink/v1/links/wisp/resources/ability/read", http.StatusUnauthorized},
+		{http.MethodPost, "/terralink/v1/links/wisp/resources/status_field/read", http.StatusUnauthorized},
 	} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, c.method, api.Prefix+c.path, strings.NewReader("{}")))

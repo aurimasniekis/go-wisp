@@ -48,7 +48,7 @@ The router is code, with no model. It tries these in order:
    state with a matching condition (`changed`, `= value`, `!= value`).
 3. **Routines:** an event, a state change or a cron tick that matches a routine starts a **new** session. The
    routine's description becomes the session's purpose.
-4. **New task:** a Front task with `new` starts a session for its ability.
+4. **New task:** a Front task with `new` starts a session for it.
 
 Anything else is recorded as `brain.unrouted`. A Front or API wake on a finished thread reopens it, so the
 operator can follow up on a job days later and an outside system can deliver what a session waited for.
@@ -130,10 +130,7 @@ section. The `brain` section lists the ones sessions get. Each launch gets them 
   credential variables, and other well-known ones such as `NPM_TOKEN`, as empty.
 - **Deny lists:** a server's `deny` list becomes deny rules (`mcp__<server>__<tool>`) in the session
   settings. Claude Code enforces deny rules in `bypassPermissions` mode too.
-- **Per ability:** an ability's `mcp` list narrows the servers of a session started for it: the brain's other
-  servers are denied for that launch (`--disallowedTools mcp__<server>`). The config directory is shared by an
-  operator's sessions, so the narrowing goes on the launch, not into the files. Sessions without an ability
-  (routines, events) get every server.
+- **Every session gets every server** for the brain: what a job needs is the brain's call, not the Front's.
 
 A session runs with every tool and has a shell, so **it can read these secrets from its environment**.
 Give the brain tokens meant for it, with only the grants it needs, such as a Pulse token that cannot
@@ -148,7 +145,7 @@ Each turn is one user message:
 
 ```text
 <turn now="Mon 2026-12-14 08:05" zone="Europe/Vilnius">
-<session origin="front" ability="reminders" started="Mon 2026-12-14 08:00">text Tom that I'm running late</session>
+<session origin="front" started="Mon 2026-12-14 08:00">text Tom that I'm running late</session>
 <wakes>
 <wake origin="front" at="Mon 2026-12-14 08:05">Tom Hill</wake>
 </wakes>
@@ -227,7 +224,7 @@ The Front's envelope shows them as attributes:
 ```
 
 The Front hands the brain a `front.Task`:
-- a new job, with `new` and an `ability`;
+- a new job, with `new`, in plain words;
 - or an answer or a change for a job, with its `thread`.
 
 ## Joining the Front
@@ -292,10 +289,10 @@ worker goal, no tool input or output.
 | `conversation.started`, `.ended` | a conversation starts or ends | origin, live, follows, started_at; at the end last_at, items, turns, sessions, cost_usd, problems |
 | `message.received` | the operator writes or speaks | chars, files, stt_conf |
 | `message.sent` | the Front replies, sends or calls | kind, target, chars, files |
-| `task.created` | the Front hands the brain a task | ability |
+| `task.created` | the Front hands the brain a task | — |
 | `turn.completed` | a Front turn ends | ttft_ms, first_words_ms, total_ms, cost_usd, compacted |
 | `status.changed`, `source.changed` | the operator's status, a source going live | status; active |
-| `session.started`, `.woken`, `.finished` | brain sessions | origin, ability, routine, model, mcp; origin, subject, ref; auto, turns, cost_usd |
+| `session.started`, `.woken`, `.finished` | brain sessions | origin, routine, model, mcp; origin, subject, ref; auto, turns, cost_usd |
 | `wake.unrouted` | a wake no session takes | origin, subject |
 | `note.created`, `ask.ended` | the brain tells or asks the operator | kind, urgency, via, files; outcome |
 | `tool.called` | a brain tool call | name, is_error |
@@ -318,7 +315,7 @@ Everything the brain does becomes an item in the same list as the Front's (see [
 
 | Type | When |
 |---|---|
-| `brain.session` | A session starts: thread, purpose, origin, ability, routine, model. |
+| `brain.session` | A session starts: thread, purpose, origin, routine, model. |
 | `brain.wake` | A wake arrives: origin, subject, text, data, note. |
 | `brain.route` | The router placed a wake: the session and the rule (thread, subscription, watch, routine, new). |
 | `brain.unrouted` | A wake no session or routine wanted, and why. |
@@ -372,22 +369,22 @@ A server is a Claude Code MCP server definition: `type` (stdio, http, sse or ws)
 `env` for stdio, or `url` and `headers` for the others, and an optional `timeout` in milliseconds. `deny`,
 `summary` and `for` are wisp's own keys. Unknown keys are refused.
 
-**Who may use a server** is set on the server: `for` lists `brain` (every brain session gets it, unless an ability
-narrows them) and `workers` (Claude Code workers get it). In the console these are the **Available for**
+**Who may use a server** is set on the server: `for` lists `brain` (every brain session gets it) and `workers` (Claude Code workers get it). In the console these are the **Available for**
 checkboxes. A setup file may still list servers in the brain section's `mcp`, which ticks `brain` on them; the
 `mcp_for` migration moved stored setups the same way.
 
 **Services.** The servers for the brain are the operator's services, and both sides are told about them:
 
-- Each brain turn's `<session>` has `services="…"`: the servers that session has (an ability's `mcp` list narrows
-  them). `brain.session` records them as `mcp`. The prompt says a task naming one means its tools, not a web search.
-- The Front gets a `services` ability listing them with their `summary` ("playhead (Spotify playback)"), so "is
-  playhead working?" or "what can playhead do?" becomes a task. A setup's own `services` ability wins.
+- Each brain turn's `<session>` has `services="…"`: the servers it has. `brain.session` records them as `mcp`. The prompt says a task naming one means its tools, not a web search.
+- The Front's prompt names them with their `summary` ("playhead (Spotify playback)"), so it knows "is playhead
+  working?" or "what can playhead do?" is the brain's.
 
-**Open-ended.** The abilities don't limit what the brain does: they tell the Front what its services cover. The
-Front also always has a `general` ability, last: anything else that needs doing on a computer (research, writing,
-files, code, a worker's longer job). A `general` session gets every server, workers, the shell, files and the web.
-The Front says it can't only for what no one could do from a computer. A setup's own `general` ability wins.
+**Open-ended.** Nothing narrows what the brain is asked. The Front answers only what it knows from the conversation
+and hands over everything else: anything that needs a tool, a service, fresh information or an action, or that is
+hard or long (research, writing, code, a demo). The brain decides how: by itself, or with a worker for a longer
+job. Every session gets every server, workers, the shell, files and the web. The Front says it can't only for
+what no one could do from a computer. (Older setups' abilities were dropped by the `no_abilities` migration; a
+setup file's `abilities` section is read and ignored.)
 
 A routine has exactly one trigger: `cron` (in the operator's zone), `subject` (with an optional `filter`) or
 `state` (with a `cond`). `make brain-image` builds the image from `docker/brain.Dockerfile`: Alpine, Claude

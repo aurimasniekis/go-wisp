@@ -18,7 +18,7 @@ import (
 var DefaultPrompt string
 
 // RenderPrompt fills the catalog's prompt template (or the built-in one)
-// with the sources, status, abilities and phrase lists, the merged persona
+// with the sources, status, services and phrase lists, the merged persona
 // p and the operator o.
 func RenderPrompt(c Catalog, p persona.Persona, o persona.Operator) (string, error) {
 	o = o.WithDefaults()
@@ -42,7 +42,7 @@ func RenderPrompt(c Catalog, p persona.Persona, o persona.Operator) (string, err
 		"Operator":     o,
 		"SourceTable":  c.promptSources(),
 		"StatusFields": c.promptStatus(),
-		"Abilities":    c.promptAbilities(),
+		"Services":     c.promptServices(),
 		"Unsayable":    c.promptUnsayable(),
 		"Register":     c.promptRegister(),
 	})
@@ -85,13 +85,18 @@ func yesNo(b bool) string {
 	return "no"
 }
 
-func (c Catalog) promptAbilities() string {
-	var b strings.Builder
-	b.WriteString("| ability | what can be done | example task |\n|---|---|---|\n")
-	for _, a := range c.Abilities {
-		fmt.Fprintf(&b, "| `%s` | %s | %s |\n", a.ID, a.Summary, a.Example)
+func (c Catalog) promptServices() string {
+	if len(c.Services) == 0 {
+		return "none"
 	}
-	return b.String()
+	names := make([]string, len(c.Services))
+	for i, s := range c.Services {
+		names[i] = s.Name
+		if s.Summary != "" {
+			names[i] += " (" + s.Summary + ")"
+		}
+	}
+	return strings.Join(names, ", ")
 }
 
 func (c Catalog) promptUnsayable() string {

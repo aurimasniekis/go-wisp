@@ -28,7 +28,7 @@ func keepMCP(ctx context.Context, c *mcpcheck.Checker, bus *pubsub.Bus[changefee
 		case <-ctx.Done():
 			return
 		case ch := <-sub.C():
-			if ch.Type == "secret" || ch.Type == setup.KindMCPServer || ch.Type == setup.KindSettings || ch.Type == setup.KindAbility || ch.Type == setup.KindOperator {
+			if ch.Type == "secret" || ch.Type == setup.KindMCPServer || ch.Type == setup.KindSettings || ch.Type == setup.KindOperator {
 				settle = time.After(2 * time.Second)
 			}
 		case <-settle:

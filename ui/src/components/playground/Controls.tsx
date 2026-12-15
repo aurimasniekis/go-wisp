@@ -232,7 +232,7 @@ export function EventLog({ events }: { events: PgEvent[] }) {
               </Group>
               {input && <Text size="xs" className="mono" lineClamp={3}>{input}</Text>}
               {e.tasks.map((t, i) => (
-                <Text key={i} size="xs"><Badge size="xs" color="mcp" mr={4}>{t.new ? `new task${t.ability ? ` · ${t.ability}` : ''}` : 'task'}</Badge>{t.text}
+                <Text key={i} size="xs"><Badge size="xs" color="mcp" mr={4}>{t.new ? 'new task' : 'task'}</Badge>{t.text}
                   <Text span size="xs" c="dimmed"> {t.ran ? '(the brain took it)' : '(shown only: brain off)'}</Text></Text>
               ))}
               {e.problems.map((p, i) => <Text key={i} size="xs" c="urgent.4">{p}</Text>)}

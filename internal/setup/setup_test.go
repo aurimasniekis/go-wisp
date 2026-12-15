@@ -52,7 +52,7 @@ func TestDefault(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{"You are Assistant", "`telegram_video_call`", "bubble ≤12 words", "`in_meeting`", "| `reminders` |",
+		for _, want := range []string{"You are Assistant", "`telegram_video_call`", "bubble ≤12 words", "`in_meeting`", "the brain decides whether it needs a worker",
 			"Never ask for ids;", `"Great question"`, "Call them \"Sam\""} {
 			if !strings.Contains(prompt, want) {
 				t.Errorf("%s prompt misses %q", routing, want)
@@ -98,8 +98,8 @@ func TestExampleFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Operators[0].CallAs != "Sam" || len(d.Catalog.Abilities) != 2 || len(d.Catalog.Sources) != 8 {
-		t.Errorf("operator %+v, %d abilities, %d sources", d.Operators[0], len(d.Catalog.Abilities), len(d.Catalog.Sources))
+	if d.Operators[0].CallAs != "Sam" || len(d.Catalog.Sources) != 8 {
+		t.Errorf("operator %+v, %d sources", d.Operators[0], len(d.Catalog.Sources))
 	}
 	b := d.Brain
 	if b.Image != "wisp-brain:latest" || b.TurnTimeout != 10*time.Minute || b.AskWait["low"] != 24*time.Hour || len(b.Routines) != 1 {
@@ -163,7 +163,6 @@ func TestReadFileErrors(t *testing.T) {
 		"bad routine":       "operator: {id: me, name: Sam}\nbrain: {routines: [{id: r, description: x}]}\n",
 		"unknown server":    "operator: {id: me, name: Sam}\nbrain: {mcp: [calendar]}\n",
 		"bad server":        "operator: {id: me, name: Sam}\nmcp: {calendar: {type: http}}\n",
-		"ability server":    "operator: {id: me, name: Sam}\nabilities: [{id: music, summary: x, example: y, mcp: [playhead]}]\n",
 		"pulse not nats":    "operator: {id: me, name: Sam, pulse: {url: https://pulse.example.com, creds: '${PULSE_CREDS}', api: https://pulse.example.com}}\n",
 		"pulse plain creds": "operator: {id: me, name: Sam, pulse: {url: 'tls://pulse.example.com:4222', creds: '-----BEGIN NATS USER JWT-----', api: https://pulse.example.com}}\n",
 		"pulse no api":      "operator: {id: me, name: Sam, pulse: {url: 'tls://pulse.example.com:4222', creds: '${PULSE_CREDS}'}}\n",

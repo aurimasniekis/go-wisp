@@ -5,7 +5,7 @@ import type { Me } from '@/api/client'
 
 export type Path =
   | '/' | '/conversations' | '/feedback' | '/chat' | '/playground' | '/brain' | '/workers' | '/voice' | '/telegram' | '/health' | '/audit'
-  | '/operators' | '/personas' | '/front' | '/brain-settings' | '/sources' | '/status' | '/abilities' | '/phrases' | '/prompts'
+  | '/operators' | '/personas' | '/front' | '/brain-settings' | '/sources' | '/status' | '/phrases' | '/prompts'
   | '/mcp-servers' | '/routines' | '/settings'
   | '/accounts' | '/tokens' | '/secrets' | '/sso-providers'
 
@@ -65,7 +65,6 @@ export const hubs: Hub[] = [
       { to: '/brain-settings', label: 'Brain', admin: true },
       { to: '/sources', label: 'Sources', admin: true },
       { to: '/status', label: 'Status', admin: true },
-      { to: '/abilities', label: 'Abilities', admin: true },
       { to: '/phrases', label: 'Phrases', admin: true },
       { to: '/prompts', label: 'Prompts', admin: true },
       { to: '/mcp-servers', label: 'MCP servers', admin: true },

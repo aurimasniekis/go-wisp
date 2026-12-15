@@ -48,7 +48,7 @@ type Result struct {
 	Tools     []string   `json:"tools,omitempty"`
 	LatencyMS int64      `json:"latency_ms,omitempty"`
 	CheckedAt *time.Time `json:"checked_at,omitempty"`
-	// UsedBy names what uses it: brain, workers, ability:<id>.
+	// UsedBy names what uses it: brain, workers.
 	UsedBy []string `json:"used_by,omitempty"`
 	// OnHost marks a stdio server's check: run on this host, not in the brain's container.
 	OnHost bool `json:"on_host,omitempty"`
@@ -274,11 +274,6 @@ func usedBy(d setup.Data, name string) []string {
 	}
 	if slices.Contains(d.MCP[name].For, tools.ForWorkers) {
 		out = append(out, "workers")
-	}
-	for _, a := range d.Catalog.Abilities {
-		if slices.Contains(a.MCP, name) {
-			out = append(out, "ability:"+a.ID)
-		}
 	}
 	return out
 }

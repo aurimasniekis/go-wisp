@@ -1183,7 +1183,6 @@ export interface components {
             urgency: string;
         };
         BrainSessionView: {
-            ability?: string;
             claude_id?: string;
             /** Format: double */
             cost_usd: number;
@@ -1306,7 +1305,6 @@ export interface components {
             summary: components["schemas"]["ConversationSummary"];
         };
         ConversationBrainSession: {
-            ability?: string;
             conversation?: string;
             /** Format: double */
             cost_usd: number;
@@ -1888,7 +1886,6 @@ export interface components {
             line?: string;
         };
         PlaygroundTaskView: {
-            ability?: string;
             new: boolean;
             ran: boolean;
             text: string;

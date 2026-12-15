@@ -86,7 +86,7 @@ func FromItem(it trace.Item) (Out, bool) {
 			}
 			return out("message", "sent", it, m), true
 		case "task":
-			return out("task", "created", it, pick("ability")), true
+			return out("task", "created", it, nil), true
 		}
 		return Out{}, false
 	case "front.output":
@@ -101,7 +101,7 @@ func FromItem(it trace.Item) (Out, bool) {
 		area, _, _ := strings.Cut(it.Type, ".")
 		return out("problem", "reported", it, map[string]any{"area": area}), true
 	case "brain.session":
-		return out("session", "started", it, pick("origin", "ability", "routine", "model", "mcp")), true
+		return out("session", "started", it, pick("origin", "routine", "model", "mcp")), true
 	case "brain.wake":
 		return out("session", "woken", it, pick("origin", "subject", "ref")), true
 	case "brain.end":

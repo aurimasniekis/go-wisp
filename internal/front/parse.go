@@ -21,8 +21,6 @@ const (
 // Block is one parsed output block.
 type Block struct {
 	Kind string `json:"kind"`
-	// Ability is what a new task asks for.
-	Ability string `json:"ability,omitempty"`
 	// Thread is the job a task continues (an answer or a change).
 	Thread string `json:"thread,omitempty"`
 	// Target is "to" (reply, send) or "via" (call); empty when the model
@@ -125,8 +123,7 @@ func Parse(out string) Parsed {
 				b.Re = val
 			case "why":
 				b.Why = val
-			case "ability":
-				b.Ability = val
+			case "ability": // an older prompt's; ignored
 			case "thread":
 				b.Thread = val
 			}

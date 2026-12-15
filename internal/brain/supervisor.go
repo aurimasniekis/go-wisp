@@ -68,12 +68,9 @@ type Config struct {
 	Attachments Attachments
 	// Store keeps the sessions across restarts; nil keeps them in memory.
 	Store Store
-	// MCP names every MCP server the engine gives sessions; AbilityMCP
-	// narrows them, by ability, for sessions started for one (the others
-	// are denied).
-	MCP        []string
-	AbilityMCP map[string][]string
-	Log        *slog.Logger
+	// MCP names every MCP server the engine gives sessions.
+	MCP []string
+	Log *slog.Logger
 }
 
 // Store keeps an operator's sessions across restarts ("Stored state" in
@@ -126,21 +123,21 @@ type routine struct {
 }
 
 type session struct {
-	thread, purpose, origin, ability, routine string
-	started                                   time.Time
-	state                                     string
-	subs                                      []Sub
-	watches                                   []Watch
-	timers                                    []Timer
-	question                                  *Question
-	claudeID, model                           string
-	conv                                      Conversation
-	queue                                     []Wake
-	running, finished, autoFinished           bool
-	summary                                   string
-	turns, notes, seq                         int
-	costUSD                                   float64
-	lastErr                                   string
+	thread, purpose, origin, routine string
+	started                          time.Time
+	state                            string
+	subs                             []Sub
+	watches                          []Watch
+	timers                           []Timer
+	question                         *Question
+	claudeID, model                  string
+	conv                             Conversation
+	queue                            []Wake
+	running, finished, autoFinished  bool
+	summary                          string
+	turns, notes, seq                int
+	costUSD                          float64
+	lastErr                          string
 	// span is the running turn's id: the span of the items it causes.
 	span string
 	// outbox holds the running turn's notes for the Front.
@@ -234,7 +231,7 @@ func (s *Supervisor) restore() error {
 		if _, ok := s.sessions[v.Thread]; ok || v.Thread == "" {
 			continue
 		}
-		ss := &session{thread: v.Thread, purpose: v.Purpose, origin: v.Origin, ability: v.Ability, routine: v.Routine, started: v.Started,
+		ss := &session{thread: v.Thread, purpose: v.Purpose, origin: v.Origin, routine: v.Routine, started: v.Started,
 			state: v.State, subs: v.Subs, watches: v.Watches, timers: v.Timers, question: v.Question, claudeID: v.ClaudeID,
 			model: s.cfg.Model, summary: v.Summary, turns: v.Turns, notes: v.Notes, costUSD: v.CostUSD, lastErr: v.Error}
 		switch {
@@ -469,7 +466,7 @@ func (s *Supervisor) emit(ss *session, typ string, data any, caused ...string) s
 // --- inputs ---
 
 // Task takes a task from the Front: a new job (New, with a thread id and an
-// ability) or an answer or change for a job's thread.
+// session) or an answer or change for a job's thread.
 func (s *Supervisor) Task(t front.Task) error {
 	w := Wake{Origin: OriginFront, Thread: t.Thread, Text: t.Text}
 	if t.Re != "" {
@@ -484,7 +481,7 @@ func (s *Supervisor) Task(t front.Task) error {
 		if _, ok := s.sessions[t.Thread]; ok {
 			return fmt.Errorf("brain: thread %s already exists", t.Thread)
 		}
-		ss := s.newSession(t.Thread, t.Text, OriginFront, t.Ability, "")
+		ss := s.newSession(t.Thread, t.Text, OriginFront, "")
 		s.enqueue(ss, w, "new")
 		return nil
 	}
@@ -728,19 +725,19 @@ func (s *Supervisor) Quiet(ctx context.Context) error {
 // --- sessions ---
 
 // newSession adds a session. s.mu is held.
-func (s *Supervisor) newSession(thread, purpose, origin, ability, routineID string) *session {
-	ss := &session{thread: thread, purpose: purpose, origin: origin, ability: ability, routine: routineID,
+func (s *Supervisor) newSession(thread, purpose, origin, routineID string) *session {
+	ss := &session{thread: thread, purpose: purpose, origin: origin, routine: routineID,
 		started: s.now(), state: StateIdle, model: s.cfg.Model}
 	s.sessions[thread] = ss
 	s.order = append(s.order, thread)
-	s.emit(ss, "brain.session", map[string]any{"purpose": purpose, "origin": origin, "ability": ability,
-		"routine": routineID, "model": s.cfg.Model, "prompt_ref": s.cfg.PromptRef, "prompt": s.prompt, "mcp": s.services(ability)})
+	s.emit(ss, "brain.session", map[string]any{"purpose": purpose, "origin": origin,
+		"routine": routineID, "model": s.cfg.Model, "prompt_ref": s.cfg.PromptRef, "prompt": s.prompt, "mcp": s.cfg.MCP})
 	return ss
 }
 
 // startRoutine starts a session for a routine. s.mu is held.
 func (s *Supervisor) startRoutine(r *routine, w Wake) {
-	ss := s.newSession(trace.NewID(s.now()), r.Description, OriginRoutine, "", r.ID)
+	ss := s.newSession(trace.NewID(s.now()), r.Description, OriginRoutine, r.ID)
 	w.Ref, w.Note = r.ID, r.Description
 	s.enqueue(ss, w, "routine "+r.ID)
 }
@@ -861,7 +858,7 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	var startDur time.Duration
 	if conv == nil {
 		spec := StartSpec{Thread: ss.thread, Model: s.cfg.Model, Prompt: s.prompt, Resume: resume, Skills: s.cfg.Skills,
-			Servers: map[string]*mcp.Server{"brain": s.server(ss)}, Deny: s.denied(ss.ability)}
+			Servers: map[string]*mcp.Server{"brain": s.server(ss)}}
 		if s.cfg.Tools != nil {
 			for k, v := range s.cfg.Tools(ss.thread) {
 				if k != "brain" {
@@ -937,38 +934,6 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	}
 }
 
-// services names the MCP servers a session for ability is given.
-func (s *Supervisor) services(ability string) []string {
-	keep, ok := s.cfg.AbilityMCP[ability]
-	if ability == "" || !ok || len(keep) == 0 {
-		return s.cfg.MCP
-	}
-	var out []string
-	for _, name := range s.cfg.MCP {
-		if slices.Contains(keep, name) {
-			out = append(out, name)
-		}
-	}
-	return out
-}
-
-// denied returns deny rules for the MCP servers an ability's sessions are
-// not given; none for a session without an ability or an ability without
-// a list.
-func (s *Supervisor) denied(ability string) []string {
-	keep, ok := s.cfg.AbilityMCP[ability]
-	if ability == "" || !ok || len(keep) == 0 {
-		return nil
-	}
-	var out []string
-	for _, name := range s.cfg.MCP {
-		if !slices.Contains(keep, name) {
-			out = append(out, "mcp__"+name)
-		}
-	}
-	return out
-}
-
 // flush hands the session's outbox to OnNote, outside the lock.
 func (s *Supervisor) flush(ss *session) {
 	s.mu.Lock()
@@ -1027,7 +992,6 @@ type SessionView struct {
 	Thread   string    `json:"thread"`
 	Purpose  string    `json:"purpose"`
 	Origin   string    `json:"origin"`
-	Ability  string    `json:"ability,omitempty"`
 	Routine  string    `json:"routine,omitempty"`
 	Started  time.Time `json:"started"`
 	State    string    `json:"state"`
@@ -1066,7 +1030,7 @@ func (s *Supervisor) Sessions() []SessionView {
 
 // view is ss as a SessionView. s.mu is held.
 func (s *Supervisor) view(ss *session) SessionView {
-	v := SessionView{Thread: ss.thread, Purpose: ss.purpose, Origin: ss.origin, Ability: ss.ability, Routine: ss.routine,
+	v := SessionView{Thread: ss.thread, Purpose: ss.purpose, Origin: ss.origin, Routine: ss.routine,
 		Started: ss.started, State: ss.state, Subs: slices.Clone(ss.subs), Watches: slices.Clone(ss.watches),
 		Timers: slices.Clone(ss.timers), Summary: ss.summary, Turns: ss.turns, Notes: ss.notes, CostUSD: ss.costUSD,
 		ClaudeID: ss.claudeID, Error: ss.lastErr, Workers: slices.Sorted(maps.Keys(ss.workers)), Interrupted: ss.interrupted}
