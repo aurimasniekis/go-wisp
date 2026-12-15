@@ -2,8 +2,7 @@ import { ActionIcon, Badge, Box, Collapse, Group, Stack, Text, Tooltip } from '@
 import { IconBraces, IconMessagePlus } from '@tabler/icons-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Item } from '@/api/client'
-import { CodeView } from '@/components/CodeView'
-import { prettyJSON } from '@/lib/highlight'
+import { JsonView } from '@/components/JsonView'
 import { FeedbackThread } from '@/components/feedback/FeedbackThread'
 import { fmtDateTime, fmtTime } from '@/lib/format'
 import { useConversationView } from './context'
@@ -11,7 +10,7 @@ import classes from './Timeline.module.css'
 
 /** The item's raw record, as stored. */
 export function RawData({ item }: { item: Item }) {
-  return <CodeView code={prettyJSON(item)} lang="json" label="Raw record" />
+  return <JsonView value={item} open={2} label="Raw record" />
 }
 
 /**

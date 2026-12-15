@@ -8,6 +8,7 @@ import { AnchorLink } from '@/components/AnchorLink'
 import { ConversationContext, type ConversationView } from '@/components/conversation/context'
 import { BrainThreadCard, Line } from '@/components/conversation/Entries'
 import { ErrorAlert } from '@/components/ErrorAlert'
+import { jsonSummary, parseJSON } from '@/components/JsonView'
 import { FeedbackForm } from '@/components/feedback/FeedbackForm'
 import { PageHeader } from '@/components/PageHeader'
 import { labelOptions } from '@/lib/feedback'
@@ -254,9 +255,12 @@ function stepText(i: Item, text?: string): string | undefined {
     return `${n} wake${n === 1 ? '' : 's'}${d.resumed ? ' · resumed its claude session' : ''}`
   }
   if (i.type === 'brain.tool_call') {
+    // In a few words: the whole input when it is short, and the output's shape.
     const input = d.input && typeof d.input === 'object' && Object.keys(d.input).length ? JSON.stringify(d.input) : ''
     const out = str(d.output)
-    return [input, out && `→ ${out}`].filter(Boolean).join('  ') || undefined
+    const json = out ? parseJSON(out) : undefined
+    const said = json !== undefined ? jsonSummary(json) : out.length > 160 ? `${out.slice(0, 160)}…` : out
+    return [input.length > 160 ? jsonSummary(d.input) : input, said && `→ ${said}`].filter(Boolean).join('   ') || undefined
   }
   return text
 }
@@ -300,7 +304,7 @@ function Steps({ items, started }: { items: Item[]; started: string }) {
                 <Table.Tr key={i.id} id={`step-${i.id}`} bg={i.type === 'brain.turn' ? 'var(--mantine-color-default-hover)' : undefined} style={{ cursor: 'pointer', verticalAlign: 'top' }} onClick={() => setOpen(shown ? null : i.id)} aria-expanded={shown}>
                   <Table.Td style={nowrap}><Tooltip label={fmtDateTime(at)}><Text size="xs" className="mono">{fmtTime(at)}</Text></Tooltip></Table.Td>
                   <Table.Td style={nowrap}><Text size="xs" c="dimmed">+{fmtMs(Math.max(0, at - t0))}</Text></Table.Td>
-                  <Table.Td style={nowrap}><Badge size="sm" variant="light" color={bad ? 'urgent' : k.color}>{k.label}</Badge></Table.Td>
+                  <Table.Td style={nowrap}><Badge size="sm" variant="light" color={bad ? 'urgent' : k.color} styles={{ root: { minWidth: 'max-content' } }}>{k.label}</Badge></Table.Td>
                   <Table.Td style={{ minWidth: 0 }}>
                     <Text size="sm" fw={500} c={bad ? 'urgent.4' : undefined} lineClamp={shown ? undefined : 1}>{title}</Text>
                     {more && <Text size="xs" c="dimmed" mt={2} lineClamp={shown ? undefined : 2} style={{ overflowWrap: 'anywhere' }}>{more}</Text>}

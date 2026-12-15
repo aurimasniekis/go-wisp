@@ -4,7 +4,7 @@ import { lazy, Suspense, useState, type ReactNode } from 'react'
 import type { Item } from '@/api/client'
 import { AudioClip } from '@/components/AudioClip'
 import { CodeView } from '@/components/CodeView'
-import { prettyJSON } from '@/lib/highlight'
+import { JsonView, parseJSON } from '@/components/JsonView'
 import { fmtCost, fmtMs, fmtTime } from '@/lib/format'
 import { AnchorLink } from '@/components/AnchorLink'
 import { blockTitle, describe, noteOf, toolName } from '@/lib/items'
@@ -23,6 +23,18 @@ const WorkerCard = lazy(() => import('@/components/terminal/WorkerCard').then((m
 const CODE_TEXT = new Set(['front.output', 'front.rejected', 'brain.tool_call', 'telegram.file'])
 
 export function Line({ item }: { item: Item }) {
+  if (item.type === 'brain.tool_call') {
+    return (
+      <ItemRow item={item} compact>
+        <Text size="sm" fw={500} c="dimmed" className="mono">{toolName(str(dataOf(item).name))}</Text>
+        <ToolCallDetail item={item} />
+      </ItemRow>
+    )
+  }
+  return <PlainLine item={item} />
+}
+
+function PlainLine({ item }: { item: Item }) {
   const { title, text, lang } = describe(item)
   const bad = isProblem(item)
   const prompt = str(dataOf(item).prompt)
@@ -54,16 +66,31 @@ function SystemPrompt({ prompt }: { prompt: string }) {
   )
 }
 
-/** A tool's output: pretty JSON when it is JSON, else as it came. */
+/** A tool's output: a JSON tree when it is JSON (JSON inside its text opened too), else as it came. */
 function ToolOutput({ text }: { text: string }) {
   if (!text) return <pre className={classes.pre}>—</pre>
-  try {
-    const v: unknown = JSON.parse(text)
-    if (v && typeof v === 'object') return <CodeView code={prettyJSON(v)} lang="json" />
-  } catch {
-    // not JSON
-  }
+  const v = parseJSON(text)
+  if (v !== undefined) return <JsonView value={v} mah={420} label="Output" />
   return <pre className={classes.pre}>{text}</pre>
+}
+
+/** A tool call's input and output side by side (one above the other when narrow). */
+export function ToolCallDetail({ item }: { item: Item }) {
+  const d = dataOf(item)
+  const err = d.is_error === true
+  const input = d.input && typeof d.input === 'object' && Object.keys(d.input).length ? d.input : undefined
+  return (
+    <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xs" mt={4} className={err ? classes.railBad : classes.rail}>
+      <Stack gap={2} style={{ minWidth: 0 }}>
+        <Text size="xs" c="dimmed">Input</Text>
+        {input ? <JsonView value={input} mah={420} label="Input" /> : <pre className={classes.pre}>—</pre>}
+      </Stack>
+      <Stack gap={2} style={{ minWidth: 0 }}>
+        <Text size="xs" c={err ? 'urgent.4' : 'dimmed'}>{err ? 'Error' : 'Output'}</Text>
+        <ToolOutput text={str(d.output)} />
+      </Stack>
+    </SimpleGrid>
+  )
 }
 
 function Toggle({ open, onClick, children }: { open: boolean; onClick: () => void; children: ReactNode }) {
@@ -207,20 +234,7 @@ function ToolCall({ item }: { item: Item }) {
         {err ? <Badge color="urgent" size="xs">error</Badge> : null}
         {typeof d.duration_ms === 'number' && <Text size="xs" c="dimmed" className={classes.num}>{fmtMs(d.duration_ms)}</Text>}
       </Group>
-      <Collapse in={open}>
-        {open && (
-          <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xs" mt={4} className={err ? classes.railBad : classes.rail}>
-            <Stack gap={2}>
-              <Text size="xs" c="dimmed">Input</Text>
-              <CodeView code={prettyJSON(d.input ?? {})} lang="json" mah={240} />
-            </Stack>
-            <Stack gap={2}>
-              <Text size="xs" c={err ? 'urgent.4' : 'dimmed'}>Output</Text>
-              <ToolOutput text={str(d.output)} />
-            </Stack>
-          </SimpleGrid>
-        )}
-      </Collapse>
+      <Collapse in={open}>{open && <ToolCallDetail item={item} />}</Collapse>
     </ItemRow>
   )
 }

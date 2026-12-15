@@ -1,0 +1,52 @@
+.box {
+  position: relative;
+}
+
+.tools {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  z-index: 1;
+}
+
+.tree {
+  white-space: normal;
+  padding-right: 120px;
+}
+
+.row {
+  padding-left: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+
+.toggle:hover .summary {
+  text-decoration: underline;
+}
+
+.summary {
+  color: var(--mantine-color-dimmed);
+  font-style: italic;
+  padding: 0 4px;
+}
+
+.children {
+  margin-left: 5px;
+  padding-left: 6px;
+  border-left: 1px solid var(--mantine-color-default-border);
+}
+
+.more {
+  color: var(--mantine-color-dimmed);
+  font: inherit;
+  text-decoration: underline;
+}

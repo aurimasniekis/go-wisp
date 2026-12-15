@@ -309,6 +309,9 @@ system). Spoken audio belongs to the voice-line cache, not to conversations, so 
   - A turn shows its time, duration, cost and tool calls; its envelope behind a toggle; each tool call on one line
     with its arguments, an error badge and its duration (a failed one opens with its input and output); and its
     result in a box.
+  - JSON (a tool call's input and output, with JSON inside an MCP result's text opened too, and an item's raw
+    record) shows as a tree that folds, two levels open, long strings clipped, or as formatted JSON, with a copy
+    button; in the Steps table a tool call's output is summed up by its keys.
   - Prose reads in the UI font, code and records in mono; problems are alerts; times are 24-hour; an item's
     feedback and raw-record buttons show on hover or focus.
 - **Live:** while a conversation is open (not ended) its page shows a **Live** badge and, every 3 s while the tab

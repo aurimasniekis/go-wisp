@@ -126,6 +126,7 @@ describe('brain session page', () => {
     expect(await screen.findByText('Turn 1')).toBeInTheDocument()
     expect(screen.getByText(/Envelope · 0 wakes/)).toBeInTheDocument()
     // The failed tool call opens on its own, with its input and output.
-    expect(screen.getAllByText('Output').length).toBe(1)
+    expect(screen.getByText('Error')).toBeInTheDocument()
+    expect(screen.getAllByText('boom').length).toBeGreaterThan(0)
   })
 })
