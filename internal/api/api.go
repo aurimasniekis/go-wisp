@@ -148,6 +148,7 @@ func register(a huma.API, d *Deps) {
 	registerChat(a, d)
 	registerAttachments(a, d)
 	registerMCP(a, d)
+	registerMemory(a, d)
 }
 
 // --- authentication ---

@@ -1436,6 +1436,27 @@
         ],
         "type": "object"
       },
+      "DreamNowOut": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/DreamNowOut.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "started": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "started"
+        ],
+        "type": "object"
+      },
       "EventInBody": {
         "additionalProperties": false,
         "properties": {
@@ -1861,6 +1882,60 @@
         ],
         "type": "object"
       },
+      "ListMemoryDream": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/ListMemoryDream.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryDream"
+            },
+            "type": "array"
+          },
+          "next_before": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ListMemoryRevision": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/ListMemoryRevision.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryRevision"
+            },
+            "type": "array"
+          },
+          "next_before": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "ListMessage": {
         "additionalProperties": false,
         "properties": {
@@ -2178,6 +2253,546 @@
           "transport",
           "target",
           "state"
+        ],
+        "type": "object"
+      },
+      "MemoryDream": {
+        "additionalProperties": false,
+        "properties": {
+          "cost_usd": {
+            "format": "double",
+            "type": "number"
+          },
+          "created": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decided": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "evidence": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "findings": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "ops": {
+            "description": "Changes that passed the guardrails",
+            "format": "int64",
+            "type": "integer"
+          },
+          "rejected": {
+            "description": "Changes the guardrails refused",
+            "format": "int64",
+            "type": "integer"
+          },
+          "revision": {
+            "description": "The revision its merge made",
+            "type": "string"
+          },
+          "status": {
+            "description": "open, merging, merged, rejected, superseded or no_change",
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "created",
+          "status",
+          "ops",
+          "rejected",
+          "findings",
+          "evidence",
+          "cost_usd"
+        ],
+        "type": "object"
+      },
+      "MemoryDreamDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/MemoryDreamDetail.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "accepted": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryOp"
+            },
+            "type": "array"
+          },
+          "base": {
+            "type": "string"
+          },
+          "cost_usd": {
+            "format": "double",
+            "type": "number"
+          },
+          "created": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decided": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "evidence": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "feedback": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryFeedback"
+            },
+            "type": "array"
+          },
+          "findings": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "found": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryFinding"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "learned": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryEvidence"
+            },
+            "type": "array"
+          },
+          "merge_notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ops": {
+            "description": "Changes that passed the guardrails",
+            "format": "int64",
+            "type": "integer"
+          },
+          "refused": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryRejection"
+            },
+            "type": "array"
+          },
+          "rejected": {
+            "description": "Changes the guardrails refused",
+            "format": "int64",
+            "type": "integer"
+          },
+          "revision": {
+            "description": "The revision its merge made",
+            "type": "string"
+          },
+          "status": {
+            "description": "open, merging, merged, rejected, superseded or no_change",
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accepted",
+          "refused",
+          "found",
+          "learned",
+          "feedback",
+          "id",
+          "created",
+          "status",
+          "ops",
+          "rejected",
+          "findings",
+          "evidence",
+          "cost_usd"
+        ],
+        "type": "object"
+      },
+      "MemoryEvidence": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "conversation": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "type": "object"
+      },
+      "MemoryFeedback": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "ops": {
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "text": {
+            "type": "string"
+          },
+          "verdict": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "verdict",
+          "at"
+        ],
+        "type": "object"
+      },
+      "MemoryFileDiff": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "type": "string"
+          },
+          "before": {
+            "type": "string"
+          },
+          "op": {
+            "description": "add, modify or delete",
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "op"
+        ],
+        "type": "object"
+      },
+      "MemoryFinding": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryRef"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "description": "contradiction, instruction_conflict, stale, insight or question",
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "text"
+        ],
+        "type": "object"
+      },
+      "MemoryNote": {
+        "additionalProperties": false,
+        "properties": {
+          "conflict": {
+            "description": "The note this one conflicts with: two edits of it could not be merged",
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expires": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "pinned": {
+            "description": "Written by the operator: shown whole to the models, never changed by a dream",
+            "type": "boolean"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "name"
+        ],
+        "type": "object"
+      },
+      "MemoryNoteText": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/MemoryNoteText.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "revision": {
+            "description": "The revision it was read at: pass it as base when saving",
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "text",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "MemoryOp": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryRef"
+            },
+            "type": "array"
+          },
+          "flag": {
+            "type": "string"
+          },
+          "from": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "description": "create, update, delete, move, merge or flag",
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "path"
+        ],
+        "type": "object"
+      },
+      "MemoryProblem": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "invalid, duplicate-name, no-description or dangling-link",
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "MemoryRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "quote": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "MemoryRejection": {
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "$ref": "#/components/schemas/MemoryOp"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "MemoryRevision": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/MemoryRevision.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryFileDiff"
+            },
+            "type": "array"
+          },
+          "merged": {
+            "description": "It was merged onto changes made meanwhile",
+            "type": "boolean"
+          },
+          "parent": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "at",
+          "changes"
+        ],
+        "type": "object"
+      },
+      "MemoryView": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/MemoryView.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "dreaming": {
+            "description": "A dream is running now",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "Whether the memory settings turn memory on",
+            "type": "boolean"
+          },
+          "last_dream": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryNote"
+            },
+            "type": "array"
+          },
+          "open": {
+            "type": "string"
+          },
+          "operator": {
+            "type": "string"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryProblem"
+            },
+            "type": "array"
+          },
+          "revision": {
+            "description": "The current revision; empty for a memory with nothing in it yet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operator",
+          "enabled",
+          "notes",
+          "problems",
+          "dreaming"
         ],
         "type": "object"
       },
@@ -3254,6 +3869,33 @@
         ],
         "type": "object"
       },
+      "ReviewInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/ReviewInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "ops": {
+            "description": "Accept: only these changes (indexes into accepted); all when empty",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "text": {
+            "description": "What the reviewer says: later dreams read it",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "RollbackInBody": {
         "additionalProperties": false,
         "properties": {
@@ -3273,6 +3915,40 @@
         },
         "required": [
           "version"
+        ],
+        "type": "object"
+      },
+      "SaveInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/SaveInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "base": {
+            "description": "The revision it was read at; changes made since are merged",
+            "type": "string"
+          },
+          "delete": {
+            "description": "Delete the note instead",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "The note's path, such as people/ona.md",
+            "type": "string"
+          },
+          "text": {
+            "description": "The whole file: frontmatter and body",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
         ],
         "type": "object"
       },
@@ -3872,6 +4548,28 @@
           "trace",
           "actor",
           "type"
+        ],
+        "type": "object"
+      },
+      "UndoInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/UndoInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "revision": {
+            "description": "The revision whose changes to undo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision"
         ],
         "type": "object"
       },
@@ -6032,6 +6730,475 @@
         "summary": "The MCP servers' last checks: whether wisp could connect, their tools, and what uses them",
         "tags": [
           "System"
+        ]
+      }
+    },
+    "/memory/{operator}": {
+      "get": {
+        "operationId": "get-memory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "An operator's memory: its notes, their problems and its dreams' state",
+        "tags": [
+          "Memory"
+        ]
+      }
+    },
+    "/memory/{operator}/dream": {
+      "post": {
+        "operationId": "start-memory-dream",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DreamNowOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Start a dream now, in the background: it learns from what was said since the last one",
+        "tags": [
+          "Memory"
+        ]
+      }
+    },
+    "/memory/{operator}/dreams": {
+      "get": {
+        "operationId": "memory-dreams",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMemoryDream"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "The memory's dreams, newest first",
+        "tags": [
+          "Memory"
+        ]
+      }
+    },
+    "/memory/{operator}/dreams/{id}": {
+      "get": {
+        "operationId": "memory-dream",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryDreamDetail"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "One dream in full: the changes it proposed with their citations, the refused ones, its findings, what it learned from and its review",
+        "tags": [
+          "Memory"
+        ]
+      }
+    },
+    "/memory/{operator}/dreams/{id}/{verdict}": {
+      "post": {
+        "operationId": "review-memory-dream",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "verdict",
+            "required": true,
+            "schema": {
+              "enum": [
+                "accept",
+                "reject",
+                "comment"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryDreamDetail"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Accept (merge), reject or comment on a dream that waits for review",
+        "tags": [
+          "Memory"
+        ]
+      }
+    },
+    "/memory/{operator}/log": {
+      "get": {
+        "operationId": "memory-log",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only revisions that changed this note",
+            "explode": false,
+            "in": "query",
+            "name": "path",
+            "schema": {
+              "description": "Only revisions that changed this note",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMemoryRevision"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "The memory's history, newest first, with what each revision changed",
+        "tags": [
+          "Memory"
+        ]
+      }
+    },
+    "/memory/{operator}/note": {
+      "get": {
+        "operationId": "get-memory-note",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The note's path, such as people/ona.md",
+            "explode": false,
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "The note's path, such as people/ona.md",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A past revision; the current one when empty",
+            "explode": false,
+            "in": "query",
+            "name": "revision",
+            "schema": {
+              "description": "A past revision; the current one when empty",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryNoteText"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "One note's file",
+        "tags": [
+          "Memory"
+        ]
+      },
+      "post": {
+        "operationId": "save-memory-note",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryRevision"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Write or delete one note",
+        "tags": [
+          "Memory"
+        ]
+      }
+    },
+    "/memory/{operator}/undo": {
+      "post": {
+        "operationId": "undo-memory-revision",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UndoInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryRevision"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Undo one revision: its files go back to what they were before it, in a new revision on top",
+        "tags": [
+          "Memory"
         ]
       }
     },

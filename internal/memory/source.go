@@ -19,11 +19,6 @@ const SourceName = "chat"
 // RememberType is the item a brain session writes with its remember tool.
 const RememberType = "brain.remember"
 
-// evidenceTypes are the items a dream learns from: what the operator said,
-// what their assistant said or handed over, and what the brain asked to
-// remember. Not tool calls, envelopes or thinking.
-var evidenceTypes = []string{"operator.message", "front.block", RememberType}
-
 // Source is a dreamer.Source over one operator's items, in id order; the
 // cursor is the last item id read. The playground's conversations are left
 // out.
@@ -38,10 +33,20 @@ type Source struct {
 // Name implements dreamer.Source.
 func (s *Source) Name() string { return SourceName }
 
+// evidenceQuery reads the items a dream learns from: what the operator said,
+// what their assistant said or handed over, and what the brain asked to
+// remember. Not tool calls, envelopes or thinking.
 const evidenceQuery = `SELECT i.id, i.ts, i.type, i.source, i.conversation, i.data FROM items i
 	JOIN conversations c ON c.id = i.conversation AND c.playground = 0
 	WHERE i.trace = ? AND i.id > ? AND i.ts <= ? AND i.type IN ('operator.message', 'front.block', '` + RememberType + `')
 	ORDER BY i.id LIMIT ?`
+
+const pageSize = 200
+
+type row struct {
+	id, typ, source, conv, data string
+	ts                          int64
+}
 
 // Next implements dreamer.Source.
 func (s *Source) Next(ctx context.Context, cursor []byte, budget int64) ([]dreamer.Evidence, []byte, error) {
@@ -60,48 +65,32 @@ func (s *Source) Next(ctx context.Context, cursor []byte, budget int64) ([]dream
 	var out []dreamer.Evidence
 	var used int64
 	for {
-		rows, err := s.DB.Read().QueryContext(ctx, evidenceQuery, s.Operator, after, until, 200)
+		rows, err := s.page(ctx, after, until)
 		if err != nil {
-			return nil, nil, fmt.Errorf("memory: evidence: %w", err)
+			return nil, nil, err
 		}
-		n := 0
-		full := false
-		for rows.Next() {
-			n++
-			var id, typ, src, conv, data string
-			var ts int64
-			if err := rows.Scan(&id, &ts, &typ, &src, &conv, &data); err != nil {
-				_ = rows.Close()
-				return nil, nil, err
-			}
-			ev, ok := evidence(id, time.UnixMilli(ts), typ, src, conv, data)
+		for _, r := range rows {
+			ev, ok := evidence(r.id, time.UnixMilli(r.ts), r.typ, r.source, r.conv, r.data)
 			if !ok {
-				after = id
+				after = r.id
 				continue
 			}
 			size := int64(len(ev.Text))
 			if used+size > budget {
 				if len(out) > 0 {
-					full = true
-					break
+					return out, []byte(after), nil
 				}
 				ev.Text = cut(ev.Text, budget)
 				size = int64(len(ev.Text))
 			}
 			out = append(out, ev)
 			used += size
-			after = id
+			after = r.id
 			if used >= budget {
-				full = true
-				break
+				return out, []byte(after), nil
 			}
 		}
-		err = rows.Err()
-		_ = rows.Close()
-		if err != nil {
-			return nil, nil, err
-		}
-		if full || n < 200 {
+		if len(rows) < pageSize {
 			break
 		}
 	}
@@ -109,6 +98,24 @@ func (s *Source) Next(ctx context.Context, cursor []byte, budget int64) ([]dream
 		return out, cursor, nil
 	}
 	return out, []byte(after), nil
+}
+
+// page reads the next page of candidate items after the id after.
+func (s *Source) page(ctx context.Context, after string, until int64) ([]row, error) {
+	rows, err := s.DB.Read().QueryContext(ctx, evidenceQuery, s.Operator, after, until, pageSize)
+	if err != nil {
+		return nil, fmt.Errorf("memory: evidence: %w", err)
+	}
+	defer rows.Close()
+	var out []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.ts, &r.typ, &r.source, &r.conv, &r.data); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 // cut shortens s to at most n bytes at a rune boundary.
