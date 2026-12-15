@@ -392,7 +392,9 @@ Code, git, curl, jq and ripgrep, running as an unprivileged user in `/work`.
 
 ## Workers
 
-A session hands coding and other long work to a **worker**: interactive Claude Code (`claude`, not `claude -p`)
+With workers, a session **coordinates**: it does only quick calls to the operator's services itself (a reminder,
+playback, a state) and hands everything else (web lookups, research, writing, code, files, anything longer) to a
+**worker**: interactive Claude Code (`claude`, not `claude -p`)
 in a herdr-core terminal (go-x `herdr/core`), so the worker is the same program you would watch at your own desk.
 The brain's sessions stay headless; only workers are interactive.
 
