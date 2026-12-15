@@ -32,9 +32,26 @@ Keep what helps the assistant know and serve this person over time:
 Leave out small talk, one-off results and errands that are finished, the assistant's own wording, anything only
 guessed or inferred, and secrets (passwords, codes, card or account numbers). Never invent anything that was not said.
 
+What the operator said outweighs what the assistant said. The assistant's own troubles are not facts about the
+operator or their world: a tool that failed, access it lacked, a service it couldn't reach. Leave them out.
+
 One note per subject (a person, a place, a project, a topic of preferences), named by it: people/ona.md,
-places/home.md, preferences/food.md. Keep notes short and factual, in the third person, and merge rather than append.
-When newer evidence contradicts a note, update it and say so in the op's reason.`
+places/home.md, preferences/food.md. The operator's own note is people/operator.md. Keep notes short and factual,
+and merge rather than append. Write about the operator by name or as "the operator", and about anyone else by name:
+never guess anyone's pronouns. When newer evidence contradicts a note, update it and say so in the op's reason.
+
+Every note starts with flat frontmatter, exactly these keys at the top level (no nested maps such as metadata:):
+
+---
+name: Ona
+description: The operator's sister; lives in Kaunas, birthday 3 May
+type: user
+tags: [family]
+---
+
+type is one of user, feedback, project, reference or insight. Link a note to another only with [[its name]], and
+only to a note that is already in memory/ before this dream: a link to a note this dream creates is refused, and the
+whole change with it.`
 
 // Reader reads one operator's memory, for the models.
 type Reader struct {

@@ -192,7 +192,10 @@ func (s *Service) backend(set Settings) dreamer.Backend {
 	if s.cfg.Backend != nil {
 		return s.cfg.Backend(set)
 	}
-	return dreamer.Headless(headless.New(), dreamer.WithHeadlessOptions(headless.WithModel(set.model()), headless.WithLogger(s.cfg.Log)))
+	// Claude Code's own auto memory would put its instructions (and its
+	// frontmatter format) in the prompt: off.
+	return dreamer.Headless(headless.New(), dreamer.WithHeadlessOptions(headless.WithModel(set.model()), headless.WithLogger(s.cfg.Log),
+		headless.WithEnv("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"), headless.WithSettingsJSON(map[string]any{"autoMemoryEnabled": false})))
 }
 
 // Dream runs one dream for the operator now. It returns ErrBusy when one is

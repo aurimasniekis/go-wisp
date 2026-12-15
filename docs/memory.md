@@ -174,6 +174,17 @@ max_cost_usd: 0.5      # per dream
 review: false          # true: every dream waits for review
 ```
 
+## Trying a dream
+
+`TestSmokeDream` in `internal/memory` runs one real dream (`claude -p` on this host, at most $0.50) for the operator
+`me`, and logs its changes, refusals, findings and the resulting prompt block. It writes the database it is given, so
+give it a copy:
+
+```sh
+sqlite3 data/wisp.db ".backup /tmp/copy.db"
+WISP_MEMORY_SMOKE=/tmp/copy.db go test ./internal/memory/ -run TestSmokeDream -v
+```
+
 ## Not done yet
 
 - **Forgetting what was said.** Deleting a note or undoing a revision removes it from memory at once, but the
