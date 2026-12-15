@@ -1,6 +1,6 @@
 import { Navigate, createFileRoute } from '@tanstack/react-router'
 import { useEffect } from 'react'
-import { useDock } from '@/components/chat/ChatDock'
+import { useDock } from '@/components/chat/dock'
 
 export const Route = createFileRoute('/chat')({ component: OpenChat })
 

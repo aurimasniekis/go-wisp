@@ -1,5 +1,5 @@
 import { ActionIcon, Box, Group, Indicator, Menu, Paper, Text, Textarea, Tooltip, UnstyledButton } from '@mantine/core'
-import { useLocalStorage, useMediaQuery } from '@mantine/hooks'
+import { useMediaQuery } from '@mantine/hooks'
 import { IconCheck, IconChevronDown, IconDots, IconMessageCircle, IconMinus, IconSend } from '@tabler/icons-react'
 import { useMutation } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
@@ -12,30 +12,10 @@ import { pastedFiles, useAttachments } from '@/components/files/useAttachments'
 import { fmtTime } from '@/lib/format'
 import { useTabVisible } from '@/lib/useTabVisible'
 import classes from './ChatDock.module.css'
+import { DEFAULT, MIN_H, MIN_W, useDock, type DockState, type Source } from './dock'
 
 type Message = Schemas['WebchatMessage']
 type Conn = 'connecting' | 'live' | 'down'
-export type Source = 'web_chat' | 'api'
-
-/** Where the chat window is and what it shows, kept across pages and reloads. */
-export interface DockState {
-  open: boolean
-  w: number
-  h: number
-  operator?: string
-  source: Source
-}
-
-export const DOCK_KEY = 'wisp.chat'
-const DEFAULT: DockState = { open: false, w: 380, h: 560, source: 'web_chat' }
-const MIN_W = 320
-const MIN_H = 360
-
-/** The chat window's state; every caller shares it (and a /chat link opens it). */
-export function useDock() {
-  return useLocalStorage<DockState>({ key: DOCK_KEY, defaultValue: DEFAULT, getInitialValueInEffect: false })
-}
-
 /** The operator's web chat as it arrives: the stream sends what this server keeps, then each new line. */
 function useChat(operator: string | null, source: Source) {
   const [msgs, setMsgs] = useState<Message[]>([])

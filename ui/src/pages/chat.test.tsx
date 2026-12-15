@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { DOCK_KEY } from '@/components/chat/ChatDock'
+import { DOCK_KEY } from '@/components/chat/dock'
 import { FakeEventSource, mockApi, renderAt } from '@/test/render'
 
 const resource = (kind: string, id: string, doc: object) => ({ kind, id, doc, position: 0, revision: 1, created_at: '', updated_at: '' })
