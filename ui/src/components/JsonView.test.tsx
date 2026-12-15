@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { MantineProvider } from '@mantine/core'
 import { describe, expect, it } from 'vitest'
-import { JsonView, jsonSummary, parseJSON } from './JsonView'
+import { formatPartialJSON, JsonView, jsonSummary, parseJSON } from './JsonView'
 
 describe('parseJSON', () => {
   it('parses objects and arrays, opens JSON inside strings, and leaves other text alone', () => {
@@ -10,6 +10,9 @@ describe('parseJSON', () => {
     expect(parseJSON('done')).toBeUndefined()
     expect(parseJSON('{not json}')).toBeUndefined()
     expect(parseJSON('42')).toBeUndefined()
+  })
+  it('lays out JSON that was cut short', () => {
+    expect(formatPartialJSON('{"a":[1,2],"b":"x, {y}","c":{"d":"lo…')).toBe('{\n  "a": [\n    1,\n    2\n  ],\n  "b": "x, {y}",\n  "c": {\n    "d": "lo…')
   })
   it('sums JSON up in a few words', () => {
     expect(jsonSummary({ a: 1, b: 2 })).toBe('{ a, b }')

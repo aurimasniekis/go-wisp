@@ -38,6 +38,37 @@ function open(v: Json, depth: number): Json {
   return v
 }
 
+/**
+ * JSON laid out with line breaks and indents even when it does not parse: a record cut short ("…" at its end) still
+ * reads as JSON. Strings are kept as they are.
+ */
+export function formatPartialJSON(text: string): string {
+  let out = ''
+  let depth = 0
+  let inStr = false
+  let esc = false
+  const nl = () => `\n${'  '.repeat(Math.max(0, depth))}`
+  for (const c of text.trim()) {
+    if (inStr) {
+      out += c
+      if (esc) esc = false
+      else if (c === '\\') esc = true
+      else if (c === '"') inStr = false
+      continue
+    }
+    switch (c) {
+      case '"': inStr = true; out += c; break
+      case '{': case '[': depth++; out += c + nl(); break
+      case '}': case ']': depth--; out += nl() + c; break
+      case ',': out += c + nl(); break
+      case ':': out += ': '; break
+      case ' ': case '\n': case '\r': case '\t': break
+      default: out += c
+    }
+  }
+  return out
+}
+
 /** JSON in a few words: an object's first keys, an array's length, a short value as it is. */
 export function jsonSummary(v: unknown, max = 6): string {
   if (Array.isArray(v)) return `[${v.length} item${v.length === 1 ? '' : 's'}]`

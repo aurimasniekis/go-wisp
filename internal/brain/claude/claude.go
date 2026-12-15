@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aurimasniekis/go-x/claude/headless"
 	"github.com/aurimasniekis/go-x/claude/settings"
@@ -294,13 +295,21 @@ func resultText(raw json.RawMessage) string {
 	return cut(s)
 }
 
-// cut shortens s to a size fit for an item.
+// MaxToolOutput is how much of a tool's output an item keeps: enough for
+// a whole listing (a page of spaces, a playlist) to read as JSON.
+const MaxToolOutput = 64 << 10
+
+// cut shortens s to a size fit for an item, at a character's edge, and
+// marks the cut with "…".
 func cut(s string) string {
-	const maxLen = 4000
-	if len(s) > maxLen {
-		s = s[:maxLen] + "…"
+	if len(s) <= MaxToolOutput {
+		return s
 	}
-	return s
+	n := MaxToolOutput
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "…"
 }
 
 // Close ends the process and its bridges.

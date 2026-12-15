@@ -4,7 +4,7 @@ import { lazy, Suspense, useState, type ReactNode } from 'react'
 import type { Item } from '@/api/client'
 import { AudioClip } from '@/components/AudioClip'
 import { CodeView } from '@/components/CodeView'
-import { JsonView, parseJSON } from '@/components/JsonView'
+import { formatPartialJSON, JsonView, parseJSON } from '@/components/JsonView'
 import { fmtCost, fmtMs, fmtTime } from '@/lib/format'
 import { AnchorLink } from '@/components/AnchorLink'
 import { blockTitle, describe, noteOf, toolName } from '@/lib/items'
@@ -71,6 +71,16 @@ function ToolOutput({ text }: { text: string }) {
   if (!text) return <pre className={classes.pre}>—</pre>
   const v = parseJSON(text)
   if (v !== undefined) return <JsonView value={v} mah={420} label="Output" />
+  // JSON cut short when it was recorded: laid out and highlighted as far as it goes.
+  const t = text.trim()
+  if ((t.startsWith('{') || t.startsWith('[')) && t.endsWith('…')) {
+    return (
+      <Stack gap={2}>
+        <Text size="xs" c="time.4">Cut at {t.length.toLocaleString()} characters when it was recorded, so it shows as text.</Text>
+        <CodeView code={formatPartialJSON(t)} lang="json" mah={420} label="Output" />
+      </Stack>
+    )
+  }
   return <pre className={classes.pre}>{text}</pre>
 }
 
