@@ -8,6 +8,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- The Brain page's sessions showed starting and ending times in 1970 ("58 years ago"): items keep milliseconds, and they were read as microseconds.
 - A `${WISP_KEK}` (or `${WISP_KEK_FILE}`) reference no longer reads wisp's key-encryption key from the environment.
 - The assistant knows the operator's services: brain turns name their MCP servers (`services`), and the Front gets
   a `services` ability listing them, with an MCP server's new optional `summary`. Before, the Front said it couldn't

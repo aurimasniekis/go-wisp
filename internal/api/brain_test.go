@@ -42,6 +42,14 @@ func TestBrainSessions(t *testing.T) {
 		done["purpose"] != "remind about the parcel" || done["model"] != "sonnet" {
 		t.Errorf("the ended session: %v", done)
 	}
+	// The times are the items' (kept in milliseconds), not 1970.
+	start := at.Add(-6 * time.Second).UTC().Truncate(time.Millisecond)
+	if got, _ := time.Parse(time.RFC3339Nano, done["started_at"].(string)); !got.Equal(start) {
+		t.Errorf("started_at %v, want %v", done["started_at"], start)
+	}
+	if got, _ := time.Parse(time.RFC3339Nano, done["ended_at"].(string)); !got.Equal(start.Add(3 * time.Second)) {
+		t.Errorf("ended_at %v", done["ended_at"])
+	}
 	if _, _, l := c.do("GET", "/brain/sessions?state=open", nil); len(l["items"].([]any)) != 2 {
 		t.Errorf("open sessions: %v", l)
 	}

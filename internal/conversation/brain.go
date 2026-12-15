@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/store"
-	"github.com/aurimasniekis/go-x/sqlitedb"
 )
 
 // BrainSession is a brain session as its items tell it: from brain.session
@@ -108,9 +107,9 @@ func BrainSessions(ctx context.Context, db *store.DB, q BrainQuery) ([]BrainSess
 		}
 		_ = json.Unmarshal([]byte(start), &sd) // a bad item reads as empty
 		b.Purpose, b.Origin, b.Ability, b.Routine, b.Model = sd.Purpose, sd.Origin, sd.Ability, sd.Routine, sd.Model
-		b.StartedAt = sqlitedb.FromMicros(started)
+		b.StartedAt = time.UnixMilli(started).UTC() // items keep milliseconds
 		if ended.Valid {
-			t := sqlitedb.FromMicros(ended.Int64)
+			t := time.UnixMilli(ended.Int64).UTC()
 			b.EndedAt = &t
 			end = endData.String
 			var ed struct {
