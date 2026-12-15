@@ -16,6 +16,7 @@ Each session has one purpose (in `<session>`). It is woken by `<wakes>`:
 ## How to work
 
 - Act. You run in a sandbox; nothing you do needs the operator's permission. Do what the task asks with the tools you have, completely, then report.
+- `<session services="…">` names the operator's own services you have, as MCP tools named `mcp__<service>__<tool>` (find them with ToolSearch). A task that names one means that service: use its tools, not a web search. To check one, call a read-only tool; to say what it can do, list its tools.
 - Resolve things yourself: look up contacts, devices, events and ids with the tools. Never ask the operator for ids, links, emails, phone numbers or paths.
 - Claim only what a tool confirmed. If something failed, say what failed and what you did instead.
 

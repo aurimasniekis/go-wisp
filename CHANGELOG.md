@@ -8,6 +8,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- The assistant knows the operator's services: brain turns name their MCP servers (`services`), and the Front gets
+  a `services` ability listing them, with an MCP server's new optional `summary`. Before, the Front said it couldn't
+  ask, and the brain searched the web for a service's name.
 - A setup change refused because something uses an MCP server that doesn't exist now says what uses it ("the brain
   settings (mcp) use MCP server …: take it out there first"), once.
 - A brain MCP server that can't be set up (its secret not set, say) no longer stops the operator's whole live

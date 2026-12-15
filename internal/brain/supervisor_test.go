@@ -695,4 +695,11 @@ func TestAbilityMCP(t *testing.T) {
 	if got := deny["th-r"]; len(got) != 0 {
 		t.Errorf("reminders session denied %q", got)
 	}
+	// Each session's envelope names the services it has.
+	if env := strings.Join(r.eng.turns["th-m"], ""); !strings.Contains(env, `services="playhead"`) {
+		t.Errorf("music envelope: %s", env)
+	}
+	if env := strings.Join(r.eng.turns["th-r"], ""); !strings.Contains(env, `services="orbit pulse playhead"`) {
+		t.Errorf("reminders envelope: %s", env)
+	}
 }

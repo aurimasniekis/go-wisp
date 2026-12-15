@@ -153,6 +153,13 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 			Actor: trace.Actor{Kind: trace.ActorBrain}, Data: map[string]any{"error": p, "what": "MCP server left out"}})
 	}
 	a.Skipped = skipped
+	// The Front hears of the brain's services, so it can hand over a request about one.
+	var svcs []front.Service
+	for _, name := range d.Brain.MCP {
+		svcs = append(svcs, front.Service{Name: name, Summary: d.MCP[name].Summary})
+	}
+	a.Catalog = c.WithServices(svcs)
+	fcfg.Catalog = a.Catalog
 	start := o.StartBrain
 	if start == nil {
 		start = func(ctx context.Context, d setup.Data, lookup Lookup) (brain.Engine, func() error, error) {

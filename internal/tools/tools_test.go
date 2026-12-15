@@ -20,6 +20,7 @@ orbit:
   deny: [delete_forever, empty_trash]
 music:
   type: http
+  summary: Spotify playback
   url: ${MUSIC_URL:-https://music.example.com/mcp}
   timeout: 30000
 local:
@@ -50,7 +51,7 @@ func TestSection(t *testing.T) {
 	if o.Def.Type != settings.TransportHTTP || o.Def.Headers["Authorization"] != "Bearer ${ORBIT_TOKEN}" || len(o.Deny) != 2 {
 		t.Errorf("orbit = %+v", o)
 	}
-	if set["music"].Def.Timeout != 30000 || set["local"].Def.Args[1] != "${LOCAL_TOKEN}" {
+	if set["music"].Def.Timeout != 30000 || set["music"].Summary != "Spotify playback" || set["local"].Def.Args[1] != "${LOCAL_TOKEN}" {
 		t.Errorf("music %+v local %+v", set["music"], set["local"])
 	}
 

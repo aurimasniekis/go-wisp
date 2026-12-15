@@ -219,6 +219,8 @@ func (g *gen) typ(t reflect.Type, at string, stack []reflect.Type) Field {
 	}
 	if t == reflect.TypeFor[tools.Server]() {
 		f := g.typ(reflect.TypeFor[settings.MCPServer](), at, stack)
+		f.Fields = append([]Field{{Key: "summary", Label: "What it is", Type: "string", Optional: true,
+			Doc: "For the assistant, in a few words: \"Spotify playback and listening history\". The Front lists the brain's services by it."}}, f.Fields...)
 		f.Fields = append(f.Fields, Field{Key: "deny", Label: "Denied tools", Type: "list", Optional: true,
 			Doc: "Tools of the server, by their own name (delete_item), that sessions may not call.", Item: &Field{Type: "string"}})
 		return f

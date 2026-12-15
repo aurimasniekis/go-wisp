@@ -33,6 +33,7 @@ func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
 	attr(&b, "ability", ss.ability)
 	attr(&b, "routine", ss.routine)
 	attr(&b, "started", s.stamp(ss.started))
+	attr(&b, "services", strings.Join(s.services(ss.ability), " "))
 	fmt.Fprintf(&b, ">%s</session>\n<wakes>\n", escBody.Replace(ss.purpose))
 	for _, w := range wakes {
 		b.WriteString("<wake")

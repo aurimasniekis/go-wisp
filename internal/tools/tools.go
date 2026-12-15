@@ -30,14 +30,20 @@ type Server struct {
 	// Deny lists tools of the server, by their own name (delete_item, not
 	// mcp__orbit__delete_item), that launches are denied.
 	Deny []string
+	// Summary says what the service is, for the assistant ("Spotify
+	// playback and listening history"); not Claude Code's.
+	Summary string
 }
 
 // Set is the mcp section: servers by name.
 type Set map[string]Server
 
-const denyKey = "deny"
+const (
+	denyKey    = "deny"
+	summaryKey = "summary"
+)
 
-// UnmarshalYAML reads a server: the definition's keys plus deny.
+// UnmarshalYAML reads a server: the definition's keys plus deny and summary.
 func (s *Server) UnmarshalYAML(n *yaml.Node) error {
 	var m map[string]any
 	if err := n.Decode(&m); err != nil {
@@ -50,18 +56,25 @@ func (s *Server) UnmarshalYAML(n *yaml.Node) error {
 	return s.UnmarshalJSON(b)
 }
 
-// MarshalJSON writes the definition's keys plus deny.
+// MarshalJSON writes the definition's keys plus deny and summary.
 func (s Server) MarshalJSON() ([]byte, error) {
 	b, err := json.Marshal(s.Def)
-	if err != nil || len(s.Deny) == 0 {
+	if err != nil || len(s.Deny) == 0 && s.Summary == "" {
 		return b, err
 	}
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(b, &m); err != nil {
 		return nil, err
 	}
-	if m[denyKey], err = json.Marshal(s.Deny); err != nil {
-		return nil, err
+	if len(s.Deny) > 0 {
+		if m[denyKey], err = json.Marshal(s.Deny); err != nil {
+			return nil, err
+		}
+	}
+	if s.Summary != "" {
+		if m[summaryKey], err = json.Marshal(s.Summary); err != nil {
+			return nil, err
+		}
 	}
 	return json.Marshal(m)
 }
@@ -78,6 +91,12 @@ func (s *Server) UnmarshalJSON(b []byte) error {
 			return fmt.Errorf("mcp server: deny: %w", err)
 		}
 		delete(m, denyKey)
+	}
+	if raw, ok := m[summaryKey]; ok {
+		if err := json.Unmarshal(raw, &s.Summary); err != nil {
+			return fmt.Errorf("mcp server: summary: %w", err)
+		}
+		delete(m, summaryKey)
 	}
 	rest, err := json.Marshal(m)
 	if err != nil {

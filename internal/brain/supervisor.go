@@ -713,7 +713,7 @@ func (s *Supervisor) newSession(thread, purpose, origin, ability, routineID stri
 	s.sessions[thread] = ss
 	s.order = append(s.order, thread)
 	s.emit(ss, "brain.session", map[string]any{"purpose": purpose, "origin": origin, "ability": ability,
-		"routine": routineID, "model": s.cfg.Model, "prompt_ref": s.cfg.PromptRef, "prompt": s.prompt})
+		"routine": routineID, "model": s.cfg.Model, "prompt_ref": s.cfg.PromptRef, "prompt": s.prompt, "mcp": s.services(ability)})
 	return ss
 }
 
@@ -910,6 +910,21 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	if closeIt {
 		_ = conv.Close()
 	}
+}
+
+// services names the MCP servers a session for ability is given.
+func (s *Supervisor) services(ability string) []string {
+	keep, ok := s.cfg.AbilityMCP[ability]
+	if ability == "" || !ok || len(keep) == 0 {
+		return s.cfg.MCP
+	}
+	var out []string
+	for _, name := range s.cfg.MCP {
+		if slices.Contains(keep, name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // denied returns deny rules for the MCP servers an ability's sessions are

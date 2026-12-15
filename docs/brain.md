@@ -305,6 +305,7 @@ mcp:                           # the operator's MCP servers, by name
     url: https://orbit.example.com/mcp
     headers: {Authorization: "Bearer ${ORBIT_TOKEN}"}   # the value comes from wisp's environment
     deny: [delete_forever, empty_trash]                 # tools no session may call
+    summary: tasks, reminders, groceries and notes      # what it is, for the assistant
   pulse:
     type: http
     url: https://pulse.example.com/mcp
@@ -312,8 +313,15 @@ mcp:                           # the operator's MCP servers, by name
 ```
 
 A server is a Claude Code MCP server definition: `type` (stdio, http, sse or ws), with `command`, `args` and
-`env` for stdio, or `url` and `headers` for the others, and an optional `timeout` in milliseconds. `deny` is
-wisp's own key. Unknown keys are refused.
+`env` for stdio, or `url` and `headers` for the others, and an optional `timeout` in milliseconds. `deny` and
+`summary` are wisp's own keys. Unknown keys are refused.
+
+**Services.** The servers in `brain.mcp` are the operator's services, and both sides are told about them:
+
+- Each brain turn's `<session>` has `services="…"`: the servers that session has (an ability's `mcp` list narrows
+  them). `brain.session` records them as `mcp`. The prompt says a task naming one means its tools, not a web search.
+- The Front gets a `services` ability listing them with their `summary` ("playhead (Spotify playback)"), so "is
+  playhead working?" or "what can playhead do?" becomes a task. A setup's own `services` ability wins.
 
 A routine has exactly one trigger: `cron` (in the operator's zone), `subject` (with an optional `filter`) or
 `state` (with a `cond`). `make brain-image` builds the image from `docker/brain.Dockerfile`: Alpine, Claude

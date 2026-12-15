@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -95,6 +96,39 @@ type Ability struct {
 	// MCP narrows the brain's MCP servers for a session started for this
 	// ability to these; empty leaves it every server of the brain section.
 	MCP []string `yaml:"mcp,omitempty" json:"mcp,omitempty"`
+}
+
+// ServicesAbility is the ability WithServices adds.
+const ServicesAbility = "services"
+
+// Service is one of the operator's own services the brain reaches (an MCP
+// server).
+type Service struct {
+	Name    string
+	Summary string
+}
+
+// WithServices returns c with a services ability naming the brain's
+// services, so the Front can hand over a request about one of them; c
+// itself when there are none or an ability already has that id.
+func (c Catalog) WithServices(svcs []Service) Catalog {
+	if len(svcs) == 0 {
+		return c
+	}
+	if _, ok := c.Ability(ServicesAbility); ok {
+		return c
+	}
+	names := make([]string, len(svcs))
+	for i, s := range svcs {
+		names[i] = s.Name
+		if s.Summary != "" {
+			names[i] += " (" + s.Summary + ")"
+		}
+	}
+	c.Abilities = append(slices.Clone(c.Abilities), Ability{ID: ServicesAbility,
+		Summary: "the operator's own services: " + strings.Join(names, ", ") + ". Use one, check whether it works, or find out what it can do",
+		Example: "check whether " + svcs[0].Name + " is working"})
+	return c
 }
 
 // Phrase is a named pattern: something never to ask the operator for, or
