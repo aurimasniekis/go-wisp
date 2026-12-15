@@ -8,6 +8,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- Pulse creds pasted into the Secrets page lost their line breaks, and the feed failed with "expected 3 chunks". Wisp now rebuilds the creds from their JWT and seed (line breaks lost or CRLF, or base64), and pasting text with line breaks into a secret's value keeps them.
 - A message or a brain note that wisp stopped before answering is answered after the restart, once its gateway is back, instead of being left unanswered.
 - A brain turn still running when wisp stopped could be saved as finished: the task was lost after the restart, with the operator told "I'll check" and nothing after. Such a turn now counts as cut, and its wakes, and the queued ones, come again after the restart.
 - The Brain page's sessions showed starting and ending times in 1970 ("58 years ago"): items keep milliseconds, and they were read as microseconds.

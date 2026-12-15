@@ -51,4 +51,21 @@ describe('secrets', () => {
     await vi.waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
     expect((calls.find((c) => c.method === 'PUT')!.body as { value: string }).value).toBe(creds)
   })
+
+  it('keeps the line breaks of pasted text', async () => {
+    const calls = mockApi({
+      'GET /secrets': { items: [] },
+      'GET /feedback': { items: [] },
+      'PUT /secrets/PULSE_CREDS': { name: 'PULSE_CREDS', description: '', version: 1, revision: 1, rotated_at: '', created_at: '', updated_at: '' },
+    })
+    renderAt('/secrets')
+    fireEvent.click(await screen.findByRole('button', { name: 'New secret' }))
+    fireEvent.change(await screen.findByLabelText(/^Name/), { target: { value: 'PULSE_CREDS' } })
+    const creds = '-----BEGIN NATS USER JWT-----\neyJ0eXAi\n------END NATS USER JWT------\n'
+    fireEvent.paste(screen.getByLabelText(/^Value/), { clipboardData: { getData: () => creds } })
+    expect(await screen.findByText(/From the clipboard: \d+ characters, 4 lines/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    await vi.waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect((calls.find((c) => c.method === 'PUT')!.body as { value: string }).value).toBe(creds)
+  })
 })

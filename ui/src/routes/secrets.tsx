@@ -143,7 +143,16 @@ function SecretDialog({ dialog, onClose }: { dialog: Exclude<Dialog, { mode: 'de
           ) : (
             <Stack gap={4}>
               <PasswordInput label={editing ? 'New value' : 'Value'} required={!editing} value={value} leftSection={<IconKey size={14} />}
-                autoComplete="new-password" spellCheck={false} onChange={(e) => setValue(e.currentTarget.value)} />
+                autoComplete="new-password" spellCheck={false} onChange={(e) => setValue(e.currentTarget.value)}
+                onPaste={(e) => {
+                  // A one-line field drops line breaks, which a .creds or a key needs: keep the text as pasted.
+                  const text = e.clipboardData.getData('text')
+                  if (text.includes('\n')) {
+                    e.preventDefault()
+                    setValue(text)
+                    setFile('the clipboard')
+                  }
+                }} />
               <Group gap="xs" justify="space-between" align="flex-start" wrap="nowrap">
                 <Text size="xs" c="dimmed">
                   {editing ? `Leave empty to keep version ${editing.version}; a new value rotates it.` : 'Sealed on the server and never shown again.'}

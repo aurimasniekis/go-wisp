@@ -34,7 +34,11 @@ func Connect(n NATS) func(ctx context.Context) (Source, error) {
 		if n.Log == nil {
 			n.Log = slog.New(slog.DiscardHandler)
 		}
-		c, err := pulse.Connect(n.URL, pulse.WithCreds(n.Creds), pulse.WithName(n.Name), pulse.WithSource(n.Name),
+		creds, err := Creds(n.Creds)
+		if err != nil {
+			return nil, err
+		}
+		c, err := pulse.Connect(n.URL, pulse.WithCreds(creds), pulse.WithName(n.Name), pulse.WithSource(n.Name),
 			pulse.WithNATSOptions(nats.MaxReconnects(-1), nats.ReconnectWait(2*time.Second)))
 		if err != nil {
 			return nil, err

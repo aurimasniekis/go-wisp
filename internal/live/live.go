@@ -212,7 +212,11 @@ func (m *Manager) startLocked(ctx context.Context, d setup.Data, operator string
 			if creds == "" {
 				return nil, fmt.Errorf("the secret %s (pulse.creds) is not set", name)
 			}
-			return pulsefeed.Connect(pulsefeed.NATS{URL: p.URL, Creds: []byte(creds), API: p.API, Name: "wisp-" + operator, Log: log})(ctx)
+			src, err := pulsefeed.Connect(pulsefeed.NATS{URL: p.URL, Creds: []byte(creds), API: p.API, Name: "wisp-" + operator, Log: log})(ctx)
+			if errors.Is(err, pulsefeed.ErrCreds) {
+				err = fmt.Errorf("the secret %s (pulse.creds): %w", name, err)
+			}
+			return src, err
 		}
 		r.feed = pulsefeed.New(pulsefeed.Config{Target: a, Subject: p.Subject, Publish: p.Publish, Log: log, Connect: connect})
 		m.feedMu.Lock()
