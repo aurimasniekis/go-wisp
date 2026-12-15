@@ -36,6 +36,8 @@ github.com/aurimasniekis/go-x/claude/headless v0.4.0 h1:/rEA/yKmyguA8cIVnQmq2tKs
 github.com/aurimasniekis/go-x/claude/headless v0.4.0/go.mod h1:YAsRi3hNKxMrZc90j2KLkVzNbrDIDtDbB2Hhj1MmF8Q=
 github.com/aurimasniekis/go-x/claude/hooks v0.2.0 h1:S0OLLAV0Ur3MEMmL9E6FM7sHd/Ga4xRY/L5+K3swVDE=
 github.com/aurimasniekis/go-x/claude/hooks v0.2.0/go.mod h1:9hRwldKIMmRw6fqppxNOZ3cAFN7bCmG5z6C34dW1H1o=
+github.com/aurimasniekis/go-x/claude/hooks v0.3.0 h1:oQBcQ23sOk729WG8B8P0DQRypPeBaEnSz4HeEkDglQw=
+github.com/aurimasniekis/go-x/claude/hooks v0.3.0/go.mod h1:l8uFHyCduBB+k5LoUznAasc8klrtI/beA6rd+rB8l0w=
 github.com/aurimasniekis/go-x/claude/interactive v0.2.0 h1:IzvNSPR/P+KIMHkN8mNG8/p8uotunAXj6BxGIvl3CY4=
 github.com/aurimasniekis/go-x/claude/interactive v0.2.0/go.mod h1:nn27R2MzA6YNtli42L3J2+wCVwcSTCcocat2sUz53og=
 github.com/aurimasniekis/go-x/claude/settings v0.4.0 h1:ySVdvni35lOEtLKzOpzbJYqYMWDKNGPeRNBtfgwScUY=

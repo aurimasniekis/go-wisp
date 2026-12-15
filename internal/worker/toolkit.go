@@ -2,13 +2,13 @@ package worker
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/aurimasniekis/go-x/claude/hooks"
 	"github.com/aurimasniekis/go-x/claude/settings"
 	"github.com/aurimasniekis/go-x/mcpbridge"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -37,25 +37,21 @@ type Report struct {
 	Files []string `json:"files,omitempty"`
 }
 
-// toolkitName is a worker's toolkit server name: "wisp-" and a random
-// part. Until claude/hooks tells an MCP session which worker opened it
-// (go-x task tsk_01m9wmsmtbe1pa20657ysmcgv9), the name is what ties the
-// server to its worker, so it can't be guessed by another worker.
-func toolkitName() string {
-	const alphabet = "abcdefghijkmnpqrstuvwxyz23456789"
-	b := make([]byte, 12)
-	_, _ = rand.Read(b)
-	for i := range b {
-		b[i] = alphabet[int(b[i])%len(alphabet)]
-	}
-	return "wisp-" + string(b)
-}
+// ToolkitName is the workers' toolkit MCP server: one for all of them on
+// the hooks socket, each connection serving the worker that opened it.
+const ToolkitName = "wisp"
 
-// serveToolkit serves worker id's toolkit under name on the hooks socket.
-func (m *Manager) serveToolkit(id, name string) {
+// serveToolkit serves the toolkit on the hooks socket. A call reports for
+// the worker whose registered hooks session opened the connection (its
+// id), so no worker can report for another.
+func (m *Manager) serveToolkit() {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "wisp", Version: "v1"}, nil)
 	report := func(kind string) func(context.Context, *mcp.CallToolRequest, reportIn) (*mcp.CallToolResult, any, error) {
-		return func(_ context.Context, _ *mcp.CallToolRequest, in reportIn) (*mcp.CallToolResult, any, error) {
+		return func(ctx context.Context, _ *mcp.CallToolRequest, in reportIn) (*mcp.CallToolResult, any, error) {
+			id, ok := hooks.SessionFromContext(ctx)
+			if !ok {
+				return nil, nil, errors.New("no worker opened this connection")
+			}
 			if err := m.report(id, Report{Kind: kind, Text: in.Text, Files: in.Files}); err != nil {
 				return nil, nil, err
 			}
@@ -70,7 +66,7 @@ func (m *Manager) serveToolkit(id, name string) {
 	mcp.AddTool(srv, &mcp.Tool{Name: "report_result", Description: "Send the job's result to the brain, once, when the job is done or can't be done. text: the full result in plain words, whole (what was asked for, with where it came from, names and quotes in their original language). files: up to 10 files in your folder to send to the operator (images, documents, charts), as paths relative to your folder."}, report(ReportResult))
 	mcp.AddTool(srv, &mcp.Tool{Name: "ask", Description: "Ask the operator, through the brain, a fact only they know: one short question. Then end your turn; the answer comes as your next message. Never ask for permission for what the job needs."}, report(ReportQuestion))
 	mcp.AddTool(srv, &mcp.Tool{Name: "report_progress", Description: "On a long job (over 10 minutes), say in a sentence how it goes. Not for the result."}, report(ReportProgress))
-	m.hooks.OnMCP(name, mcpbridge.New(srv))
+	m.hooks.OnMCP(ToolkitName, mcpbridge.New(srv))
 }
 
 type reportIn struct {

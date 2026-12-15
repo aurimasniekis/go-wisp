@@ -17,7 +17,7 @@ require (
 	github.com/aurimasniekis/go-x/auth/webapi v0.2.1
 	github.com/aurimasniekis/go-x/changefeed v0.1.0
 	github.com/aurimasniekis/go-x/claude/headless v0.4.0
-	github.com/aurimasniekis/go-x/claude/hooks v0.2.0
+	github.com/aurimasniekis/go-x/claude/hooks v0.3.0
 	github.com/aurimasniekis/go-x/claude/interactive v0.2.0
 	github.com/aurimasniekis/go-x/claude/settings v0.4.0
 	github.com/aurimasniekis/go-x/clock v0.1.1

@@ -599,24 +599,20 @@ func TestToolkit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.m.mu.Lock()
-	name := r.m.workers[in.ID].toolkit
-	r.m.mu.Unlock()
-	if !strings.HasPrefix(name, "wisp-") || len(name) < 15 {
-		t.Fatalf("toolkit name %q", name)
-	}
-	var relay, guided bool
+	name := ToolkitName
+	var relay, allowed, guided bool
 	_ = filepath.WalkDir(filepath.Join(r.m.cfg.Dir, "workers", in.ID), func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
 		b, _ := os.ReadFile(path)
-		relay = relay || strings.Contains(string(b), `"mcp"`) && strings.Contains(string(b), name)
+		relay = relay || strings.Contains(string(b), `"mcp"`) && strings.Contains(string(b), `"`+name+`"`)
+		allowed = allowed || strings.Contains(string(b), `"mcp__`+name+`"`)
 		guided = guided || filepath.Base(path) == "CLAUDE.md" && strings.Contains(string(b), "report_result") && strings.Contains(string(b), name)
 		return nil
 	})
-	if !relay || !guided {
-		t.Errorf("toolkit relay %v, guide %v", relay, guided)
+	if !relay || !allowed || !guided {
+		t.Errorf("toolkit relay %v, allowed %v, guide %v", relay, allowed, guided)
 	}
 
 	if err := os.WriteFile(filepath.Join(in.Dir, "menu.png"), []byte("png"), 0o600); err != nil {

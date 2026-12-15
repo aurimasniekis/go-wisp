@@ -102,6 +102,7 @@ func (m *Manager) serveHooks() error {
 	}
 	m.hooks = &hooks.Server{Logger: m.cfg.Log, PermissionTimeout: m.cfg.PermissionTimeout, Network: "unix", Address: sock}
 	m.hooks.OnHook(hooks.HookPermissionRequest, m.permission)
+	m.serveToolkit()
 	m.hooksDone = make(chan struct{})
 	go func() {
 		defer close(m.hooksDone)

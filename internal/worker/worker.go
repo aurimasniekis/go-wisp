@@ -223,8 +223,6 @@ type job struct {
 	seq     int
 	// stopping is set by Stop, so the end is reported as stopped.
 	stopping bool
-	// toolkit is the name its toolkit is served under.
-	toolkit string
 	// rec is the recording's writer while it records.
 	rec *recording.Writer
 	// take is a person's attachment while they have the terminal, and
@@ -559,18 +557,15 @@ func (m *Manager) Start(ctx context.Context, spec Spec) (Info, error) {
 	if err != nil {
 		return Info{}, fmt.Errorf("worker: %w", err)
 	}
-	toolkit := toolkitName()
-	m.serveToolkit(id, toolkit)
-	launch, rules, err := m.launch(id, real, rs.Allow, rs.MCP, rs.Model, toolkit)
+	launch, rules, err := m.launch(id, real, rs.Allow, rs.MCP, rs.Model, ToolkitName)
 	if err != nil {
 		m.hooks.Unregister(id)
-		m.hooks.OnMCP(toolkit, nil)
 		return Info{}, err
 	}
 	in := Info{ID: id, Operator: spec.Operator, Thread: spec.Thread, Goal: spec.Goal, Repo: spec.Repo, Dir: real, Started: now,
 		Phase: PhaseStarting, Rules: rules}
 	jctx, cancel := context.WithCancel(m.ctx)
-	j := &job{info: in, cancel: cancel, pending: map[string]*request{}, toolkit: toolkit}
+	j := &job{info: in, cancel: cancel, pending: map[string]*request{}}
 	m.mu.Lock()
 	m.workers[id] = j
 	m.mu.Unlock()
@@ -580,7 +575,6 @@ func (m *Manager) Start(ctx context.Context, spec Spec) (Info, error) {
 	if err != nil {
 		cancel()
 		m.hooks.Unregister(id)
-		m.hooks.OnMCP(toolkit, nil)
 		m.mu.Lock()
 		delete(m.workers, id)
 		m.mu.Unlock()
@@ -692,7 +686,8 @@ func (m *Manager) launch(id, dir string, allowRules []string, servers settings.P
 	// but their deny lists, their secrets staged like the hook's.
 	p.MCP, p.StrictMCP = servers.MCP, true
 	if toolkit != "" {
-		// Its own toolkit: how it reports, with the guide that says so.
+		// Its toolkit: how it reports, with the guide that says so. The
+		// name is wisp's: an operator's server of that name gives way.
 		p.MCP.Servers = maps.Clone(p.MCP.Servers)
 		if p.MCP.Servers == nil {
 			p.MCP.Servers = map[string]settings.MCPServer{}
@@ -846,7 +841,6 @@ func (m *Manager) finish(id string, end *core.TerminalEnd, reason string) {
 		_ = take.Close()
 	}
 	m.hooks.Unregister(id)
-	m.hooks.OnMCP(j.toolkit, nil)
 	m.save(snap)
 	m.emit(Event{Kind: EventFinished, Worker: snap})
 }
