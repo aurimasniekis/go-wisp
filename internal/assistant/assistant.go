@@ -160,7 +160,7 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	for _, name := range d.Brain.MCP {
 		svcs = append(svcs, front.Service{Name: name, Summary: d.MCP[name].Summary})
 	}
-	a.Catalog = c.WithServices(svcs)
+	a.Catalog = c.WithServices(svcs).WithGeneral()
 	fcfg.Catalog = a.Catalog
 	start := o.StartBrain
 	if start == nil {

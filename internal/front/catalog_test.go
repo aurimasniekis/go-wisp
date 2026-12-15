@@ -25,3 +25,21 @@ func TestWithServices(t *testing.T) {
 		t.Errorf("own ability replaced: %+v", a)
 	}
 }
+
+// TestWithGeneral: the general ability comes last, so anything that needs
+// doing can be handed over, and the prompt names it.
+func TestWithGeneral(t *testing.T) {
+	t.Parallel()
+	c := Catalog{Abilities: []Ability{{ID: "lookup", Summary: "fresh information"}}}
+	got := c.WithGeneral()
+	if len(got.Abilities) != 2 || got.Abilities[1].ID != GeneralAbility || len(c.Abilities) != 1 {
+		t.Fatalf("abilities: %+v", got.Abilities)
+	}
+	if !strings.Contains(got.promptAbilities(), "| `general` |") {
+		t.Errorf("prompt: %s", got.promptAbilities())
+	}
+	own := Catalog{Abilities: []Ability{{ID: GeneralAbility, Summary: "mine"}}}
+	if a := own.WithGeneral().Abilities; len(a) != 1 || a[0].Summary != "mine" {
+		t.Errorf("own ability replaced: %+v", a)
+	}
+}

@@ -86,7 +86,7 @@ into the next one. Each turn runs these steps:
    - every note gets a send or a call, or a single none;
    - ids are from this turn;
    - targets are known sources that can carry output;
-   - tasks name a known ability or a known thread.
+   - tasks name a known ability (the setup's, `services` and `general`) or a known thread.
 5. **Retry.** A malformed answer is not delivered. It goes back once with `<retry>` and what was wrong, and the
    second answer replaces it. In the spike about 3% of turns needed a retry, almost all plain text without
    blocks, and the retry fixed almost all of them.

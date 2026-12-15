@@ -384,6 +384,11 @@ checkboxes. A setup file may still list servers in the brain section's `mcp`, wh
 - The Front gets a `services` ability listing them with their `summary` ("playhead (Spotify playback)"), so "is
   playhead working?" or "what can playhead do?" becomes a task. A setup's own `services` ability wins.
 
+**Open-ended.** The abilities don't limit what the brain does: they tell the Front what its services cover. The
+Front also always has a `general` ability, last: anything else that needs doing on a computer (research, writing,
+files, code, a worker's longer job). A `general` session gets every server, workers, the shell, files and the web.
+The Front says it can't only for what no one could do from a computer. A setup's own `general` ability wins.
+
 A routine has exactly one trigger: `cron` (in the operator's zone), `subject` (with an optional `filter`) or
 `state` (with a `cond`). `make brain-image` builds the image from `docker/brain.Dockerfile`: Alpine, Claude
 Code, git, curl, jq and ripgrep, running as an unprivileged user in `/work`.

@@ -131,6 +131,25 @@ func (c Catalog) WithServices(svcs []Service) Catalog {
 	return c
 }
 
+// GeneralAbility is the ability WithGeneral adds: anything the brain can
+// do that no other ability names.
+const GeneralAbility = "general"
+
+// WithGeneral returns c with the general ability last, so the Front hands
+// over anything that needs doing: the brain is a Claude Code agent, and the
+// other abilities only say what its services cover. c itself when an
+// ability already has that id.
+func (c Catalog) WithGeneral() Catalog {
+	if _, ok := c.Ability(GeneralAbility); ok {
+		return c
+	}
+	c.Abilities = append(slices.Clone(c.Abilities), Ability{ID: GeneralAbility,
+		Summary: "anything else that needs doing on a computer: research, writing, files, code and scripts (a demo, a fix, a test run), " +
+			"longer hands-on jobs done by a Claude Code worker, or a mix of the above",
+		Example: "write a small demo script, run it and tell me how it went"})
+	return c
+}
+
 // Phrase is a named pattern: something never to ask the operator for, or
 // chatbot phrasing to avoid. The prompt shows the name; checks use the
 // pattern.
