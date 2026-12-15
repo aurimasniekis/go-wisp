@@ -91,7 +91,7 @@ export function describe(it: Item): { title: string; text?: string; lang?: CodeL
     case 'brain.problem':
       return { title: 'Problem', text: [str(d.error) || str(d.refused), Array.isArray(d.mcp) ? d.mcp.map(str).join(', ') : ''].filter(Boolean).join(': ') }
     case 'brain.worker':
-      return { title: workerTitle(d), text: str(d.event) === 'started' ? str(d.goal) : str(((d.permission ?? {}) as Record<string, unknown>).summary) || undefined }
+      return { title: workerTitle(d), text: str(d.event) === 'started' ? str(d.goal) : str(d.event) === 'report' ? [str(d.text), Array.isArray(d.files) && d.files.length ? `Files: ${d.files.map(str).join(', ')}` : ''].filter(Boolean).join('\n\n') : str(((d.permission ?? {}) as Record<string, unknown>).summary) || undefined }
     case 'brain.restored':
       return { title: `Session restored after a restart (${str(d.state)})`, text: [d.interrupted ? 'Its last turn was cut short.' : '', Array.isArray(d.workers) && d.workers.length ? `Workers stopped: ${d.workers.map(str).join(', ')}` : ''].filter(Boolean).join('\n') || undefined }
     case 'brain.end':
@@ -110,6 +110,7 @@ function workerTitle(d: Record<string, unknown>): string {
     case 'blocked': return `${w} waits on a ${str(d.blocked_on) || 'dialog'}`
     case 'permission': return `${w} asks permission`
     case 'decided': return `${w}: permission ${d.allowed ? 'allowed' : 'denied'}`
+    case 'report': return `${w} ${str(d.report) === 'result' ? 'reported its result' : str(d.report) === 'question' ? 'asks a question' : 'reports progress'}`
     case 'finished': return `${w} ended (${str(d.reason) || 'finished'}${typeof d.exit_code === 'number' ? `, exit ${d.exit_code}` : ''})`
     default: return `${w}: ${str(d.event)}`
   }

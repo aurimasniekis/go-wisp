@@ -391,7 +391,7 @@ func TestWorkerMCP(t *testing.T) {
 		t.Errorf("rules %q lack the server", in.Rules)
 	}
 	r.m.hooks.Unregister(in.ID)
-	launch, _, err := r.m.launch(in.ID, in.Dir, nil, servers, "claude-opus-5-5")
+	launch, _, err := r.m.launch(in.ID, in.Dir, nil, servers, "claude-opus-5-5", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -433,7 +433,7 @@ func TestHookRelay(t *testing.T) {
 	}
 	// Launch it again to see its launch secrets: the registration is renewed.
 	r.m.hooks.Unregister(in.ID)
-	launch, _, err := r.m.launch(in.ID, in.Dir, nil, settings.Profile{}, "")
+	launch, _, err := r.m.launch(in.ID, in.Dir, nil, settings.Profile{}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -581,5 +581,74 @@ func TestAncestorMemory(t *testing.T) {
 	}
 	if slices.Contains(got, "/srv/data/workers/w1/work/CLAUDE.md") {
 		t.Error("the worker's own CLAUDE.md is excluded")
+	}
+}
+
+// TestToolkit: a worker gets its toolkit (relayed by the hook binary) and
+// the guide naming it; a report's files must be files in its folder.
+func TestToolkit(t *testing.T) {
+	r := newRig(t, nil)
+	got := make(chan Event, 8)
+	stop := r.m.Listen("op", func(ev Event) {
+		if ev.Kind == EventReport {
+			got <- ev
+		}
+	})
+	defer stop()
+	in, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.m.mu.Lock()
+	name := r.m.workers[in.ID].toolkit
+	r.m.mu.Unlock()
+	if !strings.HasPrefix(name, "wisp-") || len(name) < 15 {
+		t.Fatalf("toolkit name %q", name)
+	}
+	var relay, guided bool
+	_ = filepath.WalkDir(filepath.Join(r.m.cfg.Dir, "workers", in.ID), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, _ := os.ReadFile(path)
+		relay = relay || strings.Contains(string(b), `"mcp"`) && strings.Contains(string(b), name)
+		guided = guided || filepath.Base(path) == "CLAUDE.md" && strings.Contains(string(b), "report_result") && strings.Contains(string(b), name)
+		return nil
+	})
+	if !relay || !guided {
+		t.Errorf("toolkit relay %v, guide %v", relay, guided)
+	}
+
+	if err := os.WriteFile(filepath.Join(in.Dir, "menu.png"), []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(outside, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []Report{
+		{Kind: ReportResult, Text: "menu", Files: []string{outside}},
+		{Kind: ReportResult, Text: "menu", Files: []string{"../x.png"}},
+		{Kind: ReportResult, Text: "menu", Files: []string{"missing.png"}},
+		{Kind: ReportQuestion, Text: "which?", Files: []string{"menu.png"}},
+		{Kind: ReportResult, Text: " "},
+	} {
+		if err := r.m.report(in.ID, bad); err == nil {
+			t.Errorf("report %+v was taken", bad)
+		}
+	}
+	if err := r.m.report(in.ID, Report{Kind: ReportResult, Text: "Cepelinai 7.90", Files: []string{filepath.Join(in.Dir, "menu.png")}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-got:
+		if ev.Report.Text != "Cepelinai 7.90" || len(ev.Report.Files) != 1 || ev.Report.Files[0] != "menu.png" || ev.Worker.ID != in.ID {
+			t.Errorf("report event %+v", ev.Report)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no report event")
+	}
+	if len(got) != 0 {
+		t.Error("a refused report was emitted")
 	}
 }

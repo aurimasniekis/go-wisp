@@ -418,6 +418,17 @@ The brain's sessions stay headless; only workers are interactive.
   .claude/rules) are excluded (`claudeMdExcludes`): they are the server's, and their imports would wait at a dialog. The credential is the
   brain's (`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`) and reaches Claude Code only through the launch
   shim, never the terminal's environment or argv.
+- **Toolkit.** Each worker gets its own MCP server, `wisp-<random>`, and a CLAUDE.md (its user memory) that says
+  what it is and how to report. The server is served in serve on the hooks socket (go-x `claude/hooks` `OnMCP`)
+  and relayed by `wisp hook mcp <name>`. Its tools:
+  - `report_result(text, files)`: the job's result, whole, and up to 10 files from its folder. The session wakes
+    with the text and the files already kept as the operator's attachments (`f-…`) for `note`'s files; the turn
+    the worker ends right after wakes nobody.
+  - `ask(question)`: a fact only the operator knows. The session answers with `worker_send` or asks the operator.
+  - `report_progress(text)`: a word on a long job; an item, no wake.
+
+  The random name ties the server to its worker until go-x `claude/hooks` tells an MCP session which worker opened
+  it (go-x task `tsk_01m9wmsmtbe1pa20657ysmcgv9`): any registered worker could open any served name.
 - **Status.** Claude Code's terminal status (OSC 7501: working, idle, blocked) and its PermissionRequest hook (go-x
   `claude/hooks`; Claude Code runs `wisp hook`, which relays to serve over a Unix socket with a per-worker token)
   become `brain.worker` items and wakes (origin `worker`) on the session that started the worker: a turn ended, a

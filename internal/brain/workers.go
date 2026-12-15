@@ -13,6 +13,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/internal/worker"
 )
@@ -34,7 +35,7 @@ type Workers interface {
 
 // addWorkerTools registers the worker tools on a session's server.
 func (s *Supervisor) addWorkerTools(srv *mcp.Server, t *tools) {
-	add(srv, "start_worker", "Start a worker: Claude Code in its own terminal and working directory, for a job that needs code, files or commands. goal is its first message, written like a task for a capable engineer. It may read and edit files in its directory and run the allowed commands; anything else asks you (a permission wake). You are woken when it ends a turn, waits on a dialog, asks a permission or exits. The operator can watch its terminal.", t.startWorker)
+	add(srv, "start_worker", "Start a worker: Claude Code in its own terminal and working directory, for a job that needs code, files or commands. goal is its first message, written like a task for a capable engineer: what to do, what done looks like, what to give back. It knows its role and reports its result (text and files) and questions with its own tools, which wake you; you are also woken when it waits on a dialog, asks a permission, ends a turn without reporting or exits. It runs in auto mode: what the classifier can't settle asks you (a permission wake). The operator can watch its terminal.", t.startWorker)
 	add(srv, "worker_status", "A worker's state: phase (starting, working, idle, blocked, finished, ...), turn count, pending permission requests and the rules granted so far.", t.workerStatus)
 	add(srv, "worker_read", "The text on a worker's screen, with history lines of scrollback (default 0, up to 2000): read it to see what it did, asks or shows.", t.workerRead)
 	add(srv, "worker_send", "Type a message for a worker, as a person at its terminal would: the next step, an answer to its question, a correction. It is queued when the worker is busy.", t.workerSend)
@@ -244,6 +245,16 @@ func (t *tools) workerStop(ctx context.Context, in workerIn) (any, error) {
 // ones a session acts on, a wake on the worker's thread.
 func (s *Supervisor) onWorker(ev worker.Event) {
 	in := ev.Worker
+	var kept []string // the result's files, kept for note's files
+	if r := ev.Report; ev.Kind == worker.EventReport && r != nil && r.Kind == worker.ReportResult && len(r.Files) > 0 {
+		s.mu.Lock()
+		mine := s.sessions[in.Thread] != nil
+		s.mu.Unlock()
+		if !mine {
+			return // another supervisor's
+		}
+		kept = s.keepFiles(in, r.Files)
+	}
 	data := map[string]any{"event": ev.Kind, "worker": in.ID, "phase": in.Phase, "turn": in.Turn}
 	switch ev.Kind {
 	case worker.EventStarted:
@@ -262,6 +273,11 @@ func (s *Supervisor) onWorker(ev worker.Event) {
 		}
 	case worker.EventTakeover:
 		data["by"] = in.TakenBy
+	case worker.EventReport:
+		data["report"], data["text"], data["files"] = ev.Report.Kind, ev.Report.Text, ev.Report.Files
+		if len(kept) > 0 {
+			data["kept"] = kept
+		}
 	}
 	var text string
 	switch ev.Kind {
@@ -269,7 +285,21 @@ func (s *Supervisor) onWorker(ev worker.Event) {
 		if in.TakenBy != "" {
 			break // the person at the terminal goes on; the handback wakes the session
 		}
-		text = fmt.Sprintf("Worker %s ended turn %d and waits for its next message. Read its screen (worker_read), then send the next step (worker_send), or stop it (worker_stop) when the job is done and tell the operator the result.", in.ID, in.Turn)
+		text = fmt.Sprintf("Worker %s ended turn %d without reporting and waits for its next message. Read its screen (worker_read), then send the next step (worker_send), or stop it (worker_stop) and tell the operator what came of it.", in.ID, in.Turn)
+	case worker.EventReport:
+		switch ev.Report.Kind {
+		case worker.ReportResult:
+			text = fmt.Sprintf("Worker %s reported its result:\n%s", in.ID, ev.Report.Text)
+			if len(kept) > 0 {
+				text += "\nIts files, kept for note's files: " + strings.Join(kept, ", ")
+			}
+			if len(kept) < len(ev.Report.Files) {
+				text += "\nSome of its files could not be kept (see the brain.problem items)."
+			}
+			text += "\nCheck it, tell the operator (note: what they asked for whole in content, the files in files), and stop the worker (worker_stop) unless it needs a follow-up (worker_send)."
+		case worker.ReportQuestion:
+			text = fmt.Sprintf("Worker %s asks: %s\nAnswer it with worker_send if you know; otherwise ask the operator and send their answer.", in.ID, ev.Report.Text)
+		}
 	case worker.EventBlocked:
 		if in.Blocked == "auth" {
 			text = fmt.Sprintf("Worker %s cannot sign in to Claude: stop it and tell the operator.", in.ID)
@@ -304,6 +334,16 @@ func (s *Supervisor) onWorker(ev worker.Event) {
 			return // the session stopped it
 		}
 		delete(ss.workers, in.ID)
+	}
+	if ev.Kind == worker.EventReport && text != "" {
+		if ss.reported == nil {
+			ss.reported = map[string]bool{}
+		}
+		ss.reported[in.ID] = true // the turn it ends next needs no wake
+	}
+	if ev.Kind == worker.EventTurn && ss.reported[in.ID] {
+		delete(ss.reported, in.ID)
+		return
 	}
 	if text == "" || ss.state == StateDone || ss.finished || s.closed {
 		return
@@ -342,4 +382,52 @@ func (s *Supervisor) stopWorkers(ss *session) {
 // workerNames lists a session's live workers for the envelope. s.mu is held.
 func (ss *session) workerNames() string {
 	return strings.Join(slices.Sorted(maps.Keys(ss.workers)), " ")
+}
+
+// keepFiles uploads a worker's reported files (paths in its folder) as the
+// operator's attachments, for note's files: it returns "f-… (name, kind)"
+// for each one kept and records a problem for the rest.
+func (s *Supervisor) keepFiles(in worker.Info, files []string) []string {
+	if s.cfg.Attachments == nil {
+		return nil
+	}
+	var out []string
+	for _, rel := range files {
+		desc, err := s.keepFile(in, rel)
+		if err != nil {
+			s.mu.Lock()
+			ss := s.sessions[in.Thread]
+			s.emit(ss, "brain.problem", map[string]any{"error": err.Error(), "worker": in.ID, "file": rel})
+			s.mu.Unlock()
+			continue
+		}
+		out = append(out, desc)
+	}
+	return out
+}
+
+func (s *Supervisor) keepFile(in worker.Info, rel string) (string, error) {
+	path, err := inside(in.Dir, rel)
+	if err != nil {
+		return "", err
+	}
+	f, err := os.Open(path) //nolint:gosec // checked to be in the worker's folder
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", rel, err)
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	switch {
+	case err != nil:
+		return "", err
+	case !st.Mode().IsRegular():
+		return "", fmt.Errorf("%s is not a file", rel)
+	case st.Size() > attachment.MaxSize:
+		return "", fmt.Errorf("%s is %s: the most is %s", rel, attachment.HumanSize(st.Size()), attachment.HumanSize(attachment.MaxSize))
+	}
+	a, err := s.cfg.Attachments.Upload(attachment.Attachment{Operator: s.cfg.Operator, Name: filepath.Base(path), Source: "worker", Message: in.ID}, f)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", rel, err)
+	}
+	return fmt.Sprintf("%s (%s, %s)", a.ID, a.Name, a.Kind), nil
 }

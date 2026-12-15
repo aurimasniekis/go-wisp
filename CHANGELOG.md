@@ -42,6 +42,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- A worker toolkit: each worker gets an MCP server (`report_result` with text and files, `ask`, `report_progress`) and a CLAUDE.md that says what it is and how to report. A result wakes the brain with the text and its files already kept for the operator, instead of the brain reading the worker's screen.
 - Voice on request: in implied routing the Front can add `as="voice"` (or `as="text"`) to a reply or send, which goes as that form on the same channel, so "send it to me as a voice message" gets a Telegram voice note. The Front no longer puts delivery in a task, and the brain no longer says it can't deliver.
 - A brain note can carry `content`, what the operator asked to get (a menu, a list, a draft), whole and in its original language. The Front passes it on as it is and may copy it; before, the copy check made it boil a menu down to price ranges.
 - The brain finds the branch at a named landmark (checks the candidates' addresses) instead of settling on a nearby one.

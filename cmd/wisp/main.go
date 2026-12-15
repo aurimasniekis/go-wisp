@@ -80,7 +80,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	case "telegram":
 		return telegramCmd(ctx, args[1:], in, out)
 	case "hook": // run by workers' Claude Code, not by hand
-		return hookCmd(ctx, in, out)
+		return hookCmd(ctx, args[1:], in, out)
 	case "help", "-h", "--help":
 		_, err := fmt.Fprint(out, usage)
 		return err

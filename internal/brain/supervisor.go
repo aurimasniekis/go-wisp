@@ -144,6 +144,8 @@ type session struct {
 	outbox []front.Note
 	// workers are the session's live workers, by id.
 	workers map[string]bool
+	// reported are workers that reported since their last turn ended.
+	reported map[string]bool
 	// answered is when the Front last brought the operator's words.
 	answered time.Time
 	// interrupted says shutting down cut its last turn.

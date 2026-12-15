@@ -144,6 +144,8 @@ type Event struct {
 	Permission *Permission
 	// Allowed is the decision, for EventDecided.
 	Allowed bool
+	// Report is what the worker reported, for EventReport.
+	Report *Report
 }
 
 // Config configures a Manager.
@@ -221,6 +223,8 @@ type job struct {
 	seq     int
 	// stopping is set by Stop, so the end is reported as stopped.
 	stopping bool
+	// toolkit is the name its toolkit is served under.
+	toolkit string
 	// rec is the recording's writer while it records.
 	rec *recording.Writer
 	// take is a person's attachment while they have the terminal, and
@@ -555,15 +559,18 @@ func (m *Manager) Start(ctx context.Context, spec Spec) (Info, error) {
 	if err != nil {
 		return Info{}, fmt.Errorf("worker: %w", err)
 	}
-	launch, rules, err := m.launch(id, real, rs.Allow, rs.MCP, rs.Model)
+	toolkit := toolkitName()
+	m.serveToolkit(id, toolkit)
+	launch, rules, err := m.launch(id, real, rs.Allow, rs.MCP, rs.Model, toolkit)
 	if err != nil {
 		m.hooks.Unregister(id)
+		m.hooks.OnMCP(toolkit, nil)
 		return Info{}, err
 	}
 	in := Info{ID: id, Operator: spec.Operator, Thread: spec.Thread, Goal: spec.Goal, Repo: spec.Repo, Dir: real, Started: now,
 		Phase: PhaseStarting, Rules: rules}
 	jctx, cancel := context.WithCancel(m.ctx)
-	j := &job{info: in, cancel: cancel, pending: map[string]*request{}}
+	j := &job{info: in, cancel: cancel, pending: map[string]*request{}, toolkit: toolkit}
 	m.mu.Lock()
 	m.workers[id] = j
 	m.mu.Unlock()
@@ -573,6 +580,7 @@ func (m *Manager) Start(ctx context.Context, spec Spec) (Info, error) {
 	if err != nil {
 		cancel()
 		m.hooks.Unregister(id)
+		m.hooks.OnMCP(toolkit, nil)
 		m.mu.Lock()
 		delete(m.workers, id)
 		m.mu.Unlock()
@@ -632,7 +640,7 @@ func (m *Manager) rules(ctx context.Context) (Rules, error) {
 // it accepted, the configured rules allowed, everything else asked through
 // the PermissionRequest hook; AskUserQuestion and plan mode are denied, so
 // a question ends the turn in plain text.
-func (m *Manager) launch(id, dir string, allowRules []string, servers settings.Profile, model string) (settings.Launch, []string, error) {
+func (m *Manager) launch(id, dir string, allowRules []string, servers settings.Profile, model, toolkit string) (settings.Launch, []string, error) {
 	reg, err := m.hooks.Register(id)
 	if err != nil {
 		return settings.Launch{}, nil, fmt.Errorf("worker: hooks: %w", err)
@@ -683,6 +691,16 @@ func (m *Manager) launch(id, dir string, allowRules []string, servers settings.P
 	// The MCP servers for workers: only these (strict), their tools allowed
 	// but their deny lists, their secrets staged like the hook's.
 	p.MCP, p.StrictMCP = servers.MCP, true
+	if toolkit != "" {
+		// Its own toolkit: how it reports, with the guide that says so.
+		p.MCP.Servers = maps.Clone(p.MCP.Servers)
+		if p.MCP.Servers == nil {
+			p.MCP.Servers = map[string]settings.MCPServer{}
+		}
+		p.MCP.Servers[toolkit] = m.toolkitServer(toolkit)
+		p.User.ClaudeMD = guide(toolkit)
+		s.Permissions.Allow = append(s.Permissions.Allow, settings.PermissionRule("mcp__"+toolkit))
+	}
 	for _, name := range slices.Sorted(maps.Keys(servers.MCP.Servers)) {
 		s.Permissions.Allow = append(s.Permissions.Allow, settings.PermissionRule("mcp__"+name))
 		allow = append(allow, "mcp__"+name)
@@ -828,6 +846,7 @@ func (m *Manager) finish(id string, end *core.TerminalEnd, reason string) {
 		_ = take.Close()
 	}
 	m.hooks.Unregister(id)
+	m.hooks.OnMCP(j.toolkit, nil)
 	m.save(snap)
 	m.emit(Event{Kind: EventFinished, Worker: snap})
 }

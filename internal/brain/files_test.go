@@ -8,6 +8,7 @@ import (
 
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/worker"
 )
 
 func TestAttachments(t *testing.T) {
@@ -113,5 +114,46 @@ func TestShareFiles(t *testing.T) {
 	}
 	if len(fw.sent) != 1 || !strings.Contains(fw.sent[0], "Files for you: attachments/brief.txt") {
 		t.Errorf("sent = %v", fw.sent)
+	}
+}
+
+// TestWorkerReport: a worker's result wakes its session once, with the
+// text and its files kept for note's files; the turn it then ends wakes
+// nobody.
+func TestWorkerReport(t *testing.T) {
+	store := attachment.New(t.TempDir())
+	fw := newFakeWorkers()
+	fw.dir = t.TempDir()
+	if err := os.WriteFile(filepath.Join(fw.dir, "menu.png"), []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := newRig(t, Config{Workers: fw, Attachments: store})
+	var woke string
+	r.on("find the lunch menu", func(t *testing.T, n int, text string, call func(string, string, map[string]any) string) {
+		if n == 1 {
+			call("brain", "start_worker", map[string]any{"goal": "Find today's lunch menu."})
+			return
+		}
+		woke = text
+	})
+	r.task(t, front.Task{Thread: "J1", New: true, Text: "find the lunch menu"})
+	fw.mu.Lock()
+	in, fn := *fw.ws["w-1"], fw.fn
+	fw.mu.Unlock()
+	fn(worker.Event{Kind: worker.EventReport, Worker: in, Report: &worker.Report{Kind: worker.ReportResult, Text: "Cepelinai 7.90", Files: []string{"menu.png"}}})
+	r.quiet(t)
+	fw.event(worker.EventTurn, "w-1", func(in *worker.Info) { in.Turn = 1 })
+	r.quiet(t)
+	if !strings.Contains(woke, "reported its result") || !strings.Contains(woke, "Cepelinai 7.90") || !strings.Contains(woke, "(menu.png, ") {
+		t.Errorf("the wake misses the result or its file:\n%s", woke)
+	}
+	var wakes int
+	for _, it := range r.of("brain.wake") {
+		if data(t, it)["origin"] == OriginWorker {
+			wakes++
+		}
+	}
+	if wakes != 1 {
+		t.Errorf("%d worker wakes, want 1 (the turn after the report wakes nobody)", wakes)
 	}
 }
