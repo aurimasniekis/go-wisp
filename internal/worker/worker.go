@@ -740,12 +740,17 @@ func (m *Manager) record(ctx context.Context, id string, sess *interactive.Sessi
 		m.cfg.Log.Warn("worker: recording", "worker", id, "err", err)
 		return
 	}
+	// The job may be gone (released) by the time either runs.
 	m.mu.Lock()
-	m.workers[id].rec = w
+	if j := m.workers[id]; j != nil {
+		j.rec = w
+	}
 	m.mu.Unlock()
 	defer func() {
 		m.mu.Lock()
-		m.workers[id].rec = nil
+		if j := m.workers[id]; j != nil && j.rec == w {
+			j.rec = nil
+		}
 		m.mu.Unlock()
 		_ = w.Close()
 	}()
