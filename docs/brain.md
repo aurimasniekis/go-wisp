@@ -81,7 +81,11 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
 - Timers and question expiries that fell due while wisp was down fire at once; cron routines start from now
   (missed runs are skipped).
 - A session whose turn was cut by the shutdown, or whose workers stopped with it, is woken (origin
-  `restart`) to check what was done or start new workers.
+  `restart`) to check what was done or start new workers. A turn counts as cut when it ended with an error
+  after wisp began stopping, when it was still running after the 5 s wisp waits for it, or when the session
+  was saved active (wisp was killed). The cut turn's wakes and the ones still queued are saved and come again
+  with the notice, under new ids (`data.again` names the first), so the task isn't lost and its reply still
+  threads.
 - Done and failed sessions are kept for a week, so a follow-up on their thread still reaches them.
 
 The playground's brain and `wisp chat` stay in memory.

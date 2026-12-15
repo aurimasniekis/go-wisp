@@ -396,6 +396,12 @@
           "origin": {
             "type": "string"
           },
+          "pending": {
+            "items": {
+              "$ref": "#/components/schemas/BrainWake"
+            },
+            "type": "array"
+          },
           "purpose": {
             "type": "string"
           },
@@ -510,6 +516,46 @@
           "id",
           "at",
           "note"
+        ],
+        "type": "object"
+      },
+      "BrainWake": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "data": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "id": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "thread": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "origin"
         ],
         "type": "object"
       },

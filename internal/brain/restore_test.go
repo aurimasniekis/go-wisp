@@ -132,3 +132,70 @@ func TestRestoreInterrupted(t *testing.T) {
 		t.Error("still interrupted after a turn")
 	}
 }
+
+// TestRestoreStuckTurn: a turn that outlives Close's wait is saved as cut,
+// with its wake, and after the restart the session gets the task again,
+// with what it came with, besides the notice.
+func TestRestoreStuckTurn(t *testing.T) {
+	old := restartWait
+	restartWait = 50 * time.Millisecond
+	t.Cleanup(func() { restartWait = old })
+	st := &memStore{m: map[string]SessionView{}}
+	r := newRig(t, Config{Store: st})
+	release, started := make(chan struct{}), make(chan struct{})
+	r.on("reviewer", func(*testing.T, int, string, func(string, string, map[string]any) string) {})
+	var once sync.Once
+	r.eng.block = func(_ context.Context, thread string) {
+		if thread == "th-3" {
+			once.Do(func() {
+				close(started)
+				<-release // ignores the cancel, like a container slow to stop
+			})
+		}
+	}
+	t.Cleanup(func() { close(release) })
+	if err := r.sup.Task(front.Task{New: true, Thread: "th-3", Ability: "x", Text: "what is the reviewer working on", Re: "tg-5"}); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	if err := r.sup.Close(); err != nil {
+		t.Fatal(err)
+	}
+	v := st.get("th-3")
+	if !v.Interrupted || len(v.Pending) != 1 || v.Pending[0].Text != "what is the reviewer working on" {
+		t.Fatalf("saved: %+v", v)
+	}
+	r2 := newRig(t, Config{Store: st})
+	r2.quiet(t)
+	r2.eng.mu.Lock()
+	turns := slices.Clone(r2.eng.turns["th-3"])
+	r2.eng.mu.Unlock()
+	if len(turns) != 1 || !strings.Contains(turns[0], "cut short") || !strings.Contains(turns[0], "what is the reviewer working on") {
+		t.Fatalf("after the restart: %q", turns)
+	}
+	again := r2.of("brain.wake")
+	if len(again) != 2 {
+		t.Fatalf("wakes: %+v", again)
+	}
+	if w, _ := again[1].Data.(Wake); w.Origin != OriginFront || w.Data["re"] != "tg-5" || w.Data["again"] == nil || w.ID == v.Pending[0].ID {
+		t.Errorf("the task again: %+v", again[1].Data)
+	}
+	if s := r2.session(t, "th-3"); s.Interrupted || len(s.Pending) != 0 {
+		t.Errorf("after its turn: %+v", s)
+	}
+}
+
+// TestRestoreActive: a session saved mid-turn (wisp was killed) counts as
+// cut.
+func TestRestoreActive(t *testing.T) {
+	st := &memStore{m: map[string]SessionView{"th-4": {Thread: "th-4", Purpose: "p", Origin: OriginFront, State: StateActive,
+		Started: time.Now(), ClaudeID: "c-4"}}}
+	r := newRig(t, Config{Store: st})
+	r.quiet(t)
+	r.eng.mu.Lock()
+	turns := slices.Clone(r.eng.turns["th-4"])
+	r.eng.mu.Unlock()
+	if len(turns) != 1 || !strings.Contains(turns[0], "cut short") {
+		t.Fatalf("after the restart: %q", turns)
+	}
+}

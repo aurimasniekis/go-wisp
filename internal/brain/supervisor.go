@@ -87,7 +87,7 @@ type Store interface {
 
 // restartWait is how long Close waits for cut turns to wind down before it
 // saves the sessions a last time.
-const restartWait = 5 * time.Second
+var restartWait = 5 * time.Second // a variable for the tests
 
 // Supervisor owns the brain sessions of one operator: it routes wakes,
 // runs turns and keeps what sessions hold. It is safe for concurrent use.
@@ -151,6 +151,9 @@ type session struct {
 	answered time.Time
 	// interrupted says shutting down cut its last turn.
 	interrupted bool
+	// inflight are the running turn's wakes, kept when the turn is cut so
+	// a restart gives them again.
+	inflight []Wake
 	// stopped are the workers Close stopped, saved so the restored session
 	// hears of it.
 	stopped []string
@@ -236,6 +239,8 @@ func (s *Supervisor) restore() error {
 			model: s.cfg.Model, summary: v.Summary, turns: v.Turns, notes: v.Notes, costUSD: v.CostUSD, lastErr: v.Error}
 		switch {
 		case ss.state == StateActive || ss.state == StateWaiting && ss.question == nil:
+			// Active: wisp stopped without saving the end of its turn.
+			v.Interrupted = v.Interrupted || ss.state == StateActive
 			ss.state = StateIdle
 		case ss.state == StateDone:
 			ss.finished = true
@@ -250,8 +255,21 @@ func (s *Supervisor) restore() error {
 		if len(v.Workers) > 0 {
 			why = append(why, fmt.Sprintf("Wisp restarted and stopped your workers (%s): start new ones if their work is not done.", strings.Join(v.Workers, ", ")))
 		}
+		if len(v.Pending) > 0 {
+			why = append(why, "What woke you and was not done follows again.")
+		}
 		if len(why) > 0 && ss.state != StateFailed {
 			s.enqueue(ss, Wake{Origin: OriginRestart, Text: strings.Join(why, " ")}, "restart")
+			for _, w := range v.Pending {
+				// A new id: the first one's items are kept.
+				w.Data = maps.Clone(w.Data)
+				if w.Data == nil {
+					w.Data = map[string]any{}
+				}
+				w.Data["again"] = w.ID
+				w.ID = ""
+				s.enqueue(ss, w, "restart")
+			}
 		}
 	}
 	s.mu.Unlock()
@@ -394,6 +412,9 @@ func (s *Supervisor) Close() error {
 		}
 		s.mu.Lock()
 		for _, ss := range s.sessions {
+			if ss.running && ss.span != "" {
+				ss.interrupted = true // its turn outlived the wait
+			}
 			s.markDirty(ss)
 		}
 		s.mu.Unlock()
@@ -824,12 +845,16 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	defer cancel()
 	s.mu.Lock()
 	conv, resume := ss.conv, ss.claudeID
+	ss.inflight = slices.Clone(wakes)
 	ss.span = trace.NewID(s.now())
 	turnID := ss.span
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		ss.span = ""
+		if !ss.interrupted {
+			ss.inflight = nil
+		}
 		s.mu.Unlock()
 		s.flush(ss)
 	}()
@@ -1020,6 +1045,9 @@ type SessionView struct {
 	Workers []string `json:"workers,omitempty"`
 	// Interrupted says shutting down cut the session's last turn.
 	Interrupted bool `json:"interrupted,omitempty"`
+	// Pending are the wakes a restart gives the session again: the cut
+	// turn's, then the queued ones.
+	Pending []Wake `json:"pending,omitempty"`
 }
 
 // Sessions returns every session, oldest first.
@@ -1042,6 +1070,10 @@ func (s *Supervisor) view(ss *session) SessionView {
 		Started: ss.started, State: ss.state, Subs: slices.Clone(ss.subs), Watches: slices.Clone(ss.watches),
 		Timers: slices.Clone(ss.timers), Summary: ss.summary, Turns: ss.turns, Notes: ss.notes, CostUSD: ss.costUSD,
 		ClaudeID: ss.claudeID, Error: ss.lastErr, Workers: slices.Sorted(maps.Keys(ss.workers)), Interrupted: ss.interrupted}
+	if ss.interrupted {
+		v.Pending = slices.Clone(ss.inflight)
+	}
+	v.Pending = append(v.Pending, ss.queue...)
 	if len(v.Workers) == 0 && len(ss.stopped) > 0 {
 		v.Workers = slices.Clone(ss.stopped)
 	}

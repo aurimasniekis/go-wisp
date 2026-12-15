@@ -1163,6 +1163,7 @@ export interface components {
             /** Format: int64 */
             notes: number;
             origin: string;
+            pending?: components["schemas"]["BrainWake"][];
             purpose: string;
             question?: components["schemas"]["BrainQuestion"];
             routine?: string;
@@ -1193,6 +1194,20 @@ export interface components {
             cron?: string;
             id: string;
             note: string;
+        };
+        BrainWake: {
+            /** Format: date-time */
+            at: string;
+            data?: {
+                [key: string]: unknown;
+            };
+            id: string;
+            note?: string;
+            origin: string;
+            ref?: string;
+            subject?: string;
+            text?: string;
+            thread?: string;
         };
         BrainWatch: {
             cond: string;
