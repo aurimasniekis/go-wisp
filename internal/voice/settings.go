@@ -63,9 +63,9 @@ type TTS struct {
 	LineModel string `yaml:"line_model,omitempty" json:"line_model,omitempty"`
 	// Rate is the sample rate lines are made at; 0 means DefaultRate.
 	Rate int `yaml:"rate,omitempty" json:"rate,omitempty"`
-	// Volume is the loudness spoken audio is played and sent at, in percent
-	// of how it was made (1–200); 0 means 100. Stored lines keep the made
-	// audio, so a change applies to them too.
+	// Volume is how loud the voice is in calls and voice notes, in percent:
+	// 100 is as generated, 50 is half (1–200; empty is 100). It applies to
+	// stored lines too, so nothing needs re-recording.
 	Volume int `yaml:"volume,omitempty" json:"volume,omitempty"`
 	// Settings are the provider's voice settings (stability, similarity,
 	// style, speed, …).
