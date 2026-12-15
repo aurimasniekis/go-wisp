@@ -79,10 +79,10 @@ func TestPlayground(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Send(ctx, "fax", "hi", 0); apperr.CodeOf(err) != apperr.CodeInvalid {
+	if _, err := r.Send(ctx, "fax", "hi", "hi", 0, nil); apperr.CodeOf(err) != apperr.CodeInvalid {
 		t.Errorf("unknown source: %v", err)
 	}
-	ev, err := r.Send(ctx, "web_chat", "remind me at five", 0)
+	ev, err := r.Send(ctx, "web_chat", "remind me at five", "remind me at five", 0, nil)
 	if err != nil || len(ev.Delivery) != 1 || ev.Delivery[0].Text != "Sure, at five." || len(ev.Tasks) != 1 || ev.Tasks[0].Ran {
 		t.Fatalf("send: %+v %v", ev, err)
 	}

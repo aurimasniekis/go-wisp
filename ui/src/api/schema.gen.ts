@@ -110,6 +110,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/attachments/{operator}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Keep a file to send in a chat or playground message (up to 20 MiB); name it in the message's files */
+        post: operations["upload-attachment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/audit": {
         parameters: {
             query?: never;
@@ -1055,6 +1072,25 @@ export interface components {
             field: string;
             message: string;
         };
+        Attachment: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/Attachment.json
+             */
+            readonly $schema?: string;
+            /** Format: date-time */
+            at: string;
+            id: string;
+            kind: string;
+            message?: string;
+            mime: string;
+            name: string;
+            operator: string;
+            /** Format: int64 */
+            size: number;
+            source?: string;
+        };
         AuditActor: {
             channel?: string;
             id?: string;
@@ -1664,6 +1700,7 @@ export interface components {
         };
         PlaygroundDeliveryView: {
             bubble?: string;
+            files?: components["schemas"]["Attachment"][];
             /** @enum {string} */
             kind: "reply" | "send" | "call";
             note: boolean;
@@ -1764,6 +1801,7 @@ export interface components {
         PlaygroundMessageView: {
             /** Format: date-time */
             at: string;
+            files?: components["schemas"]["Attachment"][];
             source: string;
             spoken?: boolean;
             /** Format: double */
@@ -1990,13 +2028,16 @@ export interface components {
              * @example /api/v1/schemas/SayInBody.json
              */
             readonly $schema?: string;
+            /** @description Files uploaded with upload-attachment (f-...), sent with the text */
+            files?: string[];
             /**
              * @description The web chat, or the API channel (terse answers, for programs)
              * @default web_chat
              * @enum {string}
              */
             source: "web_chat" | "api";
-            text: string;
+            /** @description What to say; may be empty when files are sent */
+            text?: string;
             /** @description Answer after the turn, with what the persona said (up to 2 minutes); otherwise at once, the answers arriving on the stream */
             wait?: boolean;
         };
@@ -2028,13 +2069,16 @@ export interface components {
              * @example /api/v1/schemas/SendInBody.json
              */
             readonly $schema?: string;
+            /** @description Files uploaded with upload-attachment (f-...), sent with the text */
+            files?: string[];
             source: string;
             /**
              * Format: double
              * @description Speech-to-text confidence, for spoken sources
              */
             stt_conf?: number;
-            text: string;
+            /** @description What to say; may be empty when files are sent */
+            text?: string;
         };
         SetupSeeded: {
             /** Format: date-time */
@@ -2263,6 +2307,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             by?: string;
+            files?: components["schemas"]["Attachment"][];
             from: string;
             id: string;
             kind?: string;
@@ -2632,6 +2677,50 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "upload-attachment": {
+        parameters: {
+            query?: {
+                /** @description Where it will be sent */
+                source?: "web_chat" | "api" | "playground";
+            };
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "multipart/form-data": {
+                    /**
+                     * Format: binary
+                     * @description The file
+                     */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Attachment"];
+                };
             };
             /** @description Error */
             default: {

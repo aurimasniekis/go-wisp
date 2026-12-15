@@ -5,11 +5,13 @@
 package attachment
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -225,4 +227,69 @@ func (s *Store) Prune(cutoff time.Time) (int, error) {
 		}
 	}
 	return n, errors.Join(errs...)
+}
+
+// Upload keeps a file a person uploaded: its type is sniffed from its first
+// bytes for images, audio, video and PDFs (the name and the declared type
+// are only hints), and its kind follows from the type.
+func (s *Store) Upload(a Attachment, r io.Reader) (Attachment, error) {
+	br := bufio.NewReaderSize(r, 512)
+	head, _ := br.Peek(512)
+	a.MIME = Sniff(head, a.Name, a.MIME)
+	a.Kind = KindOf(a.MIME)
+	return s.Save(a, br)
+}
+
+// Sniff is a file's type. What its bytes show wins for images, audio, video
+// and PDFs, so a file served inline or shown to a model is what it claims;
+// otherwise the name's extension says, then the declared type.
+func Sniff(head []byte, name, declared string) string {
+	sniffed, _, _ := strings.Cut(http.DetectContentType(head), ";")
+	switch {
+	case strings.HasPrefix(sniffed, "image/"), strings.HasPrefix(sniffed, "audio/"), strings.HasPrefix(sniffed, "video/"),
+		sniffed == "application/pdf", sniffed == "application/ogg":
+		return sniffed
+	}
+	ext := strings.ToLower(filepath.Ext(name))
+	t, ok := textExt[ext]
+	if !ok {
+		t, _, _ = strings.Cut(mime.TypeByExtension(ext), ";")
+	}
+	if t != "" && !Previewed(t) {
+		return t
+	}
+	if d, _, _ := strings.Cut(declared, ";"); d != "" && !Previewed(d) && !strings.HasPrefix(d, "audio/") && !strings.HasPrefix(d, "video/") {
+		return strings.TrimSpace(d)
+	}
+	return sniffed
+}
+
+// textExt are text files the system's MIME table may not know.
+var textExt = map[string]string{
+	".md": "text/markdown", ".yaml": "application/yaml", ".yml": "application/yaml", ".toml": "application/toml",
+	".csv": "text/csv", ".log": "text/plain", ".go": "text/plain", ".py": "text/plain", ".rs": "text/plain",
+	".ts": "text/plain", ".tsx": "text/plain", ".js": "text/plain", ".sh": "text/plain", ".sql": "text/plain",
+}
+
+// Previewed are the types shown inline (in the console) and to the model
+// as images: only ever set by Sniff from the bytes.
+func Previewed(mimeType string) bool {
+	switch mimeType {
+	case "image/jpeg", "image/png", "image/gif", "image/webp":
+		return true
+	}
+	return false
+}
+
+// KindOf is the kind of a file of this type.
+func KindOf(mimeType string) string {
+	switch {
+	case Previewed(mimeType):
+		return "photo"
+	case strings.HasPrefix(mimeType, "audio/"), mimeType == "application/ogg":
+		return "audio"
+	case strings.HasPrefix(mimeType, "video/"):
+		return "video"
+	}
+	return "document"
 }

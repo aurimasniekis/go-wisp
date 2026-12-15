@@ -1,6 +1,7 @@
 package attachment_test
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"strings"
@@ -62,4 +63,30 @@ type zeros struct{}
 func (zeros) Read(p []byte) (int, error) {
 	clear(p)
 	return len(p), nil
+}
+
+func TestUploadSniffs(t *testing.T) {
+	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+	for _, c := range []struct {
+		name, declared string
+		data           []byte
+		mime, kind     string
+	}{
+		{"shot.png", "image/png", png, "image/png", "photo"},
+		{"renamed.txt", "text/plain", png, "image/png", "photo"},
+		{"fake.png", "image/png", []byte("<script>alert(1)</script>"), "text/html", "document"},
+		{"page.svg", "image/svg+xml", []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`), "image/svg+xml", "document"},
+		{"notes.md", "", []byte("# Notes\n"), "text/markdown", "document"},
+		{"report.pdf", "application/octet-stream", []byte("%PDF-1.7\n"), "application/pdf", "document"},
+		{"blob", "", []byte{0, 1, 2, 3}, "application/octet-stream", "document"},
+	} {
+		s := attachment.New(t.TempDir())
+		a, err := s.Upload(attachment.Attachment{Operator: "me", Name: c.name, MIME: c.declared, Source: "web_chat"}, bytes.NewReader(c.data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.MIME != c.mime || a.Kind != c.kind || a.Size != int64(len(c.data)) {
+			t.Errorf("%s: %s %s %d, want %s %s", c.name, a.MIME, a.Kind, a.Size, c.mime, c.kind)
+		}
+	}
 }

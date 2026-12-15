@@ -123,7 +123,7 @@ can be linked to operators, and there are two roles:
 | Role | Can |
 |---|---|
 | `admin` | Everything: configuration, secrets, accounts, every operator's conversations. |
-| `operator` | Their operators' conversations (`conversations:read`), feedback on them (`feedback:read`/`write`), their playgrounds (`playground:read`/`write`), their workers and recordings (`workers:read`), their brain sessions (`brain:read`), stored audio (`audio:read`), the overview (`system:read`) and live updates (`watch:read`). |
+| `operator` | Their operators' conversations (`conversations:read`), feedback on them (`feedback:read`/`write`), their playgrounds (`playground:read`/`write`), their chats (`chat:read`/`write`) and files (`attachments:read`/`write`), their workers and recordings (`workers:read`), their brain sessions (`brain:read`), stored audio (`audio:read`), the overview (`system:read`) and live updates (`watch:read`). |
 
 An admin sets an account's role and operators on the Accounts page, or with `PUT /api/v1/accounts/{id}/access
 {"role": "operator", "operators": ["me"]}` (a step-up, like the other account changes). The links are kept in
@@ -336,11 +336,14 @@ unread deliveries (a brain note may go anywhere). Each source's chat looks like 
 
 | Source | You send | You see |
 |---|---|---|
-| Telegram chat | text | the replies, styled as a chat |
+| Telegram chat | text and files | the replies, styled as a chat |
 | Telegram voice note | a transcript, with a speech-to-text confidence | the voice note's text and its audio tags |
 | Telegram call / video call | lines of the call, with start and end | the live replies (three short sentences at most) |
 | Desktop companion | typed text or a push-to-talk transcript | the spoken line and the bubble |
-| Web chat, API | text | the replies |
+| Web chat, API | text and files | the replies |
+
+**Files:** written sources take files, as the web chat does ([gateways.md](gateways.md#files)): they are kept
+for the operator, so the playground's brain can look at them or hand them to a worker.
 
 Real speech to text and text to speech come with the gateways, through go-x `speech`.
 

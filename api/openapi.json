@@ -140,6 +140,59 @@
         ],
         "type": "object"
       },
+      "Attachment": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/Attachment.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "mime": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "operator": {
+            "type": "string"
+          },
+          "size": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "operator",
+          "kind",
+          "name",
+          "mime",
+          "size",
+          "at"
+        ],
+        "type": "object"
+      },
       "AuditActor": {
         "additionalProperties": false,
         "properties": {
@@ -1898,6 +1951,12 @@
           "bubble": {
             "type": "string"
           },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "type": "array"
+          },
           "kind": {
             "enum": [
               "reply",
@@ -2185,6 +2244,12 @@
           "at": {
             "format": "date-time",
             "type": "string"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "type": "array"
           },
           "source": {
             "type": "string"
@@ -2755,6 +2820,14 @@
             "readOnly": true,
             "type": "string"
           },
+          "files": {
+            "description": "Files uploaded with upload-attachment (f-...), sent with the text",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
           "source": {
             "default": "web_chat",
             "description": "The web chat, or the API channel (terse answers, for programs)",
@@ -2765,8 +2838,8 @@
             "type": "string"
           },
           "text": {
+            "description": "What to say; may be empty when files are sent",
             "maxLength": 8000,
-            "minLength": 1,
             "type": "string"
           },
           "wait": {
@@ -2774,9 +2847,6 @@
             "type": "boolean"
           }
         },
-        "required": [
-          "text"
-        ],
         "type": "object"
       },
       "SecretsSecret": {
@@ -2843,6 +2913,14 @@
             "readOnly": true,
             "type": "string"
           },
+          "files": {
+            "description": "Files uploaded with upload-attachment (f-...), sent with the text",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
           "source": {
             "type": "string"
           },
@@ -2854,14 +2932,13 @@
             "type": "number"
           },
           "text": {
+            "description": "What to say; may be empty when files are sent",
             "maxLength": 8000,
-            "minLength": 1,
             "type": "string"
           }
         },
         "required": [
-          "source",
-          "text"
+          "source"
         ],
         "type": "object"
       },
@@ -3540,6 +3617,12 @@
           "by": {
             "type": "string"
           },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "type": "array"
+          },
           "from": {
             "type": "string"
           },
@@ -4133,6 +4216,89 @@
         "summary": "Turn an account's second factor off, for someone who lost it (its sessions end); needs a recent sign-in with the second factor",
         "tags": [
           "Accounts"
+        ]
+      }
+    },
+    "/attachments/{operator}": {
+      "post": {
+        "operationId": "upload-attachment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Where it will be sent",
+            "explode": false,
+            "in": "query",
+            "name": "source",
+            "schema": {
+              "default": "web_chat",
+              "description": "Where it will be sent",
+              "enum": [
+                "web_chat",
+                "api",
+                "playground"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "encoding": {
+                "file": {
+                  "contentType": "application/octet-stream"
+                }
+              },
+              "schema": {
+                "properties": {
+                  "file": {
+                    "contentEncoding": "binary",
+                    "contentMediaType": "application/octet-stream",
+                    "description": "The file",
+                    "format": "binary",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Attachment"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Keep a file to send in a chat or playground message (up to 20 MiB); name it in the message's files",
+        "tags": [
+          "Attachments"
         ]
       }
     },

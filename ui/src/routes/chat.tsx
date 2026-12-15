@@ -7,6 +7,8 @@ import { api, unwrap, type Schemas } from '@/api/client'
 import { useResources } from '@/api/queries'
 import { API_PREFIX } from '@/api/session'
 import { ErrorAlert } from '@/components/ErrorAlert'
+import { AttachButton, filesClasses, MessageFiles, PendingChips, useDrop } from '@/components/files/Files'
+import { pastedFiles, useAttachments } from '@/components/files/useAttachments'
 import { PageHeader } from '@/components/PageHeader'
 import classes from '@/components/playground/Pane.module.css'
 import { useTabVisible } from '@/lib/useTabVisible'
@@ -46,11 +48,12 @@ function useChat(operator: string | null, source: Source) {
   return { msgs, conn }
 }
 
-function Line({ m }: { m: Message }) {
+function Line({ m, operator }: { m: Message; operator: string }) {
   if (m.from === 'system') return <div className={classes.sys}>{m.text}</div>
   return (
     <div className={m.from === 'operator' ? classes.me : classes.it}>
-      <Text size="sm">{m.text}</Text>
+      <MessageFiles operator={operator} files={m.files} />
+      {m.text && <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>{m.text}</Text>}
       <Text size="xs" c="dimmed" ta={m.from === 'operator' ? 'right' : undefined}>
         {fmtTime(m.at)}{m.from === 'operator' && m.by ? ` · ${m.by}` : ''}{m.kind === 'send' ? ' · on its own' : ''}
       </Text>
@@ -70,13 +73,18 @@ function Chat() {
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: 'nearest' })
   }, [msgs.length])
+  const files = useAttachments(operator, source)
+  const drop = useDrop(files.add, !!operator)
   const send = useMutation({
-    mutationFn: async (t: string) => unwrap(await api.POST('/chat/{operator}/messages', { params: { path: { operator: operator! } }, body: { text: t, source } })),
-    onSuccess: () => setText(''),
+    mutationFn: async (t: string) => unwrap(await api.POST('/chat/{operator}/messages', { params: { path: { operator: operator! } }, body: { text: t, source, files: files.ids.length ? files.ids : undefined } })),
+    onSuccess: () => {
+      setText('')
+      files.clear()
+    },
   })
   // Waiting for an answer: the last line is the operator's.
   const waiting = msgs.length > 0 && msgs[msgs.length - 1].from === 'operator'
-  const canSend = !!operator && !!text.trim() && !send.isPending
+  const canSend = !!operator && (!!text.trim() || files.ids.length > 0) && !files.uploading && !send.isPending
   const submit = () => canSend && send.mutate(text.trim())
 
   return (
@@ -88,17 +96,26 @@ function Chat() {
         <SegmentedControl mt={22} aria-label="Channel" value={source} onChange={(v) => setSource(v as Source)} data={[{ value: 'web_chat', label: 'Web chat' }, { value: 'api', label: 'API' }]} />
         {operator && <Badge mt={22} variant="dot" color={conn === 'live' ? 'location' : conn === 'down' ? 'urgent' : 'gray'}>{conn === 'live' ? 'connected' : conn === 'down' ? 'disconnected' : 'connecting'}</Badge>}
       </Group>
-      <Card p="sm" className={classes.pane} component="section" aria-label="Web chat">
+      <Card p="sm" className={`${classes.pane} ${drop.over ? filesClasses.drop : ''}`} component="section" aria-label="Web chat" {...drop.props}>
         <Box className={classes.lines} role="log" aria-label="Chat messages">
           {msgs.length === 0 && <Text size="sm" c="dimmed">No messages yet. What is said here is kept in memory until wisp restarts, and in the conversations.</Text>}
-          {msgs.map((m) => <Line key={m.seq} m={m} />)}
+          {msgs.map((m) => <Line key={m.seq} m={m} operator={operator!} />)}
           {waiting && <Text size="xs" c="dimmed">The assistant is thinking…</Text>}
           <div ref={end} />
         </Box>
         <ErrorAlert error={send.error} />
+        <PendingChips items={files.items} onRemove={files.remove} />
         <Group mt="xs" align="flex-end" wrap="nowrap">
-          <Textarea aria-label="Message" placeholder="Write a message" autosize minRows={1} maxRows={6} style={{ flex: 1 }} value={text}
+          <AttachButton onFiles={files.add} disabled={!operator} />
+          <Textarea aria-label="Message" placeholder="Write a message, or drop or paste files" autosize minRows={1} maxRows={6} style={{ flex: 1 }} value={text}
             onChange={(e) => setText(e.currentTarget.value)}
+            onPaste={(e) => {
+              const f = pastedFiles(e)
+              if (f.length) {
+                e.preventDefault()
+                files.add(f)
+              }
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()

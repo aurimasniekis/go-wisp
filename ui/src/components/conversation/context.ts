@@ -4,6 +4,8 @@ import type { Thread } from '@/api/client'
 /** What every item row on a conversation page needs: its feedback, the item to bring into view, and how to comment. */
 export interface ConversationView {
   conversation: string
+  /** The conversation's operator, whose files its messages name. */
+  operator?: string
   /** Feedback threads by item id. */
   threads: Map<string, Thread[]>
   /** The item to bring into view and highlight (?item=). */

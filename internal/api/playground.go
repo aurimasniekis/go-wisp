@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/aurimasniekis/go-x/apperr"
@@ -92,9 +93,10 @@ func registerPlayground(a huma.API, d *Deps) {
 	type sendIn struct {
 		Operator string `path:"operator"`
 		Body     struct {
-			Source  string  `json:"source"`
-			Text    string  `json:"text" minLength:"1" maxLength:"8000"`
-			STTConf float64 `json:"stt_conf,omitempty" minimum:"0" maximum:"1" doc:"Speech-to-text confidence, for spoken sources"`
+			Source  string   `json:"source"`
+			Text    string   `json:"text,omitempty" maxLength:"8000" doc:"What to say; may be empty when files are sent"`
+			Files   []string `json:"files,omitempty" maxItems:"10" doc:"Files uploaded with upload-attachment (f-...), sent with the text"`
+			STTConf float64  `json:"stt_conf,omitempty" minimum:"0" maximum:"1" doc:"Speech-to-text confidence, for spoken sources"`
 		}
 	}
 	huma.Register(a, op("playground-send", http.MethodPost, "/playground/{operator}/send",
@@ -104,7 +106,11 @@ func registerPlayground(a huma.API, d *Deps) {
 			if err != nil {
 				return nil, err
 			}
-			ev, err := r.Send(ctx, in.Body.Source, in.Body.Text, in.Body.STTConf)
+			said, files, err := d.messageFiles(in.Operator, in.Body.Text, in.Body.Files)
+			if err != nil {
+				return nil, fail(err)
+			}
+			ev, err := r.Send(ctx, in.Body.Source, strings.TrimSpace(in.Body.Text), said, in.Body.STTConf, files)
 			return &body[playground.Event]{ev}, turnErr(err)
 		})
 	type statusIn struct {

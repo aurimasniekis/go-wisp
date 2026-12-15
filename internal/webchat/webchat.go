@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
@@ -47,6 +48,8 @@ type Message struct {
 	Re string `json:"re,omitempty"`
 	// Source is the source a persona message was delivered on.
 	Source string `json:"source,omitempty"`
+	// Files are the files it carries (GET /attachments/{operator}/{id}).
+	Files []attachment.Attachment `json:"files,omitempty"`
 }
 
 // Gateway is the web channel's gateway. It is safe for concurrent use.
@@ -74,14 +77,14 @@ func (g *Gateway) Channel() string { return g.channel }
 
 // Deliver adds what the persona says on a web source to the operator's log.
 func (g *Gateway) Deliver(_ context.Context, op persona.Operator, d front.Delivery, _ string) error {
-	g.add(op.ID, Message{From: FromPersona, Text: d.Text, Kind: d.Kind, Re: d.Re, Source: d.Target})
+	g.add(op.ID, Message{From: FromPersona, Text: d.Text, Kind: d.Kind, Re: d.Re, Source: d.Target, Files: d.Files})
 	return nil
 }
 
-// Said adds the operator's own message (written by the account by) and
-// returns it; its ID is the Front message id.
-func (g *Gateway) Said(operator, by, text string) Message {
-	return g.add(operator, Message{From: FromOperator, Text: text, By: by})
+// Said adds the operator's own message (written by the account by, with
+// the files it carries) and returns it; its ID is the Front message id.
+func (g *Gateway) Said(operator, by, text string, files []attachment.Attachment) Message {
+	return g.add(operator, Message{From: FromOperator, Text: text, By: by, Files: files})
 }
 
 // Problem adds a line saying a message did not go through.

@@ -4,6 +4,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { api, unwrap } from '@/api/client'
 import { AudioClip } from '@/components/AudioClip'
+import { AttachButton, filesClasses, MessageFiles, PendingChips, useDrop } from '@/components/files/Files'
+import { pastedFiles, useAttachments } from '@/components/files/useAttachments'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { fmtTime } from '@/lib/format'
 import { describe } from '@/lib/items'
@@ -41,20 +43,22 @@ function BrainLine({ l }: { l: PaneLine }) {
   )
 }
 
-function Line({ l, style }: { l: PaneLine; style: PaneStyle }) {
+function Line({ l, style, operator }: { l: PaneLine; style: PaneStyle; operator: string }) {
   if (l.from === 'system') return <div className={classes.sys}>{l.text}</div>
   if (l.from === 'task' || l.from === 'brain') return <BrainLine l={l} />
   const spoken = style === 'voice' || style === 'call' || style === 'desktop'
   if (l.from === 'operator') {
     return (
       <div className={classes.me}>
-        <Text size="sm">{l.text}</Text>
+        <MessageFiles operator={operator} files={l.files} />
+        {l.text && <Text size="sm">{l.text}</Text>}
         <Text size="xs" c="dimmed" ta="right">{fmtTime(l.at)}{l.heard ? ' · simulated speech to text' : ''}{l.sttConf !== undefined ? ` · heard ${Math.round(l.sttConf * 100)}%` : ''}</Text>
       </div>
     )
   }
   return (
     <div className={classes.it}>
+      <MessageFiles operator={operator} files={l.files} />
       {spoken ? <Spoken text={l.text} /> : <Text size="sm">{l.text}</Text>}
       {l.bubble && <div className={classes.bubble}>{l.bubble}</div>}
       {l.speech?.audio && <AudioClip id={l.speech.audio} label={`Spoken: ${l.text}`} />}
@@ -88,6 +92,10 @@ export function SourcePane({ operator, source, summary, style, lines, live, busy
   const [mode, setMode] = useState<'typed' | 'spoken'>(style === 'desktop' ? 'typed' : 'spoken')
   const end = useRef<HTMLDivElement>(null)
   const speech = style === 'voice' || style === 'call' || (style === 'desktop' && mode === 'spoken')
+  // Files go on written sources: a spoken one has nowhere to put them.
+  const takesFiles = style === 'chat' || style === 'api'
+  const files = useAttachments(takesFiles ? operator : null, 'playground')
+  const drop = useDrop(files.add, takesFiles)
   // A block body: an effect's return value is its cleanup, and Chrome's scrollIntoView returns a Promise.
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: 'nearest' })
@@ -96,12 +104,14 @@ export function SourcePane({ operator, source, summary, style, lines, live, busy
   const send = useMutation({
     mutationFn: async (t: string) => {
       await ensure()
-      dispatch({ type: 'sent', source, text: t, sttConf: speech ? conf : undefined, at: new Date().toISOString(), key: `m${Date.now()}` })
+      const sent = files.items.flatMap((p) => (p.att ? [p.att] : []))
+      dispatch({ type: 'sent', source, text: t, sttConf: speech ? conf : undefined, at: new Date().toISOString(), key: `m${Date.now()}`, files: sent.length ? sent : undefined })
       setBusy(true)
-      return unwrap(await api.POST('/playground/{operator}/send', { params: { path: { operator } }, body: { source, text: t, stt_conf: speech ? conf : undefined } }))
+      return unwrap(await api.POST('/playground/{operator}/send', { params: { path: { operator } }, body: { source, text: t, stt_conf: speech ? conf : undefined, files: sent.length ? sent.map((a) => a.id) : undefined } }))
     },
     onSuccess: (ev) => {
       setText('')
+      files.clear()
       dispatch({ type: 'event', ev })
     },
     onSettled: () => setBusy(false),
@@ -118,11 +128,11 @@ export function SourcePane({ operator, source, summary, style, lines, live, busy
     },
     onSettled: () => setBusy(false),
   })
-  const canSend = !!text.trim() && !busy && (style !== 'call' || live)
+  const canSend = (!!text.trim() || files.ids.length > 0) && !files.uploading && !busy && (style !== 'call' || live)
   const submit = () => canSend && send.mutate(text.trim())
 
   return (
-    <Card p="sm" className={`${classes.pane} ${classes[style] ?? ''}`} aria-label={`Source ${source}`} component="section">
+    <Card p="sm" className={`${classes.pane} ${classes[style] ?? ''} ${drop.over ? filesClasses.drop : ''}`} aria-label={`Source ${source}`} component="section" {...drop.props}>
       <Group justify="space-between" mb={4} wrap="nowrap">
         <Group gap={6} wrap="nowrap">
           <Text size="sm" fw={600}>{sourceLabel(source)}</Text>
@@ -139,10 +149,11 @@ export function SourcePane({ operator, source, summary, style, lines, live, busy
       <Text size="xs" c="dimmed" mb={4} lineClamp={2}>{summary ?? source}</Text>
       <Box className={classes.lines} role="log" aria-label={`${source} messages`}>
         {lines.length === 0 && <Text size="xs" c="dimmed" ta="center" mt="lg">Nothing here yet.</Text>}
-        {lines.map((l) => <Line key={l.key} l={l} style={style} />)}
+        {lines.map((l) => <Line key={l.key} l={l} style={style} operator={operator} />)}
         <div ref={end} />
       </Box>
       <ProblemAlert error={send.error ?? call.error} />
+      <PendingChips items={files.items} onRemove={files.remove} />
       <Stack gap={4} mt="xs">
         {style === 'desktop' && (
           <SegmentedControl size="xs" value={mode} onChange={(v) => setMode(v as 'typed' | 'spoken')} aria-label={`${source} input`}
@@ -156,11 +167,19 @@ export function SourcePane({ operator, source, summary, style, lines, live, busy
         )}
         <form onSubmit={(e) => { e.preventDefault(); submit() }}>
           <Group gap="xs" wrap="nowrap" align="flex-end">
+            {takesFiles && <AttachButton onFiles={files.add} label={`Attach files on ${source}`} />}
             {style === 'voice' ? (
               <Textarea style={{ flex: 1 }} autosize minRows={1} maxRows={4} placeholder="The voice note's transcript" aria-label={`Message on ${source}`} value={text}
                 onChange={(e) => setText(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() } }} />
             ) : (
               <TextInput style={{ flex: 1 }} aria-label={`Message on ${source}`} value={text} onChange={(e) => setText(e.currentTarget.value)}
+                onPaste={takesFiles ? (e) => {
+                  const f = pastedFiles(e)
+                  if (f.length) {
+                    e.preventDefault()
+                    files.add(f)
+                  }
+                } : undefined}
                 disabled={style === 'call' && !live}
                 placeholder={style === 'call' ? (live ? 'Say a line of the call' : 'Start the call first') : speech ? 'What you said' : 'Type a message'} />
             )}

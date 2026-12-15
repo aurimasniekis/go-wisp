@@ -11,6 +11,8 @@ import { dataOf, isProblem, str, type BrainThread, type BrainTurn, type FrontTur
 import { useConversationView } from './context'
 import { ItemRow } from './ItemRow'
 import classes from './Timeline.module.css'
+import { MessageFiles } from '@/components/files/Files'
+import { fileLines } from '@/lib/upload'
 
 // The terminal (ghostty-web and its WebAssembly) loads only when a conversation has a worker.
 const WorkerCard = lazy(() => import('@/components/terminal/WorkerCard').then((m) => ({ default: m.WorkerCard })))
@@ -66,13 +68,19 @@ function Input({ item }: { item: Item }) {
   const d = dataOf(item)
   const op = item.type === 'operator.message'
   const conf = typeof d.stt_conf === 'number' && d.stt_conf > 0 && d.stt_conf < 1 ? d.stt_conf : undefined
+  const { operator } = useConversationView()
+  // The files a message names ([photo f-…: name, size]) show as the files.
+  const said = operator ? fileLines(str(d.text)) : { text: str(d.text), files: [] }
   return (
     <ItemRow item={item}>
       <Text size="xs" c="dimmed" mb={2}>
         {op ? `Operator · ${item.source || 'source'}` : `Brain note${d.kind ? ` · ${str(d.kind)}` : ''}${d.urgency ? ` · ${str(d.urgency)}` : ''}`}
         {conf !== undefined && ` · heard with ${Math.round(conf * 100)}% confidence`}
       </Text>
-      <Box className={classes.bubbleIn}><Text size="sm">{str(d.text)}</Text></Box>
+      <Box className={classes.bubbleIn}>
+        {operator && <MessageFiles operator={operator} files={said.files} />}
+        {said.text && <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>{said.text}</Text>}
+      </Box>
     </ItemRow>
   )
 }

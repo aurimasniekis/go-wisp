@@ -82,18 +82,15 @@ func registerChat(a huma.API, d *Deps) {
 	type sayIn struct {
 		Operator string `path:"operator"`
 		Body     struct {
-			Text   string `json:"text" minLength:"1" maxLength:"8000"`
-			Source string `json:"source,omitempty" enum:"web_chat,api" default:"web_chat" doc:"The web chat, or the API channel (terse answers, for programs)"`
-			Wait   bool   `json:"wait,omitempty" doc:"Answer after the turn, with what the persona said (up to 2 minutes); otherwise at once, the answers arriving on the stream"`
+			Text   string   `json:"text,omitempty" maxLength:"8000" doc:"What to say; may be empty when files are sent"`
+			Files  []string `json:"files,omitempty" maxItems:"10" doc:"Files uploaded with upload-attachment (f-...), sent with the text"`
+			Source string   `json:"source,omitempty" enum:"web_chat,api" default:"web_chat" doc:"The web chat, or the API channel (terse answers, for programs)"`
+			Wait   bool     `json:"wait,omitempty" doc:"Answer after the turn, with what the persona said (up to 2 minutes); otherwise at once, the answers arriving on the stream"`
 		}
 	}
 	huma.Register(a, op("send-chat", http.MethodPost, "/chat/{operator}/messages",
 		"Write to an operator's live assistant on web_chat or api", tag),
 		func(ctx context.Context, in *sayIn) (*body[ChatSent], error) {
-			text := strings.TrimSpace(in.Body.Text)
-			if text == "" {
-				return nil, fail(apperr.New(apperr.CodeInvalid, "empty message"))
-			}
 			source := cmp.Or(in.Body.Source, webchat.Source)
 			g, err := d.chat(source)
 			if err != nil {
@@ -102,7 +99,11 @@ func registerChat(a huma.API, d *Deps) {
 			if err := d.chatOperator(in.Operator); err != nil {
 				return nil, fail(err)
 			}
-			msg := g.Said(in.Operator, Actor(ctx), text)
+			text, files, err := d.messageFiles(in.Operator, in.Body.Text, in.Body.Files)
+			if err != nil {
+				return nil, fail(err)
+			}
+			msg := g.Said(in.Operator, Actor(ctx), strings.TrimSpace(in.Body.Text), files)
 			done := make(chan struct{})
 			go func() {
 				defer close(done)

@@ -23,10 +23,14 @@ setup, the Front, the brain and the hub, with deliveries routed to the gateways 
 The console's **Chat** page talks to an operator's live assistant on `web_chat` (channel `web`): the same
 assistant, brain and memory as Telegram, not the playground's.
 
-- `POST /api/v1/chat/{operator}/messages {text}` adds the message and returns it at once; the turn runs after,
+- `POST /api/v1/chat/{operator}/messages {text, files}` adds the message and returns it at once; the turn runs after,
   so a slow turn doesn't hold the request. Its answers, and anything the persona sends on `web_chat` later (a
   brain note, say), arrive on `GET /chat/{operator}/stream` (SSE `message` events, ids their sequence numbers;
   `after` or `Last-Event-ID` to resume). `GET /chat/{operator}/messages` lists them.
+- **Files:** the page's paperclip, a drop on the chat or a paste (a screenshot, or files copied in the file
+  manager) uploads each file at once (`POST /api/v1/attachments/{operator}`, multipart `file`, up to 20 MiB) and
+  shows it as a chip with its progress; the message carries their ids (`files`, up to 10), and may be files alone.
+  They reach the assistant as Telegram's do ([Files](#files)).
 - Wisp keeps the last 500 lines per operator in memory; the conversations keep everything, as for any source.
 - A turn that fails adds a system line saying so.
 - Area `chat`: operators read and write the chats of the operators they see; the first message starts the live
@@ -141,7 +145,16 @@ reason). Operators that could not be found are listed on the console page.
 
 A file an operator sends is downloaded (TDLib, up to 2 minutes) into `<data>/attachments/<operator>/<id>/` (up to 20
 MiB; larger ones are noted and a `telegram.problem` recorded), with a `telegram.file` item. The message the Front
-gets is the caption and a line naming it, `[photo f-…: photo.jpg, 120 KB]`. The Front can't open files: it hands
+gets is the caption and a line naming it, `[photo f-…: photo.jpg, 120 KB]`.
+
+The web chat, the API channel and the playground's written sources take files too: uploaded first
+(`POST /api/v1/attachments/{operator}?source=`, area `attachments`, write; the operator must exist), then named
+in the message's `files`. An upload's type comes from its bytes for images, audio, video and PDFs (the name and
+the declared type are hints), so only a real JPEG, PNG, GIF or WebP is a `photo`, shown inline and to the model;
+anything else is a `document`. The console shows a message's files: images as thumbnails that open full size,
+other files as downloads, on the chat, the playground and the conversation pages.
+
+ The Front can't open files: it hands
 them to the brain in a task, and the brain's `attachment` tool shows an image or a text file, or `start_worker`
 gives files to a worker ([brain.md](brain.md#session-tools)). The console serves them at
 `GET /api/v1/attachments/{operator}/{id}` (area `attachments`): images inline, anything else as a download, never

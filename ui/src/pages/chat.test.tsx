@@ -40,4 +40,53 @@ describe('chat page', () => {
     await waitFor(() => expect(FakeEventSource.last('source=api')).toBeTruthy())
     expect(screen.queryByText('Hi Sam.')).toBeNull()
   })
+
+  it('sends pasted files with the message and shows the files', async () => {
+    // XMLHttpRequest (for upload progress), answered at once.
+    const sent: { url: string; body: FormData }[] = []
+    class FakeXHR {
+      upload = { onprogress: null as ((e: ProgressEvent) => void) | null }
+      status = 0
+      response: unknown = null
+      responseType = ''
+      url = ''
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      onabort: (() => void) | null = null
+      open(_m: string, url: string) { this.url = url }
+      abort() { this.onabort?.() }
+      send(body: FormData) {
+        sent.push({ url: this.url, body })
+        this.status = 201
+        this.response = { id: 'f-1', operator: 'me', kind: 'photo', name: 'shot.png', mime: 'image/png', size: 2048, at: '2026-12-15T10:00:00Z' }
+        queueMicrotask(() => this.onload?.())
+      }
+    }
+    vi.stubGlobal('XMLHttpRequest', FakeXHR)
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} }))
+    const calls = mockApi({
+      'GET /config/operator': { items: [resource('operator', 'me', { id: 'me' })] },
+      'POST /chat/me/messages': { message: line(1, 'operator', '', { files: [{ id: 'f-1', operator: 'me', kind: 'photo', name: 'shot.png', mime: 'image/png', size: 2048, at: '' }] }) },
+    })
+    renderAt('/chat')
+    await waitFor(() => expect(FakeEventSource.last('/chat/me/stream')).toBeTruthy())
+    const es = FakeEventSource.last('/chat/me/stream')!
+    act(() => es.open())
+
+    const file = new File(['png'], 'shot.png', { type: 'image/png' })
+    fireEvent.paste(screen.getByLabelText('Message'), { clipboardData: { files: [file] } })
+    expect(await screen.findByText('2 KB')).toBeInTheDocument()
+    expect(sent[0].url).toContain('/attachments/me?source=web_chat')
+    expect((sent[0].body.get('file') as File).name).toBe('shot.png')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ text: '', source: 'web_chat', files: ['f-1'] }))
+    await waitFor(() => expect(screen.queryByText('2 KB')).toBeNull())
+
+    act(() => es.emit('message', line(1, 'operator', '', { files: [{ id: 'f-1', operator: 'me', kind: 'photo', name: 'shot.png', mime: 'image/png', size: 2048, at: '' }] })))
+    const img = await screen.findByRole('img', { name: 'shot.png' })
+    expect(img.getAttribute('src')).toContain('/attachments/me/f-1')
+    fireEvent.click(screen.getByRole('button', { name: 'Open shot.png' }))
+    expect(await screen.findByRole('link', { name: 'Download' })).toHaveAttribute('download', 'shot.png')
+  })
 })

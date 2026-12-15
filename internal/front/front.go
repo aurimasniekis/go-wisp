@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
@@ -110,6 +111,8 @@ type Delivery struct {
 	Note   bool
 	Text   string
 	Bubble string // desktop bubble, when the source has one
+	// Files go with it: the files of the note it delivers.
+	Files []attachment.Attachment
 }
 
 // Task is work for the brain.

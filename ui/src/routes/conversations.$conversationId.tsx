@@ -37,8 +37,8 @@ function ConversationPage() {
   const view = useMemo<ConversationView>(() => {
     const byItem = new Map<string, Thread[]>()
     for (const t of threads) if (t.item) byItem.set(t.item, [...(byItem.get(t.item) ?? []), t])
-    return { conversation: conversationId, threads: byItem, focus, labels: labelOptions(threads.map((t) => t.labels)), comment: setCommenting }
-  }, [threads, conversationId, focus])
+    return { conversation: conversationId, operator: c?.operator, threads: byItem, focus, labels: labelOptions(threads.map((t) => t.labels)), comment: setCommenting }
+  }, [threads, conversationId, focus, c?.operator])
   const whole = threads.filter((t) => !t.item)
   const orphans = threads.filter((t) => t.item && !c?.items.some((i) => i.id === t.item))
 

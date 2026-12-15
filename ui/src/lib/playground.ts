@@ -1,4 +1,5 @@
 import type { Item, Schemas } from '@/api/client'
+import type { Attachment } from '@/lib/upload'
 
 /** The playground (docs/console.md, "Playground"): how a source's pane looks, and the page's record of a run. */
 
@@ -53,6 +54,8 @@ export interface PaneLine {
   speech?: { audio?: string; duration_ms?: number; cached?: boolean; error?: string }
   /** Shown as sent, until the run's record of it comes back. */
   pending?: boolean
+  /** The files sent with it, or delivered with it. */
+  files?: Attachment[]
 }
 
 export interface PgState {
@@ -74,7 +77,7 @@ export interface PgState {
 export const initialPg: PgState = { seen: {}, panes: {}, brain: [], threads: {}, events: [], ended: false }
 
 export type PgAction =
-  | { type: 'sent'; source: string; text: string; sttConf?: number; at: string; key: string }
+  | { type: 'sent'; source: string; text: string; sttConf?: number; at: string; key: string; files?: Attachment[] }
   | { type: 'event'; ev: PgEvent }
   | { type: 'ended' }
   | { type: 'reset' }
@@ -88,7 +91,7 @@ export function pgReducer(s: PgState, a: PgAction): PgState {
     case 'ended':
       return { ...s, ended: true }
     case 'sent':
-      return { ...s, panes: push(s.panes, a.source, { key: a.key, at: a.at, from: 'operator', text: a.text, sttConf: a.sttConf, pending: true }) }
+      return { ...s, panes: push(s.panes, a.source, { key: a.key, at: a.at, from: 'operator', text: a.text, sttConf: a.sttConf, pending: true, files: a.files }) }
     case 'event': {
       const ev = a.ev
       if (s.seen[ev.seq]) return s
@@ -103,7 +106,7 @@ export function pgReducer(s: PgState, a: PgAction): PgState {
       // replaced where it stands.
       if (ev.message) {
         const m = ev.message
-        const line: PaneLine = { key: `e${ev.seq}.in`, at: m.at, from: 'operator', text: m.text, sttConf: m.stt_conf || undefined, heard: m.spoken || undefined }
+        const line: PaneLine = { key: `e${ev.seq}.in`, at: m.at, from: 'operator', text: m.text, sttConf: m.stt_conf || undefined, heard: m.spoken || undefined, files: m.files ?? undefined }
         const lines = panes[m.source] ?? []
         const i = lines.findIndex((l) => l.pending && l.text === m.text)
         panes = i < 0 ? push(panes, m.source, line) : { ...panes, [m.source]: lines.map((l, j) => (j === i ? line : l)) }
@@ -121,7 +124,7 @@ export function pgReducer(s: PgState, a: PgAction): PgState {
         panes = push(panes, ev.live.source, { key: `e${ev.seq}.live`, at: ev.at, from: 'system', text: ev.live.active ? 'Call started' : 'Call ended' })
       }
       ev.deliveries.forEach((d, i) => {
-        panes = push(panes, d.target, { key: `e${ev.seq}.${i}`, at: ev.at, from: 'assistant', text: d.text, kind: d.kind, bubble: d.bubble, note: d.note, speech: d.speech ?? undefined })
+        panes = push(panes, d.target, { key: `e${ev.seq}.${i}`, at: ev.at, from: 'assistant', text: d.text, kind: d.kind, bubble: d.bubble, note: d.note, speech: d.speech ?? undefined, files: d.files ?? undefined })
       })
       // The tasks a turn gave the brain show where they were asked for, and their threads' lines follow them there.
       const asked = ev.message?.source ?? ev.deliveries[0]?.target

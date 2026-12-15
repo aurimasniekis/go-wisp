@@ -140,6 +140,7 @@ func register(a huma.API, d *Deps) {
 	registerBrain(a, d)
 	registerAudit(a, d)
 	registerChat(a, d)
+	registerAttachments(a, d)
 	registerMCP(a, d)
 }
 

@@ -158,7 +158,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	if *withPlayground {
 		items := trace.NewDBSink(conn, log)
 		defer items.Close()
-		d.Playground = playground.New(playground.Config{DB: conn, Items: items, Lookup: lookupFrom(ctx, d.Secrets), Voice: vp.Holder,
+		d.Playground = playground.New(playground.Config{DB: conn, Items: items, Attachments: d.Attachments, Lookup: lookupFrom(ctx, d.Secrets), Voice: vp.Holder,
 			Workers: brainWorkers(d.Workers), Log: log})
 		defer func() { _ = d.Playground.Close() }()
 		go keepPlaygrounds(ctx, d.Playground, bus, log)

@@ -1,0 +1,87 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { MAX_FILE, MAX_FILES, humanSize, uploadFile, type Attachment } from '@/lib/upload'
+
+/** A file picked for the next message: uploading, uploaded, or refused. */
+export interface Pending {
+  key: string
+  name: string
+  size: number
+  /** A local preview of an image, until the page forgets it. */
+  preview?: string
+  progress: number
+  att?: Attachment
+  error?: string
+}
+
+/**
+ * The files picked for the next message (paperclip, drop or paste): each uploads at once and shows as a chip; the
+ * message is sent with the uploaded ids. Removing a chip cancels its upload.
+ */
+export function useAttachments(operator: string | null, source: string) {
+  const [items, setItems] = useState<Pending[]>([])
+  const aborts = useRef(new Map<string, () => void>())
+  const n = useRef(0)
+
+  const update = (key: string, f: (p: Pending) => Pending) => setItems((all) => all.map((p) => (p.key === key ? f(p) : p)))
+
+  // How many chips there are, for the room left: read when files are added, outside a state update (an update runs
+  // twice in strict mode, and an upload must start once).
+  const count = useRef(0)
+  count.current = items.length
+
+  const add = useCallback((files: Iterable<File>) => {
+    if (!operator) return
+    const next: Pending[] = []
+    for (const f of files) {
+      const key = `u${++n.current}`
+      const preview = f.type.startsWith('image/') && typeof URL.createObjectURL === 'function' ? URL.createObjectURL(f) : undefined
+      const p: Pending = { key, name: f.name || 'file', size: f.size, preview, progress: 0 }
+      if (count.current + next.length >= MAX_FILES) {
+        next.push({ ...p, error: `at most ${MAX_FILES} files in one message` })
+        continue
+      }
+      if (f.size > MAX_FILE) {
+        next.push({ ...p, error: `${humanSize(f.size)}: the most is ${humanSize(MAX_FILE)}` })
+        continue
+      }
+      const up = uploadFile(operator, f, source, (progress) => update(key, (q) => ({ ...q, progress })))
+      aborts.current.set(key, up.abort)
+      up.done.then(
+        (att) => update(key, (q) => ({ ...q, att, progress: 1 })),
+        (err: Error) => update(key, (q) => ({ ...q, error: err.message })),
+      ).finally(() => aborts.current.delete(key))
+      next.push(p)
+    }
+    count.current += next.length
+    setItems((all) => [...all, ...next])
+  }, [operator, source])
+
+  const remove = useCallback((key: string) => {
+    aborts.current.get(key)?.()
+    setItems((all) => {
+      const p = all.find((q) => q.key === key)
+      if (p?.preview) URL.revokeObjectURL(p.preview)
+      return all.filter((q) => q.key !== key)
+    })
+  }, [])
+
+  /** Forgets the chips once their message is sent (the previews go with them). */
+  const clear = useCallback(() => {
+    setItems((all) => {
+      all.forEach((p) => p.preview && URL.revokeObjectURL(p.preview))
+      return []
+    })
+  }, [])
+
+  // Another operator or source starts empty.
+  useEffect(() => clear, [operator, source, clear])
+
+  const ids = items.flatMap((p) => (p.att ? [p.att.id] : []))
+  const uploading = items.some((p) => !p.att && !p.error)
+  return { items, add, remove, clear, ids, uploading }
+}
+
+/** The files a paste carries (a screenshot, files copied in the file manager); none for plain text. */
+export function pastedFiles(e: React.ClipboardEvent): File[] {
+  return [...(e.clipboardData?.files ?? [])]
+}

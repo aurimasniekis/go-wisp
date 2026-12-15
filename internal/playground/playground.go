@@ -20,6 +20,7 @@ import (
 	"github.com/aurimasniekis/go-x/ulid"
 
 	"github.com/aurimasniekis/go-wisp/internal/assistant"
+	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/conversation"
 	"github.com/aurimasniekis/go-wisp/internal/front"
@@ -43,7 +44,10 @@ type Config struct {
 	Voice *voice.Holder
 	// Workers gives the brain's sessions workers; nil gives them none.
 	Workers brain.Workers
-	Log     *slog.Logger
+	// Attachments are the files operators send, for the brain's
+	// attachment tool; nil gives it none.
+	Attachments brain.Attachments
+	Log         *slog.Logger
 }
 
 // Manager keeps one playground assistant running per operator, started with
@@ -316,7 +320,7 @@ func (m *Manager) rebuild(ctx context.Context, operator, why string) (*Run, erro
 	}
 	r := &Run{operator: operator, voice: m.cfg.Voice, tracker: tr, started: time.Now(), live: map[string]bool{}, sts: map[string]string{}, st: front.Status{}, log: l}
 	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: brainTap{next: tr, log: l}, Brain: m.brains[operator],
-		Deliver: r.delivered, Lookup: m.cfg.Lookup, KeepSession: true, Workers: m.cfg.Workers, Log: m.cfg.Log})
+		Deliver: r.delivered, Lookup: m.cfg.Lookup, KeepSession: true, Workers: m.cfg.Workers, Attachments: m.cfg.Attachments, Log: m.cfg.Log})
 	if err != nil {
 		tr.Close()
 		l.add(Event{At: time.Now(), Kind: "error", Cause: "clear", Error: "the playground did not start: " + err.Error(),
@@ -552,6 +556,8 @@ type MessageView struct {
 	// Spoken says the source takes speech: the text stands for what speech
 	// to text would have heard.
 	Spoken bool `json:"spoken,omitempty"`
+	// Files are the files sent with it.
+	Files []attachment.Attachment `json:"files,omitempty"`
 }
 
 // LiveView is a call starting or ending on a live source.
@@ -588,6 +594,8 @@ type DeliveryView struct {
 	Bubble string `json:"bubble,omitempty"`
 	// Speech is set for a source with spoken output.
 	Speech *SpeechView `json:"speech,omitempty"`
+	// Files are the files it carries.
+	Files []attachment.Attachment `json:"files,omitempty"`
 }
 
 // SpeechView is a delivery's text spoken by text to speech.
@@ -617,7 +625,7 @@ func (r *Run) event(cause string, out front.Output, err error, with func(*Event)
 		ev.Kind, ev.Error = "error", err.Error()
 	}
 	for _, d := range out.Deliveries {
-		ev.Delivery = append(ev.Delivery, DeliveryView{Kind: d.Kind, Target: d.Target, Re: d.Re, Note: d.Note, Text: d.Text, Bubble: d.Bubble})
+		ev.Delivery = append(ev.Delivery, DeliveryView{Kind: d.Kind, Target: d.Target, Re: d.Re, Note: d.Note, Text: d.Text, Bubble: d.Bubble, Files: d.Files})
 	}
 	if with != nil {
 		with(&ev)
@@ -712,14 +720,18 @@ func (r *Run) handle(ctx context.Context, cause string, in front.Input, with fun
 	}), err
 }
 
-// Send is the operator saying something on a source.
-func (r *Run) Send(ctx context.Context, source, text string, sttConf float64) (Event, error) {
+// Send is the operator saying something on a source. said is the text the
+// Front gets: text, and a line naming each of the files.
+func (r *Run) Send(ctx context.Context, source, text, said string, sttConf float64, files []attachment.Attachment) (Event, error) {
 	src, ok := r.a.Catalog.Source(source)
 	if !ok {
 		return Event{}, apperr.New(apperr.CodeInvalid, "unknown source %q", source)
 	}
-	m := MessageView{At: time.Now(), Source: source, Text: text, STTConf: sttConf, Spoken: src.In == front.Speech}
-	return r.handle(ctx, "message", front.Input{Msgs: []front.Msg{{ID: "pg-" + ids.New().String(), At: m.At, Source: source, Text: text, STTConf: sttConf}}},
+	if len(files) > 0 && src.In == front.Speech {
+		return Event{}, apperr.New(apperr.CodeInvalid, "%s is spoken: files go on a text source", source)
+	}
+	m := MessageView{At: time.Now(), Source: source, Text: text, STTConf: sttConf, Spoken: src.In == front.Speech, Files: files}
+	return r.handle(ctx, "message", front.Input{Msgs: []front.Msg{{ID: "pg-" + ids.New().String(), At: m.At, Source: source, Text: said, STTConf: sttConf}}},
 		func(ev *Event) { ev.Message = &m })
 }
 

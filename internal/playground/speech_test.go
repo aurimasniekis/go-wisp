@@ -72,7 +72,7 @@ func TestPlaygroundSpeech(t *testing.T) {
 	}
 
 	// Voice not loaded yet: text, with a notice.
-	ev, err := r.Send(ctx, "telegram_voice", "can you do it", 0.82)
+	ev, err := r.Send(ctx, "telegram_voice", "can you do it", "can you do it", 0.82, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestPlaygroundSpeech(t *testing.T) {
 	if err := holder.Reload(ctx); err != nil {
 		t.Fatal(err)
 	}
-	ev, err = r.Send(ctx, "telegram_voice", "can you do it", 0.9)
+	ev, err = r.Send(ctx, "telegram_voice", "can you do it", "can you do it", 0.9, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestPlaygroundSpeech(t *testing.T) {
 	if ev.Delivery[1].Speech != nil {
 		t.Fatalf("a text source got speech: %+v", ev.Delivery[1].Speech)
 	}
-	ev2, err := r.Send(ctx, "telegram_voice", "say it again", 0)
+	ev2, err := r.Send(ctx, "telegram_voice", "say it again", "say it again", 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -31,6 +31,11 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Files on the web chat, the API channel and the playground: attach them with the paperclip, a drop or a paste
+  (screenshots and copied files), up to 10 a message and 20 MiB each (`POST /api/v1/attachments/{operator}`, then
+  `files` on the message). They reach the assistant as Telegram's do: the brain looks at an image or reads a text
+  file, and hands anything to a worker. The chat, playground and conversation pages show a message's files, images
+  as thumbnails that open full size.
 - Workers get the MCP servers ticked **Workers**, their tools allowed but the denied ones, their secrets staged for the launch.
 - Who may use an MCP server is set on the server: `for: [brain, workers]`, the **Available for** checkboxes in the
   console. The brain settings' `mcp` list is gone; the `mcp_for` migration moves it onto the servers, and a setup
