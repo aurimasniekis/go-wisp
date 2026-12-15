@@ -38,8 +38,9 @@ var (
 // Target receives what the feed reads: an assistant.
 type Target interface {
 	// SeedState sets a state's value without it counting as a change.
-	SeedState(ctx context.Context, name string, value any, at time.Time) error
-	State(ctx context.Context, name string, value any, at time.Time) error
+	// active is Pulse's: a state that has ended keeps its last value.
+	SeedState(ctx context.Context, name string, value any, active bool, at time.Time) error
+	FeedState(ctx context.Context, name string, value any, active bool, at time.Time) error
 	Event(ctx context.Context, id, subject string, data map[string]any, at time.Time) error
 }
 
@@ -332,9 +333,9 @@ func (f *Feed) apply(ctx context.Context, c Change, seed bool) error {
 	}
 	v := value(c.Value)
 	if seed {
-		return f.cfg.Target.SeedState(ctx, c.Name, v, at)
+		return f.cfg.Target.SeedState(ctx, c.Name, v, c.Active, at)
 	}
-	return f.cfg.Target.State(ctx, c.Name, v, at)
+	return f.cfg.Target.FeedState(ctx, c.Name, v, c.Active, at)
 }
 
 // StateName is the state a state change subject is about, or "".

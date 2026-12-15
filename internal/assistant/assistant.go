@@ -291,9 +291,22 @@ func (a *Assistant) ComputedFields() []string { return a.mapper.Fields() }
 
 // State records a Pulse state change: the brain gets it (when it runs), and
 // the computed status is updated.
+// Whether the state is active is guessed from the value (set by hand: the
+// playground, wisp chat); Pulse's feed says it (FeedState).
 func (a *Assistant) State(ctx context.Context, name string, value any, at time.Time) error {
+	return a.FeedState(ctx, name, value, activeValue(value), at)
+}
+
+// activeValue guesses whether a state set by hand is active: any value but
+// nil, false and "".
+func activeValue(v any) bool { return v != nil && v != false && v != "" }
+
+// FeedState records a Pulse state change with Pulse's own active flag: a
+// state that has ended (expired, cleared) is not active even when it keeps
+// a value, such as {"place": null}.
+func (a *Assistant) FeedState(ctx context.Context, name string, value any, active bool, at time.Time) error {
 	old := a.mapper.States()[name]
-	a.mapper.SetState(name, status.State{Value: value, Active: value != nil && value != false && value != "", Since: at})
+	a.mapper.SetState(name, status.State{Value: value, Active: active, Since: at})
 	if b := a.Brain(); b != nil {
 		b.OnState(brain.State{Name: name, Value: status.Text(old.Value)}, brain.State{Name: name, Value: status.Text(value), Since: at})
 	}
@@ -302,8 +315,8 @@ func (a *Assistant) State(ctx context.Context, name string, value any, at time.T
 
 // SeedState sets a Pulse state's value as read at start: the computed
 // status is updated, and the brain, which watches changes, is not woken.
-func (a *Assistant) SeedState(ctx context.Context, name string, value any, at time.Time) error {
-	a.mapper.SetState(name, status.State{Value: value, Active: value != nil && value != false && value != "", Since: at})
+func (a *Assistant) SeedState(ctx context.Context, name string, value any, active bool, at time.Time) error {
+	a.mapper.SetState(name, status.State{Value: value, Active: active, Since: at})
 	return a.refresh(ctx)
 }
 

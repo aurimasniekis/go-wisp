@@ -109,7 +109,7 @@ func TestPulseFeed(t *testing.T) {
 		Pulse: &persona.PulseFeed{URL: ns.ClientURL(), Creds: "${PULSE_CREDS}", API: api.URL, Subject: "evt.>", Publish: true}}}
 	for i, f := range d.Catalog.Status {
 		if f.Name == "activity" {
-			d.Catalog.Status[i].Expr = `states["car.driving"] == true ? "driving" : nil`
+			d.Catalog.Status[i].Expr = `states["car.driving"] == true || state("phone.driving")?.active == true ? "driving" : nil`
 		}
 	}
 	if _, err := setup.Seed(ctx, setup.NewStores(db), d, "test"); err != nil {
@@ -171,6 +171,18 @@ func TestPulseFeed(t *testing.T) {
 		got := computed["activity"]
 		t.Errorf("activity still %q after car.driving went false", got)
 	}
+	// Active is Pulse's: a state that ended keeps a value, and is not active.
+	publish("evt.pulse.state.changed.phone.driving", map[string]any{"name": "phone.driving", "active": false, "value": map[string]any{"driving": false}, "revision": 1}, true)
+	wait("ended state", func(b live.Brain) bool { return b.Pulse.Events == 3 })
+	if _, computed := a.Status(); computed["activity"] == "driving" {
+		t.Error("an ended state with a value counted as active")
+	}
+	publish("evt.pulse.state.changed.phone.driving", map[string]any{"name": "phone.driving", "active": true, "value": map[string]any{"driving": true}, "revision": 2}, true)
+	wait("active state", func(b live.Brain) bool { return b.Pulse.Events == 4 })
+	if _, computed := a.Status(); computed["activity"] != "driving" {
+		got := computed["activity"]
+		t.Errorf("activity = %q with phone.driving active, want driving", got)
+	}
 
 	// What happens on wisp goes to Pulse: a message from the operator
 	// starts a conversation; neither carries the message's text.
@@ -191,7 +203,7 @@ func TestPulseFeed(t *testing.T) {
 		t.Errorf("published %v", got)
 	}
 	wait("published", func(b live.Brain) bool { return b.Pulse.Publishing && b.Pulse.Published >= 2 })
-	if b := m.Brains()[0]; b.Pulse.Events != 2 {
+	if b := m.Brains()[0]; b.Pulse.Events != 4 {
 		t.Errorf("wisp's own events reached the assistant: %d events", b.Pulse.Events)
 	}
 }

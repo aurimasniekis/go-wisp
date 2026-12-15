@@ -19,17 +19,24 @@ type target struct {
 	events []string
 }
 
-func (t *target) SeedState(_ context.Context, name string, v any, _ time.Time) error {
+func (t *target) SeedState(_ context.Context, name string, v any, active bool, _ time.Time) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.seeded[name] = v
+	if !active {
+		t.seeded[name] = fmt.Sprintf("ended %v", v)
+	}
 	return nil
 }
 
-func (t *target) State(_ context.Context, name string, v any, _ time.Time) error {
+func (t *target) FeedState(_ context.Context, name string, v any, active bool, _ time.Time) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.states = append(t.states, fmt.Sprintf("%s=%v", name, v))
+	s := fmt.Sprintf("%s=%v", name, v)
+	if !active {
+		s += " (ended)"
+	}
+	t.states = append(t.states, s)
 	return nil
 }
 
