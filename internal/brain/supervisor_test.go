@@ -29,6 +29,8 @@ type fakeEngine struct {
 	mcp     []string            // MCP servers every turn reports as not connected
 	// block, when set, runs at the end of every turn's script (a slow turn).
 	block func(ctx context.Context, thread string)
+	// closeDelay slows closing a conversation, as stopping a process does.
+	closeDelay time.Duration
 }
 
 func (f *fakeEngine) Start(ctx context.Context, spec StartSpec) (Conversation, error) {
@@ -108,6 +110,7 @@ func (c *fakeConv) Turn(ctx context.Context, text string) (TurnResult, error) {
 }
 
 func (c *fakeConv) Close() error {
+	time.Sleep(c.f.closeDelay)
 	for _, cs := range c.clients {
 		_ = cs.Close()
 	}

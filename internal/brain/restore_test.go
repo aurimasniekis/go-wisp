@@ -199,3 +199,35 @@ func TestRestoreActive(t *testing.T) {
 		t.Fatalf("after the restart: %q", turns)
 	}
 }
+
+// TestSavedDone: a session that finished is saved done, without waiting
+// for Close, so a restart doesn't take its last turn for a cut one.
+func TestSavedDone(t *testing.T) {
+	st := &memStore{m: map[string]SessionView{}}
+	r := newRig(t, Config{Store: st})
+	r.eng.closeDelay = 200 * time.Millisecond // the save after finish runs first
+	r.on("look up the menu", func(t *testing.T, n int, _ string, call func(string, string, map[string]any) string) {
+		call("brain", "finish", map[string]any{"summary": "sent"})
+	})
+	r.task(t, front.Task{New: true, Thread: "th-d", Text: "look up the menu"})
+	deadline := time.Now().Add(5 * time.Second)
+	for st.get("th-d").State != StateDone {
+		if time.Now().After(deadline) {
+			t.Fatalf("saved state %q, want done", st.get("th-d").State)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestNoteContent: a note's content reaches the Front as it was given.
+func TestNoteContent(t *testing.T) {
+	r := newRig(t, Config{})
+	r.on("get the menu", func(t *testing.T, n int, _ string, call func(string, string, map[string]any) string) {
+		call("brain", "note", map[string]any{"kind": "tell", "text": "Today's lunch menu.", "content": " Cepelinai 7.90 "})
+	})
+	r.task(t, front.Task{New: true, Thread: "th-c", Text: "get the menu"})
+	notes := r.Notes()
+	if len(notes) != 1 || notes[0].Content != "Cepelinai 7.90" {
+		t.Errorf("notes %+v", notes)
+	}
+}

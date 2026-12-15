@@ -250,6 +250,41 @@ func TestImplied(t *testing.T) {
 	}
 }
 
+// TestAsVoice: as="voice" sends a reply or a note's send as the voice
+// source of its channel, and a note's content may be copied.
+func TestAsVoice(t *testing.T) {
+	t.Parallel()
+	menu := "Cepelinai su mėsa ir grietine 7.90, šaltibarščiai su bulvėmis 3.60, vištienos kepsnys su ryžiais 6.90"
+	f, s, _ := newFront(t, front.Implied,
+		`<reply re="m1" as="voice">Sure, I'll read it to you.</reply><send re="n1" as="voice">Today's lunch: `+menu+`.</send>`)
+	out, err := f.Handle(t.Context(), front.Input{
+		Msgs:  []front.Msg{msg("c1", "telegram_chat", "send me the lunch menu as a voice message")},
+		Notes: []front.Note{{ID: "p1", Kind: front.NoteTell, Text: "Here is today's lunch menu.", Content: menu, At: at}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(s.last(), "<content>"+menu+"</content>") {
+		t.Errorf("envelope misses the content:\n%s", s.last())
+	}
+	var got []string
+	for _, d := range out.Deliveries {
+		got = append(got, d.Kind+">"+d.Target)
+	}
+	if want := []string{"reply>telegram_voice", "send>telegram_voice"}; !slices.Equal(got, want) || len(out.Problems) != 0 {
+		t.Errorf("targets %v, want %v; problems %q", got, want, out.Problems)
+	}
+
+	f, _, _ = newFront(t, front.Implied, `<reply re="m1" as="video">Sure.</reply>`, `<reply re="m1" as="video">Sure.</reply>`)
+	out, err = f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("c1", "telegram_chat", "hi")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Problems) == 0 || !strings.Contains(strings.Join(out.Problems, ";"), `as is voice or text, not "video"`) {
+		t.Errorf("problems %q", out.Problems)
+	}
+}
+
 func TestThreads(t *testing.T) {
 	t.Parallel()
 	f, s, _ := newFront(t, front.Declared,

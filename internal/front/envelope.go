@@ -37,8 +37,8 @@ type envMsg struct {
 }
 
 type envNote struct {
-	id, thread, kind, urgency, via, text, def, files string
-	at, expires                                      time.Time
+	id, thread, kind, urgency, via, text, content, def, files string
+	at, expires                                               time.Time
 }
 
 func (e envelope) render() string {
@@ -94,8 +94,12 @@ func (e envelope) render() string {
 		if !n.expires.IsZero() {
 			extra += fmt.Sprintf(" expires=%q", expiry(n.expires, n.at))
 		}
+		text := body(n.text)
+		if n.content != "" {
+			text += "\n<content>" + body(n.content) + "</content>"
+		}
 		lines = append(lines, line{n.at, len(lines), fmt.Sprintf("<note id=%q from=\"brain\"%s kind=%q urgency=%q%s at=%q>%s</note>",
-			attr(n.id), thread, attr(n.kind), attr(n.urgency), extra, n.at.Format(time.TimeOnly), body(n.text))})
+			attr(n.id), thread, attr(n.kind), attr(n.urgency), extra, n.at.Format(time.TimeOnly), text)})
 	}
 	slices.SortStableFunc(lines, func(a, b line) int {
 		return cmp.Or(a.at.Compare(b.at), cmp.Compare(a.order, b.order))

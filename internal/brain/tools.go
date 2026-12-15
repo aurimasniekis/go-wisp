@@ -79,6 +79,7 @@ type noteIn struct {
 	Urgency string   `json:"urgency,omitempty" jsonschema:"low, normal (default) or high"`
 	Via     string   `json:"via,omitempty" jsonschema:"a hint: text, voice or call"`
 	Text    string   `json:"text" jsonschema:"plain words for a person, by value: no ids, links or paths"`
+	Content string   `json:"content,omitempty" jsonschema:"what the operator asked to get (a menu, a list, a draft, a quote), passed on whole: its names and wording in their original language"`
 	Files   []string `json:"files,omitempty" jsonschema:"files to send with it (f-... ids: ones the operator sent, or from share_file), at most 10"`
 }
 
@@ -94,6 +95,7 @@ func (t *tools) note(_ context.Context, in noteIn) (any, error) {
 	if err != nil {
 		return nil, t.refuse("note", err)
 	}
+	n.Content = strings.TrimSpace(in.Content)
 	if n.Files, err = t.noteFiles(in.Kind, in.Files); err != nil {
 		return nil, t.refuse("note", err)
 	}

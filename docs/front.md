@@ -128,7 +128,14 @@ The `routing` setting picks one of two modes:
   - a reply goes to its message's source;
   - a send for a message goes to that source's text companion;
   - a call goes to `call_via`;
-  - a send for a note goes to the first `note_routes` rule whose status values match.
+  - a send for a note goes to the first `note_routes` rule whose status values match;
+  - `as="voice"` or `as="text"` on a reply or send, when the operator asked for that form ("send it as a voice
+    message"), moves it to the source of that form on the same channel and usable any time (a Telegram voice note).
+    A channel without one is a problem the model is told about.
+
+A note may carry `content`: what the operator asked to get (a menu, a list, a draft), in the envelope as
+`<content>` inside the note. The Front passes it on whole, in its language when the operator speaks it, and the
+leaks check doesn't count words copied from it.
 
 The spike measured both modes at the same routing accuracy; implied was about 80 ms faster to first words.
 

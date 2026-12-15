@@ -85,6 +85,9 @@ type Note struct {
 	// or call. The Front's rules still decide.
 	Via  string
 	Text string
+	// Content is what the operator asked for (a menu, a list, a draft), to
+	// pass on whole: the Front may copy it, unlike Text.
+	Content string `json:",omitempty"`
 	// Default is what the brain does if a question is not answered before
 	// Expires; both are empty for other kinds.
 	Default string
@@ -333,7 +336,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		}
 		t.cause[id] = f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorBrain}, Type: "brain.note", Thread: n.Thread,
 			Data: noteData(n, id)})
-		env.notes = append(env.notes, envNote{id: id, thread: short, kind: n.Kind, urgency: n.Urgency, via: n.Via, text: n.Text, def: n.Default,
+		env.notes = append(env.notes, envNote{id: id, thread: short, kind: n.Kind, urgency: n.Urgency, via: n.Via, text: n.Text, content: n.Content, def: n.Default,
 			expires: n.Expires, at: n.At, files: fileNames(n.Files)})
 	}
 	if len(f.status) > 0 && !f.status.Equal(f.shown) {
@@ -677,7 +680,37 @@ func (f *Front) resolve(t *turn, blocks []Block) {
 				blocks[i].Target = src.Companion
 			}
 		}
+		if b.As != "" {
+			blocks[i].Target = c.inForm(blocks[i].Target, b.As == AsVoice)
+		}
 	}
+}
+
+// AsVoice and AsText are a reply's or a send's as: the form the operator
+// asked for.
+const (
+	AsVoice = "voice"
+	AsText  = "text"
+)
+
+// inForm returns the source on target's channel that is spoken (or not),
+// and can be used any time: target itself when it is.
+func (c Catalog) inForm(target string, spoken bool) string {
+	src, ok := c.Source(target)
+	if !ok || src.Spoken() == spoken {
+		return target
+	}
+	if !spoken {
+		if comp, ok := c.Source(src.Companion); ok && !comp.Live && !comp.Spoken() {
+			return comp.ID
+		}
+	}
+	for _, s := range c.Sources {
+		if s.Channel == src.Channel && !s.Live && s.Spoken() == spoken && s.Out != "" {
+			return s.ID
+		}
+	}
+	return target
 }
 
 func (f *Front) blockProblem(t *turn, b Block) string {
@@ -705,8 +738,15 @@ func (f *Front) blockProblem(t *turn, b Block) string {
 	case b.Target == "":
 		return tag + ": no target"
 	}
-	if _, ok := c.Source(b.Target); !ok {
+	src, ok := c.Source(b.Target)
+	if !ok {
 		return fmt.Sprintf("%s: unknown source %q", tag, b.Target)
+	}
+	switch {
+	case b.As != "" && b.As != AsVoice && b.As != AsText:
+		return fmt.Sprintf("%s: as is voice or text, not %q", tag, b.As)
+	case b.As != "" && src.Spoken() != (b.As == AsVoice):
+		return fmt.Sprintf("%s: %s has no %s source; leave as out", tag, src.Channel, b.As)
 	}
 	if b.Kind == KindCall && b.Target != c.Settings.CallVia {
 		return fmt.Sprintf("%s: calls go via %s", tag, c.Settings.CallVia)

@@ -26,8 +26,11 @@ type Block struct {
 	// Target is "to" (reply, send) or "via" (call); empty when the model
 	// gave none (implied routing) until the Front picks it.
 	Target string `json:"target,omitempty"`
-	Re     string `json:"re"`
-	Why    string `json:"why,omitempty"`
+	// As is the form the operator asked for in implied routing: voice or
+	// text. The target becomes the source of that form on its channel.
+	As  string `json:"as,omitempty"`
+	Re  string `json:"re"`
+	Why string `json:"why,omitempty"`
 	// Text is the spoken or written text, without the bubble.
 	Text string `json:"text,omitempty"`
 	// Bubble is the optional desktop speech bubble of a reply.
@@ -61,8 +64,8 @@ var (
 	bubbleRe  = regexp.MustCompile(`(?s)<bubble>(.*?)</bubble>`)
 	knownTags = map[string]bool{KindReply: true, KindSend: true, KindCall: true, KindNone: true, KindTask: true}
 	allowed   = map[string][]string{
-		KindReply: {"to", "re"},
-		KindSend:  {"to", "re"},
+		KindReply: {"to", "re", "as"},
+		KindSend:  {"to", "re", "as"},
 		KindCall:  {"via", "re"},
 		KindNone:  {"re", "why"},
 		KindTask:  {"re", "ability", "thread"},
@@ -121,6 +124,8 @@ func Parse(out string) Parsed {
 				b.Target = val
 			case "re":
 				b.Re = val
+			case "as":
+				b.As = strings.ToLower(val)
 			case "why":
 				b.Why = val
 			case "ability": // an older prompt's; ignored

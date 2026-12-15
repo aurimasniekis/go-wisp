@@ -13,7 +13,7 @@ export function describe(it: Item): { title: string; text?: string; lang?: CodeL
     case 'operator.message':
       return { title: `Operator on ${it.source || 'a source'}`, text: str(d.text) }
     case 'brain.note':
-      return { title: `Brain note${d.kind ? ` (${str(d.kind)}${d.urgency ? `, ${str(d.urgency)}` : ''})` : ''}`, text: str(d.text) }
+      return { title: `Brain note${d.kind ? ` (${str(d.kind)}${d.urgency ? `, ${str(d.urgency)}` : ''})` : ''}`, text: d.content ? `${str(d.text)}\n\n${str(d.content)}` : str(d.text) }
     case 'speech.heard':
       return { title: `Heard${d.simulated ? ' (simulated)' : ''}${d.provider && !d.simulated ? ` · ${str(d.provider)}` : ''}${typeof d.took_ms === 'number' ? ` · ${fmtMs(d.took_ms)}` : ''}`, text: str(d.text) }
     case 'speech.spoken':

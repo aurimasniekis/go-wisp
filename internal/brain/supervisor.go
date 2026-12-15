@@ -802,6 +802,8 @@ func (s *Supervisor) run(ss *session) {
 			default:
 				ss.state = StateIdle
 			}
+			// Saved now: else a restart takes the turn for a cut one.
+			s.markDirty(ss)
 			s.active--
 			if s.active == 0 {
 				close(s.idle)

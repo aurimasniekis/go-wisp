@@ -8,6 +8,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- A brain session that finished was saved as still running, so the next restart woke it again to redo its turn, at a full turn's cost. Its state is now saved when its run ends.
 - A restart no longer fills Conversations with empty brain conversations: restoring a saved session (and other brain bookkeeping) joins its thread's open conversation but starts none. A migration deletes the empty ones already made.
 - Pulse creds pasted into the Secrets page lost their line breaks, and the feed failed with "expected 3 chunks". Wisp now rebuilds the creds from their JWT and seed (line breaks lost or CRLF, or base64), and pasting text with line breaks into a secret's value keeps them.
 - A message or a brain note that wisp stopped before answering is answered after the restart, once its gateway is back, instead of being left unanswered.
@@ -39,6 +40,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Voice on request: in implied routing the Front can add `as="voice"` (or `as="text"`) to a reply or send, which goes as that form on the same channel, so "send it to me as a voice message" gets a Telegram voice note. The Front no longer puts delivery in a task, and the brain no longer says it can't deliver.
+- A brain note can carry `content`, what the operator asked to get (a menu, a list, a draft), whole and in its original language. The Front passes it on as it is and may copy it; before, the copy check made it boil a menu down to price ranges.
+- The brain finds the branch at a named landmark (checks the candidates' addresses) instead of settling on a nearby one.
 - The console shows what the status rules see: each operator's Pulse states, the latest event of each subject and the status they give, on the Brain page and under Configuration › Status, where the rules are written.
 - Wisp publishes what happens on it to Pulse: with `publish: true` in an operator's `pulse` section, conversations,
   messages, Front turns, brain sessions, notes, tool calls, workers, calls and problems go out as

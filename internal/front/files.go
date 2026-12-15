@@ -11,6 +11,9 @@ import (
 // noteData is a note's item data.
 func noteData(n Note, short string) map[string]any {
 	d := map[string]any{"id": n.ID, "short": short, "kind": n.Kind, "urgency": n.Urgency, "text": n.Text, "at": n.At}
+	if n.Content != "" {
+		d["content"] = n.Content
+	}
 	if len(n.Files) > 0 {
 		d["files"] = fileRefs(n.Files)
 	}

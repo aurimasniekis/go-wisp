@@ -6,6 +6,7 @@ const item = (type: string, data: unknown, extra: Partial<Item> = {}): Item => (
 
 describe('items', () => {
   it('reads blocks', () => {
+    expect(describeItem(item('brain.note', { kind: 'tell', text: 'The menu.', content: 'Cepelinai 7.90' })).text).toBe('The menu.\n\nCepelinai 7.90')
     expect(describeItem(item('front.block', { kind: 'reply', target: 'web_chat', text: 'hi' }))).toEqual({ title: 'reply → web_chat', text: 'hi' })
     expect(describeItem(item('front.block', { kind: 'none', why: 'nothing to say' })).text).toBe('nothing to say')
     expect(describeItem(item('front.block', { kind: 'task', ability: 'lookup' })).title).toBe('Task for the brain (lookup)')
