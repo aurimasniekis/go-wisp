@@ -6,6 +6,8 @@ Design docs for Wisp: what each part does, why, and the decisions behind it. A p
 - [Brain](brain.md): the work: wakes, sessions, routines, workers and their recordings.
 - [Console](console.md): `wisp serve`: the API, web UI, accounts and roles, sign-in and SSO, secrets, the
   playground, Terralink, health and metrics.
+- [Memory](memory.md): what the assistant remembers about its operator: notes, dreams that learn them from
+  conversations, and how the Front and the brain read them.
 - [Personas](personas.md): persona bundles and how they are imported.
 - [Voice](voice.md): speech to text and text to speech, the voice-line store, audio and its items.
 - [Gateways](gateways.md): live assistants and the Telegram gateway (user account, voice notes, calls).
