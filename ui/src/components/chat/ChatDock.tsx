@@ -225,7 +225,7 @@ export function ChatDock() {
         <PendingChips items={files.items} onRemove={files.remove} />
         <Group gap={4} align="flex-end" wrap="nowrap">
           <AttachButton onFiles={files.add} disabled={!operator} />
-          <Textarea ref={input} aria-label="Message" placeholder="Aa" autosize minRows={1} maxRows={6} radius="xl" style={{ flex: 1 }} value={text}
+          <Textarea ref={input} aria-label="Message" placeholder="Aa" autosize minRows={1} maxRows={6} size="sm" radius="xl" style={{ flex: 1 }} value={text}
             onChange={(e) => setText(e.currentTarget.value)}
             onPaste={(e) => {
               const f = pastedFiles(e)
