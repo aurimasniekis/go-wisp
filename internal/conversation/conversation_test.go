@@ -192,6 +192,19 @@ func TestBrainOrigins(t *testing.T) {
 	if r.emit(time.Minute, brainItem("brain.tool_call", "r1", nil)) != routine {
 		t.Error("a routine session's tool call left its conversation")
 	}
+	// Bookkeeping joins its thread's open conversation but starts none: a
+	// restart restores every saved session.
+	if r.emit(time.Minute, brainItem("brain.restored", "r1", nil)) != routine {
+		t.Error("a restored session left its open conversation")
+	}
+	for _, typ := range []string{"brain.restored", "brain.hold", "brain.end"} {
+		if c := r.emit(time.Minute, brainItem(typ, "old", nil)); c != "" {
+			t.Errorf("%s started conversation %s", typ, c)
+		}
+	}
+	if r.emit(time.Minute, brainItem("brain.turn", "t9", nil)) == "" {
+		t.Error("a turn on a thread without a conversation started none")
+	}
 	if unrouted := r.emit(0, trace.Item{Type: "brain.unrouted", Actor: trace.Actor{Kind: trace.ActorBrain}}); unrouted != "" {
 		t.Errorf("an unrouted wake got %s", unrouted)
 	}

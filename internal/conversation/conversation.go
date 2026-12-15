@@ -322,7 +322,10 @@ func (t *Tracker) assign(it *trace.Item) *conv {
 			return c
 		}
 	}
-	if it.Thread != "" && it.Actor.Kind == trace.ActorBrain && it.Type != "brain.unrouted" {
+	// A turn is the brain at work and starts its thread's conversation;
+	// bookkeeping (a session restored at startup, a hold, a session's end)
+	// only joins an open one.
+	if it.Thread != "" && it.Actor.Kind == trace.ActorBrain && it.Type == "brain.turn" {
 		return t.thread(it, OriginBrain)
 	}
 	return nil
