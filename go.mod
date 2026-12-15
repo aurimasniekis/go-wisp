@@ -31,6 +31,9 @@ require (
 	github.com/aurimasniekis/go-x/httpserver v0.2.0
 	github.com/aurimasniekis/go-x/humakit v0.1.0
 	github.com/aurimasniekis/go-x/keyring v0.2.0
+	github.com/aurimasniekis/go-x/llm/core v0.1.0
+	github.com/aurimasniekis/go-x/llm/dreamer v0.1.0
+	github.com/aurimasniekis/go-x/llm/memory v0.1.2
 	github.com/aurimasniekis/go-x/mcpbridge v0.1.0
 	github.com/aurimasniekis/go-x/metrics v0.2.0
 	github.com/aurimasniekis/go-x/netpolicy v0.2.0
@@ -51,8 +54,10 @@ require (
 	github.com/ebitengine/purego v0.11.3
 	github.com/expr-lang/expr v1.18.2
 	github.com/modelcontextprotocol/go-sdk v1.9.1
+	github.com/nats-io/jwt/v2 v2.8.3
 	github.com/nats-io/nats-server/v2 v2.15.3
 	github.com/nats-io/nats.go v1.55.0
+	github.com/nats-io/nkeys v0.4.17
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
 	golang.org/x/term v0.49.0
@@ -65,7 +70,9 @@ require (
 	github.com/aurimasniekis/go-x/auth/otp v0.2.0 // indirect
 	github.com/aurimasniekis/go-x/backoff v0.1.0 // indirect
 	github.com/aurimasniekis/go-x/claude/dialog v0.1.0 // indirect
-	github.com/aurimasniekis/go-x/redact v0.1.0 // indirect
+	github.com/aurimasniekis/go-x/claude/transcript v0.2.0 // indirect
+	github.com/aurimasniekis/go-x/fsguard v0.1.0 // indirect
+	github.com/aurimasniekis/go-x/redact v0.1.2 // indirect
 	github.com/aurimasniekis/go-x/s3 v0.1.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/bmatcuk/doublestar/v4 v4.6.1 // indirect
@@ -82,8 +89,6 @@ require (
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/minio/highwayhash v1.0.4 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
-	github.com/nats-io/jwt/v2 v2.8.3 // indirect
-	github.com/nats-io/nkeys v0.4.17 // indirect
 	github.com/nats-io/nuid v1.0.1 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/oklog/ulid/v2 v2.1.2 // indirect

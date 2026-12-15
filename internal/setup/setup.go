@@ -19,6 +19,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/conversation"
 	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/memory"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/signin"
 	"github.com/aurimasniekis/go-wisp/internal/status"
@@ -44,6 +45,8 @@ type File struct {
 	MCP tools.Set `yaml:"mcp"`
 	// Conversations sets when conversations end.
 	Conversations *conversation.Settings `yaml:"conversations"`
+	// Memory sets what the assistant remembers (docs/memory.md).
+	Memory *memory.Settings `yaml:"memory"`
 	// Voice sets text to speech and speech to text (docs/voice.md).
 	Voice *voice.Settings `yaml:"voice"`
 	// Telegram is the Telegram gateway (docs/gateways.md).
@@ -80,10 +83,12 @@ type Data struct {
 	MCP     tools.Set
 	// Conversations sets when conversations end.
 	Conversations conversation.Settings
-	Voice         voice.Settings
-	Telegram      telegram.Settings
-	SSOProviders  []signin.SSOProvider
-	SignIn        signin.Settings
+	// Memory sets what the assistant remembers.
+	Memory       memory.Settings
+	Voice        voice.Settings
+	Telegram     telegram.Settings
+	SSOProviders []signin.SSOProvider
+	SignIn       signin.Settings
 	// BrainPrompt is the brain's instructions; empty means the built-in ones.
 	BrainPrompt string
 	// Prompts names the stored prompt versions the setup holds ("front@3"),
@@ -150,6 +155,9 @@ func (f File) over(d Data, dir string) (Data, error) {
 	}
 	if f.Conversations != nil {
 		d.Conversations = *f.Conversations
+	}
+	if f.Memory != nil {
+		d.Memory = *f.Memory
 	}
 	if f.Voice != nil {
 		d.Voice = *f.Voice
@@ -230,7 +238,7 @@ var secretRef = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*\}$`)
 // Validate reports every inconsistency in d.
 func (d *Data) Validate() error {
 	errs := []error{d.Catalog.Validate(), d.Brain.Validate(), d.MCP.Validate(), d.MCP.Check("the brain settings (mcp)", d.Brain.MCP),
-		d.Conversations.Validate(), d.Voice.Validate(), d.Telegram.Validate(), signin.ValidateSSO(d.SSOProviders, d.SignIn), status.Compile(d.Catalog.Status)}
+		d.Conversations.Validate(), d.Memory.Validate(), d.Voice.Validate(), d.Telegram.Validate(), signin.ValidateSSO(d.SSOProviders, d.SignIn), status.Compile(d.Catalog.Status)}
 	for src := range d.Conversations.Sources {
 		if _, ok := d.Catalog.Source(src); !ok {
 			errs = append(errs, fmt.Errorf("setup: conversations: unknown source %q", src))

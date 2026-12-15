@@ -73,6 +73,9 @@ type Config struct {
 	// ServiceTools returns the tool names of the MCP servers, by server,
 	// for the advisor; nil leaves them out.
 	ServiceTools func() map[string][]string
+	// Memory is the operator's memory (docs/memory.md); nil gives sessions
+	// none, and no memory tools.
+	Memory Memory
 	// AdvisorModel is the stuck tool's advisor's model;
 	// DefaultAdvisorModel when empty.
 	AdvisorModel string
@@ -146,6 +149,8 @@ type session struct {
 	lastErr                          string
 	// span is the running turn's id: the span of the items it causes.
 	span string
+	// memRev is the memory revision the session last saw.
+	memRev string
 	// outbox holds the running turn's notes for the Front.
 	outbox []front.Note
 	// workers are the session's live workers, by id.
@@ -860,6 +865,7 @@ func (s *Supervisor) run(ss *session) {
 		}
 		text := s.envelope(ss, wakes)
 		s.mu.Unlock()
+		text = s.withMemory(ss, text)
 		s.turn(ss, wakes, text)
 		s.mu.Lock()
 		reason := ss.rescue

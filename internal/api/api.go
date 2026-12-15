@@ -25,6 +25,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/feedback"
 	"github.com/aurimasniekis/go-wisp/internal/live"
 	"github.com/aurimasniekis/go-wisp/internal/mcpcheck"
+	"github.com/aurimasniekis/go-wisp/internal/memory"
 	"github.com/aurimasniekis/go-wisp/internal/obs"
 	"github.com/aurimasniekis/go-wisp/internal/playground"
 	"github.com/aurimasniekis/go-wisp/internal/prompts"
@@ -57,9 +58,12 @@ type Deps struct {
 	// Playground runs operators' assistants for the playground page; nil
 	// turns it off.
 	Playground *playground.Manager
-	Bus        *pubsub.Bus[changefeed.Change]
-	Log        *slog.Logger
-	Version    string
+	// Memory keeps the operators' memory (docs/memory.md); nil turns the
+	// memory pages off.
+	Memory  *memory.Service
+	Bus     *pubsub.Bus[changefeed.Change]
+	Log     *slog.Logger
+	Version string
 	// SignIn authenticates every request (a session or an API token); nil
 	// refuses them all.
 	SignIn *signin.Service
@@ -147,6 +151,7 @@ func register(a huma.API, d *Deps) {
 	registerChat(a, d)
 	registerAttachments(a, d)
 	registerMCP(a, d)
+	registerMemory(a, d)
 }
 
 // --- authentication ---

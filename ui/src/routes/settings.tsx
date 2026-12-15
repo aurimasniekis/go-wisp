@@ -18,7 +18,7 @@ function Settings() {
   const meta = SETTINGS.find((s) => s.id === doc)!
   return (
     <>
-      <PageHeader title="Settings" description="The settings documents: front, brain, conversations, Telegram, sign-in and voice." hub="configuration" />
+      <PageHeader title="Settings" description="The settings documents: front, brain, conversations, memory, Telegram, sign-in and voice." hub="configuration" />
       <Tabs value={doc} onChange={(v) => { if (isDoc(v)) void navigate({ search: { doc: v === SETTINGS[0].id ? undefined : v }, replace: true }) }}
         keepMounted={false}>
         <Tabs.List mb="md">

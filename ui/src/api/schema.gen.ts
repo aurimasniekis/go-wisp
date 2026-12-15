@@ -420,6 +420,143 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/memory/{operator}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An operator's memory: its notes, their problems and its dreams' state */
+        get: operations["get-memory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory/{operator}/dream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a dream now, in the background: it learns from what was said since the last one */
+        post: operations["start-memory-dream"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory/{operator}/dreams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The memory's dreams, newest first */
+        get: operations["memory-dreams"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory/{operator}/dreams/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One dream in full: the changes it proposed with their citations, the refused ones, its findings, what it learned from and its review */
+        get: operations["memory-dream"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory/{operator}/dreams/{id}/{verdict}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept (merge), reject or comment on a dream that waits for review */
+        post: operations["review-memory-dream"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory/{operator}/log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The memory's history, newest first, with what each revision changed */
+        get: operations["memory-log"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory/{operator}/note": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One note's file */
+        get: operations["get-memory-note"];
+        put?: never;
+        /** Write or delete one note */
+        post: operations["save-memory-note"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory/{operator}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo one revision: its files go back to what they were before it, in a new revision on top */
+        post: operations["undo-memory-revision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/playground": {
         parameters: {
             query?: never;
@@ -1586,6 +1723,15 @@ export interface components {
             body: string;
             notes?: string;
         };
+        DreamNowOut: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/DreamNowOut.json
+             */
+            readonly $schema?: string;
+            started: boolean;
+        };
         EventInBody: {
             /**
              * Format: uri
@@ -1755,6 +1901,26 @@ export interface components {
             items: components["schemas"]["VoiceLine"][];
             next_before?: string;
         };
+        ListMemoryDream: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/ListMemoryDream.json
+             */
+            readonly $schema?: string;
+            items: components["schemas"]["MemoryDream"][];
+            next_before?: string;
+        };
+        ListMemoryRevision: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/ListMemoryRevision.json
+             */
+            readonly $schema?: string;
+            items: components["schemas"]["MemoryRevision"][];
+            next_before?: string;
+        };
         ListMessage: {
             /**
              * Format: uri
@@ -1865,6 +2031,191 @@ export interface components {
             tools?: string[];
             transport: string;
             used_by?: string[];
+        };
+        MemoryDream: {
+            /** Format: double */
+            cost_usd: number;
+            /** Format: date-time */
+            created: string;
+            /** Format: date-time */
+            decided?: string;
+            /** Format: int64 */
+            evidence: number;
+            /** Format: int64 */
+            findings: number;
+            id: string;
+            /**
+             * Format: int64
+             * @description Changes that passed the guardrails
+             */
+            ops: number;
+            /**
+             * Format: int64
+             * @description Changes the guardrails refused
+             */
+            rejected: number;
+            /** @description The revision its merge made */
+            revision?: string;
+            /** @description open, merging, merged, rejected, superseded or no_change */
+            status: string;
+            summary?: string;
+        };
+        MemoryDreamDetail: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/MemoryDreamDetail.json
+             */
+            readonly $schema?: string;
+            accepted: components["schemas"]["MemoryOp"][];
+            base?: string;
+            /** Format: double */
+            cost_usd: number;
+            /** Format: date-time */
+            created: string;
+            /** Format: date-time */
+            decided?: string;
+            /** Format: int64 */
+            evidence: number;
+            feedback: components["schemas"]["MemoryFeedback"][];
+            /** Format: int64 */
+            findings: number;
+            found: components["schemas"]["MemoryFinding"][];
+            id: string;
+            learned: components["schemas"]["MemoryEvidence"][];
+            merge_notes?: string[];
+            /**
+             * Format: int64
+             * @description Changes that passed the guardrails
+             */
+            ops: number;
+            refused: components["schemas"]["MemoryRejection"][];
+            /**
+             * Format: int64
+             * @description Changes the guardrails refused
+             */
+            rejected: number;
+            /** @description The revision its merge made */
+            revision?: string;
+            /** @description open, merging, merged, rejected, superseded or no_change */
+            status: string;
+            summary?: string;
+        };
+        MemoryEvidence: {
+            /** Format: date-time */
+            at?: string;
+            conversation?: string;
+            id: string;
+            kind?: string;
+            text: string;
+        };
+        MemoryFeedback: {
+            /** Format: date-time */
+            at: string;
+            author?: string;
+            id: string;
+            ops?: number[];
+            text?: string;
+            verdict: string;
+        };
+        MemoryFileDiff: {
+            after?: string;
+            before?: string;
+            /** @description add, modify or delete */
+            op: string;
+            path: string;
+        };
+        MemoryFinding: {
+            evidence?: components["schemas"]["MemoryRef"][];
+            /** @description contradiction, instruction_conflict, stale, insight or question */
+            kind: string;
+            text: string;
+        };
+        MemoryNote: {
+            /** @description The note this one conflicts with: two edits of it could not be merged */
+            conflict?: string;
+            description?: string;
+            /** Format: date-time */
+            expires?: string;
+            name: string;
+            path: string;
+            /** @description Written by the operator: shown whole to the models, never changed by a dream */
+            pinned?: boolean;
+            tags?: string[];
+            type?: string;
+        };
+        MemoryNoteText: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/MemoryNoteText.json
+             */
+            readonly $schema?: string;
+            path: string;
+            /** @description The revision it was read at: pass it as base when saving */
+            revision: string;
+            text: string;
+        };
+        MemoryOp: {
+            content?: string;
+            evidence?: components["schemas"]["MemoryRef"][];
+            flag?: string;
+            from?: string[];
+            /** @description create, update, delete, move, merge or flag */
+            kind: string;
+            path: string;
+            reason?: string;
+        };
+        MemoryProblem: {
+            detail?: string;
+            /** @description invalid, duplicate-name, no-description or dangling-link */
+            kind: string;
+            path: string;
+        };
+        MemoryRef: {
+            id: string;
+            quote?: string;
+        };
+        MemoryRejection: {
+            op: components["schemas"]["MemoryOp"];
+            reason: string;
+        };
+        MemoryRevision: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/MemoryRevision.json
+             */
+            readonly $schema?: string;
+            /** Format: date-time */
+            at: string;
+            author?: string;
+            changes: components["schemas"]["MemoryFileDiff"][];
+            /** @description It was merged onto changes made meanwhile */
+            merged?: boolean;
+            parent?: string;
+            reason?: string;
+            revision: string;
+        };
+        MemoryView: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/MemoryView.json
+             */
+            readonly $schema?: string;
+            /** @description A dream is running now */
+            dreaming: boolean;
+            /** @description Whether the memory settings turn memory on */
+            enabled: boolean;
+            /** Format: date-time */
+            last_dream?: string;
+            notes: components["schemas"]["MemoryNote"][];
+            open?: string;
+            operator: string;
+            problems: components["schemas"]["MemoryProblem"][];
+            /** @description The current revision; empty for a memory with nothing in it yet */
+            revision?: string;
         };
         ObsChangeView: {
             /** Format: date-time */
@@ -2261,6 +2612,18 @@ export interface components {
             readonly $schema?: string;
             display_name: string;
         };
+        ReviewInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/ReviewInBody.json
+             */
+            readonly $schema?: string;
+            /** @description Accept: only these changes (indexes into accepted); all when empty */
+            ops?: number[];
+            /** @description What the reviewer says: later dreams read it */
+            text?: string;
+        };
         RollbackInBody: {
             /**
              * Format: uri
@@ -2270,6 +2633,22 @@ export interface components {
             readonly $schema?: string;
             /** @description The id of the version to publish again */
             version: string;
+        };
+        SaveInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/SaveInBody.json
+             */
+            readonly $schema?: string;
+            /** @description The revision it was read at; changes made since are merged */
+            base?: string;
+            /** @description Delete the note instead */
+            delete?: boolean;
+            /** @description The note's path, such as people/ona.md */
+            path: string;
+            /** @description The whole file: frontmatter and body */
+            text?: string;
         };
         SayInBody: {
             /**
@@ -2484,6 +2863,16 @@ export interface components {
             /** Format: date-time */
             ts: string;
             type: string;
+        };
+        UndoInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/UndoInBody.json
+             */
+            readonly $schema?: string;
+            /** @description The revision whose changes to undo */
+            revision: string;
         };
         VoiceCategory: {
             about: string;
@@ -3722,6 +4111,309 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["McpcheckResult"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "get-memory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "start-memory-dream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DreamNowOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "memory-dreams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListMemoryDream"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "memory-dream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDreamDetail"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "review-memory-dream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+                id: string;
+                verdict: "accept" | "reject" | "comment";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDreamDetail"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "memory-log": {
+        parameters: {
+            query?: {
+                /** @description Only revisions that changed this note */
+                path?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListMemoryRevision"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "get-memory-note": {
+        parameters: {
+            query: {
+                /** @description The note's path, such as people/ona.md */
+                path: string;
+                /** @description A past revision; the current one when empty */
+                revision?: string;
+            };
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryNoteText"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "save-memory-note": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryRevision"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "undo-memory-revision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UndoInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryRevision"];
                 };
             };
             /** @description Error */

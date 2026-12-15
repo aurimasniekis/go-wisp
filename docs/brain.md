@@ -168,6 +168,7 @@ The `brain` MCP server is bound to the session that calls it.
 | `wake_at(at \| in_minutes \| cron, note)` | Wakes the session later. A timer wakes the session, not the operator; reminders for the operator are the reminders tool's job. |
 | `cancel(id)`, `list_mine()` | Manages what the session holds. |
 | `finish(summary, outcome)` | Ends the job. It is refused while a question is open, and in a job the operator started, until the operator has been told something. `outcome` is `done` (the default) or `failed`, which is refused until the session asked for advice with `stuck`. The summary goes to the items, not to the operator. |
+| `memory_search(words)`, `memory_read(path)`, `remember(text)` | The operator's memory, when it is on ([Memory](memory.md)): search and read its notes, and keep a lasting fact as evidence for the next dream (never a note at once). A `<memory>` block comes before a turn when the memory changed since the session last saw it. |
 | `stuck(problem, tried)` | Advice when the session is about to tell the operator it couldn't do the job (see [Advisor](#advisor)). |
 | `start_worker(goal, attachments)`, `worker_status`, `worker_read(history)`, `worker_send(text, attachments)`, `decide_permission(permission, allow, always)`, `worker_stop` | The session's workers (see [Workers](#workers)), when serve runs them. A session sees and drives only its own. `attachments` copies the operator's files into the worker's `attachments/`, at the start or later. |
 | `attachment(id)` | A file the operator sent ([gateways.md](gateways.md#files)): an image (up to 5 MiB) as an image, a text file (up to 200 KiB) as text, anything else described, for a worker. Only the session's operator's files. |
@@ -354,6 +355,7 @@ Everything the brain does becomes an item in the same list as the Front's (see [
 | `brain.end` | The session ended: summary, outcome (`failed` when it says so), whether it ended by itself, turns, cost. |
 | `brain.restored` | A stored session came back after a restart: its state, and whether its last turn was cut or its workers stopped. |
 | `brain.problem` | Something failed: a turn error, a refused tool call, MCP servers that did not connect. |
+| `brain.remember` | The session called `remember`: the fact, evidence for the next dream ([Memory](memory.md)). |
 | `brain.advice` | The session called `stuck`: the problem, the advice or why there is none, the cost, the notes withdrawn. |
 | `brain.worker` | A worker started (with its goal), ended a turn, waits on a dialog, asks or was answered a permission, or ended. `worker` is its id, which names its recording. |
 

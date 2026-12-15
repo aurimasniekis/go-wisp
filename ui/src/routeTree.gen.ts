@@ -21,6 +21,7 @@ import { Route as FeedbackRouteImport } from './routes/feedback'
 import { Route as FrontRouteImport } from './routes/front'
 import { Route as HealthRouteImport } from './routes/health'
 import { Route as McpServersRouteImport } from './routes/mcp-servers'
+import { Route as MemoryRouteImport } from './routes/memory'
 import { Route as OperatorsRouteImport } from './routes/operators'
 import { Route as PersonasRouteImport } from './routes/personas'
 import { Route as PhrasesRouteImport } from './routes/phrases'
@@ -102,6 +103,11 @@ const HealthRoute = HealthRouteImport.update({
 const McpServersRoute = McpServersRouteImport.update({
   id: '/mcp-servers',
   path: '/mcp-servers',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MemoryRoute = MemoryRouteImport.update({
+  id: '/memory',
+  path: '/memory',
   getParentRoute: () => rootRouteImport,
 } as any)
 const OperatorsRoute = OperatorsRouteImport.update({
@@ -229,6 +235,7 @@ export interface FileRoutesByFullPath {
   '/front': typeof FrontRoute
   '/health': typeof HealthRoute
   '/mcp-servers': typeof McpServersRoute
+  '/memory': typeof MemoryRoute
   '/operators': typeof OperatorsRoute
   '/personas': typeof PersonasRoute
   '/phrases': typeof PhrasesRoute
@@ -265,6 +272,7 @@ export interface FileRoutesByTo {
   '/front': typeof FrontRoute
   '/health': typeof HealthRoute
   '/mcp-servers': typeof McpServersRoute
+  '/memory': typeof MemoryRoute
   '/operators': typeof OperatorsRoute
   '/personas': typeof PersonasRoute
   '/phrases': typeof PhrasesRoute
@@ -302,6 +310,7 @@ export interface FileRoutesById {
   '/front': typeof FrontRoute
   '/health': typeof HealthRoute
   '/mcp-servers': typeof McpServersRoute
+  '/memory': typeof MemoryRoute
   '/operators': typeof OperatorsRoute
   '/personas': typeof PersonasRoute
   '/phrases': typeof PhrasesRoute
@@ -340,6 +349,7 @@ export interface FileRouteTypes {
     | '/front'
     | '/health'
     | '/mcp-servers'
+    | '/memory'
     | '/operators'
     | '/personas'
     | '/phrases'
@@ -376,6 +386,7 @@ export interface FileRouteTypes {
     | '/front'
     | '/health'
     | '/mcp-servers'
+    | '/memory'
     | '/operators'
     | '/personas'
     | '/phrases'
@@ -412,6 +423,7 @@ export interface FileRouteTypes {
     | '/front'
     | '/health'
     | '/mcp-servers'
+    | '/memory'
     | '/operators'
     | '/personas'
     | '/phrases'
@@ -449,6 +461,7 @@ export interface RootRouteChildren {
   FrontRoute: typeof FrontRoute
   HealthRoute: typeof HealthRoute
   McpServersRoute: typeof McpServersRoute
+  MemoryRoute: typeof MemoryRoute
   OperatorsRoute: typeof OperatorsRoute
   PersonasRoute: typeof PersonasRoute
   PhrasesRoute: typeof PhrasesRoute
@@ -557,6 +570,13 @@ declare module '@tanstack/react-router' {
       path: '/mcp-servers'
       fullPath: '/mcp-servers'
       preLoaderRoute: typeof McpServersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/memory': {
+      id: '/memory'
+      path: '/memory'
+      fullPath: '/memory'
+      preLoaderRoute: typeof MemoryRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/operators': {
@@ -729,6 +749,7 @@ const rootRouteChildren: RootRouteChildren = {
   FrontRoute: FrontRoute,
   HealthRoute: HealthRoute,
   McpServersRoute: McpServersRoute,
+  MemoryRoute: MemoryRoute,
   OperatorsRoute: OperatorsRoute,
   PersonasRoute: PersonasRoute,
   PhrasesRoute: PhrasesRoute,

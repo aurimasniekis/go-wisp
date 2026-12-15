@@ -162,9 +162,17 @@ type Config struct {
 	Start    StartFunc
 	// Sink receives the items; trace.Discard when nil.
 	Sink trace.Sink
+	// Memory is the operator's memory (docs/memory.md); nil for none.
+	Memory Memory
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 	Log *slog.Logger
+}
+
+// Memory is the operator's memory as the Front reads it: the memory block
+// and the revision it shows. *memory.Reader implements it.
+type Memory interface {
+	Prompt(ctx context.Context) (text, rev string, err error)
 }
 
 // Front is one operator's Front. Handle is safe for concurrent use; turns
@@ -203,6 +211,8 @@ type Front struct {
 	recent  []recapLine
 	restart string
 	recap   bool
+	// memRev is the memory revision the session last saw.
+	memRev string
 }
 
 // New returns a Front. The session starts with the first turn.
@@ -361,7 +371,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 	}
 	env.live, env.started = f.pendingLive, f.receipts
 	f.pendingLive, f.receipts = nil, nil
-	text := recap + env.render()
+	text := f.memory(ctx) + recap + env.render()
 	var causes []string
 	for _, id := range t.order {
 		causes = append(causes, t.cause[id])
@@ -381,7 +391,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 			env.status, f.shown = f.status, maps.Clone(f.status)
 		}
 		env.live, f.pendingLive = f.pendingLive, nil
-		text = f.takeRecap() + env.render()
+		text = f.memory(ctx) + f.takeRecap() + env.render()
 		f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.turn",
 			Data: map[string]any{"envelope": text, "retry": true}})
 		ans, err = f.session.Turn(ctx, text)
@@ -566,7 +576,7 @@ func (f *Front) ensureSession(ctx context.Context) error {
 			said[l.source] = l.said
 		}
 	}
-	f.shown, f.pendingLive = nil, nil
+	f.shown, f.pendingLive, f.memRev = nil, nil, ""
 	for _, src := range slices.Sorted(maps.Keys(f.live)) {
 		if f.live[src] {
 			f.pendingLive = append(f.pendingLive, liveLine{source: src, active: true, said: said[src]})
@@ -989,4 +999,25 @@ func (f *Front) formProblems(t *turn, blocks []Block) []string {
 		}
 	}
 	return out
+}
+
+// memory returns the memory block for the next turn: on a session's first
+// turn and whenever the memory changed since. f.mu is held.
+func (f *Front) memory(ctx context.Context) string {
+	if f.cfg.Memory == nil {
+		return ""
+	}
+	text, rev, err := f.cfg.Memory.Prompt(ctx)
+	if err != nil {
+		f.cfg.Log.Warn("front.memory", "err", err)
+		return ""
+	}
+	if rev == f.memRev {
+		return ""
+	}
+	f.memRev = rev
+	if text == "" {
+		return ""
+	}
+	return "<memory>\n" + body(text) + "\n</memory>\n"
 }

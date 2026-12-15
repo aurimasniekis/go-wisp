@@ -27,6 +27,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/config"
 	"github.com/aurimasniekis/go-wisp/internal/feedback"
 	"github.com/aurimasniekis/go-wisp/internal/mcpcheck"
+	"github.com/aurimasniekis/go-wisp/internal/memory"
 	"github.com/aurimasniekis/go-wisp/internal/playground"
 	"github.com/aurimasniekis/go-wisp/internal/prompts"
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
@@ -135,8 +136,11 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	d.MCP = mcpcheck.New(mcpcheck.Config{DB: conn, Lookup: lookup, Log: log})
 	liveItems := trace.NewDBSink(conn, log)
 	defer liveItems.Close()
+	if d.Memory, err = memory.New(memory.Config{DB: conn, Log: log.With("component", "memory")}); err != nil {
+		return err
+	}
 	tg, lm, stopTelegram := startTelegram(ctx, telegramParts{DB: conn, DataDir: dataDir, LibDir: *libDir, Lookup: lookup,
-		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Files: d.Attachments, Items: metrics.Items(liveItems), ServiceTools: serviceTools(d.MCP), Bus: bus, Log: log})
+		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Files: d.Attachments, Items: metrics.Items(liveItems), ServiceTools: serviceTools(d.MCP), Bus: bus, Memory: d.Memory, Log: log})
 	defer stopTelegram()
 	d.Telegram, d.Live = tg, lm
 	d.Chats = map[string]*webchat.Gateway{webchat.Source: webchat.New("web"), webchat.APISource: webchat.New("api")}
@@ -154,6 +158,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	go d.SignIn.FollowAccounts(ctx, 2*time.Second)
 	go keepSignIn(ctx, d.SignIn, bus, log)
 	go keepConversations(ctx, conn, d.Workers, d.Attachments, d.Audit, log)
+	go keepMemory(ctx, conn, d.Memory, log)
 	if n, err := d.SignIn.Accounts.Count(ctx); err == nil && n == 0 {
 		log.Warn("there is no account yet: add one with wisp account add <username>")
 	}
@@ -162,7 +167,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		items := trace.NewDBSink(conn, log)
 		defer items.Close()
 		d.Playground = playground.New(playground.Config{DB: conn, Items: items, Attachments: d.Attachments, Lookup: lookup, Voice: vp.Holder,
-			Workers: brainWorkers(d.Workers), Log: log})
+			Workers: brainWorkers(d.Workers), Memory: d.Memory, Log: log})
 		defer func() { _ = d.Playground.Close() }()
 		go keepPlaygrounds(ctx, d.Playground, bus, log)
 	}

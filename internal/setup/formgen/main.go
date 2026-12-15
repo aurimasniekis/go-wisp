@@ -26,6 +26,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/conversation"
 	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/memory"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/signin"
@@ -143,6 +144,7 @@ var forms = map[string]any{
 	"settings/" + setup.SettingsVoice:    voice.Settings{},
 	"settings/" + setup.SettingsTelegram: telegram.Settings{},
 	"settings/" + setup.SettingsSignIn:   signin.Settings{},
+	"settings/" + setup.SettingsMemory:   memory.Settings{},
 }
 
 var durationType = reflect.TypeFor[time.Duration]()

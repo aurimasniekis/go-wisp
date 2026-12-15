@@ -24,6 +24,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/conversation"
 	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/memory"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/status"
 	"github.com/aurimasniekis/go-wisp/internal/store"
@@ -47,7 +48,10 @@ type Config struct {
 	// Attachments are the files operators send, for the brain's
 	// attachment tool; nil gives it none.
 	Attachments brain.Attachments
-	Log         *slog.Logger
+	// Memory keeps the operators' memory: a playground reads it, and what
+	// is said there never goes into it. Nil gives it none.
+	Memory *memory.Service
+	Log    *slog.Logger
 }
 
 // Manager keeps one playground assistant running per operator, started with
@@ -320,7 +324,7 @@ func (m *Manager) rebuild(ctx context.Context, operator, why string) (*Run, erro
 	}
 	r := &Run{operator: operator, voice: m.cfg.Voice, tracker: tr, started: time.Now(), live: map[string]bool{}, sts: map[string]string{}, st: front.Status{}, log: l}
 	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: brainTap{next: tr, log: l}, Brain: m.brains[operator],
-		Deliver: r.delivered, Lookup: m.cfg.Lookup, KeepSession: true, Workers: m.cfg.Workers, Attachments: m.cfg.Attachments, Log: m.cfg.Log})
+		Deliver: r.delivered, Lookup: m.cfg.Lookup, KeepSession: true, Workers: m.cfg.Workers, Attachments: m.cfg.Attachments, Memory: m.cfg.Memory, Log: m.cfg.Log})
 	if err != nil {
 		tr.Close()
 		l.add(Event{At: time.Now(), Kind: "error", Cause: "clear", Error: "the playground did not start: " + err.Error(),
