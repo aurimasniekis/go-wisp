@@ -8,6 +8,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- Workers asked the operator about every tool call (a web search, each page fetched), and one started inside a project stopped at Claude Code's "Allow external CLAUDE.md file imports?" dialog. Workers now run in auto mode, where Claude Code's classifier allows what fits the job and only the rest is asked, and the CLAUDE.md files in the folders above a worker's are excluded.
 - A brain session that finished was saved as still running, so the next restart woke it again to redo its turn, at a full turn's cost. Its state is now saved when its run ends.
 - A restart no longer fills Conversations with empty brain conversations: restoring a saved session (and other brain bookkeeping) joins its thread's open conversation but starts none. A migration deletes the empty ones already made.
 - Pulse creds pasted into the Secrets page lost their line breaks, and the feed failed with "expected 3 chunks". Wisp now rebuilds the creds from their JWT and seed (line breaks lost or CRLF, or base64), and pasting text with line breaks into a secret's value keeps them.

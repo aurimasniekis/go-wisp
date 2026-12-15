@@ -119,17 +119,20 @@ func TestStartRecordsAndFinishes(t *testing.T) {
 		t.Fatalf("labels = %v", term.Labels)
 	}
 
-	// The settings: edits accepted, the rule allowed, the hook wired.
+	// The settings: auto mode, the rule allowed, the hook wired, the memory above left out.
 	b, err := os.ReadFile(filepath.Join(r.m.cfg.Dir, "workers", in.ID, "config", "launch", "settings.json"))
 	if err != nil {
 		matches, _ := filepath.Glob(filepath.Join(r.m.cfg.Dir, "workers", in.ID, "config", "*", "*"))
 		t.Fatalf("settings: %v (have %v)", err, matches)
 	}
 	s := string(b)
-	for _, want := range []string{`"acceptEdits"`, `Bash(go test:*)`, `PermissionRequest`, `/usr/local/bin/wisp hook`} {
+	for _, want := range []string{`"auto"`, `Bash(go test:*)`, `PermissionRequest`, `/usr/local/bin/wisp hook`, `claudeMdExcludes`} {
 		if !strings.Contains(s, want) {
 			t.Errorf("settings lack %s:\n%s", want, s)
 		}
+	}
+	if user, err := os.ReadFile(filepath.Join(r.m.cfg.Dir, "workers", in.ID, "config", "settings.json")); err != nil || !strings.Contains(string(user), "skipAutoPermissionPrompt") {
+		t.Errorf("the user settings don't skip the auto mode notice (%v):\n%s", err, user)
 	}
 	if strings.Contains(s, "sk-test") || strings.Contains(s, hooks.EnvToken) {
 		t.Fatal("a secret is in the settings")
@@ -564,5 +567,19 @@ func TestStartWithFiles(t *testing.T) {
 	}
 	if _, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "x", Files: []File{{Name: "a", Path: filepath.Join(t.TempDir(), "missing")}}}); err == nil {
 		t.Fatal("a missing file: no error")
+	}
+}
+
+// TestAncestorMemory: the memory files above a worker's folder are listed
+// for claudeMdExcludes, its own are not.
+func TestAncestorMemory(t *testing.T) {
+	got := ancestorMemory("/srv/data/workers/w1/work")
+	for _, want := range []string{"/srv/data/workers/w1/CLAUDE.md", "/srv/CLAUDE.md", "/CLAUDE.md", "/srv/.claude/rules/**"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("%q misses %s", got, want)
+		}
+	}
+	if slices.Contains(got, "/srv/data/workers/w1/work/CLAUDE.md") {
+		t.Error("the worker's own CLAUDE.md is excluded")
 	}
 }

@@ -660,7 +660,20 @@ func (m *Manager) launch(id, dir string, allowRules []string, servers settings.P
 	p := settings.Unattended([]string{dir}, settings.DenyTerminalPrompts())
 	s := p.Session
 	s.Permissions.DenyInsteadOfPrompting = new(false) // the hook asks instead
-	s.Permissions.DefaultMode = settings.ModeAcceptEdits
+	// Auto mode: a classifier allows what fits the goal; only what it
+	// can't settle reaches the operator through the hook.
+	s.Permissions.DefaultMode = settings.ModeAuto
+	p.User.Settings = &settings.Settings{SkipAutoPermissionPrompt: new(true)}
+	// The folders above the worker's are the server's, not the job's: their
+	// CLAUDE.md files (and their imports, which wait at a dialog) are left out.
+	excludes, err := json.Marshal(ancestorMemory(dir))
+	if err != nil {
+		return settings.Launch{}, nil, fmt.Errorf("worker: %w", err)
+	}
+	if s.Extra == nil {
+		s.Extra = map[string]json.RawMessage{}
+	}
+	s.Extra["claudeMdExcludes"] = excludes
 	allow := []string{}
 	for _, r := range allowRules {
 		s.Permissions.Allow = append(s.Permissions.Allow, settings.PermissionRule(r))
@@ -989,4 +1002,17 @@ func (m *Manager) Decide(id, permission string, allow, always bool) error {
 	m.mu.Unlock()
 	r.ch <- decision{allow: allow, always: always && allow}
 	return nil
+}
+
+// ancestorMemory lists the memory files Claude Code would load from the
+// folders above dir, for claudeMdExcludes.
+func ancestorMemory(dir string) []string {
+	var out []string
+	for d := filepath.Dir(filepath.Clean(dir)); ; d = filepath.Dir(d) {
+		out = append(out, filepath.Join(d, "CLAUDE.md"), filepath.Join(d, "CLAUDE.local.md"),
+			filepath.Join(d, ".claude", "CLAUDE.md"), filepath.Join(d, ".claude", "rules", "**"))
+		if filepath.Dir(d) == d {
+			return out
+		}
+	}
 }

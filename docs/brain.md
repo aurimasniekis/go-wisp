@@ -348,7 +348,7 @@ brain:
     - {id: leaving, state: home.away, cond: "= true", description: "Check the windows are closed."}
   workers:                     # read at each worker's start: a change applies to the next one
     repos: {wisp: /srv/src/go-wisp}   # what a session may name: cloned if git, copied otherwise
-    allow: ["Bash(go test:*)"]        # rules every worker gets; the rest asks the operator
+    allow: ["Bash(go test:*)"]        # rules every worker gets; auto mode settles the rest, or asks the operator
     model: claude-opus-5-5            # the workers' model (the default); an alias or a full id
 
 mcp:                           # the operator's MCP servers, by name
@@ -411,9 +411,11 @@ The brain's sessions stay headless; only workers are interactive.
   launch like the hook token, never in the terminal's environment or a settings file. A server whose secret is not
   set is left out with a warning.
 - **Settings.** Rendered per job (go-x `claude/settings`, under `<data>/workers/<worker>/config`): the directory
-  trusted, edits in it accepted (`acceptEdits`), the rules every worker gets (`workers.allow`, such as
-  `Bash(go test:*)`), its launch files protected from edits, and `AskUserQuestion` and plan mode denied, so a
-  question ends the turn in plain text. Everything else goes to the PermissionRequest hook. The credential is the
+  trusted, **auto mode** (Claude Code's classifier allows what fits the job, without its one-time notice), the
+  rules every worker gets (`workers.allow`, such as `Bash(go test:*)`), its launch files protected from edits, and
+  `AskUserQuestion` and plan mode denied, so a question ends the turn in plain text. What the classifier can't settle
+  goes to the PermissionRequest hook. The memory files in the folders above the worker's (CLAUDE.md, CLAUDE.local.md,
+  .claude/rules) are excluded (`claudeMdExcludes`): they are the server's, and their imports would wait at a dialog. The credential is the
   brain's (`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`) and reaches Claude Code only through the launch
   shim, never the terminal's environment or argv.
 - **Status.** Claude Code's terminal status (OSC 7501: working, idle, blocked) and its PermissionRequest hook (go-x
