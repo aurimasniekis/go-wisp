@@ -230,6 +230,9 @@ the document; keys a form doesn't know are kept.
 - Rolling back publishes an old body as a new version, and any two versions can be diffed.
 - Every Front and brain turn item records the prompt version it ran with, so feedback can be traced to the exact
   text.
+- **Built-in updates:** when `wisp serve` starts, a Front or brain prompt whose latest version is an earlier
+  built-in text, unedited (its hash is in `front.PastPrompts` or `brain.PastPrompts`) and with no draft open,
+  gets this binary's built-in published as its next version. Edited and custom prompts are never replaced.
 
 **Seeding:**
 

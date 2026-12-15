@@ -75,6 +75,11 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	feed := changefeed.NewRecorder(bus)
 	d := &api.Deps{DB: conn, Config: config.New(conn, feed, setup.Checker()), Prompts: prompts.New(conn, feed),
 		Feedback: feedback.NewStore(conn, feed), Bus: bus, Log: log, Version: version, Kinds: setup.Kinds}
+	if up, err := setup.UpgradeBuiltins(ctx, d.Prompts, "setup"); err != nil {
+		log.Warn("prompts: update the built-ins", "err", err)
+	} else if len(up) > 0 {
+		log.Info("prompts: built-in prompts updated", "prompts", up)
+	}
 
 	devKEK := ""
 	if *dev {

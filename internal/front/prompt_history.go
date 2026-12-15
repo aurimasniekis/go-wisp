@@ -1,0 +1,13 @@
+package front
+
+// PastPrompts are the SHA-256s of every built-in prompt template so far,
+// the current one last. A stored prompt with one of these texts is an
+// unedited built-in, which setup.UpgradeBuiltins replaces with the current
+// one. Changing prompt.md means adding its new hash (the test says which).
+var PastPrompts = []string{
+	"c84b23acc6b17df5487f3dc904f010f868a0b51597e51a37e99d882226018d37",
+	"d64961b4e1176121e50bf3df51b1b5b835162a55bfb3ca651addc058d2dad840",
+	"f0ea48ee44640b01ef43b275e058ccd4122b6f8ea0ac4587dfbe37480245aa0b",
+	"47fb296cbc6dd951b190cb176c7946bc5f210277fa9640ba1f2f3ced230a2093",
+	"9d908f70663a04ed8e7abe2e1161748f822c5e7681ca4decd27a7276d07d1f22",
+}

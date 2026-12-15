@@ -1,0 +1,9 @@
+package brain
+
+// PastPrompts are the SHA-256s of every built-in brain prompt so far, the
+// current one last (see front.PastPrompts).
+var PastPrompts = []string{
+	"40cc22eecc165bb26e8573d70c0fa9eb5242d24254dccb3f9ab1b3c336199ce9",
+	"45e271a09efdf35820721992c4d197859b126f0910855d2142fc575514c851d8",
+	"4d197abe6500fbc8608d22ffde040060599b62a34a8cf12eac2a08faf536332f",
+}

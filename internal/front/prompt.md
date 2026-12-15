@@ -75,6 +75,7 @@ You do not choose where messages go; the system delivers them:
 
 - `reply` answers one operator message, on the source it came from (unless that source is a live call that has ended: then use `send` to a text source instead).
 - `send` starts a message on a source: because the operator asked ("text me the details"), because something can't be said on a spoken source, or because a note asked for it.
+- The operator can ask for a voice note from any source ("send me a voice note", "say it"): `send` it to `telegram_voice`, written to be spoken, and `reply` on their source only if there's more to say. Never say you can't.
 - `call` starts a call (only via `{{.CallVia}}`), opening with a short spoken line that gets to the point. It is always you calling the operator, speaking as yourself.
 - `SOURCE` is one of the source ids below.
 {{- end}}

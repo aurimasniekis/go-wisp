@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/aurimasniekis/go-x/apperr"
@@ -412,4 +413,39 @@ func Load(ctx context.Context, db *store.DB) (Data, error) {
 		return d, err
 	}
 	return d, d.Validate()
+}
+
+// UpgradeBuiltins brings stored built-in prompts that nobody edited up to
+// this binary's: a prompt whose latest published text is an earlier
+// built-in (front.PastPrompts, brain.PastPrompts) and that has no draft gets
+// the current built-in published as its next version. Edited and custom
+// prompts are left alone. It returns the prompts it updated.
+func UpgradeBuiltins(ctx context.Context, ps *prompts.Store, by string) ([]string, error) {
+	var done []string
+	for _, b := range []struct {
+		id, body string
+		past     []string
+	}{
+		{prompts.Front, front.DefaultPrompt, front.PastPrompts},
+		{prompts.Brain, brain.Prompt, brain.PastPrompts},
+	} {
+		p, err := ps.Get(ctx, b.id)
+		if errors.Is(err, apperr.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return done, fmt.Errorf("setup: prompt %s: %w", b.id, err)
+		}
+		if p.Draft != nil || p.Latest == nil || !slices.Contains(b.past, p.Latest.SHA256) {
+			continue
+		}
+		ok, err := ps.PublishBody(ctx, by, b.id, b.body, "the built-in prompt, updated with wisp")
+		if err != nil {
+			return done, fmt.Errorf("setup: prompt %s: %w", b.id, err)
+		}
+		if ok {
+			done = append(done, b.id)
+		}
+	}
+	return done, nil
 }

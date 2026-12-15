@@ -20,6 +20,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Built-in prompts follow wisp: at start, a Front or brain prompt nobody edited (its text is an earlier built-in)
+  gets the current built-in as its next version; edited and custom prompts are left alone.
+- The Front can send a voice note from any source when the operator asks for one: `send` to `telegram_voice`.
 - Deepgram speech to text ([docs/voice.md](docs/voice.md)), with go-x `deepgram`: live for calls and batch for
   voice notes; provider `deepgram`, a natural fallback for ElevenLabs' Scribe.
 - ElevenLabs speech ([docs/voice.md](docs/voice.md)), with go-x `elevenlabs`: text to speech for calls
