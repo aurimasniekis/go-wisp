@@ -11,7 +11,7 @@ import { ErrorAlert } from '@/components/ErrorAlert'
 import { FeedbackForm } from '@/components/feedback/FeedbackForm'
 import { PageHeader } from '@/components/PageHeader'
 import { labelOptions } from '@/lib/feedback'
-import { fmtCost, fmtDateTime, fmtMs, fmtTime, shortId } from '@/lib/format'
+import { fmtCost, fmtDateTime, fmtMs, fmtTime } from '@/lib/format'
 import { describe, toolName } from '@/lib/items'
 import { buildTimeline } from '@/lib/timeline'
 
@@ -237,10 +237,19 @@ function failed(i: Item): boolean {
   return i.type === 'brain.problem' || d.is_error === true || (i.type === 'brain.turn_end' && !!str(d.error)) || (i.type === 'brain.advice' && !!str(d.error))
 }
 
+/**
+ * When a step happened: a tool call's item is written when its turn ends, so the call's own `at` (when the model
+ * asked for it) says when it ran.
+ */
+function stepAt(i: Item): number {
+  const at = i.type === 'brain.tool_call' ? Date.parse(str(dataOf(i).at)) : NaN
+  return Number.isNaN(at) ? Date.parse(i.ts) : at
+}
+
 /** Every step of the session in order: when, how long after the start, what, how long it took. */
 function Steps({ items, started }: { items: Item[]; started: string }) {
   const t0 = Date.parse(started)
-  const steps = items.filter((i) => STEP_TYPES.has(i.type))
+  const steps = useMemo(() => items.filter((i) => STEP_TYPES.has(i.type)).map((i) => ({ i, at: stepAt(i) })).sort((a, b) => a.at - b.at), [items])
   const [open, setOpen] = useState<string | null>(null)
   if (steps.length === 0) return <Text size="sm" c="dimmed">No steps recorded.</Text>
   return (
@@ -251,7 +260,7 @@ function Steps({ items, started }: { items: Item[]; started: string }) {
             <Table.Tr><Table.Th w={80}>Time</Table.Th><Table.Th w={70}>After</Table.Th><Table.Th w={90}>Step</Table.Th><Table.Th>What</Table.Th><Table.Th w={80}>Took</Table.Th></Table.Tr>
           </Table.Thead>
           <Table.Tbody>
-            {steps.map((i) => {
+            {steps.map(({ i, at }) => {
               const k = KIND[i.type] ?? { label: i.type, color: 'gray' }
               const { title, text } = describe(i)
               const ms = took(i)
@@ -259,8 +268,8 @@ function Steps({ items, started }: { items: Item[]; started: string }) {
               const shown = open === i.id
               return [
                 <Table.Tr key={i.id} id={`step-${i.id}`} style={{ cursor: 'pointer' }} onClick={() => setOpen(shown ? null : i.id)}>
-                  <Table.Td><Tooltip label={fmtDateTime(i.ts)}><Text size="xs" className="mono">{fmtTime(i.ts)}</Text></Tooltip></Table.Td>
-                  <Table.Td><Text size="xs" c="dimmed">+{fmtMs(Math.max(0, Date.parse(i.ts) - t0))}</Text></Table.Td>
+                  <Table.Td><Tooltip label={fmtDateTime(at)}><Text size="xs" className="mono">{fmtTime(at)}</Text></Tooltip></Table.Td>
+                  <Table.Td><Text size="xs" c="dimmed">+{fmtMs(Math.max(0, at - t0))}</Text></Table.Td>
                   <Table.Td><Badge size="xs" variant="light" color={bad ? 'urgent' : k.color}>{k.label}</Badge></Table.Td>
                   <Table.Td>
                     <Text size="xs" fw={500} c={bad ? 'urgent.4' : undefined} lineClamp={1}>{title}</Text>
@@ -278,7 +287,7 @@ function Steps({ items, started }: { items: Item[]; started: string }) {
           </Table.Tbody>
         </Table>
       </Table.ScrollContainer>
-      {steps.length > 0 && <Text size="xs" c="dimmed" p="xs">Click a step for its full record. {shortId(steps[0].id)} … {shortId(steps[steps.length - 1].id)}</Text>}
+      {steps.length > 0 && <Text size="xs" c="dimmed" p="xs">Click a step for its full record. {steps.length} steps.</Text>}
     </Card>
   )
 }

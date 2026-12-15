@@ -99,8 +99,9 @@ describe('brain session page', () => {
           item('i1', 'brain.session', t0, { purpose: 'remind about the parcel', origin: 'front' }, ''),
           item('i2', 'brain.wake', t0 + 100, { origin: 'front', text: 'remind me when I leave' }, ''),
           item('i3', 'brain.turn', t0 + 200, { wakes: 1 }),
-          item('i4', 'brain.tool_call', t0 + 1000, { name: 'mcp__brain__watch_state', input: {}, output: 'w1', duration_ms: 42 }),
-          item('i5', 'brain.tool_call', t0 + 2000, { name: 'mcp__Orbit__find_items', input: {}, output: 'boom', is_error: true, duration_ms: 1500 }),
+          // Written when the turn ended, run when their at says.
+          item('i4', 'brain.tool_call', t0 + 9000, { name: 'mcp__brain__watch_state', input: {}, output: 'w1', at: iso(t0 + 1000), duration_ms: 42 }),
+          item('i5', 'brain.tool_call', t0 + 9000, { name: 'mcp__Orbit__find_items', input: {}, output: 'boom', is_error: true, at: iso(t0 + 2000), duration_ms: 1500 }),
           item('i6', 'brain.turn_end', t0 + 9000, { error: '', result: { cost_usd: 0.02, duration: 8.8e9 } }),
         ],
         live: session,
