@@ -141,14 +141,18 @@ function SecretDialog({ dialog, onClose }: { dialog: Exclude<Dialog, { mode: 'de
               <Text size="xs" c="dimmed">Kept exactly as the file has it. Sealed on the server and never shown again.</Text>
             </Stack>
           ) : (
-            <Group gap="xs" align="flex-end" wrap="nowrap">
-              <PasswordInput label={editing ? 'New value' : 'Value'} required={!editing} value={value} leftSection={<IconKey size={14} />} style={{ flex: 1 }}
-                autoComplete="new-password" spellCheck={false} onChange={(e) => setValue(e.currentTarget.value)}
-                description={editing ? `Leave empty to keep version ${editing.version}; a new value rotates it.` : 'Sealed on the server and never shown again. For a file (a .creds, a key), load it.'} />
-              <FileButton onChange={(f) => void load(f)}>
-                {(props) => <Button {...props} variant="default" leftSection={<IconFileUpload size={14} />}>Load from file</Button>}
-              </FileButton>
-            </Group>
+            <Stack gap={4}>
+              <PasswordInput label={editing ? 'New value' : 'Value'} required={!editing} value={value} leftSection={<IconKey size={14} />}
+                autoComplete="new-password" spellCheck={false} onChange={(e) => setValue(e.currentTarget.value)} />
+              <Group gap="xs" justify="space-between" align="flex-start" wrap="nowrap">
+                <Text size="xs" c="dimmed">
+                  {editing ? `Leave empty to keep version ${editing.version}; a new value rotates it.` : 'Sealed on the server and never shown again.'}
+                </Text>
+                <FileButton onChange={(f) => void load(f)}>
+                  {(props) => <Button {...props} variant="subtle" size="compact-xs" leftSection={<IconFileUpload size={12} />} style={{ flexShrink: 0 }}>Load from file</Button>}
+                </FileButton>
+              </Group>
+            </Stack>
           )}
           <ProblemAlert error={save.error} onReload={editing ? close : undefined} />
           <Group justify="flex-end" gap="xs">
