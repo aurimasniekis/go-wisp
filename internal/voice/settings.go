@@ -7,11 +7,13 @@ package voice
 import (
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"sync"
 	"time"
 
+	"github.com/aurimasniekis/go-x/audio"
 	"github.com/aurimasniekis/go-x/speech"
 )
 
@@ -61,6 +63,10 @@ type TTS struct {
 	LineModel string `yaml:"line_model,omitempty" json:"line_model,omitempty"`
 	// Rate is the sample rate lines are made at; 0 means DefaultRate.
 	Rate int `yaml:"rate,omitempty" json:"rate,omitempty"`
+	// Volume is the loudness spoken audio is played and sent at, in percent
+	// of how it was made (1–200); 0 means 100. Stored lines keep the made
+	// audio, so a change applies to them too.
+	Volume int `yaml:"volume,omitempty" json:"volume,omitempty"`
 	// Settings are the provider's voice settings (stability, similarity,
 	// style, speed, …).
 	Settings map[string]float64 `yaml:"settings,omitempty" json:"settings,omitempty"`
@@ -107,6 +113,9 @@ func (s Settings) Validate() error {
 		if t.Rate < 0 {
 			errs = append(errs, fmt.Errorf("voice: tts: rate %d is negative", t.Rate))
 		}
+		if t.Volume < 0 || t.Volume > 200 {
+			errs = append(errs, fmt.Errorf("voice: tts: volume %d%% is not between 1 and 200", t.Volume))
+		}
 	}
 	for st, side := s.STT, "stt"; st.Provider != ""; side += ".fallback" {
 		if _, ok := SecretName(st.Key); !ok {
@@ -123,6 +132,28 @@ func (s Settings) Validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// Gain is the factor spoken audio is scaled by (TTS.Volume).
+func (s Settings) Gain() float64 {
+	if s.TTS.Volume <= 0 {
+		return 1
+	}
+	return float64(s.TTS.Volume) / 100
+}
+
+// Louder returns p scaled by gain, clipped to 16 bits; p itself when the
+// gain is 1.
+func Louder(p audio.PCM, gain float64) audio.PCM {
+	if gain == 1 || len(p.Samples) == 0 {
+		return p
+	}
+	out := make([]int16, len(p.Samples))
+	for i, v := range p.Samples {
+		out[i] = int16(max(math.MinInt16, min(math.MaxInt16, math.Round(float64(v)*gain))))
+	}
+	p.Samples = out
+	return p
 }
 
 // SystemLine returns the text of a system line.

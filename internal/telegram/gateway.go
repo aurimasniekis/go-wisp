@@ -493,7 +493,7 @@ func (g *Gateway) sendVoice(ctx context.Context, op persona.Operator, turn, text
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrNoVoiceNotes, err)
 	}
-	vn, err := oggopus.EncodeVoiceNote(sp.Line.Audio)
+	vn, err := oggopus.EncodeVoiceNote(voice.Louder(sp.Line.Audio, svc.Settings().Gain()))
 	if err != nil {
 		return fmt.Errorf("telegram: encode the voice note: %w", err)
 	}

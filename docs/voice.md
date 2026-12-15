@@ -33,6 +33,7 @@ voice:
     model: eleven_v4_turbo         # streaming (calls); audio tags work
     line_model: eleven_v4          # whole lines (voice notes)
     settings: {stability: 0.5, similarity: 0.75, style: 0, speed: 1}   # Flash and Multilingual only; v3 and v4 ignore them
+    volume: 70                     # percent (1–200, default 100): calls and voice notes; stored lines too
   stt:
     provider: elevenlabs
     key: ${ELEVENLABS_API_KEY}

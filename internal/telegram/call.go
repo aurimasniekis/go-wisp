@@ -537,6 +537,9 @@ func (c *call) play(p audio.PCM) {
 	if p.Rate != CallRate {
 		p = p.Resample(CallRate)
 	}
+	if svc := c.g.cfg.Voice.Get(); svc != nil {
+		p = voice.Louder(p, svc.Settings().Gain())
+	}
 	c.mu.Lock()
 	c.queue = append(c.queue, p.Samples...)
 	c.mu.Unlock()

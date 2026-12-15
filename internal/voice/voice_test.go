@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -434,5 +435,28 @@ func TestListLines(t *testing.T) {
 	}
 	if err := f.lines.Delete(ctx, got[0].ID); !errors.Is(err, voice.ErrNotFound) {
 		t.Fatalf("second delete = %v", err)
+	}
+}
+
+func TestLouder(t *testing.T) {
+	p := audio.PCM{Rate: 16000, Samples: []int16{1000, -1000, 30000, -30000}}
+	if got := voice.Louder(p, 0.5).Samples; !slices.Equal(got, []int16{500, -500, 15000, -15000}) {
+		t.Errorf("half: %v", got)
+	}
+	if got := voice.Louder(p, 2).Samples; !slices.Equal(got, []int16{2000, -2000, 32767, -32768}) {
+		t.Errorf("double, clipped: %v", got)
+	}
+	if p.Samples[0] != 1000 {
+		t.Error("the made audio changed")
+	}
+	if g := (voice.Settings{TTS: voice.TTS{Volume: 60}}).Gain(); g != 0.6 {
+		t.Errorf("gain %v", g)
+	}
+	if g := (voice.Settings{}).Gain(); g != 1 {
+		t.Errorf("default gain %v", g)
+	}
+	bad := voice.Settings{TTS: voice.TTS{Provider: "x", Key: "${K}", Voice: "v", Volume: 300}}
+	if err := bad.Validate(); err == nil {
+		t.Error("volume 300: want an error")
 	}
 }
