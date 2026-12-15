@@ -23,6 +23,12 @@ generated from Conventional Commits by the release workflow.
 - The conversations list could freeze the browser tab, on opening it or a conversation: tables queued a page
   reset on every recomputed row model, which re-rendered them in a loop. Tables have no pages, so that's off.
 
+### Changed
+
+- The Pulse feed follows Pulse over NATS with the operator's own Pulse client (`pulse: {url, creds, api, subject}`),
+  instead of polling its MCP server: events arrive live, state changes are verified with pulsed's signing keys, and
+  the feed starts from each state's latest change. The MCP server stays for lookups.
+
 ### Added
 
 - Workers get the MCP servers ticked **Workers**, their tools allowed but the denied ones, their secrets staged for the launch.

@@ -11,8 +11,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
-	"time"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -225,6 +226,9 @@ func decode(b []byte, v any) error {
 	return dec.Decode(v)
 }
 
+// secretRef is a whole ${NAME} reference.
+var secretRef = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*\}$`)
+
 // Validate reports every inconsistency in d.
 func (d *Data) Validate() error {
 	errs := []error{d.Catalog.Validate(), d.Brain.Validate(), d.MCP.Validate(), d.MCP.Check("the brain settings (mcp)", d.Brain.MCP),
@@ -267,11 +271,14 @@ func (d *Data) Validate() error {
 			o.Persona = DefaultPersona
 		}
 		if p := o.Pulse; p != nil {
-			if err := d.MCP.Check("operator "+o.ID+"'s pulse settings", []string{p.MCP}); err != nil {
-				errs = append(errs, err)
+			if !strings.HasPrefix(p.URL, "tls://") && !strings.HasPrefix(p.URL, "nats://") {
+				errs = append(errs, fmt.Errorf("setup: operator %s: pulse.url %q: Pulse's NATS address, tls://host:4222", o.ID, p.URL))
 			}
-			if p.Every < 0 || p.Every > 0 && p.Every < time.Second {
-				errs = append(errs, fmt.Errorf("setup: operator %s: pulse.every %s: use at least 1s", o.ID, p.Every))
+			if !secretRef.MatchString(p.Creds) {
+				errs = append(errs, fmt.Errorf("setup: operator %s: pulse.creds must be a secret reference, ${NAME}", o.ID))
+			}
+			if !strings.HasPrefix(p.API, "https://") && !strings.HasPrefix(p.API, "http://") {
+				errs = append(errs, fmt.Errorf("setup: operator %s: pulse.api %q: pulsed's address, https://host", o.ID, p.API))
 			}
 		}
 		if o.Telegram != "" {

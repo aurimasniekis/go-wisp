@@ -24,7 +24,6 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/pulsefeed"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
-	"github.com/aurimasniekis/go-wisp/internal/tools"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
 
@@ -196,16 +195,19 @@ func (m *Manager) startLocked(ctx context.Context, d setup.Data, operator string
 	}
 	r.a = a
 	if p := a.Operator.Pulse; p != nil {
-		srv := d.MCP[p.MCP]
-		lookup := m.cfg.Lookup
-		r.feed = pulsefeed.New(pulsefeed.Config{Target: a, Subject: p.Subject, Every: p.Every, Log: m.cfg.Log.With("operator", operator),
-			Dial: func(ctx context.Context) (pulsefeed.Caller, error) {
-				def, err := srv.Resolved(lookup)
-				if err != nil {
-					return nil, err
-				}
-				return tools.Dial(ctx, def, "wisp-pulse-feed")
-			}})
+		lookup, log := m.cfg.Lookup, m.cfg.Log.With("operator", operator)
+		connect := func(ctx context.Context) (pulsefeed.Source, error) {
+			name := strings.TrimSuffix(strings.TrimPrefix(p.Creds, "${"), "}")
+			creds := ""
+			if lookup != nil {
+				creds = lookup(name)
+			}
+			if creds == "" {
+				return nil, fmt.Errorf("the secret %s (pulse.creds) is not set", name)
+			}
+			return pulsefeed.Connect(pulsefeed.NATS{URL: p.URL, Creds: []byte(creds), API: p.API, Name: "wisp-" + operator, Log: log})(ctx)
+		}
+		r.feed = pulsefeed.New(pulsefeed.Config{Target: a, Subject: p.Subject, Log: log, Connect: connect})
 		var fctx context.Context
 		fctx, r.stopFeed = context.WithCancel(context.Background())
 		r.feedDone = make(chan struct{})

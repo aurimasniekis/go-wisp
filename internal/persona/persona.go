@@ -130,16 +130,20 @@ type Operator struct {
 	Pulse *PulseFeed `yaml:"pulse,omitempty" json:"pulse,omitempty"`
 }
 
-// PulseFeed is where an operator's Pulse is read from.
+// PulseFeed is where an operator's Pulse is followed: over NATS, with a
+// Pulse client of their own.
 type PulseFeed struct {
-	// MCP names the server of the setup's mcp section that reads Pulse
-	// with the operator's grants.
-	MCP string `yaml:"mcp" json:"mcp"`
-	// Subject is the events to read, a pattern the grants cover; "evt.>"
-	// when empty.
+	// URL is Pulse's NATS address: tls://pulse.example.com:4222.
+	URL string `yaml:"url" json:"url"`
+	// Creds is the Pulse client's credentials (its .creds file), as a
+	// secret reference: ${PULSE_CREDS}.
+	Creds string `yaml:"creds" json:"creds"`
+	// API is pulsed's HTTPS address, which serves the keys that sign state
+	// changes: https://pulse.example.com.
+	API string `yaml:"api" json:"api"`
+	// Subject is the events to follow, a pattern the client's subscribe
+	// grants cover; "evt.>" when empty. State changes are read from it too.
 	Subject string `yaml:"subject,omitempty" json:"subject,omitempty"`
-	// Every is how often Pulse is read; 5s when zero.
-	Every time.Duration `yaml:"every,omitempty" json:"every,omitempty"`
 }
 
 // Location returns the operator's time zone.

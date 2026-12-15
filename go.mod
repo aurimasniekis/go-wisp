@@ -3,6 +3,7 @@ module github.com/aurimasniekis/go-wisp
 go 1.27.5
 
 require (
+	github.com/aurimasniekis/go-pulse v0.2.1
 	github.com/aurimasniekis/go-x/apperr v0.2.0
 	github.com/aurimasniekis/go-x/audio v0.1.0
 	github.com/aurimasniekis/go-x/audit v0.3.0
@@ -50,6 +51,8 @@ require (
 	github.com/ebitengine/purego v0.11.3
 	github.com/expr-lang/expr v1.18.2
 	github.com/modelcontextprotocol/go-sdk v1.9.1
+	github.com/nats-io/nats-server/v2 v2.15.3
+	github.com/nats-io/nats.go v1.55.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
 	golang.org/x/term v0.49.0
@@ -58,6 +61,7 @@ require (
 )
 
 require (
+	github.com/antithesishq/antithesis-sdk-go v0.9.0-default-no-op // indirect
 	github.com/aurimasniekis/go-x/auth/otp v0.2.0 // indirect
 	github.com/aurimasniekis/go-x/backoff v0.1.0 // indirect
 	github.com/aurimasniekis/go-x/claude/dialog v0.1.0 // indirect
@@ -71,12 +75,18 @@ require (
 	github.com/coder/websocket v1.8.15 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.9 // indirect
+	github.com/google/go-tpm v0.9.8 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
+	github.com/minio/highwayhash v1.0.4 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
+	github.com/nats-io/jwt/v2 v2.8.3 // indirect
+	github.com/nats-io/nkeys v0.4.17 // indirect
+	github.com/nats-io/nuid v1.0.1 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
+	github.com/oklog/ulid/v2 v2.1.2 // indirect
 	github.com/prometheus/common v0.72.0 // indirect
 	github.com/prometheus/procfs v0.22.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect

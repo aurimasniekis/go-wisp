@@ -9,8 +9,8 @@ woken by more than the Front: schedules, Pulse events and state changes, API cal
 belongs to a session, by thread, subscription or worker, goes back to that session.
 
 This document describes it: wakes, the router, sessions, their tools and questions, how the brain joins the
-Front, the items they emit, the sessions kept across restarts, the Pulse feed, and the workers sessions hand code
-and commands to. Pulse over NATS follows (see [Later](#later)).
+Front, the items they emit, the sessions kept across restarts, the Pulse feed (over NATS), and the workers sessions
+hand code and commands to.
 
 ## Why this shape
 
@@ -238,20 +238,33 @@ container's environment only; it is never on a command line, in a log or in an i
 
 ## Pulse
 
-A live assistant reads its operator's Pulse when the operator has a `pulse` section: `{mcp: pulse, subject:
-"evt.>", every: 5s}`, naming a server of the setup's `mcp` section, whose token carries the operator's grants
-(`internal/pulsefeed`). Pulse's MCP has no live subscription, so the feed polls, as the spike did:
+A live assistant follows its operator's Pulse over NATS when the operator has a `pulse` section
+(`internal/pulsefeed`, with go-pulse's Go SDK):
 
-- `list_states` each period: the first read sets the states without counting them as changes (the brain is not
-  woken); later a changed value, or a state that went away (its value becomes unknown), is a state change.
-- `search_events` on the subject from when the feed started, oldest first, up to 500 a period; the time of the last
-  event read is where the next read starts, and events at that time are not read twice.
+```yaml
+pulse:
+  url: tls://pulse.example.com:4222   # Pulse's NATS address
+  creds: ${PULSE_CREDS}               # the operator's Pulse client (.creds), a secret
+  api: https://pulse.example.com      # pulsed, for the keys that sign state changes
+  subject: evt.>                      # what to follow; state changes are under it
+```
+
+Create a Pulse client for wisp with a `subscribe` grant on `evt.>` (or narrower), and store its `.creds` as the
+secret. Pulse's MCP server stays for looking things up (tick it **Brain**); NATS is for following.
+
+- **Start:** the feed subscribes to the subject (new events only), then reads each state's latest change event
+  (`evt.pulse.state.changed.<name>`, last per subject from the `EVENTS` stream) and sets the states without counting
+  them as changes (the brain is not woken).
+- **Live:** every event goes to the assistant; a state change also sets the state. State changes are verified with
+  pulsed's signing keys (`GET /api/v1/state-keys`); an unsigned or forged one is dropped and logged. A revision older
+  than the one applied is skipped, so the starting read and a live change can't undo each other.
 - Both go to the assistant: the computed status, then the brain's routing (subscriptions, watches, routines).
-- A failed read is logged when its error changes; the next read connects again. The Brain page shows each feed:
-  connected or not, its subject, what it read and the last error.
+- **Failures:** NATS reconnects by itself; a session that fails connects again after 1 s, doubling to a minute, and
+  is logged when its error changes. The Brain page shows each feed: connected or not, its subject, what it read and
+  the last error.
 
-The server's secret references are resolved in wisp's process (`tools.Server.Resolved`); http, sse and stdio
-servers work. The playground and `wisp chat` take events and states by hand.
+Events published while wisp was down are not replayed. The playground and `wisp chat` take events and states by
+hand.
 
 ## Items
 
@@ -407,8 +420,3 @@ coming through the recording.
   to read the screen and carry on.
 - One person at a time; the worker's page shows who has it. Takeovers and handbacks are audited; the keystrokes
   are not.
-
-## Later
-
-- **Pulse over NATS:** a direct NATS subscription through the operator's grants, instead of polling, once Pulse
-  issues NATS credentials for them.

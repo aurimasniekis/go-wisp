@@ -1,8 +1,13 @@
-// Package pulsefeed reads an operator's Pulse through its MCP server and
-// feeds the events and state changes to the operator's assistant (docs/brain.md,
-// "Pulse"). Pulse's MCP has no live subscription, so the feed polls
-// search_events and list_states; the first read seeds the states without
-// counting them as changes, and events are read from then on.
+// Package pulsefeed follows an operator's Pulse over NATS and feeds its events
+// and state changes to the operator's assistant (docs/brain.md, "Pulse").
+//
+// It connects with the operator's Pulse client credentials, subscribes to the
+// events (live, from when it connected), and reads each state's latest change
+// event (evt.pulse.state.changed.<name>) to start from the current values.
+// State changes are verified with pulsed's signing keys; a revision older
+// than the one already applied is skipped, so a live change and the starting
+// read can't undo each other. A lost connection is retried with a growing
+// pause.
 package pulsefeed
 
 import (
@@ -11,18 +16,22 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
-
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Defaults.
 const (
 	DefaultSubject = "evt.>"
-	DefaultEvery   = 5 * time.Second
-	// maxPages bounds the event pages read in one poll (50 events each).
-	maxPages = 10
+	// StatePrefix starts the subject of a state change event.
+	StatePrefix = "evt.pulse.state.changed."
+)
+
+// Retry bounds the pause before connecting again.
+var (
+	retryMin = time.Second
+	retryMax = time.Minute
 )
 
 // Target receives what the feed reads: an assistant.
@@ -33,20 +42,44 @@ type Target interface {
 	Event(ctx context.Context, id, subject string, data map[string]any, at time.Time) error
 }
 
-// Caller calls a tool of the Pulse MCP server; *mcp.ClientSession is one.
-type Caller interface {
-	CallTool(ctx context.Context, p *mcp.CallToolParams) (*mcp.CallToolResult, error)
-	Close() error
+// Change is a state change event's payload (Pulse's pulse.state.changed.v1).
+type Change struct {
+	Name      string          `json:"name"`
+	Active    bool            `json:"active"`
+	Value     json.RawMessage `json:"value"`
+	ChangedAt time.Time       `json:"changed_at"`
+	Revision  uint64          `json:"revision"`
+}
+
+// Event is one event the source delivers. A state change event carries its
+// payload as Change too.
+type Event struct {
+	ID      string
+	Subject string
+	Data    []byte
+	At      time.Time
+	Change  *Change
+}
+
+// Source is Pulse, connected.
+type Source interface {
+	// Follow delivers the events on subject published from now on, in
+	// order, until ctx ends or the source fails; state change events only
+	// once verified. It returns when it stops.
+	Follow(ctx context.Context, subject string, fn func(Event)) error
+	// States returns each state's latest change, verified.
+	States(ctx context.Context) ([]Change, error)
+	// Connected reports whether the connection is up now.
+	Connected() bool
+	Close()
 }
 
 // Config configures a Feed.
 type Config struct {
-	// Dial connects to the Pulse server; the feed dials again after a
-	// failed read.
-	Dial    func(ctx context.Context) (Caller, error)
+	// Connect opens the source (see Connect).
+	Connect func(ctx context.Context) (Source, error)
 	Target  Target
 	Subject string
-	Every   time.Duration
 	Now     func() time.Time
 	Log     *slog.Logger
 }
@@ -61,18 +94,14 @@ type Status struct {
 	LastRead  time.Time `json:"last_read,omitzero"`
 }
 
-// Feed polls Pulse. Create it with New and call Run.
+// Feed follows Pulse. Create it with New and call Run.
 type Feed struct {
 	cfg Config
 
-	mu sync.Mutex
-	st Status
-
-	conn   Caller
-	since  time.Time
-	seen   map[string]time.Time // event ids read at or after since
-	states map[string]string    // name -> JSON value
-	seeded bool
+	mu   sync.Mutex
+	st   Status
+	src  Source
+	revs map[string]uint64 // state name -> last applied revision
 }
 
 // New returns a Feed.
@@ -80,221 +109,165 @@ func New(cfg Config) *Feed {
 	if cfg.Subject == "" {
 		cfg.Subject = DefaultSubject
 	}
-	if cfg.Every <= 0 {
-		cfg.Every = DefaultEvery
-	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
-	return &Feed{cfg: cfg, st: Status{Subject: cfg.Subject}, seen: map[string]time.Time{}, states: map[string]string{}}
+	return &Feed{cfg: cfg, st: Status{Subject: cfg.Subject}, revs: map[string]uint64{}}
 }
 
 // Status returns what the feed has done so far.
 func (f *Feed) Status() Status {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.st
+	st := f.st
+	if f.src != nil {
+		st.Connected = f.src.Connected()
+	}
+	return st
 }
 
-// Run reads Pulse every period until ctx ends. A failed read is logged
-// when its error changes, and the next read dials again.
+// Run follows Pulse until ctx ends, connecting again after a failure. A
+// failure is logged when its error changes.
 func (f *Feed) Run(ctx context.Context) {
-	f.since = f.cfg.Now().UTC()
-	t := time.NewTicker(f.cfg.Every)
-	defer t.Stop()
-	defer f.disconnect()
-	last := ""
+	last, pause := "", retryMin
 	for {
-		err := f.Poll(ctx)
+		start := f.cfg.Now()
+		err := f.session(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		msg := ""
+		msg := "stopped"
 		if err != nil {
 			msg = err.Error()
-			f.disconnect()
 		}
+		f.mu.Lock()
+		f.st.Error = msg
+		f.mu.Unlock()
 		if msg != last {
-			if err != nil {
-				f.cfg.Log.Warn("pulse feed: read failed", "subject", f.cfg.Subject, "err", err)
-			} else if last != "" {
-				f.cfg.Log.Info("pulse feed: reading again", "subject", f.cfg.Subject)
-			}
+			f.cfg.Log.Warn("pulse feed: disconnected", "subject", f.cfg.Subject, "err", msg)
 			last = msg
+		}
+		if f.cfg.Now().Sub(start) > retryMax {
+			pause = retryMin // it ran a while: a fresh failure
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-time.After(pause):
 		}
+		pause = min(2*pause, retryMax)
 	}
 }
 
-func (f *Feed) disconnect() {
-	if f.conn != nil {
-		_ = f.conn.Close()
-		f.conn = nil
-	}
-	f.mu.Lock()
-	f.st.Connected = false
-	f.mu.Unlock()
-}
-
-// Poll reads once: the states, then the events since the last read. Run
-// calls it; tests may call it directly (after setting the start with
-// Start).
-func (f *Feed) Poll(ctx context.Context) error {
-	err := f.poll(ctx)
-	f.mu.Lock()
-	f.st.Connected, f.st.Error = err == nil, ""
+// session connects, follows the events and reads the states, until the
+// source stops or ctx ends.
+func (f *Feed) session(ctx context.Context) error {
+	src, err := f.cfg.Connect(ctx)
 	if err != nil {
-		f.st.Error = err.Error()
-	} else {
-		f.st.LastRead = f.cfg.Now()
+		return fmt.Errorf("connect: %w", err)
 	}
+	f.mu.Lock()
+	f.src = src
 	f.mu.Unlock()
-	return err
-}
+	defer func() {
+		f.mu.Lock()
+		f.src = nil
+		f.mu.Unlock()
+		src.Close()
+	}()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
-// Start sets the time events are read from (Run sets it to now).
-func (f *Feed) Start(at time.Time) { f.since = at.UTC() }
-
-type pulseState struct {
-	Name  string          `json:"name"`
-	Value json.RawMessage `json:"value"`
-	Since time.Time       `json:"since"`
-}
-
-type pulseEvent struct {
-	ID         string          `json:"id"`
-	Subject    string          `json:"subject"`
-	StreamTime time.Time       `json:"stream_time"`
-	Data       json.RawMessage `json:"data"`
-}
-
-func (f *Feed) poll(ctx context.Context) error {
-	if f.conn == nil {
-		c, err := f.cfg.Dial(ctx)
-		if err != nil {
-			return fmt.Errorf("connect: %w", err)
-		}
-		f.conn = c
-	}
-	var st struct {
-		States []pulseState `json:"states"`
-	}
-	if err := f.call(ctx, "list_states", map[string]any{}, &st); err != nil {
-		return err
+	// Follow first, so nothing between the states read and the
+	// subscription is lost; what arrives meanwhile waits in order.
+	queue := make(chan Event, 1024)
+	followed := make(chan error, 1)
+	go func() {
+		followed <- src.Follow(ctx, f.cfg.Subject, func(e Event) {
+			select {
+			case queue <- e:
+			case <-ctx.Done():
+			}
+		})
+	}()
+	changes, err := src.States(ctx)
+	if err != nil {
+		return fmt.Errorf("states: %w", err)
 	}
 	var errs []error
-	now := f.cfg.Now()
-	present := map[string]bool{}
-	for _, s := range st.States {
-		present[s.Name] = true
-		v := string(s.Value)
-		if old, ok := f.states[s.Name]; ok && old == v {
-			continue
-		}
-		f.states[s.Name] = v
-		at := s.Since
-		if at.IsZero() {
-			at = now
-		}
-		if !f.seeded {
-			errs = append(errs, f.cfg.Target.SeedState(ctx, s.Name, value(s.Value), at))
-			continue
-		}
-		errs = append(errs, f.cfg.Target.State(ctx, s.Name, value(s.Value), at))
-		f.count(0, 1)
+	for _, c := range changes {
+		errs = append(errs, f.apply(ctx, c, true))
 	}
-	for name := range f.states {
-		if !present[name] { // a state that went away is unknown now
-			delete(f.states, name)
-			errs = append(errs, f.cfg.Target.State(ctx, name, nil, now))
-			f.count(0, 1)
+	if err := errors.Join(errs...); err != nil {
+		f.cfg.Log.Warn("pulse feed: starting states", "err", err)
+	}
+	f.cfg.Log.Info("pulse feed: following", "subject", f.cfg.Subject, "states", len(changes))
+	f.mu.Lock()
+	f.st.Error, f.st.LastRead = "", f.cfg.Now()
+	f.mu.Unlock()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case err := <-followed:
+			return err
+		case e := <-queue:
+			if err := f.Handle(ctx, e); err != nil {
+				f.cfg.Log.Warn("pulse feed: event", "subject", e.Subject, "err", err)
+			}
 		}
 	}
-	f.seeded = true
+}
 
-	// The query stays the same across one read's pages (the cursor belongs
-	// to it); since moves after the read.
-	cursor, from, next := "", f.since.Format(time.RFC3339Nano), f.since
-	for range maxPages {
-		args := map[string]any{"subject": f.cfg.Subject, "since": from, "oldest_first": true, "limit": 50}
-		if cursor != "" {
-			args["cursor"] = cursor
-		}
-		var page struct {
-			Events []pulseEvent `json:"events"`
-			Next   string       `json:"next"`
-		}
-		if err := f.call(ctx, "search_events", args, &page); err != nil {
-			f.since = next // what was read is not read again
-			return errors.Join(append(errs, err)...)
-		}
-		for _, e := range page.Events {
-			if _, ok := f.seen[e.ID]; ok || e.ID == "" {
-				continue
-			}
-			f.seen[e.ID] = e.StreamTime
-			if e.StreamTime.After(next) {
-				next = e.StreamTime.UTC()
-			}
-			errs = append(errs, f.cfg.Target.Event(ctx, e.ID, e.Subject, data(e.Data), e.StreamTime))
-			f.count(1, 0)
-		}
-		if page.Next == "" || len(page.Events) == 0 {
-			break
-		}
-		cursor = page.Next
+// Handle passes one event on: a state change as a state (when newer than
+// the last applied), and every event as an event.
+func (f *Feed) Handle(ctx context.Context, e Event) error {
+	var errs []error
+	if e.Change != nil {
+		errs = append(errs, f.apply(ctx, *e.Change, false))
 	}
-	f.since = next
-	// since is inclusive: remember only the ids read at it.
-	for id, at := range f.seen {
-		if at.Before(f.since) {
-			delete(f.seen, id)
-		}
-	}
+	errs = append(errs, f.cfg.Target.Event(ctx, e.ID, e.Subject, data(e.Data), e.At))
+	f.mu.Lock()
+	f.st.Events++
+	f.st.LastRead = f.cfg.Now()
+	f.mu.Unlock()
 	return errors.Join(errs...)
 }
 
-func (f *Feed) count(events, states int) {
+// apply sets a state from its change, unless an equal or newer revision was
+// applied already. seed sets it without counting as a change.
+func (f *Feed) apply(ctx context.Context, c Change, seed bool) error {
 	f.mu.Lock()
-	f.st.Events += events
-	f.st.States += states
+	if last, ok := f.revs[c.Name]; ok && c.Revision <= last {
+		f.mu.Unlock()
+		return nil
+	}
+	f.revs[c.Name] = c.Revision
+	if !seed {
+		f.st.States++
+	}
 	f.mu.Unlock()
+	at := c.ChangedAt
+	if at.IsZero() {
+		at = f.cfg.Now()
+	}
+	v := value(c.Value)
+	if seed {
+		return f.cfg.Target.SeedState(ctx, c.Name, v, at)
+	}
+	return f.cfg.Target.State(ctx, c.Name, v, at)
 }
 
-func (f *Feed) call(ctx context.Context, tool string, args map[string]any, out any) error {
-	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	res, err := f.conn.CallTool(cctx, &mcp.CallToolParams{Name: tool, Arguments: args})
-	if err != nil {
-		return fmt.Errorf("%s: %w", tool, err)
+// StateName is the state a state change subject is about, or "".
+func StateName(subject string) string {
+	name, ok := strings.CutPrefix(subject, StatePrefix)
+	if !ok {
+		return ""
 	}
-	var text string
-	for _, c := range res.Content {
-		if t, ok := c.(*mcp.TextContent); ok {
-			text = t.Text
-			break
-		}
-	}
-	if res.IsError {
-		return fmt.Errorf("%s: %s", tool, text)
-	}
-	b := []byte(text)
-	if res.StructuredContent != nil {
-		if b, err = json.Marshal(res.StructuredContent); err != nil {
-			return fmt.Errorf("%s: %w", tool, err)
-		}
-	}
-	if err := json.Unmarshal(b, out); err != nil {
-		return fmt.Errorf("%s: unexpected answer: %w", tool, err)
-	}
-	return nil
+	return name
 }
 
 // value decodes a state's JSON value.
@@ -308,7 +281,7 @@ func value(raw json.RawMessage) any {
 
 // data decodes an event's payload: an object, an object encoded in a
 // string, or anything else under "raw".
-func data(raw json.RawMessage) map[string]any {
+func data(raw []byte) map[string]any {
 	var m map[string]any
 	if json.Unmarshal(raw, &m) == nil {
 		return m

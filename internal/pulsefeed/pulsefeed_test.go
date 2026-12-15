@@ -1,4 +1,4 @@
-package pulsefeed_test
+package pulsefeed
 
 import (
 	"context"
@@ -7,166 +7,124 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"github.com/aurimasniekis/go-wisp/internal/pulsefeed"
 )
 
-// fakePulse is a Pulse MCP server: states, and events stored by time.
-type fakePulse struct {
+// target records what the feed passes on.
+type target struct {
 	mu     sync.Mutex
-	states []map[string]any
-	events []map[string]any
-	calls  []map[string]any
-	down   bool
+	seeded map[string]any
+	states []string
+	events []string
 }
 
-func (p *fakePulse) server() *mcp.Server {
-	srv := mcp.NewServer(&mcp.Implementation{Name: "pulse", Version: "v0"}, nil)
-	text := func(v any) *mcp.CallToolResult {
-		b, _ := json.Marshal(v)
-		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}
+func (t *target) SeedState(_ context.Context, name string, v any, _ time.Time) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.seeded[name] = v
+	return nil
+}
+
+func (t *target) State(_ context.Context, name string, v any, _ time.Time) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.states = append(t.states, fmt.Sprintf("%s=%v", name, v))
+	return nil
+}
+
+func (t *target) Event(_ context.Context, _, subject string, _ map[string]any, _ time.Time) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.events = append(t.events, subject)
+	return nil
+}
+
+func change(name string, rev uint64, v any) Change {
+	b, _ := json.Marshal(v)
+	return Change{Name: name, Active: true, Value: b, Revision: rev, ChangedAt: time.Now()}
+}
+
+func stateEvent(c Change) Event {
+	b, _ := json.Marshal(c)
+	return Event{ID: fmt.Sprintf("%s-%d", c.Name, c.Revision), Subject: StatePrefix + c.Name, Data: b, Change: &c}
+}
+
+// fakeSource sends the live events first, then answers the states read: the
+// order a real subscription can see while the states are read.
+type fakeSource struct {
+	live   []Event
+	states []Change
+	sent   chan struct{}
+}
+
+func (s *fakeSource) Follow(ctx context.Context, _ string, fn func(Event)) error {
+	for _, e := range s.live {
+		fn(e)
 	}
-	mcp.AddTool(srv, &mcp.Tool{Name: "list_states"}, func(_ context.Context, _ *mcp.CallToolRequest, _ map[string]any) (*mcp.CallToolResult, any, error) {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		if p.down {
-			return nil, nil, fmt.Errorf("pulse is down")
-		}
-		return text(map[string]any{"states": p.states}), nil, nil
-	})
-	mcp.AddTool(srv, &mcp.Tool{Name: "search_events"}, func(_ context.Context, _ *mcp.CallToolRequest, in map[string]any) (*mcp.CallToolResult, any, error) {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		p.calls = append(p.calls, in)
-		since, _ := time.Parse(time.RFC3339Nano, in["since"].(string))
-		var out []map[string]any
-		for _, e := range p.events {
-			at, _ := time.Parse(time.RFC3339Nano, e["stream_time"].(string))
-			if !at.Before(since) {
-				out = append(out, e)
-			}
-		}
-		// Two per page, to page.
-		start := 0
-		if c, ok := in["cursor"].(string); ok {
-			_, _ = fmt.Sscan(c, &start)
-		}
-		next := ""
-		end := min(start+2, len(out))
-		if end < len(out) {
-			next = fmt.Sprint(end)
-		}
-		return text(map[string]any{"events": out[start:end], "next": next}), nil, nil
-	})
-	return srv
-}
-
-type rec struct {
-	mu   sync.Mutex
-	got  []string
-	seed []string
-}
-
-func (r *rec) SeedState(_ context.Context, name string, v any, _ time.Time) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.seed = append(r.seed, fmt.Sprintf("%s=%v", name, v))
+	close(s.sent)
+	<-ctx.Done()
 	return nil
 }
 
-func (r *rec) State(_ context.Context, name string, v any, _ time.Time) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.got = append(r.got, fmt.Sprintf("state %s=%v", name, v))
-	return nil
+func (s *fakeSource) States(context.Context) ([]Change, error) {
+	<-s.sent
+	return s.states, nil
 }
 
-func (r *rec) Event(_ context.Context, id, subject string, data map[string]any, _ time.Time) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.got = append(r.got, fmt.Sprintf("event %s %s %v", id, subject, data))
-	return nil
-}
-
-func (r *rec) take() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := r.got
-	r.got = nil
-	return out
-}
+func (s *fakeSource) Connected() bool { return true }
+func (s *fakeSource) Close()          {}
 
 func TestFeed(t *testing.T) {
-	t0 := time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC)
-	ts := func(d time.Duration) string { return t0.Add(d).Format(time.RFC3339Nano) }
-	p := &fakePulse{states: []map[string]any{{"name": "home.away", "value": false, "since": ts(-time.Hour)}, {"name": "car.speed", "value": 0}}}
-	dials := 0
-	r := &rec{}
-	f := pulsefeed.New(pulsefeed.Config{Target: r, Subject: "evt.>", Now: func() time.Time { return t0 }, Dial: func(ctx context.Context) (pulsefeed.Caller, error) {
-		dials++
-		ct, st := mcp.NewInMemoryTransports()
-		if _, err := p.server().Connect(ctx, st, nil); err != nil {
-			return nil, err
+	tg := &target{seeded: map[string]any{}}
+	src := &fakeSource{sent: make(chan struct{}),
+		// car.driving changed to true (rev 8) while the states read still had rev 7.
+		live:   []Event{stateEvent(change("car.driving", 8, true)), {ID: "e1", Subject: "evt.home.door.opened", Data: []byte(`{"door":"front"}`)}},
+		states: []Change{change("car.driving", 7, false), change("me.location", 3, map[string]any{"place": "home"})}}
+	f := New(Config{Target: tg, Connect: func(context.Context) (Source, error) { return src, nil }})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); f.Run(ctx) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		tg.mu.Lock()
+		n := len(tg.events)
+		tg.mu.Unlock()
+		if n == 2 || time.Now().After(deadline) {
+			break
 		}
-		return mcp.NewClient(&mcp.Implementation{Name: "t", Version: "v0"}, nil).Connect(ctx, ct, nil)
-	}})
-	f.Start(t0)
-	ctx := t.Context()
-
-	// The first read seeds the states without changes; an event from before
-	// the start is not read.
-	p.events = []map[string]any{{"id": "e0", "subject": "evt.old.x", "stream_time": ts(-time.Minute), "data": `{"a":1}`}}
-	if err := f.Poll(ctx); err != nil {
-		t.Fatal(err)
+		time.Sleep(10 * time.Millisecond)
 	}
-	if got := r.take(); len(got) != 0 {
-		t.Fatalf("first read: %q", got)
+	cancel()
+	<-done
+	tg.mu.Lock()
+	defer tg.mu.Unlock()
+	// The live change (rev 8) and the starting read (rev 7) were both seen;
+	// whichever came first, the newer one wins and the older is skipped.
+	if fmt.Sprint(tg.states) != "[car.driving=true]" && tg.seeded["car.driving"] != true {
+		t.Errorf("car.driving: states %v, seeded %v", tg.states, tg.seeded["car.driving"])
 	}
-	if len(r.seed) != 2 {
-		t.Fatalf("seeded %q", r.seed)
+	if tg.seeded["car.driving"] == false && len(tg.states) == 0 {
+		t.Error("the older starting value won")
 	}
-
-	// A change, a state that went away, and three events over two pages:
-	// a JSON string payload, an object, plain text.
-	p.mu.Lock()
-	p.states = []map[string]any{{"name": "home.away", "value": true, "since": ts(time.Minute)}}
-	p.events = append(p.events,
-		map[string]any{"id": "e1", "subject": "evt.backup.nas.failed", "stream_time": ts(time.Second), "data": `{"host":"nas"}`},
-		map[string]any{"id": "e2", "subject": "evt.home.door.opened", "stream_time": ts(2 * time.Second), "data": map[string]any{"door": "back"}},
-		map[string]any{"id": "e3", "subject": "evt.note", "stream_time": ts(2 * time.Second), "data": "hello"})
-	p.mu.Unlock()
-	if err := f.Poll(ctx); err != nil {
-		t.Fatal(err)
+	if m, _ := tg.seeded["me.location"].(map[string]any); m["place"] != "home" {
+		t.Errorf("me.location seeded %v", tg.seeded["me.location"])
 	}
-	want := []string{"state home.away=true", "state car.speed=<nil>", "event e1 evt.backup.nas.failed map[host:nas]",
-		"event e2 evt.home.door.opened map[door:back]", "event e3 evt.note map[raw:hello]"}
-	if got := r.take(); fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Fatalf("got  %q\nwant %q", got, want)
+	if fmt.Sprint(tg.events) != "[evt.pulse.state.changed.car.driving evt.home.door.opened]" {
+		t.Errorf("events %v", tg.events)
 	}
-	// Nothing new: the events at the last time are not read twice.
-	if err := f.Poll(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got := r.take(); len(got) != 0 {
-		t.Fatalf("read again: %q", got)
-	}
-	if st := f.Status(); !st.Connected || st.Events != 3 || st.States != 2 {
+	if st := f.Status(); st.Events != 2 || st.Error != "" {
 		t.Errorf("status %+v", st)
 	}
+}
 
-	// A failure is reported; Run's next read dials again.
-	p.mu.Lock()
-	p.down = true
-	p.mu.Unlock()
-	if err := f.Poll(ctx); err == nil {
-		t.Fatal("no error while Pulse is down")
-	}
-	if st := f.Status(); st.Connected || st.Error == "" {
-		t.Errorf("status while down: %+v", st)
-	}
-	if dials != 1 {
-		t.Errorf("%d dials", dials)
+func TestApplyKeepsNewest(t *testing.T) {
+	tg := &target{seeded: map[string]any{}}
+	f := New(Config{Target: tg})
+	ctx := t.Context()
+	_ = f.apply(ctx, change("x", 5, "new"), false)
+	_ = f.apply(ctx, change("x", 4, "old"), true)
+	_ = f.apply(ctx, change("x", 5, "again"), false)
+	_ = f.apply(ctx, change("x", 6, "newer"), false)
+	if fmt.Sprint(tg.states) != "[x=new x=newer]" || len(tg.seeded) != 0 {
+		t.Errorf("states %v, seeded %v", tg.states, tg.seeded)
 	}
 }

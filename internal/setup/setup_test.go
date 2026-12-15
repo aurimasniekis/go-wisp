@@ -153,19 +153,20 @@ func TestReadFileErrors(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	for name, body := range map[string]string{
-		"unknown key":     "operator: {id: me, name: Sam}\nfrnt: {}\n",
-		"unknown persona": "operator: {id: me, name: Sam, persona: nobody}\n",
-		"bad source":      "operator: {id: me, name: Sam}\nfront: {model: haiku, routing: declared, quiet_to: fax, call_via: telegram_call}\n",
-		"no bundle":       "operator: {id: me, name: Sam}\npersonas: [{path: missing}]\n",
-		"no operator":     "abilities: []\n",
-		"bad zone":        "operator: {id: me, name: Sam, zone: Local}\n",
-		"bad ask wait":    "operator: {id: me, name: Sam}\nbrain: {ask_wait: {urgent: 5m}}\n",
-		"bad routine":     "operator: {id: me, name: Sam}\nbrain: {routines: [{id: r, description: x}]}\n",
-		"unknown server":  "operator: {id: me, name: Sam}\nbrain: {mcp: [calendar]}\n",
-		"bad server":      "operator: {id: me, name: Sam}\nmcp: {calendar: {type: http}}\n",
-		"ability server":  "operator: {id: me, name: Sam}\nabilities: [{id: music, summary: x, example: y, mcp: [playhead]}]\n",
-		"unknown pulse":   "operator: {id: me, name: Sam, pulse: {mcp: pulse}}\n",
-		"fast pulse":      "operator: {id: me, name: Sam, pulse: {mcp: pulse, every: 10ms}}\nmcp: {pulse: {type: http, url: https://pulse.example.com/mcp}}\n",
+		"unknown key":       "operator: {id: me, name: Sam}\nfrnt: {}\n",
+		"unknown persona":   "operator: {id: me, name: Sam, persona: nobody}\n",
+		"bad source":        "operator: {id: me, name: Sam}\nfront: {model: haiku, routing: declared, quiet_to: fax, call_via: telegram_call}\n",
+		"no bundle":         "operator: {id: me, name: Sam}\npersonas: [{path: missing}]\n",
+		"no operator":       "abilities: []\n",
+		"bad zone":          "operator: {id: me, name: Sam, zone: Local}\n",
+		"bad ask wait":      "operator: {id: me, name: Sam}\nbrain: {ask_wait: {urgent: 5m}}\n",
+		"bad routine":       "operator: {id: me, name: Sam}\nbrain: {routines: [{id: r, description: x}]}\n",
+		"unknown server":    "operator: {id: me, name: Sam}\nbrain: {mcp: [calendar]}\n",
+		"bad server":        "operator: {id: me, name: Sam}\nmcp: {calendar: {type: http}}\n",
+		"ability server":    "operator: {id: me, name: Sam}\nabilities: [{id: music, summary: x, example: y, mcp: [playhead]}]\n",
+		"pulse not nats":    "operator: {id: me, name: Sam, pulse: {url: https://pulse.example.com, creds: '${PULSE_CREDS}', api: https://pulse.example.com}}\n",
+		"pulse plain creds": "operator: {id: me, name: Sam, pulse: {url: 'tls://pulse.example.com:4222', creds: '-----BEGIN NATS USER JWT-----', api: https://pulse.example.com}}\n",
+		"pulse no api":      "operator: {id: me, name: Sam, pulse: {url: 'tls://pulse.example.com:4222', creds: '${PULSE_CREDS}'}}\n",
 	} {
 		if _, err := setup.ReadFile(write(t, dir, name+".yaml", body)); err == nil {
 			t.Errorf("%s: want an error", name)
@@ -313,5 +314,25 @@ func TestStatusExpr(t *testing.T) {
 	d.Catalog.Status[0].Expr = `states[`
 	if err := d.Validate(); err == nil || !strings.Contains(err.Error(), "expr") {
 		t.Errorf("a broken expression: %v", err)
+	}
+}
+
+func TestPulseSettings(t *testing.T) {
+	t.Parallel()
+	b, err := os.ReadFile("../../wisp.setup.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := strings.Replace(string(b), "  # pulse: {", "  pulse: {", 1)
+	path := filepath.Join(t.TempDir(), "setup.yaml")
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := setup.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := d.Operators[0].Pulse; p == nil || p.URL != "tls://pulse.example.com:4222" || p.Creds != "${PULSE_CREDS}" {
+		t.Errorf("pulse %+v", p)
 	}
 }

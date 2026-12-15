@@ -3,15 +3,21 @@ package live_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/aurimasniekis/go-x/claude/settings"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/aurimasniekis/go-pulse/pkg/pulse"
+	"github.com/aurimasniekis/go-pulse/pkg/pulse/envelope"
+	"github.com/aurimasniekis/go-pulse/pkg/pulse/statesig"
+	"github.com/nats-io/jwt/v2"
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+	"github.com/nats-io/nkeys"
 
 	"github.com/aurimasniekis/go-wisp/internal/assistant"
 	"github.com/aurimasniekis/go-wisp/internal/front"
@@ -19,42 +25,77 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
-	"github.com/aurimasniekis/go-wisp/internal/tools"
 	"github.com/aurimasniekis/go-wisp/migrations"
 )
 
-// TestPulseFeed: an operator with a pulse section gets a feed over the
-// setup's MCP server (streamable HTTP, its token from a secret), and the
-// console sees what it read.
+// testCreds is a .creds for a Pulse client (a user JWT tagged with its
+// client id, and its seed).
+func testCreds(t *testing.T) string {
+	t.Helper()
+	akp, _ := nkeys.CreateAccount()
+	ukp, _ := nkeys.CreateUser()
+	upub, _ := ukp.PublicKey()
+	uc := jwt.NewUserClaims(upub)
+	uc.Tags.Add("pulse-client:wisp-test")
+	tok, err := uc.Encode(akp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed, _ := ukp.Seed()
+	creds, err := jwt.FormatUserConfig(tok, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(creds)
+}
+
+// TestPulseFeed: an operator with a pulse section follows Pulse over NATS
+// with the creds from its secret, starts from the states' latest verified
+// changes, follows new events, and the console sees what it read.
 func TestPulseFeed(t *testing.T) {
 	ctx := t.Context()
-	var authed, unauthed atomic.Int32
-	srv := mcp.NewServer(&mcp.Implementation{Name: "pulse", Version: "v0"}, nil)
-	reply := func(v any) *mcp.CallToolResult {
-		b, _ := json.Marshal(v)
-		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}
+	ns, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: t.TempDir(), NoSigs: true})
+	if err != nil {
+		t.Fatal(err)
 	}
-	mcp.AddTool(srv, &mcp.Tool{Name: "list_states"}, func(context.Context, *mcp.CallToolRequest, map[string]any) (*mcp.CallToolResult, any, error) {
-		return reply(map[string]any{"states": []any{map[string]any{"name": "home.away", "value": true}}}), nil, nil
-	})
-	mcp.AddTool(srv, &mcp.Tool{Name: "search_events"}, func(_ context.Context, _ *mcp.CallToolRequest, in map[string]any) (*mcp.CallToolResult, any, error) {
-		if in["subject"] != "evt.home.>" {
-			return nil, nil, context.Canceled
-		}
-		return reply(map[string]any{"events": []any{map[string]any{"id": "e1", "subject": "evt.home.door.opened",
-			"stream_time": time.Now().Add(time.Second).UTC().Format(time.RFC3339Nano), "data": `{"door":"back"}`}}}), nil, nil
-	})
-	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
-	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer pulse-test-token" {
-			unauthed.Add(1)
-			http.Error(w, "no", http.StatusUnauthorized)
+	go ns.Start()
+	defer ns.Shutdown()
+	if !ns.ReadyForConnections(10 * time.Second) {
+		t.Fatal("nats did not start")
+	}
+	nc, err := nats.Connect(ns.ClientURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	js, _ := jetstream.New(nc)
+	if _, err := js.CreateStream(ctx, jetstream.StreamConfig{Name: pulse.DefaultStream, Subjects: []string{"evt.>"}}); err != nil {
+		t.Fatal(err)
+	}
+	signer, _ := statesig.GenerateSigner()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/state-keys" {
+			http.NotFound(w, r)
 			return
 		}
-		authed.Add(1)
-		h.ServeHTTP(w, r)
+		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []any{map[string]any{"public_key": signer.Key().String()}}})
 	}))
-	defer hs.Close()
+	defer api.Close()
+	n := 0
+	publish := func(subject string, data any, sign bool) {
+		t.Helper()
+		n++
+		b, _ := json.Marshal(data)
+		m, _ := envelope.Encode(envelope.Event{Subject: subject, Type: "test.v1", Data: b, ContentType: "application/json"})
+		if sign {
+			m.Header.Set("Nats-Msg-Id", fmt.Sprintf("m-%d", n))
+			signer.SignMsg(m)
+		}
+		if _, err := js.PublishMsg(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish("evt.pulse.state.changed.car.driving", map[string]any{"name": "car.driving", "active": true, "value": true, "revision": 4}, true)
 
 	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "wisp.db"), Migrations: migrations.Main(), Extra: migrations.Go()})
 	if err != nil {
@@ -62,44 +103,60 @@ func TestPulseFeed(t *testing.T) {
 	}
 	defer db.Close()
 	d := setup.Default()
-	d.MCP = tools.Set{"pulse": {Def: settings.MCPServer{Type: settings.TransportHTTP, URL: hs.URL,
-		Headers: map[string]string{"Authorization": "Bearer ${PULSE_TOKEN}"}}}}
-	d.Operators = []persona.Operator{{ID: "me", Name: "Sam Example", Pulse: &persona.PulseFeed{MCP: "pulse", Subject: "evt.home.>", Every: time.Second}}}
+	d.Operators = []persona.Operator{{ID: "me", Name: "Sam Example",
+		Pulse: &persona.PulseFeed{URL: ns.ClientURL(), Creds: "${PULSE_CREDS}", API: api.URL, Subject: "evt.>"}}}
+	for i, f := range d.Catalog.Status {
+		if f.Name == "activity" {
+			d.Catalog.Status[i].Expr = `states["car.driving"] == true ? "driving" : nil`
+		}
+	}
 	if _, err := setup.Seed(ctx, setup.NewStores(db), d, "test"); err != nil {
 		t.Fatal(err)
 	}
+	creds := testCreds(t)
 	lookup := func(name string) string {
-		if name == "PULSE_TOKEN" {
-			return "pulse-test-token"
+		if name == "PULSE_CREDS" {
+			return creds
 		}
 		return ""
 	}
+	var a *assistant.Assistant
 	m := live.New(live.Config{DB: db, Lookup: lookup, Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {
 		o.Brain = false // no container here; the feed still feeds the status
 		o.FrontStart = func(context.Context, string, string) (front.Session, error) { return &script{}, nil }
-		return assistant.Start(ctx, d, o)
+		var err error
+		a, err = assistant.Start(ctx, d, o)
+		return a, err
 	}})
 	defer m.Close()
 	if err := m.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	var got *live.Brain
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		bs := m.Brains()
-		if len(bs) == 1 && bs[0].Pulse != nil && bs[0].Pulse.Events == 1 {
-			got = &bs[0]
-			break
+	wait := func(what string, ok func(live.Brain) bool) live.Brain {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			if bs := m.Brains(); len(bs) == 1 && bs[0].Pulse != nil && ok(bs[0]) {
+				return bs[0]
+			}
+			time.Sleep(50 * time.Millisecond)
 		}
-		time.Sleep(50 * time.Millisecond)
+		t.Fatalf("%s: %+v", what, m.Brains())
+		return live.Brain{}
 	}
-	if got == nil {
-		t.Fatalf("the feed read nothing: %+v", m.Brains())
+	wait("connected", func(b live.Brain) bool { return b.Pulse.Connected && !b.Pulse.LastRead.IsZero() })
+	if _, computed := a.Status(); computed["activity"] != "driving" {
+		got := computed["activity"]
+		t.Errorf("activity = %q, want driving from the starting state", got)
 	}
-	if p := got.Pulse; !p.Connected || p.Error != "" || p.Subject != "evt.home.>" {
-		t.Errorf("status %+v", p)
+	publish("evt.home.door.opened", map[string]any{"door": "back"}, false)
+	publish("evt.pulse.state.changed.car.driving", map[string]any{"name": "car.driving", "active": true, "value": false, "revision": 5}, true)
+	b := wait("two events", func(b live.Brain) bool { return b.Pulse.Events == 2 })
+	if b.Pulse.States != 1 || b.Pulse.Error != "" || b.Pulse.Subject != "evt.>" {
+		t.Errorf("status %+v", b.Pulse)
 	}
-	if authed.Load() == 0 || unauthed.Load() != 0 {
-		t.Errorf("requests: %d with the token, %d without", authed.Load(), unauthed.Load())
+	if _, computed := a.Status(); computed["activity"] == "driving" {
+		got := computed["activity"]
+		t.Errorf("activity still %q after car.driving went false", got)
 	}
 }
