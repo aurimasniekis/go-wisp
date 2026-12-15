@@ -8,6 +8,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- Actions that ask for a recent sign-in outside the account pages (the Telegram login, managing accounts) sent
+  the browser to sign-in, which came straight back, instead of asking for the password: a step-up 401 was taken
+  for a lost session.
 - The conversations list could freeze the browser tab, on opening it or a conversation: tables queued a page
   reset on every recomputed row model, which re-rendered them in a loop. Tables have no pages, so that's off.
 

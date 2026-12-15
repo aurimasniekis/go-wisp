@@ -45,14 +45,28 @@ export function toSignIn() {
 
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS'])
 
+/** 401s that ask for a recent sign-in (step-up, lib/stepUp): the session is fine, the page asks for the password. */
+const STEP_UP = new Set(['reauth_required', 'mfa_required'])
+
+/**
+ * Whether a response means the session is gone: a 401 outside /auth/ that is not a step-up. Sending a step-up 401 to
+ * sign-in reloaded the page instead of asking for the password, so sensitive actions (the Telegram login, say) never
+ * went through.
+ */
+export async function sessionLost(request: Request, response: Response): Promise<boolean> {
+  if (response.status !== 401 || new URL(request.url, window.location.origin).pathname.startsWith(AUTH_PREFIX)) return false
+  const code = await response.clone().json().then((p: { code?: unknown }) => p?.code, () => undefined)
+  return !(typeof code === 'string' && STEP_UP.has(code))
+}
+
 /** Adds the CSRF token to unsafe requests; on a lost session, goes to sign-in. */
 export const sessionMiddleware: Middleware = {
   onRequest({ request }) {
     if (!SAFE.has(request.method) && csrf) request.headers.set(CSRF_HEADER, csrf)
     return request
   },
-  onResponse({ request, response }) {
-    if (response.status === 401 && !new URL(request.url, window.location.origin).pathname.startsWith(AUTH_PREFIX)) toSignIn()
+  async onResponse({ request, response }) {
+    if (await sessionLost(request, response)) toSignIn()
     return response
   },
 }
