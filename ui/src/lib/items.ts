@@ -94,9 +94,13 @@ export function describe(it: Item): { title: string; text?: string; lang?: CodeL
       return { title: workerTitle(d), text: str(d.event) === 'started' ? str(d.goal) : str(d.event) === 'report' ? [str(d.text), Array.isArray(d.files) && d.files.length ? `Files: ${d.files.map(str).join(', ')}` : ''].filter(Boolean).join('\n\n') : str(((d.permission ?? {}) as Record<string, unknown>).summary) || undefined }
     case 'brain.restored':
       return { title: `Session restored after a restart (${str(d.state)})`, text: [d.interrupted ? 'Its last turn was cut short.' : '', Array.isArray(d.workers) && d.workers.length ? `Workers stopped: ${d.workers.map(str).join(', ')}` : ''].filter(Boolean).join('\n') || undefined }
+    case 'front.advice':
+      return { title: `${d.error ? 'No advice' : 'Advice'} for the Front · ${fmtCost(d.cost_usd as number)}`, text: [Array.isArray(d.problems) ? d.problems.map(str).join('\n') : '', str(d.advice) || str(d.error)].filter(Boolean).join('\n\n') }
+    case 'front.fallback':
+      return { title: `Fallback ${str(d.kind)}${d.target ? ` → ${str(d.target)}` : ''}`, text: str(d.text) }
     case 'brain.advice':
       return {
-        title: `${d.error ? 'No advice' : 'Advice'} · ${fmtCost(d.cost_usd as number)}${Array.isArray(d.withdrawn) && d.withdrawn.length ? ` · ${d.withdrawn.length} note${d.withdrawn.length === 1 ? '' : 's'} withdrawn` : ''}`,
+        title: `${d.error ? 'No advice' : 'Advice'}${d.rescue ? ' (rescue)' : ''} · ${fmtCost(d.cost_usd as number)}${Array.isArray(d.withdrawn) && d.withdrawn.length ? ` · ${d.withdrawn.length} note${d.withdrawn.length === 1 ? '' : 's'} withdrawn` : ''}`,
         text: [`Stuck: ${str(d.problem)}`, str(d.advice) || str(d.error)].filter(Boolean).join('\n\n'),
       }
     case 'brain.end':

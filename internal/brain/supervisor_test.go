@@ -3,6 +3,7 @@ package brain
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -33,6 +34,8 @@ type fakeEngine struct {
 	closeDelay time.Duration
 	// answers are a turn's text by envelope substring (the advisor's).
 	answers map[string]string
+	// errs fails the next brain turns, with no tools called.
+	errs int
 }
 
 func (f *fakeEngine) Start(ctx context.Context, spec StartSpec) (Conversation, error) {
@@ -81,6 +84,16 @@ func (c *fakeConv) Turn(ctx context.Context, text string) (TurnResult, error) {
 	c.f.mu.Unlock()
 	if _, ok := c.clients["brain"]; !ok {
 		sc = nil // the advisor: no tools, it only answers
+	} else {
+		c.f.mu.Lock()
+		fail := c.f.errs > 0
+		if fail {
+			c.f.errs--
+		}
+		c.f.mu.Unlock()
+		if fail {
+			return res, errors.New("API overloaded")
+		}
 	}
 	if sc == nil {
 		return res, nil
@@ -607,6 +620,9 @@ func TestFinishGuards(t *testing.T) {
 func TestFinishedThreadReopens(t *testing.T) {
 	r := newRig(t, Config{})
 	r.on("plumber", func(t *testing.T, n int, text string, call func(string, string, map[string]any) string) {
+		if n == 1 {
+			call("brain", "note", map[string]any{"kind": "tell", "text": "I'll pass it on when it comes."})
+		}
 		if n == 2 {
 			call("brain", "note", map[string]any{"kind": "tell", "text": "The quote is 420 euros."})
 		}
@@ -619,7 +635,7 @@ func TestFinishedThreadReopens(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.quiet(t)
-	if s := r.session(t, "J1"); s.State != StateDone || s.Turns != 2 || s.Notes != 1 {
+	if s := r.session(t, "J1"); s.State != StateDone || s.Turns != 2 || s.Notes != 2 {
 		t.Fatalf("after the API wake: %+v", s)
 	}
 }
@@ -650,8 +666,10 @@ func TestErrors(t *testing.T) {
 		}
 	})
 	r.task(t, front.Task{Thread: "J1", New: true, Text: "bad"})
-	if len(r.Notes()) != 0 {
-		t.Fatal("a refused note was sent")
+	// Only the runtime's word that the job stopped: it was rescued once and
+	// still said nothing.
+	if n := r.Notes(); len(n) != 1 || !strings.Contains(n[0].Text, "stopped without a result") {
+		t.Fatalf("notes %+v: a refused note was sent, or the stop wasn't", n)
 	}
 }
 
@@ -700,7 +718,7 @@ func TestServices(t *testing.T) {
 	r.eng.mu.Lock()
 	defer r.eng.mu.Unlock()
 	for _, s := range r.eng.starts {
-		if len(s.Deny) != 0 {
+		if len(s.Deny) != 0 && !strings.Contains(s.Thread, "-advice-") {
 			t.Errorf("session %s denied %q", s.Thread, s.Deny)
 		}
 	}

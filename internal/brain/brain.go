@@ -20,6 +20,9 @@ const (
 	OriginRoutine  = "routine"
 	// OriginRestart wakes a session cut short by a restart.
 	OriginRestart = "restart"
+	// OriginRescue wakes a session whose turn failed, or ended leaving the
+	// operator without an answer, with the advisor's advice.
+	OriginRescue = "rescue"
 )
 
 // Wake is one reason to run a session.

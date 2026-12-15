@@ -93,6 +93,14 @@ into the next one. Each turn runs these steps:
 
    If the answer is still malformed, the Front delivers the valid blocks and reports the rest as problems.
 
+   **Rescue.** Nothing the operator or the brain said is left in silence. When a message or a note is still
+   unanswered after the retries, the brain's advisor (`claude-opus-5-5`, every tool denied) reads the Front's
+   prompt, the envelope, each refused answer and why it was refused, and says what to write; the session gets one
+   more try with it in `<advice>` (`front.advice`). What is still unanswered then gets a fallback
+   (`front.fallback`): a note's text (and content) goes out as it is to the note's target, a message gets
+   "Sorry, I got stuck on that one. Could you say it again?" on its source. A turn whose session fails gets the
+   same fallback.
+
    **Checks.** Every reply, send and call also goes through the spike's checks, now live (`checks` in the front
    settings, each `off`, `report` or `retry`):
    - **`style`** (default `report`): the target source's rules: words, sentences, markdown, links, codes,
@@ -299,6 +307,8 @@ The Front hands each item to a sink as it happens and does not wait on it. The S
 | `front.block` | Each block as delivered or handed over. |
 | `front.check` | A live check's findings on a block: the check, its mode, the block and the problems. |
 | `front.problem` | Something left unhandled after the retries. |
+| `front.advice` | The advisor's advice for a turn still unanswered after the retries, or why there is none, with its cost. |
+| `front.fallback` | A plain answer for what the Front still could not answer: the id, kind, target and text. |
 | `front.restart` | The session failed or compacted; the next turn starts a fresh one with a recap. |
 
 The brain, tools, speech and delivery add their own types to the same list when they exist.

@@ -57,6 +57,9 @@ type brainEngine struct {
 }
 
 func (e *brainEngine) Start(ctx context.Context, spec brain.StartSpec) (brain.Conversation, error) {
+	if spec.Servers["brain"] == nil {
+		return silent{}, nil // the advisor: it has nothing to say here
+	}
 	ct, st := mcp.NewInMemoryTransports()
 	if _, err := spec.Servers["brain"].Connect(ctx, st, nil); err != nil {
 		return nil, err
@@ -90,6 +93,12 @@ func (c *conv) Turn(ctx context.Context, text string) (brain.TurnResult, error) 
 }
 
 func (c *conv) Close() error { return c.cs.Close() }
+
+// silent is a conversation that answers nothing.
+type silent struct{}
+
+func (silent) Turn(context.Context, string) (brain.TurnResult, error) { return brain.TurnResult{}, nil }
+func (silent) Close() error                                           { return nil }
 
 type rig struct {
 	h     *hub.Hub
@@ -237,9 +246,13 @@ func TestNotesInOneTurn(t *testing.T) {
 }
 
 func TestAnswerReopensFinishedJob(t *testing.T) {
-	r := newRig(t, func(int, string, func(string, map[string]any) string) {},
+	r := newRig(t, func(_ int, _ string, call func(string, map[string]any) string) {
+		call("note", map[string]any{"kind": "hold", "text": "Noted."})
+	},
 		`<reply to="web_chat" re="m1">Sure.</reply><task re="m1" ability="lookup">x</task>`,
+		`<none re="n1" why="later"/>`,
 		`<reply to="web_chat" re="m2">Okay.</reply><task re="m2" thread="t1">y</task>`,
+		`<none re="n2" why="later"/>`,
 	)
 	r.say(t, "x")
 	// The session ended by itself (nothing held); an answer reopens it.

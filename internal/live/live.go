@@ -314,6 +314,9 @@ func (m *Manager) handle(ctx context.Context, operator string, in front.Input) (
 	out, err := r.a.Handle(ctx, in)
 	r.turn.Unlock()
 	if err != nil {
+		if len(out.Deliveries) > 0 {
+			m.route(ctx, operator, out) // the fallback of a failed turn
+		}
 		return out, err
 	}
 	m.route(ctx, operator, out)

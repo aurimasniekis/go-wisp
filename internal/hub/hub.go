@@ -61,6 +61,12 @@ func New(cfg Config) (*Hub, error) {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
 	h := &Hub{deliver: cfg.Deliver, log: cfg.Log, signal: make(chan struct{}, 1), change: make(chan struct{})}
+	if cfg.Front.Advise == nil {
+		// The brain's advisor helps a Front turn that is stuck too.
+		cfg.Front.Advise = func(ctx context.Context, prompt, text string) (string, float64, error) {
+			return h.brain.Consult(ctx, prompt, text)
+		}
+	}
 	f, err := front.New(cfg.Front)
 	if err != nil {
 		return nil, err

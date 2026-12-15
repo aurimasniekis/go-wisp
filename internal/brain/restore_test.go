@@ -166,6 +166,9 @@ func TestRestoreStuckTurn(t *testing.T) {
 		t.Fatalf("saved: %+v", v)
 	}
 	r2 := newRig(t, Config{Store: st})
+	r2.on("reviewer", func(_ *testing.T, _ int, _ string, call func(string, string, map[string]any) string) {
+		call("brain", "note", map[string]any{"kind": "tell", "text": "It works on PR 12."})
+	})
 	r2.quiet(t)
 	r2.eng.mu.Lock()
 	turns := slices.Clone(r2.eng.turns["th-3"])

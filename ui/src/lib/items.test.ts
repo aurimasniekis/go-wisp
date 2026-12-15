@@ -10,6 +10,8 @@ describe('items', () => {
     expect(describeItem(item('brain.worker', { event: 'report', report: 'result', worker: 'w-1', text: 'Cepelinai', files: ['menu.png'] }))).toEqual({ title: 'Worker w-1 reported its result', text: 'Cepelinai\n\nFiles: menu.png' })
     expect(describeItem(item('brain.advice', { problem: 'gh is not logged in', advice: 'Create a task in go-x.', cost_usd: 0.2, withdrawn: ['n1'] })))
       .toEqual({ title: 'Advice · $0.20 · 1 note withdrawn', text: 'Stuck: gh is not logged in\n\nCreate a task in go-x.' })
+    expect(describeItem(item('front.fallback', { re: 'n5', kind: 'send', target: 'telegram_chat', text: 'The item is in the inbox.' })))
+      .toEqual({ title: 'Fallback send → telegram_chat', text: 'The item is in the inbox.' })
     expect(describeItem(item('front.block', { kind: 'reply', target: 'web_chat', text: 'hi' }))).toEqual({ title: 'reply → web_chat', text: 'hi' })
     expect(describeItem(item('front.block', { kind: 'none', why: 'nothing to say' })).text).toBe('nothing to say')
     expect(describeItem(item('front.block', { kind: 'task', ability: 'lookup' })).title).toBe('Task for the brain (lookup)')

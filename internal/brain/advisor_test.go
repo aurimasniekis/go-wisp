@@ -82,3 +82,41 @@ func TestStuckLimit(t *testing.T) {
 		t.Errorf("stuck outputs %q", outs)
 	}
 }
+
+// TestRescue: a Front job whose turn fails, or ends without telling the
+// operator anything, is woken once with the advisor's advice; if it still
+// says nothing, the operator hears it stopped.
+func TestRescue(t *testing.T) {
+	r := newRig(t, Config{})
+	r.eng.answers = map[string]string{"<problem>": "Look the menu up with a worker."}
+	r.eng.errs = 1
+	r.on("lunch menu", func(t *testing.T, n int, text string, call func(string, string, map[string]any) string) {
+		if strings.Contains(text, `origin="rescue"`) {
+			call("brain", "note", map[string]any{"kind": "tell", "text": "Today: cepelinai."})
+		}
+	})
+	r.task(t, front.Task{Thread: "J1", New: true, Text: "what is on the lunch menu"})
+	r.quiet(t)
+	turns := r.eng.turns["J1"]
+	if len(turns) != 2 || !strings.Contains(turns[1], "failed: API overloaded") || !strings.Contains(turns[1], "Look the menu up with a worker.") {
+		t.Fatalf("turns %q", turns)
+	}
+	if n := r.Notes(); len(n) != 1 || n[0].Text != "Today: cepelinai." {
+		t.Errorf("notes %+v", n)
+	}
+	if a := r.of("brain.advice"); len(a) != 1 || a[0].Data.(map[string]any)["rescue"] != true {
+		t.Errorf("advice items %+v", a)
+	}
+
+	// Silent twice: the operator hears that it stopped.
+	r = newRig(t, Config{})
+	r.on("weather", func(*testing.T, int, string, func(string, string, map[string]any) string) {})
+	r.task(t, front.Task{Thread: "J2", New: true, Text: "what is the weather"})
+	r.quiet(t)
+	if n := r.Notes(); len(n) != 1 || !strings.Contains(n[0].Text, "stopped without a result") || !strings.Contains(n[0].Text, "what is the weather") {
+		t.Errorf("notes %+v", n)
+	}
+	if s := r.session(t, "J2"); s.State != StateDone || s.Turns != 2 {
+		t.Errorf("session %+v", s)
+	}
+}

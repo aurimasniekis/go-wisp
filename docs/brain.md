@@ -191,6 +191,12 @@ operator it couldn't, it calls `stuck(problem, tried)`:
 - A session may ask `MaxAdvice` (2) times. `finish` with outcome `failed` is refused until it asked once.
 - `brain.advice` records the problem, the advice (or why there is none), the cost and the withdrawn notes.
 
+**Rescue.** A job the operator asked for doesn't end in silence either. When its turn fails (an API error, a
+timeout), or ends without telling the operator anything and with nothing left to wait for, the advisor reads
+its record, and the session is woken (origin `rescue`) with the advice, once (`MaxRescue`). If it still says
+nothing, the runtime notes the Front that the job stopped without a result, and why. The Front handles its own
+turns the same way ([front.md](front.md#the-turn-loop)).
+
 ## Questions
 
 The brain asks only for a fact it cannot find or reasonably infer, such as which of two people with the same

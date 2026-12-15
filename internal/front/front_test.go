@@ -166,14 +166,90 @@ func TestStillMalformed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Deliveries) != 1 || out.Deliveries[0].Re != "a" {
-		t.Errorf("deliveries %+v: want only the valid reply", out.Deliveries)
+	// The valid reply, and the fallback for the message still unanswered.
+	if len(out.Deliveries) != 2 || out.Deliveries[0].Re != "a" || out.Deliveries[1].Re != "b" || out.Deliveries[1].Text != front.FallbackReply {
+		t.Errorf("deliveries %+v: want the valid reply and a fallback", out.Deliveries)
 	}
 	if len(out.Problems) != 2 || !strings.Contains(out.Problems[0], `unknown source "fax"`) || !strings.Contains(out.Problems[1], "message m2") {
 		t.Errorf("problems %q", out.Problems)
 	}
 	if n := strings.Count(strings.Join(mem.Types(), " "), "front.problem"); n != 2 {
 		t.Errorf("%d front.problem items, want 2", n)
+	}
+}
+
+// TestRescue: a note still unanswered after the retries gets advice from
+// the advisor, given the Front's rules, the envelope and every refused
+// answer, and one more try with it.
+func TestRescue(t *testing.T) {
+	t.Parallel()
+	d := setup.Default()
+	d.Operators = []persona.Operator{{ID: "me", Name: "Sam Rivera", CallAs: "Sam"}}
+	c, p, o, err := d.For("me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &script{answers: []string{
+		`<reply to="telegram_chat" re="m5">The inbox item is there.</reply>`,
+		`<reply to="telegram_chat" re="m5">The inbox item is there.</reply>`,
+		`<send to="telegram_chat" re="n1">It's in the go-x inbox now.</send>`,
+	}}
+	var given string
+	mem := &trace.Mem{}
+	f, err := front.New(front.Config{Catalog: c, Persona: p, Operator: o, Start: s.start, Sink: mem, Now: func() time.Time { return at },
+		Advise: func(_ context.Context, prompt, text string) (string, float64, error) {
+			given = text
+			return `Answer note n1 with <send to="telegram_chat" re="n1">: there is no m5.`, 0.1, nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := f.Handle(t.Context(), front.Input{Notes: []front.Note{{ID: "p1", Thread: "j", Kind: front.NoteTell, Text: "The item is in the inbox.", At: at}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Deliveries) != 1 || out.Deliveries[0].Text != "It's in the go-x inbox now." || len(out.Problems) != 0 {
+		t.Errorf("deliveries %+v, problems %q", out.Deliveries, out.Problems)
+	}
+	for _, want := range []string{"<front_rules>", "<given>", `<answer n="2">`, "no message or note in this turn has that id"} {
+		if !strings.Contains(given, want) {
+			t.Errorf("the advisor was not given %q", want)
+		}
+	}
+	if !strings.Contains(s.sent[len(s.sent)-1], "<advice>Answer note n1") {
+		t.Errorf("the last try had no advice:\n%s", s.sent[len(s.sent)-1])
+	}
+	if !strings.Contains(strings.Join(mem.Types(), " "), "front.advice") {
+		t.Error("no front.advice item")
+	}
+}
+
+// TestFallback: with no advice, or advice that doesn't help, a note still
+// unanswered is passed on as it is; a failed session does the same.
+func TestFallback(t *testing.T) {
+	t.Parallel()
+	f, _, mem := newFront(t, front.Implied,
+		`<reply re="m9">Done.</reply>`,
+		`<reply re="m9">Done.</reply>`)
+	out, err := f.Handle(t.Context(), front.Input{Notes: []front.Note{{ID: "p1", Thread: "j", Kind: front.NoteTell, Text: "The task is created.", Content: "go-x: clean up", At: at}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Deliveries) != 1 || out.Deliveries[0].Text != "The task is created.\n\ngo-x: clean up" || !out.Deliveries[0].Note {
+		t.Errorf("deliveries %+v", out.Deliveries)
+	}
+	if !strings.Contains(strings.Join(mem.Types(), " "), "front.fallback") {
+		t.Error("no front.fallback item")
+	}
+
+	f, s, _ := newFront(t, front.Implied)
+	s.fail = 2
+	out, err = f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("c1", "telegram_chat", "hello?")}})
+	if err == nil {
+		t.Fatal("a session that fails twice is an error")
+	}
+	if len(out.Deliveries) != 1 || out.Deliveries[0].Text != front.FallbackReply || out.Deliveries[0].Target != "telegram_chat" {
+		t.Errorf("deliveries %+v", out.Deliveries)
 	}
 }
 

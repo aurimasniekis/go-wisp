@@ -165,6 +165,12 @@ type session struct {
 	// advised is how often it asked the advisor; adviceSeq numbers the
 	// advisor's runs.
 	advised, adviceSeq int
+	// owed says the operator's words came and no note answered them yet;
+	// rescue is why the session needs rescuing after its turn, rescued how
+	// often it was.
+	owed    bool
+	rescue  string
+	rescued int
 	// history is the session's record for the advisor, under hmu (emit runs
 	// with and without s.mu).
 	hmu     sync.Mutex
@@ -785,6 +791,9 @@ func (s *Supervisor) enqueue(ss *session, w Wake, reason string) {
 	wid := s.emit(ss, "brain.wake", w)
 	s.emit(ss, "brain.route", map[string]any{"wake": w.ID, "rule": reason}, wid)
 	ss.queue = append(ss.queue, w)
+	if w.Origin == OriginFront {
+		ss.owed = true
+	}
 	if s.batch == 0 && !ss.running {
 		s.launch(ss)
 	}
@@ -848,6 +857,13 @@ func (s *Supervisor) run(ss *session) {
 		text := s.envelope(ss, wakes)
 		s.mu.Unlock()
 		s.turn(ss, wakes, text)
+		s.mu.Lock()
+		reason := ss.rescue
+		ss.rescue = ""
+		s.mu.Unlock()
+		if reason != "" {
+			s.rescueWake(ss, reason)
+		}
 	}
 }
 
@@ -929,6 +945,11 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 		s.mu.Unlock()
 		s.emit(ss, "brain.problem", map[string]any{"error": err.Error()})
 		_ = conv.Close()
+		s.mu.Lock()
+		if !s.closed && s.ctx.Err() == nil {
+			s.needsRescue(ss, "failed: "+err.Error())
+		}
+		s.mu.Unlock()
 		return
 	}
 	s.mu.Lock()
@@ -937,7 +958,11 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	// by a message on its thread, which reopens it: so it is done, even if
 	// it did not call finish.
 	if !ss.finished && len(ss.queue) == 0 && ss.question == nil && len(ss.subs) == 0 && len(ss.watches) == 0 && len(ss.timers) == 0 && len(ss.workers) == 0 {
-		ss.finished, ss.autoFinished = true, true
+		// The operator asked and heard nothing: rescued, not done yet.
+		s.needsRescue(ss, "ended without telling the operator anything, with nothing left to wait for")
+		if ss.rescue == "" {
+			ss.finished, ss.autoFinished = true, true
+		}
 	}
 	closeIt := ss.finished || !s.cfg.KeepWarm
 	if ss.finished {

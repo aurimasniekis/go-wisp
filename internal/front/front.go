@@ -146,6 +146,10 @@ type Output struct {
 // Config configures a Front.
 type Config struct {
 	Catalog Catalog
+	// Advise, when set, asks a stronger model (the brain's advisor) how to
+	// answer when a turn still leaves something unanswered after its
+	// retries (see rescue.go).
+	Advise func(ctx context.Context, prompt, text string) (string, float64, error)
 	// Persona is the merged persona.
 	Persona  persona.Persona
 	Operator persona.Operator
@@ -375,23 +379,42 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		f.emitAnswer(t, ans)
 	}
 	if err != nil {
-		return Output{Turn: t.span}, f.fail(t, err)
+		return f.failed(ctx, t, nil, err)
 	}
 	compacted := ans.Compacted
 	blocks, problems := f.review(t, ans.Raw)
+	var attempts []attempt
 	for range f.cfg.Catalog.Settings.Retries {
 		if len(problems) == 0 {
 			break
 		}
+		attempts = append(attempts, attempt{raw: ans.Raw, problems: problems})
 		f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.rejected",
 			Data: map[string]any{"raw": ans.Raw, "problems": problems}})
 		ans, err = f.session.Turn(ctx, retryText(problems))
 		f.emitAnswer(t, ans)
 		if err != nil {
-			return Output{Turn: t.span}, f.fail(t, err)
+			return f.failed(ctx, t, blocks, err)
 		}
 		compacted = compacted || ans.Compacted
 		blocks, problems = f.review(t, ans.Raw)
+	}
+	if len(problems) > 0 && len(unanswered(t, blocks)) > 0 {
+		// Still unanswered: advice from a stronger model, and one more try.
+		attempts = append(attempts, attempt{raw: ans.Raw, problems: problems})
+		if advice := f.advise(ctx, t, text, attempts); advice != "" {
+			f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.rejected",
+				Data: map[string]any{"raw": ans.Raw, "problems": problems, "advised": true}})
+			ans, err = f.session.Turn(ctx, retryText(problems)+"\n<advice>"+bodyEscaper.Replace(advice)+"</advice>")
+			f.emitAnswer(t, ans)
+			if err != nil {
+				return f.failed(ctx, t, blocks, err)
+			}
+			compacted = compacted || ans.Compacted
+			blocks, problems = f.review(t, ans.Raw)
+		}
+		// Whatever is still unanswered gets a plain fallback.
+		blocks = f.withFallback(t, blocks)
 	}
 
 	out := Output{Turn: t.span, Problems: problems}
@@ -524,6 +547,19 @@ func (f *Front) ensureSession(ctx context.Context) error {
 
 // fail records a broken turn and drops the session: the next turn starts a
 // new one.
+// failed ends a turn whose session failed: what blocks leave unanswered
+// gets its fallback, so the operator isn't left in silence.
+func (f *Front) failed(ctx context.Context, t *turn, blocks []Block, err error) (Output, error) {
+	out := Output{Turn: t.span}
+	if ctx.Err() == nil {
+		for _, b := range f.withFallback(t, blocks) {
+			f.apply(t, b, &out)
+		}
+		f.remember(t, out)
+	}
+	return out, f.fail(t, err)
+}
+
 func (f *Front) fail(t *turn, err error) error {
 	f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.problem",
 		Data: map[string]any{"problem": "session: " + err.Error()}})
@@ -772,28 +808,34 @@ func (f *Front) blockProblem(t *turn, b Block) string {
 func handled(t *turn, blocks []Block) []string {
 	var out []string
 	for _, id := range t.order {
-		c := map[string]int{}
-		for _, b := range blocks {
-			if b.Re == id {
-				c[b.Kind]++
-			}
-		}
-		var ok bool
-		if _, isMsg := t.msgs[id]; isMsg {
-			answer := c[KindReply] + c[KindNone]
-			ok = (answer == 1 || answer == 0 && c[KindSend] > 0) && (c[KindNone] == 0 || c[KindSend]+c[KindCall] == 0)
-			if !ok {
-				out = append(out, fmt.Sprintf("message %s needs one reply or one none (got %d reply, %d none, %d send)", id, c[KindReply], c[KindNone], c[KindSend]))
-			}
-			continue
-		}
-		outbound := c[KindSend] + c[KindCall]
-		ok = c[KindReply] == 0 && (outbound > 0 && c[KindNone] == 0 || outbound == 0 && c[KindNone] == 1)
-		if !ok {
-			out = append(out, fmt.Sprintf("note %s needs a send or a call, or one none (got %d reply, %d none, %d send, %d call)", id, c[KindReply], c[KindNone], c[KindSend], c[KindCall]))
+		if p := answered(t, id, blocks); p != "" {
+			out = append(out, p)
 		}
 	}
 	return out
+}
+
+// answered returns what is wrong with how blocks answer the message or
+// note id, or "" when they answer it right.
+func answered(t *turn, id string, blocks []Block) string {
+	c := map[string]int{}
+	for _, b := range blocks {
+		if b.Re == id {
+			c[b.Kind]++
+		}
+	}
+	if _, isMsg := t.msgs[id]; isMsg {
+		answer := c[KindReply] + c[KindNone]
+		if (answer == 1 || answer == 0 && c[KindSend] > 0) && (c[KindNone] == 0 || c[KindSend]+c[KindCall] == 0) {
+			return ""
+		}
+		return fmt.Sprintf("message %s needs one reply or one none (got %d reply, %d none, %d send)", id, c[KindReply], c[KindNone], c[KindSend])
+	}
+	outbound := c[KindSend] + c[KindCall]
+	if c[KindReply] == 0 && (outbound > 0 && c[KindNone] == 0 || outbound == 0 && c[KindNone] == 1) {
+		return ""
+	}
+	return fmt.Sprintf("note %s needs a send or a call, or one none (got %d reply, %d none, %d send, %d call)", id, c[KindReply], c[KindNone], c[KindSend], c[KindCall])
 }
 
 // apply turns one valid block into a delivery or a task, after the guards.

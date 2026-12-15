@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
 
 // The advisor: when a session is stuck (something failed and it is about to
@@ -140,6 +141,21 @@ func (t *tools) stuck(ctx context.Context, in stuckIn) (any, error) {
 // advise runs the advisor once for a stuck session and returns its answer
 // and cost.
 func (s *Supervisor) advise(ctx context.Context, ss *session, in stuckIn) (string, float64, error) {
+	s.mu.Lock()
+	ss.adviceSeq++
+	thread := fmt.Sprintf("%s-advice-%d", ss.thread, ss.adviceSeq)
+	s.mu.Unlock()
+	return s.consult(ctx, thread, advisorPrompt, s.adviceEnvelope(ss, in))
+}
+
+// Consult runs the advisor's model once on text with prompt, with every
+// tool denied, and returns its answer and cost: advice for another part of
+// the assistant (the Front's turn that still leaves something unanswered).
+func (s *Supervisor) Consult(ctx context.Context, prompt, text string) (string, float64, error) {
+	return s.consult(ctx, "advice-"+trace.NewID(s.now()), prompt, text)
+}
+
+func (s *Supervisor) consult(ctx context.Context, thread, prompt, text string) (string, float64, error) {
 	ctx, cancel := context.WithTimeout(ctx, adviceTimeout)
 	defer cancel()
 	deny := slices.Clone(advisorDeny)
@@ -150,24 +166,20 @@ func (s *Supervisor) advise(ctx context.Context, ss *session, in stuckIn) (strin
 	if model == "" {
 		model = DefaultAdvisorModel
 	}
-	s.mu.Lock()
-	ss.adviceSeq++
-	thread := fmt.Sprintf("%s-advice-%d", ss.thread, ss.adviceSeq)
-	s.mu.Unlock()
-	conv, err := s.cfg.Engine.Start(ctx, StartSpec{Thread: thread, Model: model, Prompt: advisorPrompt, Deny: deny})
+	conv, err := s.cfg.Engine.Start(ctx, StartSpec{Thread: thread, Model: model, Prompt: prompt, Deny: deny})
 	if err != nil {
 		return "", 0, err
 	}
 	defer func() { _ = conv.Close() }()
-	res, err := conv.Turn(ctx, s.adviceEnvelope(ss, in))
+	res, err := conv.Turn(ctx, text)
 	if err != nil {
 		return "", res.CostUSD, err
 	}
-	text := strings.TrimSpace(res.Text)
-	if text == "" {
+	answer := strings.TrimSpace(res.Text)
+	if answer == "" {
 		return "", res.CostUSD, errors.New("the advisor said nothing")
 	}
-	return text, res.CostUSD, nil
+	return answer, res.CostUSD, nil
 }
 
 // adviceEnvelope is the advisor's one turn: the session's job, its record,
@@ -213,7 +225,7 @@ func (s *Supervisor) adviceEnvelope(ss *session, in stuckIn) string {
 
 const advisorPrompt = `# You advise a stuck brain session
 
-A personal assistant has a brain: sessions that do jobs for one person, the operator, with tools, and tell the operator through their assistant. One session is stuck: something failed and it is about to tell the operator it couldn't do the job. You get its job (the operator's request as the assistant passed it on), its record (wakes, tool calls and what came back, notes, problems, worker reports), the problem as it sees it, and every tool it has, by service. You can't act or look anything up: you read and answer.
+A personal assistant has a brain: sessions that do jobs for one person, the operator, with tools, and tell the operator through their assistant. One session is stuck: something failed and it is about to tell the operator it couldn't do the job, or its turn failed or ended without doing the job or telling the operator anything. You get its job (the operator's request as the assistant passed it on), its record (wakes, tool calls and what came back, notes, problems, worker reports), the problem as it sees it, and every tool it has, by service. You can't act or look anything up: you read and answer.
 
 Find the way through, if there is one:
 
@@ -224,3 +236,54 @@ Find the way through, if there is one:
 
 Answer in plain words, at most 150 words: what the operator most likely wants, then the next steps with the exact tool names. No permission asks, no preamble.
 `
+
+// MaxRescue is how often a session is rescued (see needsRescue).
+const MaxRescue = 1
+
+// needsRescue marks a session whose turn failed (or ended) leaving the
+// operator without an answer: once, it is woken again with the advisor's
+// advice; after that the operator is told it stopped. A session the
+// operator is not waiting on needs nothing. s.mu is held.
+func (s *Supervisor) needsRescue(ss *session, why string) {
+	if !ss.owed {
+		return
+	}
+	if ss.rescued < MaxRescue {
+		ss.rescue = why
+		return
+	}
+	// Rescued already: the operator hears that it stopped, from the Front.
+	ss.owed = false
+	now := s.now()
+	n := front.Note{ID: trace.NewID(now), Thread: ss.thread, Kind: front.NoteTell, Urgency: UrgencyNormal, At: now,
+		Text: fmt.Sprintf("This job stopped without a result: its last turn %s. The job was: %s. Tell the operator it didn't get done and why, briefly; they can ask again.", why, clip(ss.purpose, 300))}
+	ss.notes++
+	s.emit(ss, "brain.note", n)
+	ss.outbox = append(ss.outbox, n)
+}
+
+// rescueWake asks the advisor about a session that needs rescuing and
+// wakes it with the advice.
+func (s *Supervisor) rescueWake(ss *session, why string) {
+	s.mu.Lock()
+	ss.rescued++
+	s.mu.Unlock()
+	problem := "the session's last turn " + why + "; the operator asked for this and has heard nothing"
+	advice, cost, err := s.advise(s.ctx, ss, stuckIn{Problem: problem})
+	data := map[string]any{"problem": problem, "cost_usd": cost, "rescue": true}
+	text := fmt.Sprintf("Your last turn %s. The operator asked for this and has heard nothing back.", why)
+	if err != nil {
+		data["error"] = err.Error()
+	} else {
+		data["advice"] = advice
+		text += "\n\nAdvice from a stronger model:\n" + advice
+	}
+	text += "\n\nDo the job now, or tell the operator what happened with note; then finish."
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.emit(ss, "brain.advice", data)
+	if s.closed {
+		return
+	}
+	s.enqueue(ss, Wake{Origin: OriginRescue, Text: text}, "rescue")
+}
