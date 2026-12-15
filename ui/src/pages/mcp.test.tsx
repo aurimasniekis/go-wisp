@@ -27,7 +27,7 @@ describe('MCP server health', () => {
   })
   it('shows each server health on the MCP servers page, and its tools in the editor', async () => {
     mockApi({
-      'GET /config/mcp_server': { items: [resource('mcp_server', 'notes', { type: 'http', url: 'https://notes.example.com/mcp' })] },
+      'GET /config/mcp_server': { items: [resource('mcp_server', 'notes', { type: 'http', url: 'https://notes.example.com/mcp', for: ['brain'] })] },
       'GET /health/mcp': [notes],
     })
     renderAt('/mcp-servers')
@@ -36,5 +36,8 @@ describe('MCP server health', () => {
     expect(await screen.findByText('list_notes')).toBeInTheDocument()
     expect(screen.getByText('Used by: brain')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Test' })).toBeInTheDocument()
+    // Who may use it: checkboxes on the server.
+    expect(screen.getByRole('checkbox', { name: 'Brain' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Workers (Claude Code)' })).not.toBeChecked()
   })
 })

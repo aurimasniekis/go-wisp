@@ -1,5 +1,5 @@
 import {
-  ActionIcon, Autocomplete, Button, Card, Fieldset, Group, JsonInput, MultiSelect, NumberInput, Select, Stack, Switch, TagsInput, Text, Textarea,
+  ActionIcon, Autocomplete, Button, Card, Checkbox, Fieldset, Group, JsonInput, MultiSelect, NumberInput, Select, Stack, Switch, TagsInput, Text, Textarea,
   TextInput, Tooltip,
 } from '@mantine/core'
 import { IconArrowDown, IconArrowUp, IconPlus, IconTrash } from '@tabler/icons-react'
@@ -139,6 +139,13 @@ function JsonField({ label, description, value, onChange }: { label?: string; de
 function ListInput({ f, label, description, value, onChange }: { f: FormField; label?: string; description?: string; value: unknown[]; onChange: (v: unknown[]) => void }) {
   const item = f.item!
   if (item.type === 'string' && item.ref) return <RefMulti kind={item.ref} label={label} description={description} value={value as string[]} onChange={onChange} />
+  if (item.type === 'string' && item.enum && item.enum.length <= 4) {
+    return (
+      <Checkbox.Group label={label} description={description} value={value as string[]} onChange={onChange}>
+        <Group gap="md" mt={4}>{item.enum.map((v) => <Checkbox key={v} value={v} label={item.labels?.[v] ?? v} />)}</Group>
+      </Checkbox.Group>
+    )
+  }
   if (item.type === 'string' && item.enum) {
     return <MultiSelect label={label} description={description} data={item.enum} value={value as string[]} onChange={onChange} />
   }

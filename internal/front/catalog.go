@@ -94,7 +94,7 @@ type Ability struct {
 	// Example is a task in plain words the Front might hand over.
 	Example string `yaml:"example" json:"example"`
 	// MCP narrows the brain's MCP servers for a session started for this
-	// ability to these; empty leaves it every server of the brain section.
+	// ability to these; empty leaves it every server available for the brain.
 	MCP []string `yaml:"mcp,omitempty" json:"mcp,omitempty"`
 }
 

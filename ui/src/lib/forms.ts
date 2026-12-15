@@ -12,6 +12,8 @@ export interface FormField {
   /** Left out of the document when empty. */
   optional?: boolean
   enum?: string[]
+  /** Names for enum values, for people. */
+  labels?: Record<string, string>
   /** Usual values; others are allowed. */
   suggest?: string[]
   /** A kind (or "secret") whose ids the input offers. */

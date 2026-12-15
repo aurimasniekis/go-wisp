@@ -11,12 +11,14 @@ import (
 )
 
 // Go returns the migrations written in Go: the tables of go-x modules,
-// created by their own schemas so that they match the module's code.
+// created by their own schemas so that they match the module's code, and
+// changes to stored documents.
 func Go() []sqlmigrate.Migration {
 	return []sqlmigrate.Migration{
 		{Version: 20261215000000001, Name: "changefeed", Func: run(changefeed.Schema)},
 		{Version: 20261215000000002, Name: "keyring", Func: run(sqlkeystore.Schema)},
 		{Version: 20261217000000001, Name: "auth", Func: run(sqlstore.Schema)},
+		{Version: 20261222000000001, Name: "mcp_for", Func: mcpFor},
 	}
 }
 

@@ -64,6 +64,34 @@ func TestDefault(t *testing.T) {
 	}
 }
 
+// TestLegacyBrainMCP: a setup file's brain.mcp puts its servers for the brain.
+func TestLegacyBrainMCP(t *testing.T) {
+	t.Parallel()
+	b, err := os.ReadFile("../../wisp.setup.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := strings.Replace(string(b), "mcp: {}\n", "mcp:\n  notes: {type: http, url: https://notes.example.com/mcp}\n  other: {type: http, url: https://other.example.com/mcp}\n", 1)
+	src = strings.Replace(src, "  routines:\n", "  mcp: [notes]\n  routines:\n", 1)
+	path := filepath.Join(t.TempDir(), "setup.yaml")
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := setup.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(d.Brain.MCP, []string{"notes"}) || !reflect.DeepEqual(d.MCP["notes"].For, []string{tools.ForBrain}) || len(d.MCP["other"].For) != 0 {
+		t.Errorf("brain %q, servers %+v", d.Brain.MCP, d.MCP)
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(src, "mcp: [notes]", "mcp: [nope]", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := setup.ReadFile(path); err == nil || !strings.Contains(err.Error(), `"nope"`) {
+		t.Errorf("unknown server in brain.mcp: %v", err)
+	}
+}
+
 func TestExampleFile(t *testing.T) {
 	t.Parallel()
 	d, err := setup.ReadFile("../../wisp.setup.example.yaml")
@@ -77,8 +105,8 @@ func TestExampleFile(t *testing.T) {
 	if b.Image != "wisp-brain:latest" || b.TurnTimeout != 10*time.Minute || b.AskWait["low"] != 24*time.Hour || len(b.Routines) != 1 {
 		t.Errorf("brain %+v", b)
 	}
-	if !reflect.DeepEqual(b.MCP, []string{"reminders", "events"}) || len(d.MCP) != 2 || len(d.MCP["reminders"].Deny) != 2 {
-		t.Errorf("mcp %q, servers %+v", b.MCP, d.MCP)
+	if len(b.MCP) != 0 || len(d.MCP) != 0 {
+		t.Errorf("the example has servers: mcp %q, servers %+v", b.MCP, d.MCP)
 	}
 	if d.Operators[0].Zone != "Europe/Berlin" {
 		t.Errorf("zone %q", d.Operators[0].Zone)
@@ -179,8 +207,9 @@ func TestSeedAndLoad(t *testing.T) {
 	if !reflect.DeepEqual(got.Brain, d.Brain) {
 		t.Errorf("brain %+v, want %+v", got.Brain, d.Brain)
 	}
-	if !reflect.DeepEqual(got.MCP, d.MCP) {
-		t.Errorf("mcp %+v, want %+v", got.MCP, d.MCP)
+	// The brain's list is stored on its servers (for: brain) and read back from them.
+	if want := d.MCP.Allow(tools.ForBrain, d.Brain.MCP); !reflect.DeepEqual(got.MCP, want) {
+		t.Errorf("mcp %+v, want %+v", got.MCP, want)
 	}
 	if got.Operators[0].ID != "me" || len(got.Catalog.Sources) != len(d.Catalog.Sources) || got.Base.ID != "base" ||
 		!reflect.DeepEqual(got.Catalog.Settings, d.Catalog.Settings) || !reflect.DeepEqual(got.Catalog.Status, d.Catalog.Status) {

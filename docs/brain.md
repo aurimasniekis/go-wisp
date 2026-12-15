@@ -294,7 +294,6 @@ brain:
     - {id: morning, cron: "30 7 * * 1-5", description: "Tell the operator today's calendar and the weather."}
     - {id: parcel, subject: evt.parcel.*.delivered, description: "Tell the operator what came."}
     - {id: leaving, state: home.away, cond: "= true", description: "Check the windows are closed."}
-  mcp: [orbit, pulse]          # servers from the mcp section that every session gets
   workers:                     # read at each worker's start: a change applies to the next one
     repos: {wisp: /srv/src/go-wisp}   # what a session may name: cloned if git, copied otherwise
     allow: ["Bash(go test:*)"]        # rules every worker gets; the rest asks the operator
@@ -306,17 +305,24 @@ mcp:                           # the operator's MCP servers, by name
     headers: {Authorization: "Bearer ${ORBIT_TOKEN}"}   # the value comes from wisp's environment
     deny: [delete_forever, empty_trash]                 # tools no session may call
     summary: tasks, reminders, groceries and notes      # what it is, for the assistant
+    for: [brain]                                        # who may use it: brain, workers
   pulse:
     type: http
     url: https://pulse.example.com/mcp
     headers: {Authorization: "Bearer ${PULSE_TOKEN}"}
+    for: [brain]
 ```
 
 A server is a Claude Code MCP server definition: `type` (stdio, http, sse or ws), with `command`, `args` and
-`env` for stdio, or `url` and `headers` for the others, and an optional `timeout` in milliseconds. `deny` and
-`summary` are wisp's own keys. Unknown keys are refused.
+`env` for stdio, or `url` and `headers` for the others, and an optional `timeout` in milliseconds. `deny`,
+`summary` and `for` are wisp's own keys. Unknown keys are refused.
 
-**Services.** The servers in `brain.mcp` are the operator's services, and both sides are told about them:
+**Who may use a server** is set on the server: `for` lists `brain` (every brain session gets it, unless an ability
+narrows them) and `workers` (Claude Code workers get it). In the console these are the **Available for**
+checkboxes. A setup file may still list servers in the brain section's `mcp`, which ticks `brain` on them; the
+`mcp_for` migration moved stored setups the same way.
+
+**Services.** The servers for the brain are the operator's services, and both sides are told about them:
 
 - Each brain turn's `<session>` has `services="…"`: the servers that session has (an ability's `mcp` list narrows
   them). `brain.session` records them as `mcp`. The prompt says a task naming one means its tools, not a web search.

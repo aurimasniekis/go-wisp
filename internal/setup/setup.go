@@ -205,7 +205,18 @@ func (f File) over(d Data, dir string) (Data, error) {
 	if f.Operator != nil {
 		d.Operators = []persona.Operator{*f.Operator}
 	}
-	return d, nil
+	return d, d.settleMCP()
+}
+
+// settleMCP moves a setup file's brain.mcp onto the servers (for: brain)
+// and works the brain's list out from them.
+func (d *Data) settleMCP() error {
+	if err := d.MCP.Check("the setup file's brain.mcp", d.Brain.MCP); err != nil {
+		return err
+	}
+	d.MCP = d.MCP.Allow(tools.ForBrain, d.Brain.MCP)
+	d.Brain.MCP = d.MCP.For(tools.ForBrain)
+	return nil
 }
 
 func decode(b []byte, v any) error {
@@ -221,7 +232,7 @@ func (d *Data) Validate() error {
 	for _, a := range d.Catalog.Abilities {
 		for _, name := range a.MCP {
 			if !slices.Contains(d.Brain.MCP, name) {
-				errs = append(errs, fmt.Errorf("setup: ability %s uses MCP server %q, which the brain settings (mcp) don't list: take it out of the ability first, or add it there", a.ID, name))
+				errs = append(errs, fmt.Errorf("setup: ability %s uses MCP server %q, which isn't available for the brain: take it out of the ability first, or tick Brain on the server", a.ID, name))
 			}
 		}
 	}

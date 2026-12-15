@@ -25,6 +25,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Who may use an MCP server is set on the server: `for: [brain, workers]`, the **Available for** checkboxes in the
+  console. The brain settings' `mcp` list is gone; the `mcp_for` migration moves it onto the servers, and a setup
+  file's `brain.mcp` still works. The example setup no longer seeds placeholder servers.
 - An open conversation's page follows it live: new items appear as they happen, with a Live badge; `GET /conversations/{id}` takes `after`.
 - `wisp config list|get|put|delete`: one setup resource at a time from the terminal, checked like the console's.
 - MCP server checks: wisp connects to each MCP server with its secrets and lists its tools (HTTP and SSE every

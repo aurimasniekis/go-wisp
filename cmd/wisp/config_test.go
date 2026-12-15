@@ -38,13 +38,9 @@ func TestConfigCmd(t *testing.T) {
 	if out, err := cfgf("", "list", "mcp_server"); err != nil || !strings.Contains(out, "notes") || !strings.Contains(out, "cli") {
 		t.Fatalf("list: %q, %v", out, err)
 	}
-	// The setup's checks apply: the brain can't name a server that doesn't exist.
-	brain, err := cfgf("", "get", "settings", "brain")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := cfgf(strings.Replace(brain, `"model"`, `"mcp": ["nope"], "model"`, 1), "put", "settings", "brain"); err == nil {
-		t.Error("brain with an unknown MCP server: no error")
+	// The setup's checks apply: a server is for the brain or workers, nobody else.
+	if _, err := cfgf(`{"type":"http","url":"https://x.example.com/mcp","for":["everyone"]}`, "put", "mcp_server", "x"); err == nil {
+		t.Error("a server for an unknown user: no error")
 	}
 	if out, err := cfgf("", "delete", "mcp_server", "notes"); err != nil || !strings.Contains(out, "deleted") {
 		t.Fatalf("delete: %q, %v", out, err)

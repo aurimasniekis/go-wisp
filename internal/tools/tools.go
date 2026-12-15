@@ -33,6 +33,43 @@ type Server struct {
 	// Summary says what the service is, for the assistant ("Spotify
 	// playback and listening history"); not Claude Code's.
 	Summary string
+	// For names who may use the server: ForBrain, ForWorkers.
+	For []string
+}
+
+// Who may use a server (Server.For).
+const (
+	ForBrain   = "brain"
+	ForWorkers = "workers"
+)
+
+// Uses lists every Server.For value.
+var Uses = []string{ForBrain, ForWorkers}
+
+// For names the servers for who, sorted.
+func (set Set) For(who string) []string {
+	var out []string
+	for _, name := range set.Names() {
+		if slices.Contains(set[name].For, who) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// Allow returns set with who added to the named servers' For (a copy;
+// set is not changed). Unknown names are left for Check to report.
+func (set Set) Allow(who string, names []string) Set {
+	out := maps.Clone(set)
+	for _, n := range names {
+		s, ok := out[n]
+		if !ok || slices.Contains(s.For, who) {
+			continue
+		}
+		s.For = append(slices.Clone(s.For), who)
+		out[n] = s
+	}
+	return out
 }
 
 // Set is the mcp section: servers by name.
@@ -41,9 +78,10 @@ type Set map[string]Server
 const (
 	denyKey    = "deny"
 	summaryKey = "summary"
+	forKey     = "for"
 )
 
-// UnmarshalYAML reads a server: the definition's keys plus deny and summary.
+// UnmarshalYAML reads a server: the definition's keys plus deny, summary and for.
 func (s *Server) UnmarshalYAML(n *yaml.Node) error {
 	var m map[string]any
 	if err := n.Decode(&m); err != nil {
@@ -56,10 +94,10 @@ func (s *Server) UnmarshalYAML(n *yaml.Node) error {
 	return s.UnmarshalJSON(b)
 }
 
-// MarshalJSON writes the definition's keys plus deny and summary.
+// MarshalJSON writes the definition's keys plus deny, summary and for.
 func (s Server) MarshalJSON() ([]byte, error) {
 	b, err := json.Marshal(s.Def)
-	if err != nil || len(s.Deny) == 0 && s.Summary == "" {
+	if err != nil || len(s.Deny) == 0 && s.Summary == "" && len(s.For) == 0 {
 		return b, err
 	}
 	var m map[string]json.RawMessage
@@ -73,6 +111,11 @@ func (s Server) MarshalJSON() ([]byte, error) {
 	}
 	if s.Summary != "" {
 		if m[summaryKey], err = json.Marshal(s.Summary); err != nil {
+			return nil, err
+		}
+	}
+	if len(s.For) > 0 {
+		if m[forKey], err = json.Marshal(s.For); err != nil {
 			return nil, err
 		}
 	}
@@ -98,6 +141,12 @@ func (s *Server) UnmarshalJSON(b []byte) error {
 		}
 		delete(m, summaryKey)
 	}
+	if raw, ok := m[forKey]; ok {
+		if err := json.Unmarshal(raw, &s.For); err != nil {
+			return fmt.Errorf("mcp server: for: %w", err)
+		}
+		delete(m, forKey)
+	}
 	rest, err := json.Marshal(m)
 	if err != nil {
 		return err
@@ -121,6 +170,11 @@ func (set Set) Validate() error {
 		cfg.Servers[name] = s.Def
 		for _, k := range slices.Sorted(maps.Keys(s.Def.Extra)) {
 			errs = append(errs, fmt.Errorf("mcp: server %q: unknown key %q", name, k))
+		}
+		for _, who := range s.For {
+			if !slices.Contains(Uses, who) {
+				errs = append(errs, fmt.Errorf("mcp: server %q: for %q: one of %s", name, who, strings.Join(Uses, ", ")))
+			}
 		}
 		for _, tool := range s.Deny {
 			if _, err := settings.ParsePermissionRule(rule(name, tool)); err != nil || tool == "" {

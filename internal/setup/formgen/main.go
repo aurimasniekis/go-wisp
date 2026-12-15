@@ -46,6 +46,8 @@ type Field struct {
 	// Optional fields are left out of the document when empty.
 	Optional bool     `json:"optional,omitempty"`
 	Enum     []string `json:"enum,omitempty"`
+	// Labels name enum values for people ("Workers (Claude Code)").
+	Labels map[string]string `json:"labels,omitempty"`
 	// Suggest are usual values; others are allowed.
 	Suggest []string `json:"suggest,omitempty"`
 	// Ref is a kind (or "secret") whose ids the input offers.
@@ -219,6 +221,9 @@ func (g *gen) typ(t reflect.Type, at string, stack []reflect.Type) Field {
 	}
 	if t == reflect.TypeFor[tools.Server]() {
 		f := g.typ(reflect.TypeFor[settings.MCPServer](), at, stack)
+		f.Fields = append([]Field{{Key: "for", Label: "Available for", Type: "list", Optional: true,
+			Doc:  "Who may use it. The brain's sessions get every server ticked Brain; workers (Claude Code in a repository) every one ticked Workers.",
+			Item: &Field{Type: "string", Enum: tools.Uses, Labels: map[string]string{tools.ForBrain: "Brain", tools.ForWorkers: "Workers (Claude Code)"}}}}, f.Fields...)
 		f.Fields = append([]Field{{Key: "summary", Label: "What it is", Type: "string", Optional: true,
 			Doc: "For the assistant, in a few words: \"Spotify playback and listening history\". The Front lists the brain's services by it."}}, f.Fields...)
 		f.Fields = append(f.Fields, Field{Key: "deny", Label: "Denied tools", Type: "list", Optional: true,

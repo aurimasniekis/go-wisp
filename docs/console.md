@@ -221,7 +221,8 @@ the document; keys a form doesn't know are kept.
   changed.
 - Prompts: their own tables, as go-spaceman's.
 - Writes: each one is checked against the whole setup in its transaction. A source can't be deleted while a
-  route names it, and a `brain.mcp` entry must name a server. Each write is audited and recorded in the change
+  route names it, and an ability's or a Pulse reader's MCP server must exist (and, for an ability, be for the
+  brain). Each write is audited and recorded in the change
   feed.
 
 **Prompts** keep a draft and immutable numbered versions:

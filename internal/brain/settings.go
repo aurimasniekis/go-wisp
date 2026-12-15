@@ -25,8 +25,10 @@ type Settings struct {
 	AskWait map[string]time.Duration `yaml:"ask_wait" json:"ask_wait,omitempty"`
 	// Routines start new sessions on a schedule, event or state change.
 	Routines []Routine `yaml:"routines" json:"routines,omitempty"`
-	// MCP names the servers of the setup's mcp section every session gets.
-	MCP []string `yaml:"mcp" json:"mcp,omitempty"`
+	// MCP names the servers of the setup's mcp section every session gets:
+	// those marked for the brain (tools.ForBrain), worked out when the setup
+	// is read. A setup file may still list them here.
+	MCP []string `yaml:"mcp" json:"-"`
 	// Workers are the repositories workers may start in and the
 	// permission rules every worker gets; a change applies to the next
 	// worker.

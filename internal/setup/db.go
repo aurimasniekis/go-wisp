@@ -94,6 +94,8 @@ func doc(v any) json.RawMessage {
 
 // Writes returns d as resource writes.
 func Writes(d Data) []config.Write {
+	// A brain list set in code goes onto its servers, where it is stored.
+	d.MCP = d.MCP.Allow(tools.ForBrain, d.Brain.MCP)
 	var ws []config.Write
 	add := func(kind, id string, pos int, v any) {
 		ws = append(ws, config.Write{Kind: kind, ID: id, Position: pos, Doc: doc(v)})
@@ -260,6 +262,7 @@ func FromResources(ctx context.Context, q config.Querier) (Data, error) {
 	}); err != nil {
 		return d, err
 	}
+	d.Brain.MCP = d.MCP.For(tools.ForBrain)
 	d.Prompts = map[string]string{}
 	for _, id := range []string{prompts.Front, prompts.Brain} {
 		v, err := prompts.Latest(ctx, q, id)
