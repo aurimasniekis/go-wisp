@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -133,3 +134,94 @@ func TestNATSSource(t *testing.T) {
 }
 
 func discard() *slog.Logger { return slog.New(slog.DiscardHandler) }
+
+// TestStatesNeverDeletes: credentials that may not delete consumers (as
+// Pulse's are) read the states with no permission violation, and the
+// consumer is left to expire.
+func TestStatesNeverDeletes(t *testing.T) {
+	ctx := t.Context()
+	srv, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: t.TempDir(), NoSigs: true,
+		Users: []*server.User{
+			{Username: "admin", Password: "a"},
+			{Username: "wisp", Password: "w", Permissions: &server.Permissions{Publish: &server.SubjectPermission{
+				Allow: []string{">"}, Deny: []string{"$JS.API.CONSUMER.DELETE.>"}}}},
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Start()
+	defer srv.Shutdown()
+	if !srv.ReadyForConnections(10 * time.Second) {
+		t.Fatal("nats did not start")
+	}
+	admin, err := nats.Connect(srv.ClientURL(), nats.UserInfo("admin", "a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	js, err := jetstream.New(admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := js.CreateStream(ctx, jetstream.StreamConfig{Name: pulse.DefaultStream, Subjects: []string{"evt.>"}}); err != nil {
+		t.Fatal(err)
+	}
+	signer, err := statesig.GenerateSigner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// More states than one fetch takes.
+	const states = 300
+	for i := range states {
+		name := fmt.Sprintf("s.n%d", i)
+		b, _ := json.Marshal(map[string]any{"name": name, "active": true, "value": i, "revision": 1, "changed_at": time.Now().UTC()})
+		m, err := envelope.Encode(envelope.Event{Subject: StatePrefix + name, Type: "test.v1", Data: b, ContentType: "application/json"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Header.Set("Nats-Msg-Id", name)
+		signer.SignMsg(m)
+		if _, err := js.PublishMsg(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var mu sync.Mutex
+	var async []error
+	nc, err := nats.Connect(srv.ClientURL(), nats.UserInfo("wisp", "w"), nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) {
+		mu.Lock()
+		async = append(async, err)
+		mu.Unlock()
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	c, err := pulse.New(nc, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &natsSource{c: c, keys: func(context.Context) ([]pulse.StateKey, error) { return []pulse.StateKey{signer.Key()}, nil }, log: discard()}
+	for range 2 {
+		got, err := src.States(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != states {
+			t.Fatalf("%d states, want %d", len(got), states)
+		}
+	}
+	time.Sleep(200 * time.Millisecond) // async errors arrive after the call
+	mu.Lock()
+	defer mu.Unlock()
+	if len(async) > 0 {
+		t.Fatalf("async errors: %v", async)
+	}
+	info, err := js.Stream(ctx, pulse.DefaultStream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if si, _ := info.Info(ctx); si.State.Consumers != 2 {
+		t.Errorf("%d consumers, want one per read, left to expire", si.State.Consumers)
+	}
+}

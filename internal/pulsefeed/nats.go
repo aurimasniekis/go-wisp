@@ -2,6 +2,8 @@ package pulsefeed
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,7 +41,15 @@ func Connect(n NATS) func(ctx context.Context) (Source, error) {
 			return nil, err
 		}
 		c, err := pulse.Connect(n.URL, pulse.WithCreds(creds), pulse.WithName(n.Name), pulse.WithSource(n.Name),
-			pulse.WithNATSOptions(nats.MaxReconnects(-1), nats.ReconnectWait(2*time.Second)))
+			pulse.WithNATSOptions(nats.MaxReconnects(-1), nats.ReconnectWait(2*time.Second),
+				// Asynchronous errors (a permission refused, a slow consumer) to the log, not stderr.
+				nats.ErrorHandler(func(_ *nats.Conn, sub *nats.Subscription, err error) {
+					subject := ""
+					if sub != nil {
+						subject = sub.Subject
+					}
+					n.Log.Warn("pulse feed: nats error", "subscription", subject, "err", err)
+				})))
 		if err != nil {
 			return nil, err
 		}
@@ -68,6 +78,12 @@ func (s *natsSource) Follow(ctx context.Context, subject string, fn func(Event))
 		fn(fromEnvelope(e))
 		return nil
 	}, pulse.OnlyNew(), pulse.StateKeysFunc(s.keys), pulse.OnError(func(e pulse.Event, err error) {
+		if e.Subject == "" {
+			// Not an event: the consumer's own trouble (missed heartbeats, a
+			// stall); it recovers by itself.
+			s.log.Warn("pulse feed: subscription trouble", "err", err)
+			return
+		}
 		s.log.Warn("pulse feed: event dropped", "subject", e.Subject, "err", err)
 	}))
 	if err != nil {
@@ -87,19 +103,32 @@ func (s *natsSource) Follow(ctx context.Context, subject string, fn func(Event))
 
 // States reads the latest change event of every state the credentials may
 // read, verified like the subscription's.
+//
+// It reads with one plain pull consumer, never recreated: an ordered
+// consumer recreates itself on every fetch and deletes the one before, which
+// credentials that may not delete consumers turn into a permission violation
+// each time (and a consumer left behind). This one is left to expire.
 func (s *natsSource) States(ctx context.Context) ([]Change, error) {
 	keys, err := s.keys(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("state keys: %w", err)
 	}
-	cons, err := s.c.JetStream().OrderedConsumer(ctx, pulse.DefaultStream, jetstream.OrderedConsumerConfig{
-		FilterSubjects: []string{StatePrefix + ">"}, DeliverPolicy: jetstream.DeliverLastPerSubjectPolicy})
+	cons, err := s.c.JetStream().CreateConsumer(ctx, pulse.DefaultStream, jetstream.ConsumerConfig{
+		Name:              statesConsumer(),
+		FilterSubjects:    []string{StatePrefix + ">"},
+		DeliverPolicy:     jetstream.DeliverLastPerSubjectPolicy,
+		AckPolicy:         jetstream.AckNonePolicy,
+		InactiveThreshold: StatesConsumerIdle,
+		MemoryStorage:     true,
+		Replicas:          1,
+	})
 	if err != nil {
 		return nil, err
 	}
+	pending := int(cons.CachedInfo().NumPending)
 	var out []Change
-	for {
-		batch, err := cons.FetchNoWait(256)
+	for got := 0; got < pending; {
+		batch, err := cons.Fetch(min(pending-got, 256), jetstream.FetchMaxWait(10*time.Second))
 		if err != nil {
 			return nil, err
 		}
@@ -121,9 +150,22 @@ func (s *natsSource) States(ctx context.Context) ([]Change, error) {
 			return nil, err
 		}
 		if n == 0 {
-			return out, nil
+			break
 		}
+		got += n
 	}
+	return out, nil
+}
+
+// StatesConsumerIdle is how long the states read's consumer outlives it
+// before NATS removes it.
+const StatesConsumerIdle = 30 * time.Second
+
+// statesConsumer names a states read's consumer.
+func statesConsumer() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return "wisp-states-" + hex.EncodeToString(b[:])
 }
 
 // fromEnvelope is a Pulse event as the feed passes it on.

@@ -8,6 +8,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- The Pulse feed reads states with one plain consumer, left to expire, instead of an ordered one: every start used to try to delete consumers, which Pulse's credentials may not, and NATS logged a permission violation each time. NATS's asynchronous errors and the subscription's own trouble (missed heartbeats) now go to the log, labelled as such.
 - A brain tool call's output was cut at 4,000 characters when it was recorded, so a long result (a list of spaces) was no longer JSON and showed as one long line. Items now keep 64 KB of it, cut at a character's edge, and an output still cut short shows laid out as JSON with a note.
 - The brain session page and the conversation view were hard to read. A brain session on the conversation page now starts closed to its purpose, numbers and last word. A turn shows its envelope behind a toggle, each tool call on one line with its arguments, status and duration, and its result in a box. Events and turns are in time order, prose is no longer in mono, times are 24-hour, and the Steps table no longer wraps or cuts its columns (with gaps over a minute marked). Also fixed: a finished session showed as "running" when a turn recorded its end, the brain's own notes were blank, and every restart added a "restored" line to each finished session.
 - A brain session reopened by a later wake read as ended (and could be listed twice) on the Brain page: its end is now its latest one, unless a wake came after it.
