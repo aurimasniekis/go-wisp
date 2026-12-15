@@ -24,6 +24,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/front/claude"
 	"github.com/aurimasniekis/go-wisp/internal/hub"
+	"github.com/aurimasniekis/go-wisp/internal/memory"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/prompts"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
@@ -71,7 +72,10 @@ type Options struct {
 	// ServiceTools returns the MCP servers' tool names, for the brain's
 	// advisor (brain.Config).
 	ServiceTools func() map[string][]string
-	Log          *slog.Logger
+	// Memory keeps the operators' memory; the Front and the brain read the
+	// operator's when the memory settings turn it on.
+	Memory *memory.Service
+	Log    *slog.Logger
 }
 
 // Assistant is one operator's running assistant.
@@ -134,6 +138,11 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	a := &Assistant{keep: o.KeepSession, Data: d, Catalog: c, Persona: p, Operator: op, Location: loc, sink: o.Sink, logger: o.Log, mapper: m,
 		direct: front.Status{}, computed: front.Status{}, problems: map[string]string{}}
 	fcfg := front.Config{Catalog: c, Persona: p, Operator: op, Sink: o.Sink, Start: o.FrontStart}
+	var mem brain.Memory
+	if o.Memory != nil && d.Memory.Enabled {
+		r := o.Memory.For(op.ID)
+		fcfg.Memory, mem = r, r
+	}
 	if !o.Brain || d.Brain.Image == "" {
 		f, err := front.New(fcfg)
 		if err != nil {
@@ -178,7 +187,7 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	h, err := hub.New(hub.Config{Front: fcfg, Deliver: o.Deliver, Log: o.Log,
 		Brain: brain.Config{Engine: eng, Model: d.Brain.Model, Location: loc, TurnTimeout: d.Brain.TurnTimeout,
 			AskWait: d.Brain.AskWait, Routines: d.Brain.Routines, Prompt: d.BrainPrompt, PromptRef: d.Prompts[prompts.Brain],
-			Workers: o.Workers, Attachments: o.Attachments, Store: o.State, MCP: d.Brain.MCP, ServiceTools: o.ServiceTools}})
+			Workers: o.Workers, Attachments: o.Attachments, Store: o.State, MCP: d.Brain.MCP, ServiceTools: o.ServiceTools, Memory: mem}})
 	if err != nil {
 		_ = stop()
 		return nil, err

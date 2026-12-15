@@ -48,6 +48,7 @@ const (
 	SettingsFront    = "front"
 	SettingsBrain    = "brain"
 	SettingsConvs    = "conversations"
+	SettingsMemory   = "memory"
 	SettingsVoice    = "voice"
 	SettingsTelegram = "telegram"
 	SettingsSignIn   = "sign_in"
@@ -129,6 +130,7 @@ func Writes(d Data) []config.Write {
 	add(KindSettings, SettingsVoice, 3, d.Voice)
 	add(KindSettings, SettingsTelegram, 4, d.Telegram)
 	add(KindSettings, SettingsSignIn, 5, d.SignIn)
+	add(KindSettings, SettingsMemory, 6, d.Memory)
 	for i, p := range d.SSOProviders {
 		add(KindSSOProvider, p.ID, i, p)
 	}
@@ -229,6 +231,8 @@ func FromResources(ctx context.Context, q config.Querier) (Data, error) {
 				return json.Unmarshal(r.Doc, &d.Brain)
 			case SettingsConvs:
 				return json.Unmarshal(r.Doc, &d.Conversations)
+			case SettingsMemory:
+				return json.Unmarshal(r.Doc, &d.Memory)
 			case SettingsVoice:
 				return json.Unmarshal(r.Doc, &d.Voice)
 			case SettingsTelegram:

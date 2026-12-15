@@ -26,6 +26,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/live"
+	"github.com/aurimasniekis/go-wisp/internal/memory"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/playground"
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
@@ -248,6 +249,7 @@ type telegramParts struct {
 	// advisor).
 	ServiceTools func() map[string][]string
 	Bus          *pubsub.Bus[changefeed.Change]
+	Memory       *memory.Service
 	Log          *slog.Logger
 }
 
@@ -258,7 +260,7 @@ type telegramParts struct {
 // assistants, for the console's brain page.
 func startTelegram(ctx context.Context, p telegramParts) (svc *telegram.Service, lm *live.Manager, stop func()) {
 	conn, log, bus := p.DB, p.Log, p.Bus
-	lm = live.New(live.Config{DB: conn, Items: p.Items, Lookup: p.Lookup, Workers: p.Workers, Attachments: p.Files, ServiceTools: p.ServiceTools, Log: log})
+	lm = live.New(live.Config{DB: conn, Items: p.Items, Lookup: p.Lookup, Workers: p.Workers, Attachments: p.Files, ServiceTools: p.ServiceTools, Memory: p.Memory, Log: log})
 	cfg := telegramConfig(conn, p.DataDir, p.LibDir, p.Lookup, p.Keyring, lm, p.Voice, log)
 	cfg.Attachments = p.Files
 	svc = telegram.NewService(cfg)

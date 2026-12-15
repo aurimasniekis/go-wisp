@@ -20,6 +20,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/brainstate"
 	"github.com/aurimasniekis/go-wisp/internal/conversation"
 	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/memory"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/pulsefeed"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
@@ -50,7 +51,9 @@ type Config struct {
 	// ServiceTools returns the MCP servers' tool names, for the brain's
 	// advisor; nil leaves them out.
 	ServiceTools func() map[string][]string
-	Log          *slog.Logger
+	// Memory keeps the operators' memory; nil gives the assistants none.
+	Memory *memory.Service
+	Log    *slog.Logger
 }
 
 // Manager keeps every operator's live assistant.
@@ -199,7 +202,7 @@ func (m *Manager) startLocked(ctx context.Context, d setup.Data, operator string
 	r := &run{live: map[string]bool{}}
 	a, err := m.cfg.Start(context.WithoutCancel(ctx), d, assistant.Options{Operator: operator, Sink: m.tracker, Brain: true,
 		Deliver: func(out front.Output) { m.route(context.Background(), operator, out) }, Lookup: m.cfg.Lookup, Workers: m.cfg.Workers,
-		Attachments: m.cfg.Attachments, State: brainstate.New(m.cfg.DB, operator), Volume: "wisp-brain-" + volumeName(operator), ServiceTools: m.cfg.ServiceTools, Log: m.cfg.Log})
+		Attachments: m.cfg.Attachments, State: brainstate.New(m.cfg.DB, operator), Volume: "wisp-brain-" + volumeName(operator), ServiceTools: m.cfg.ServiceTools, Memory: m.cfg.Memory, Log: m.cfg.Log})
 	if err != nil {
 		return err
 	}

@@ -35,6 +35,9 @@ func (s *Supervisor) server(ss *session) *mcp.Server {
 	if s.cfg.Attachments != nil {
 		s.addFileTools(srv, t)
 	}
+	if s.cfg.Memory != nil {
+		s.addMemoryTools(srv, t)
+	}
 	return srv
 }
 
