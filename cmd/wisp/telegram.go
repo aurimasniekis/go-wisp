@@ -244,8 +244,11 @@ type telegramParts struct {
 	Workers brain.Workers
 	Files   *attachment.Store
 	Items   trace.Sink
-	Bus     *pubsub.Bus[changefeed.Change]
-	Log     *slog.Logger
+	// ServiceTools returns the MCP servers' tool names (the brain's
+	// advisor).
+	ServiceTools func() map[string][]string
+	Bus          *pubsub.Bus[changefeed.Change]
+	Log          *slog.Logger
 }
 
 // startTelegram starts the live assistants and the gateway when Telegram is
@@ -255,7 +258,7 @@ type telegramParts struct {
 // assistants, for the console's brain page.
 func startTelegram(ctx context.Context, p telegramParts) (svc *telegram.Service, lm *live.Manager, stop func()) {
 	conn, log, bus := p.DB, p.Log, p.Bus
-	lm = live.New(live.Config{DB: conn, Items: p.Items, Lookup: p.Lookup, Workers: p.Workers, Attachments: p.Files, Log: log})
+	lm = live.New(live.Config{DB: conn, Items: p.Items, Lookup: p.Lookup, Workers: p.Workers, Attachments: p.Files, ServiceTools: p.ServiceTools, Log: log})
 	cfg := telegramConfig(conn, p.DataDir, p.LibDir, p.Lookup, p.Keyring, lm, p.Voice, log)
 	cfg.Attachments = p.Files
 	svc = telegram.NewService(cfg)

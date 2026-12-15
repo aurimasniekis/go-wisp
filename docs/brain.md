@@ -167,10 +167,29 @@ The `brain` MCP server is bound to the session that calls it.
 | `watch_state(name, condition, note, repeat)` | Wakes the session when a state matches. |
 | `wake_at(at \| in_minutes \| cron, note)` | Wakes the session later. A timer wakes the session, not the operator; reminders for the operator are the reminders tool's job. |
 | `cancel(id)`, `list_mine()` | Manages what the session holds. |
-| `finish(summary)` | Ends the job. It is refused while a question is open, and in a job the operator started, until the operator has been told something. The summary goes to the items, not to the operator. |
+| `finish(summary, outcome)` | Ends the job. It is refused while a question is open, and in a job the operator started, until the operator has been told something. `outcome` is `done` (the default) or `failed`, which is refused until the session asked for advice with `stuck`. The summary goes to the items, not to the operator. |
+| `stuck(problem, tried)` | Advice when the session is about to tell the operator it couldn't do the job (see [Advisor](#advisor)). |
 | `start_worker(goal, repo, attachments)`, `worker_status`, `worker_read(history)`, `worker_send(text, attachments)`, `decide_permission(permission, allow, always)`, `worker_stop` | The session's workers (see [Workers](#workers)), when serve runs them. A session sees and drives only its own. `attachments` copies the operator's files into the worker's `attachments/`, at the start or later. |
 | `attachment(id)` | A file the operator sent ([gateways.md](gateways.md#files)): an image (up to 5 MiB) as an image, a text file (up to 200 KiB) as text, anything else described, for a worker. Only the session's operator's files. |
 | `share_file(worker, path)` | Keeps a file from one of the session's workers' folders (up to 20 MiB; links are followed, nothing outside the folder) as one of the operator's files, to send with `note`. |
+
+## Advisor
+
+A session that fails tends to stop and say "couldn't", even when another way was at hand: it did the wrong job
+(it cleaned up a repository itself when it was asked to tell a team to), or missed a tool. Before it tells the
+operator it couldn't, it calls `stuck(problem, tried)`:
+
+- A fresh session of a stronger model (`claude-opus-5-5`, `Config.AdvisorModel`) runs one turn on the same engine.
+  It is given the job, the session's record (its last 60 wakes, tool calls with what came back, notes, problems
+  and worker events), the problem, and every tool the session has: the brain's own and the operator's services',
+  by name, as the MCP check last listed them. It can't act: every built-in tool and every MCP server is denied to
+  it.
+- Its answer is the tool's result: what the operator most likely wants, and the next steps with the exact tools,
+  or, if nothing can work, what to tell the operator honestly.
+- The turn's notes not sent yet (a note waits for the turn's end) are withdrawn, so the operator doesn't hear
+  "couldn't" before the session knows.
+- A session may ask `MaxAdvice` (2) times. `finish` with outcome `failed` is refused until it asked once.
+- `brain.advice` records the problem, the advice (or why there is none), the cost and the withdrawn notes.
 
 ## Questions
 
@@ -326,9 +345,10 @@ Everything the brain does becomes an item in the same list as the Front's (see [
 | `brain.note` | A note handed to the Front, questions included. |
 | `brain.ask_end` | A question closed: `answered`, `expired` (with the default applied, if any) or `dropped`. |
 | `brain.hold` | A subscription, watch or timer was added, fired, cancelled or dropped. |
-| `brain.end` | The session ended: summary, whether it ended by itself, turns, cost. |
+| `brain.end` | The session ended: summary, outcome (`failed` when it says so), whether it ended by itself, turns, cost. |
 | `brain.restored` | A stored session came back after a restart: its state, and whether its last turn was cut or its workers stopped. |
 | `brain.problem` | Something failed: a turn error, a refused tool call, MCP servers that did not connect. |
+| `brain.advice` | The session called `stuck`: the problem, the advice or why there is none, the cost, the notes withdrawn. |
 | `brain.worker` | A worker started (with its goal), ended a turn, waits on a dialog, asks or was answered a permission, or ended. `worker` is its id, which names its recording. |
 
 ## Setup

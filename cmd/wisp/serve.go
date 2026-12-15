@@ -132,17 +132,17 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	}
 	d.Attachments = attachment.New(filepath.Join(dataDir, "attachments"))
 	// The live assistants answer operators on Telegram, when it is enabled.
+	d.MCP = mcpcheck.New(mcpcheck.Config{DB: conn, Lookup: lookup, Log: log})
 	liveItems := trace.NewDBSink(conn, log)
 	defer liveItems.Close()
 	tg, lm, stopTelegram := startTelegram(ctx, telegramParts{DB: conn, DataDir: dataDir, LibDir: *libDir, Lookup: lookup,
-		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Files: d.Attachments, Items: metrics.Items(liveItems), Bus: bus, Log: log})
+		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Files: d.Attachments, Items: metrics.Items(liveItems), ServiceTools: serviceTools(d.MCP), Bus: bus, Log: log})
 	defer stopTelegram()
 	d.Telegram, d.Live = tg, lm
 	d.Chats = map[string]*webchat.Gateway{webchat.Source: webchat.New("web"), webchat.APISource: webchat.New("api")}
 	for _, g := range d.Chats {
 		lm.AddGateway(g)
 	}
-	d.MCP = mcpcheck.New(mcpcheck.Config{DB: conn, Lookup: lookup, Log: log})
 	if err := hl.Checker.Add(telegramCheck(tg), assistantsCheck(lm), mcpCheck(d.MCP), ssoCheck(d.SignIn)); err != nil {
 		return err
 	}
@@ -292,5 +292,19 @@ func keepPlaygrounds(ctx context.Context, m *playground.Manager, bus *pubsub.Bus
 			settle = nil
 			m.Changed("the setup changed")
 		}
+	}
+}
+
+// serviceTools returns the MCP servers' tool names as their last check
+// found them, for the brain's advisor.
+func serviceTools(c *mcpcheck.Checker) func() map[string][]string {
+	return func() map[string][]string {
+		out := map[string][]string{}
+		for _, r := range c.Status() {
+			if len(r.Tools) > 0 {
+				out[r.Name] = r.Tools
+			}
+		}
+		return out
 	}
 }

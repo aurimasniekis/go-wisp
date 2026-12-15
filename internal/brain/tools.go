@@ -27,7 +27,8 @@ func (s *Supervisor) server(ss *session) *mcp.Server {
 	add(srv, "wake_at", "Wake this session later: at a local time (2006-01-02 15:04), in_minutes, or on a cron schedule (5 fields, repeating). The note says what to do then. It wakes you, not the operator.", t.wakeAt)
 	add(srv, "cancel", "Cancel one of this session's subscriptions, watches or timers by id.", t.cancel)
 	add(srv, "list_mine", "This session's subscriptions, watches, timers and open question.", t.listMine)
-	add(srv, "finish", "End this session: its subscriptions and timers stop. Call it when the job is done and nothing is left to wait for, after telling the operator the result.", t.finish)
+	add(srv, "finish", "End this session: its subscriptions and timers stop. Call it when the job is done and nothing is left to wait for, after telling the operator the result. outcome: done, or failed when the job wasn't done (after stuck).", t.finish)
+	add(srv, "stuck", "Get advice when something failed and you are about to tell the operator you couldn't do the job: a stronger model reads the request, this session's record and your tools, and says what to do instead. Call it before telling the operator; notes of this turn not sent yet are withdrawn. It takes a minute or two.", t.stuck)
 	if s.cfg.Workers != nil {
 		s.addWorkerTools(srv, t)
 	}
@@ -312,7 +313,14 @@ func (t *tools) listMine(context.Context, noIn) (any, error) {
 
 type finishIn struct {
 	Summary string `json:"summary" jsonschema:"one line for the record; the operator does not see it"`
+	Outcome string `json:"outcome,omitempty" jsonschema:"done (the default) or failed: the job wasn't done"`
 }
+
+// Finish outcomes.
+const (
+	OutcomeDone   = "done"
+	OutcomeFailed = "failed"
+)
 
 func (t *tools) finish(_ context.Context, in finishIn) (any, error) {
 	t.s.mu.Lock()
@@ -320,9 +328,18 @@ func (t *tools) finish(_ context.Context, in finishIn) (any, error) {
 	if t.ss.question != nil {
 		return nil, t.refuse("finish", errors.New("you asked the operator a question: end your turn and wait for the answer instead of finishing"))
 	}
+	switch in.Outcome {
+	case "", OutcomeDone:
+	case OutcomeFailed:
+		if t.ss.advised == 0 {
+			return nil, t.refuse("finish", errors.New("before giving up, call stuck with the problem and what you tried: there may be another way"))
+		}
+	default:
+		return nil, t.refuse("finish", fmt.Errorf("outcome is done or failed, not %q", in.Outcome))
+	}
 	if t.ss.origin == OriginFront && t.ss.notes == 0 {
 		return nil, t.refuse("finish", errors.New("the operator asked for this and has not been told anything: send the result with note first (the summary is not shown to them), then finish"))
 	}
-	t.ss.finished, t.ss.summary = true, in.Summary
+	t.ss.finished, t.ss.summary, t.ss.outcome = true, in.Summary, in.Outcome
 	return "Finished. End your turn.", nil
 }

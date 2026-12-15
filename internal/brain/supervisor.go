@@ -70,7 +70,13 @@ type Config struct {
 	Store Store
 	// MCP names every MCP server the engine gives sessions.
 	MCP []string
-	Log *slog.Logger
+	// ServiceTools returns the tool names of the MCP servers, by server,
+	// for the advisor; nil leaves them out.
+	ServiceTools func() map[string][]string
+	// AdvisorModel is the stuck tool's advisor's model;
+	// DefaultAdvisorModel when empty.
+	AdvisorModel string
+	Log          *slog.Logger
 }
 
 // Store keeps an operator's sessions across restarts ("Stored state" in
@@ -134,7 +140,7 @@ type session struct {
 	conv                             Conversation
 	queue                            []Wake
 	running, finished, autoFinished  bool
-	summary                          string
+	summary, outcome                 string
 	turns, notes, seq                int
 	costUSD                          float64
 	lastErr                          string
@@ -156,6 +162,13 @@ type session struct {
 	// stopped are the workers Close stopped, saved so the restored session
 	// hears of it.
 	stopped []string
+	// advised is how often it asked the advisor; adviceSeq numbers the
+	// advisor's runs.
+	advised, adviceSeq int
+	// history is the session's record for the advisor, under hmu (emit runs
+	// with and without s.mu).
+	hmu     sync.Mutex
+	history []string
 }
 
 // New returns a Supervisor. Call Run to fire timers on the clock.
@@ -460,6 +473,7 @@ func (s *Supervisor) emit(ss *session, typ string, data any, caused ...string) s
 		it.Thread, it.Span = ss.thread, ss.span
 		it.Actor.Model, it.Actor.Session = ss.model, ss.claudeID
 		s.markDirty(ss) // every change of a session emits an item
+		ss.remember(typ, data)
 	}
 	s.cfg.Sink.Emit(it)
 	return it.ID
@@ -953,7 +967,11 @@ func (s *Supervisor) flush(ss *session) {
 // endSession drops what a finished session holds. s.mu is held.
 func (s *Supervisor) endSession(ss *session) {
 	s.drop(ss)
-	s.emit(ss, "brain.end", map[string]any{"summary": ss.summary, "auto": ss.autoFinished, "turns": ss.turns, "cost_usd": ss.costUSD})
+	end := map[string]any{"summary": ss.summary, "auto": ss.autoFinished, "turns": ss.turns, "cost_usd": ss.costUSD}
+	if ss.outcome != "" {
+		end["outcome"] = ss.outcome
+	}
+	s.emit(ss, "brain.end", end)
 }
 
 // drop ends every hold and the open question. s.mu is held.

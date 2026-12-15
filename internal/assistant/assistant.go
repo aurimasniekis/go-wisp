@@ -68,7 +68,10 @@ type Options struct {
 	// brain can resume its conversations; empty gives each start a fresh
 	// /work. Used only when StartBrain is nil.
 	Volume string
-	Log    *slog.Logger
+	// ServiceTools returns the MCP servers' tool names, for the brain's
+	// advisor (brain.Config).
+	ServiceTools func() map[string][]string
+	Log          *slog.Logger
 }
 
 // Assistant is one operator's running assistant.
@@ -175,7 +178,7 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	h, err := hub.New(hub.Config{Front: fcfg, Deliver: o.Deliver, Log: o.Log,
 		Brain: brain.Config{Engine: eng, Model: d.Brain.Model, Location: loc, TurnTimeout: d.Brain.TurnTimeout,
 			AskWait: d.Brain.AskWait, Routines: d.Brain.Routines, Prompt: d.BrainPrompt, PromptRef: d.Prompts[prompts.Brain],
-			Workers: o.Workers, Attachments: o.Attachments, Store: o.State, MCP: d.Brain.MCP}})
+			Workers: o.Workers, Attachments: o.Attachments, Store: o.State, MCP: d.Brain.MCP, ServiceTools: o.ServiceTools}})
 	if err != nil {
 		_ = stop()
 		return nil, err

@@ -31,6 +31,8 @@ type fakeEngine struct {
 	block func(ctx context.Context, thread string)
 	// closeDelay slows closing a conversation, as stopping a process does.
 	closeDelay time.Duration
+	// answers are a turn's text by envelope substring (the advisor's).
+	answers map[string]string
 }
 
 func (f *fakeEngine) Start(ctx context.Context, spec StartSpec) (Conversation, error) {
@@ -70,6 +72,16 @@ func (c *fakeConv) Turn(ctx context.Context, text string) (TurnResult, error) {
 	}
 	c.f.mu.Unlock()
 	res := TurnResult{SessionID: "claude-" + c.spec.Thread, Model: "fake-model", CostUSD: 0.01, MCP: c.f.mcp}
+	c.f.mu.Lock()
+	for k, v := range c.f.answers {
+		if strings.Contains(text, k) {
+			res.Text = v
+		}
+	}
+	c.f.mu.Unlock()
+	if _, ok := c.clients["brain"]; !ok {
+		sc = nil // the advisor: no tools, it only answers
+	}
 	if sc == nil {
 		return res, nil
 	}

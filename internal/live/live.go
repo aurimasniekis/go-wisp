@@ -47,7 +47,10 @@ type Config struct {
 	Workers brain.Workers
 	// Attachments are the files operators send through the gateways.
 	Attachments brain.Attachments
-	Log         *slog.Logger
+	// ServiceTools returns the MCP servers' tool names, for the brain's
+	// advisor; nil leaves them out.
+	ServiceTools func() map[string][]string
+	Log          *slog.Logger
 }
 
 // Manager keeps every operator's live assistant.
@@ -196,7 +199,7 @@ func (m *Manager) startLocked(ctx context.Context, d setup.Data, operator string
 	r := &run{live: map[string]bool{}}
 	a, err := m.cfg.Start(context.WithoutCancel(ctx), d, assistant.Options{Operator: operator, Sink: m.tracker, Brain: true,
 		Deliver: func(out front.Output) { m.route(context.Background(), operator, out) }, Lookup: m.cfg.Lookup, Workers: m.cfg.Workers,
-		Attachments: m.cfg.Attachments, State: brainstate.New(m.cfg.DB, operator), Volume: "wisp-brain-" + volumeName(operator), Log: m.cfg.Log})
+		Attachments: m.cfg.Attachments, State: brainstate.New(m.cfg.DB, operator), Volume: "wisp-brain-" + volumeName(operator), ServiceTools: m.cfg.ServiceTools, Log: m.cfg.Log})
 	if err != nil {
 		return err
 	}

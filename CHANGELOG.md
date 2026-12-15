@@ -44,6 +44,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- An advisor for stuck brain sessions: before telling the operator it couldn't do a job, a session calls `stuck`, and Opus 5.5 reads the request, the session's record and every tool it has (the services' too) and says what to do instead. The turn's unsent notes are withdrawn meanwhile, and `finish` with outcome `failed` needs advice first. The brain prompt also says a request to tell another agent, team or space to do something is passed on to them, and that its own limits are not facts about others.
 - A worker toolkit: each worker gets the `wisp` MCP server, which knows which worker is calling (go-x `claude/hooks` v0.3.0) (`report_result` with text and files, `ask`, `report_progress`) and a CLAUDE.md that says what it is and how to report. A result wakes the brain with the text and its files already kept for the operator, instead of the brain reading the worker's screen.
 - Voice on request: in implied routing the Front can add `as="voice"` (or `as="text"`) to a reply or send, which goes as that form on the same channel, so "send it to me as a voice message" gets a Telegram voice note. The Front no longer puts delivery in a task, and the brain no longer says it can't deliver.
 - A brain note can carry `content`, what the operator asked to get (a menu, a list, a draft), whole and in its original language. The Front passes it on as it is and may copy it; before, the copy check made it boil a menu down to price ranges.
