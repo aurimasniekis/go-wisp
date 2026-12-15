@@ -285,6 +285,50 @@ func TestAsVoice(t *testing.T) {
 	}
 }
 
+// TestTaskAs: a task marked as voice marks its job's notes, whose sends
+// must then go to a voice source (declared) or go there by themselves
+// (implied).
+func TestTaskAs(t *testing.T) {
+	t.Parallel()
+	f, s, _ := newFront(t, front.Declared,
+		`<reply to="telegram_chat" re="m1">On it.</reply><task re="m1" as="voice">find today's lunch menu</task>`,
+		`<send to="telegram_chat" re="n1">Today: cepelinai.</send>`,
+		`<send to="telegram_voice" re="n1">Today: cepelinai.</send>`)
+	out, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("c1", "telegram_chat", "send me the menu as a voice message")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := out.Tasks[0].Thread
+	out, err = f.Handle(t.Context(), front.Input{Notes: []front.Note{{ID: "p1", Thread: job, Kind: front.NoteTell, Text: "The menu.", Content: "cepelinai", At: at}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(s.sent[1], `as="voice"`) {
+		t.Errorf("the note is not marked:\n%s", s.sent[1])
+	}
+	if !strings.Contains(s.last(), "asked for this as a voice note") {
+		t.Errorf("a text send was not sent back:\n%s", s.last())
+	}
+	if len(out.Deliveries) != 1 || out.Deliveries[0].Target != "telegram_voice" {
+		t.Errorf("deliveries %+v", out.Deliveries)
+	}
+
+	f, _, _ = newFront(t, front.Implied,
+		`<reply re="m1">On it.</reply><task re="m1" as="voice">find today's lunch menu</task>`,
+		`<send re="n1">Today: cepelinai.</send>`)
+	out, err = f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("c1", "telegram_chat", "send me the menu as a voice message")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err = f.Handle(t.Context(), front.Input{Notes: []front.Note{{ID: "p1", Thread: out.Tasks[0].Thread, Kind: front.NoteTell, Text: "The menu.", At: at}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Deliveries) != 1 || out.Deliveries[0].Target != "telegram_voice" || len(out.Problems) != 0 {
+		t.Errorf("deliveries %+v, problems %q", out.Deliveries, out.Problems)
+	}
+}
+
 func TestThreads(t *testing.T) {
 	t.Parallel()
 	f, s, _ := newFront(t, front.Declared,

@@ -8,6 +8,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- "Send it as a voice note" was forgotten when the result came minutes later, and the voice note boiled a menu down to prices in 40 words. The Front now marks the task with the form (`<task as="voice">`); the job's notes come back marked and must go out in that form. Content the operator asked for is read whole on voice, by name, with the names (dishes, places) kept in their original language inside English sentences, and the default Telegram voice note allows 200 words.
 - Workers asked the operator about every tool call (a web search, each page fetched), and one started inside a project stopped at Claude Code's "Allow external CLAUDE.md file imports?" dialog. Workers now run in auto mode, where Claude Code's classifier allows what fits the job and only the rest is asked, and the CLAUDE.md files in the folders above a worker's are excluded.
 - A brain session that finished was saved as still running, so the next restart woke it again to redo its turn, at a full turn's cost. Its state is now saved when its run ends.
 - A restart no longer fills Conversations with empty brain conversations: restoring a saved session (and other brain bookkeeping) joins its thread's open conversation but starts none. A migration deletes the empty ones already made.

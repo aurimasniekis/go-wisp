@@ -78,7 +78,7 @@ sources:
     summary: "Telegram voice notes (you get a transcript; your reply becomes a voice note)"
     in: speech
     out: speech
-    rules: {max_words: 40, notes: "spoken voice note: no markdown, no links, no codes"}
+    rules: {max_words: 200, notes: "spoken voice note, not a live call: no markdown, no links, no codes; a quick answer stays short, but what the operator asked to hear (a menu, a list, a brief) is read whole, up to a minute or so"}
     companion: telegram_chat
   - id: telegram_call
     channel: telegram

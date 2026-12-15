@@ -68,7 +68,7 @@ var (
 		KindSend:  {"to", "re", "as"},
 		KindCall:  {"via", "re"},
 		KindNone:  {"re", "why"},
-		KindTask:  {"re", "ability", "thread"},
+		KindTask:  {"re", "ability", "thread", "as"},
 	}
 )
 

@@ -133,6 +133,10 @@ The `routing` setting picks one of two modes:
     message"), moves it to the source of that form on the same channel and usable any time (a Telegram voice note).
     A channel without one is a problem the model is told about.
 
+A task may carry `as` too: the form the operator asked the job's result in. The Front keeps it for the job,
+marks the job's notes with it (`<note … as="voice">`), and their sends go in that form: by themselves in implied
+routing, and in declared routing a send to a source of the other form is sent back for a retry.
+
 A note may carry `content`: what the operator asked to get (a menu, a list, a draft), in the envelope as
 `<content>` inside the note. The Front passes it on whole, in its language when the operator speaks it, and the
 leaks check doesn't count words copied from it.

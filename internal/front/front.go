@@ -183,6 +183,9 @@ type Front struct {
 	nMsg, nNote, nThread int
 	threadShort          map[string]string // job → tN
 	threadJob            map[string]string // tN → job
+	// threadAs is the form the operator asked a job's result in (voice
+	// or text), from its task's as.
+	threadAs map[string]string
 
 	// recent is the end of the conversation, for a restarted session's
 	// recap; restart makes the next session one; recap sends it with the
@@ -336,7 +339,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		}
 		t.cause[id] = f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorBrain}, Type: "brain.note", Thread: n.Thread,
 			Data: noteData(n, id)})
-		env.notes = append(env.notes, envNote{id: id, thread: short, kind: n.Kind, urgency: n.Urgency, via: n.Via, text: n.Text, content: n.Content, def: n.Default,
+		env.notes = append(env.notes, envNote{id: id, thread: short, kind: n.Kind, urgency: n.Urgency, via: n.Via, as: f.threadAs[n.Thread], text: n.Text, content: n.Content, def: n.Default,
 			expires: n.Expires, at: n.At, files: fileNames(n.Files)})
 	}
 	if len(f.status) > 0 && !f.status.Equal(f.shown) {
@@ -501,7 +504,7 @@ func (f *Front) ensureSession(ctx context.Context) error {
 	f.lastTurn, f.startedAt, f.prompt = f.cfg.Now(), f.cfg.Now(), prompt
 	if f.restart == "" || f.threadShort == nil {
 		f.nMsg, f.nNote, f.nThread = 0, 0, 0
-		f.threadShort, f.threadJob = map[string]string{}, map[string]string{}
+		f.threadShort, f.threadJob, f.threadAs = map[string]string{}, map[string]string{}, map[string]string{}
 		f.recent, f.receipts = nil, nil
 	}
 	f.recap, f.restart = f.restart != "" && len(f.recent) > 0, ""
@@ -597,6 +600,7 @@ func (f *Front) review(t *turn, raw string) ([]Block, []string) {
 		valid = append(valid, b)
 	}
 	problems = append(problems, handled(t, valid)...)
+	problems = append(problems, f.formProblems(t, valid)...)
 	return valid, append(problems, f.inspect(t, valid)...)
 }
 
@@ -673,6 +677,11 @@ func (f *Front) resolve(t *turn, blocks []Block) {
 			blocks[i].Target = c.Settings.CallVia
 		case t.notes[b.Re].ID != "":
 			blocks[i].Target = c.noteTarget(f.status)
+			if b.As == "" && b.Kind == KindSend {
+				// The form the operator asked the job's result in.
+				blocks[i].As = f.threadAs[t.notes[b.Re].Thread]
+				b.As = blocks[i].As
+			}
 		case t.msgs[b.Re].ID != "":
 			src, _ := c.Source(t.msgs[b.Re].Source)
 			blocks[i].Target = src.ID
@@ -731,6 +740,9 @@ func (f *Front) blockProblem(t *turn, b Block) string {
 		}
 		if b.Text == "" {
 			return tag + ": the task says nothing"
+		}
+		if b.As != "" && b.As != AsVoice && b.As != AsText {
+			return fmt.Sprintf("%s: as is voice or text, not %q", tag, b.As)
 		}
 		return ""
 	case b.Kind == KindReply && isNote:
@@ -806,6 +818,13 @@ func (f *Front) apply(t *turn, b Block, out *Output) {
 			task.New, task.Thread = true, f.newID()
 			f.receipts = append(f.receipts, receipt{re: b.Re, thread: f.shortThread(task.Thread)})
 		}
+		if b.As != "" {
+			if f.threadAs == nil {
+				f.threadAs = map[string]string{}
+			}
+			f.threadAs[task.Thread] = b.As
+			data["as"] = b.As
+		}
 		item.Thread = task.Thread
 		out.Tasks = append(out.Tasks, task)
 	default:
@@ -846,4 +865,31 @@ func shorten(s string) string {
 		return string(r[:77]) + "..."
 	}
 	return s
+}
+
+// formProblems checks that a note of a job whose result the operator asked
+// for as voice (or text) goes out in that form, when it goes out at all.
+func (f *Front) formProblems(t *turn, blocks []Block) []string {
+	c := f.cfg.Catalog
+	var out []string
+	for _, id := range t.order {
+		n, isNote := t.notes[id]
+		form := f.threadAs[n.Thread]
+		if !isNote || form == "" {
+			continue
+		}
+		sent, ok := false, false
+		for _, b := range blocks {
+			if b.Re != id || (b.Kind != KindSend && b.Kind != KindCall) {
+				continue
+			}
+			sent = true
+			src, _ := c.Source(b.Target)
+			ok = ok || src.Spoken() == (form == AsVoice)
+		}
+		if sent && !ok {
+			out = append(out, fmt.Sprintf("note %s: the operator asked for this as %s: send it to a %s source", id, map[string]string{AsVoice: "a voice note", AsText: "text"}[form], form))
+		}
+	}
+	return out
 }
