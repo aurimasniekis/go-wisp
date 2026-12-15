@@ -119,7 +119,7 @@ func telegramLogin(ctx context.Context, dbPath, libDir string, in io.Reader, out
 		return err
 	}
 	sec := secrets.New(conn, kr, nil)
-	svc := telegram.NewService(telegramConfig(conn, filepath.Dir(dbPath), libDir, lookupFrom(ctx, sec), kr, nil, nil,
+	svc := telegram.NewService(telegramConfig(conn, filepath.Dir(dbPath), libDir, lookupFrom(ctx, sec, secrets.Files{Dir: os.Getenv(EnvSecretsDir)}), kr, nil, nil,
 		slog.New(slog.DiscardHandler)))
 	if err := svc.Start(ctx); err != nil {
 		return err

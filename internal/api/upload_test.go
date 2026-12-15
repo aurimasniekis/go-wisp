@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"mime/multipart"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +18,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/live"
+	"github.com/aurimasniekis/go-wisp/internal/secrets"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/webchat"
 )
@@ -110,5 +113,26 @@ func TestChatFiles(t *testing.T) {
 	// Files alone are a message too.
 	if code, _, out := c.do(http.MethodPost, "/chat/me/messages", map[string]any{"files": []string{img["id"].(string)}}); code != http.StatusOK {
 		t.Fatalf("files only: %d %v", code, out)
+	}
+}
+
+// TestSecretFiles: the secrets folder's files are listed, read-only.
+func TestSecretFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "PULSE_CREDS"), []byte("creds"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := newServerWith(t, func(d *api.Deps) { d.SecretFiles = secrets.Files{Dir: dir} })
+	code, _, out := c.do(http.MethodGet, "/secrets", nil)
+	items, _ := out["items"].([]any)
+	found := false
+	for _, it := range items {
+		s := it.(map[string]any)
+		if s["name"] == "PULSE_CREDS" {
+			found = s["source"] == "file"
+		}
+	}
+	if code != http.StatusOK || !found {
+		t.Fatalf("secrets: %d %v", code, out)
 	}
 }

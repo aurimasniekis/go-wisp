@@ -28,7 +28,7 @@ func secretLookup(ctx context.Context, conn *store.DB, dbPath string) (assistant
 	if err != nil {
 		return nil, err
 	}
-	return lookupFrom(ctx, secrets.New(conn, kr, nil)), nil
+	return lookupFrom(ctx, secrets.New(conn, kr, nil), secrets.Files{Dir: os.Getenv(EnvSecretsDir)}), nil
 }
 
 // devKEK returns the dev.kek wisp serve --dev keeps next to the database,
@@ -43,20 +43,31 @@ func devKEK(dbPath string) string {
 
 // lookupFrom resolves secrets from st, else from the environment; st may be
 // nil.
-func lookupFrom(ctx context.Context, st *secrets.Store) assistant.Lookup {
-	if st == nil {
-		return os.Getenv
-	}
+// EnvSecretsDir names the folder of secret files (secrets.Files).
+const EnvSecretsDir = "WISP_SECRETS_DIR" //nolint:gosec // the name of a folder, not a credential
+
+// lookupFrom resolves ${NAME} references: the stored secret, else the file
+// NAME in the secrets folder, else the environment variable NAME (never
+// wisp's key-encryption key).
+func lookupFrom(ctx context.Context, st *secrets.Store, files secrets.Files) assistant.Lookup {
 	return func(name string) string {
-		v, ok, err := st.Value(ctx, name)
-		switch {
-		case err != nil:
-			// A stored value that does not open is not replaced by the
-			// environment's: whatever needs it fails, naming it.
-			fmt.Fprintf(os.Stderr, "wisp: secret %s does not open: %v\n", name, err)
-			return ""
-		case ok:
+		if st != nil {
+			v, ok, err := st.Value(ctx, name)
+			switch {
+			case err != nil:
+				// A stored value that does not open is not replaced by
+				// another: whatever needs it fails, naming it.
+				fmt.Fprintf(os.Stderr, "wisp: secret %s does not open: %v\n", name, err)
+				return ""
+			case ok:
+				return v
+			}
+		}
+		if v, ok := files.Value(name); ok {
 			return v
+		}
+		if secrets.Hidden(name) {
+			return ""
 		}
 		return os.Getenv(name)
 	}

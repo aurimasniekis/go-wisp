@@ -30,15 +30,22 @@ function Secrets() {
   const columns: ColumnDef<Secret>[] = [
     { header: 'Name', accessorKey: 'name', cell: (c) => <Text className="mono" size="sm">{c.getValue<string>()}</Text> },
     { header: 'Description', accessorKey: 'description', cell: (c) => <Text size="sm" c={c.getValue() ? undefined : 'dimmed'}>{c.getValue<string>() || '—'}</Text> },
-    { header: 'Version', accessorKey: 'version', size: 80, cell: (c) => <Badge variant="default">v{c.getValue<number>()}</Badge> },
+    {
+      header: 'Version', accessorKey: 'version', size: 80,
+      cell: (c) => c.row.original.source === 'file'
+        ? <Tooltip label="A file in the deployment's secrets folder: change it there"><Badge variant="light" color="mcp">file</Badge></Tooltip>
+        : <Badge variant="default">v{c.getValue<number>()}</Badge>,
+    },
     {
       header: 'Rotated', accessorKey: 'rotated_at', size: 150,
-      cell: (c) => <Tooltip label={fmtDateTime(c.getValue<string>())}><Text size="xs" c="dimmed">{fmtAgo(c.getValue<string>())}</Text></Tooltip>,
+      cell: (c) => c.row.original.source === 'file'
+        ? <Text size="xs" c="dimmed">—</Text>
+        : <Tooltip label={fmtDateTime(c.getValue<string>())}><Text size="xs" c="dimmed">{fmtAgo(c.getValue<string>())}</Text></Tooltip>,
     },
     { header: 'Changed by', accessorKey: 'updated_by', size: 110, cell: (c) => <Text size="xs" c="dimmed">{c.getValue<string>() || '—'}</Text> },
     {
       id: 'actions', header: '', size: 80, enableSorting: false,
-      cell: (c) => (
+      cell: (c) => c.row.original.source === 'file' ? null : (
         <Group gap={2} wrap="nowrap" justify="flex-end">
           <Tooltip label="Edit or rotate">
             <ActionIcon aria-label={`Edit or rotate ${c.row.original.name}`} onClick={() => setDialog({ mode: 'edit', secret: c.row.original })}><IconPencil size={14} /></ActionIcon>
@@ -53,7 +60,7 @@ function Secrets() {
 
   return (
     <>
-      <PageHeader title="Secrets" description="Sealed values for MCP servers (${NAME}) and the brain's credential. Values are write-only: they are never shown again."
+      <PageHeader title="Secrets" description="Sealed values for ${NAME} references (MCP servers, Pulse, the brain's credential), write-only: never shown again. A name with no stored value is read from the deployment's secrets folder (--secrets-dir; shown as file, read-only here), then from the environment."
         hub="access" actions={<Button leftSection={<IconPlus size={14} />} disabled={!!off} onClick={() => setDialog({ mode: 'new' })}>New secret</Button>} />
       {off && (
         <Alert color="time" icon={<IconLock size={16} />} title="Secrets are off" mb="md">

@@ -2056,6 +2056,11 @@ export interface components {
             revision: number;
             /** Format: date-time */
             rotated_at: string;
+            /**
+             * @description file: a file in the deployment's secrets folder, read-only here; empty: stored in the console
+             * @enum {string}
+             */
+            source?: "file" | "";
             /** Format: date-time */
             updated_at: string;
             updated_by?: string;

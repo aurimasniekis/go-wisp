@@ -2879,6 +2879,14 @@
             "format": "date-time",
             "type": "string"
           },
+          "source": {
+            "description": "file: a file in the deployment's secrets folder, read-only here; empty: stored in the console",
+            "enum": [
+              "file",
+              ""
+            ],
+            "type": "string"
+          },
           "updated_at": {
             "format": "date-time",
             "type": "string"

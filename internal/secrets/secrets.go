@@ -53,6 +53,9 @@ type Secret struct {
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 	UpdatedBy   string    `json:"updated_by,omitempty"`
+	// Source is file for a secret in the secrets folder, which the
+	// console reads but can't change; empty for a stored one.
+	Source string `json:"source,omitempty" enum:"file," doc:"file: a file in the deployment's secrets folder, read-only here; empty: stored in the console"`
 }
 
 // KEK sources, in the order LoadKEK tries them.

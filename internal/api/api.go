@@ -47,11 +47,13 @@ const Prefix = "/api/v1"
 
 // Deps are what the API serves from.
 type Deps struct {
-	DB       *store.DB
-	Config   *config.Store
-	Prompts  *prompts.Store
-	Secrets  *secrets.Store // nil without a key-encryption key
-	Feedback *feedback.Store
+	DB      *store.DB
+	Config  *config.Store
+	Prompts *prompts.Store
+	Secrets *secrets.Store // nil without a key-encryption key
+	// SecretFiles are the secrets the deployment keeps as files.
+	SecretFiles secrets.Files
+	Feedback    *feedback.Store
 	// Playground runs operators' assistants for the playground page; nil
 	// turns it off.
 	Playground *playground.Manager

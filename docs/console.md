@@ -178,12 +178,25 @@ and when it was last rotated. The API is **write-only**:
 
 - Reads return the name, the version and the rotation time, never the value.
 - An update with a value rotates it. An update without one keeps it.
+- A value can be loaded from a file on the Secrets page (a `.creds` file, a key): kept as it is, line breaks and
+  all.
+
+**Where a `${NAME}` is read from**, in order:
+
+1. The store: the secrets above.
+2. **The secrets folder:** the file `NAME` in the folder `wisp serve --secrets-dir` (or `WISP_SECRETS_DIR`) names,
+   such as Docker's or Kubernetes' `/run/secrets`, read as it is (up to 64 KiB). For credentials the deployment
+   already has as files, such as a Pulse client's `.creds`: mount it as `/run/secrets/PULSE_CREDS` and refer to
+   `${PULSE_CREDS}`. The file is read at each use, so a changed file counts from the next connection. The Secrets
+   page lists the folder's files, marked `file`, read-only; a stored secret of the same name wins.
+3. **The environment:** the variable `NAME` of wisp's process, which also suits development. Never `WISP_KEK` or
+   `WISP_KEK_FILE`: the key-encryption key stays out of the setup's reach.
 
 Each value is opened only when it is handed over. What uses secrets:
 
 - MCP server definitions refer to them as `${NAME}` ([brain.md](brain.md#mcp-servers)). At a launch, the names are
-  looked up in the store first, then in the process environment, which still works for development. A server
-  whose secret is found in neither is left out of the launch, with a problem item; the rest still start.
+  looked up as above. A server whose secret is found nowhere is left out of the launch, with a problem item; the
+  rest still start.
 - The brain's credential is the secret `CLAUDE_CODE_OAUTH_TOKEN` (or `ANTHROPIC_API_KEY`).
 - The OIDC client secret.
 - Gateway tokens, once the gateways exist.
@@ -389,7 +402,7 @@ every chat for a session that an event or a routine started. The stream is the o
 the last 500 events since the last clear and replays them, so a page that comes back shows everything again. The
 playground's conversations are tracked apart from real ones, so a real message never joins a playground
 conversation. `wisp chat` and the playground run the same assistant code; both take the brain's credential and the
-MCP servers' `${NAME}` values from the secrets store first, then from the environment.
+MCP servers' `${NAME}` values from the secrets store first, then from the secrets folder and the environment.
 
 ## Terraform
 

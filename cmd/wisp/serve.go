@@ -47,6 +47,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	dev := fs.Bool("dev", false, "development: listen on this machine only, and keep a key-encryption key next to the database")
 	publicURL := fs.String("public-url", "", "the origin the console is served from (default http://<addr>); sign-in checks requests come from it")
 	uiDir := fs.String("ui-dir", "", "serve the web UI from this directory instead of the embedded build")
+	secretsDir := fs.String("secrets-dir", os.Getenv(EnvSecretsDir), "a folder of secret files, one per name (such as /run/secrets): ${NAME} reads the file NAME when no secret is stored ("+EnvSecretsDir+")")
 	withTerralink := fs.Bool("terralink", false, "serve the Terralink Link, for managing the configuration with Terraform")
 	withPlayground := fs.Bool("playground", true, "serve the playground, which runs operators' assistants on demand (real model calls)")
 	wf := workerFlags(fs)
@@ -97,11 +98,13 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	d.Secrets = secrets.New(conn, kr, feed)
+	d.SecretFiles = secrets.Files{Dir: *secretsDir}
+	lookup := lookupFrom(ctx, d.Secrets, d.SecretFiles)
 	if d.Audit, err = auditlog.Open(ctx, conn, kr.Sealer(secrets.PurposeAudit)); err != nil {
 		return err
 	}
 	if d.SignIn, err = signin.New(ctx, signin.Config{DB: conn, Keyring: kr, PublicURL: *publicURL, Prefix: api.Prefix + "/auth",
-		Dev: *dev, SSO: ssoFrom(conn), Lookup: lookupFrom(ctx, d.Secrets), Log: log, Audit: d.Audit.Recorder()}); err != nil {
+		Dev: *dev, SSO: ssoFrom(conn), Lookup: lookup, Log: log, Audit: d.Audit.Recorder()}); err != nil {
 		return err
 	}
 	if err := setup.FillSettings(ctx, setup.Stores{DB: conn, Config: d.Config, Prompts: d.Prompts}); err != nil {
@@ -113,7 +116,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	d.Health = hl
-	vp, err := newVoice(conn, dataDir, lookupFrom(ctx, d.Secrets), metrics, log)
+	vp, err := newVoice(conn, dataDir, lookup, metrics, log)
 	if err != nil {
 		return err
 	}
@@ -121,7 +124,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err := hl.Checker.Add(healthChecks(conn, dataDir, vp.Holder)...); err != nil {
 		return err
 	}
-	if d.Workers, err = openWorkers(ctx, wf, conn, dataDir, lookupFrom(ctx, d.Secrets), log); err != nil {
+	if d.Workers, err = openWorkers(ctx, wf, conn, dataDir, lookup, log); err != nil {
 		return err
 	}
 	if d.Workers != nil {
@@ -131,7 +134,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	// The live assistants answer operators on Telegram, when it is enabled.
 	liveItems := trace.NewDBSink(conn, log)
 	defer liveItems.Close()
-	tg, lm, stopTelegram := startTelegram(ctx, telegramParts{DB: conn, DataDir: dataDir, LibDir: *libDir, Lookup: lookupFrom(ctx, d.Secrets),
+	tg, lm, stopTelegram := startTelegram(ctx, telegramParts{DB: conn, DataDir: dataDir, LibDir: *libDir, Lookup: lookup,
 		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Files: d.Attachments, Items: metrics.Items(liveItems), Bus: bus, Log: log})
 	defer stopTelegram()
 	d.Telegram, d.Live = tg, lm
@@ -139,7 +142,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	for _, g := range d.Chats {
 		lm.AddGateway(g)
 	}
-	d.MCP = mcpcheck.New(mcpcheck.Config{DB: conn, Lookup: lookupFrom(ctx, d.Secrets), Log: log})
+	d.MCP = mcpcheck.New(mcpcheck.Config{DB: conn, Lookup: lookup, Log: log})
 	if err := hl.Checker.Add(telegramCheck(tg), assistantsCheck(lm), mcpCheck(d.MCP), ssoCheck(d.SignIn)); err != nil {
 		return err
 	}
@@ -158,7 +161,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	if *withPlayground {
 		items := trace.NewDBSink(conn, log)
 		defer items.Close()
-		d.Playground = playground.New(playground.Config{DB: conn, Items: items, Attachments: d.Attachments, Lookup: lookupFrom(ctx, d.Secrets), Voice: vp.Holder,
+		d.Playground = playground.New(playground.Config{DB: conn, Items: items, Attachments: d.Attachments, Lookup: lookup, Voice: vp.Holder,
 			Workers: brainWorkers(d.Workers), Log: log})
 		defer func() { _ = d.Playground.Close() }()
 		go keepPlaygrounds(ctx, d.Playground, bus, log)

@@ -8,6 +8,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- A `${WISP_KEK}` (or `${WISP_KEK_FILE}`) reference no longer reads wisp's key-encryption key from the environment.
 - The assistant knows the operator's services: brain turns name their MCP servers (`services`), and the Front gets
   a `services` ability listing them, with an MCP server's new optional `summary`. Before, the Front said it couldn't
   ask, and the brain searched the web for a service's name.
@@ -31,6 +32,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Secrets from files: `wisp serve --secrets-dir` (`WISP_SECRETS_DIR`), such as `/run/secrets`, gives `${NAME}` the
+  file `NAME`'s contents when no secret of that name is stored, ahead of the environment. The Secrets page lists
+  them, read-only. For a Pulse client's `.creds` mounted by the deployment, say.
 - A secret's value can be loaded from a file on the Secrets page (a Pulse `.creds`, a key), kept with its line
   breaks, which the one-line value field can't take.
 - Files on the web chat, the API channel and the playground: attach them with the paperclip, a drop or a paste

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/danielgtaylor/huma/v2"
@@ -299,14 +300,22 @@ type PutSecret struct {
 func registerSecrets(a huma.API, d *Deps) {
 	huma.Register(a, op("list-secrets", http.MethodGet, "/secrets", "Every secret, without values", "Secrets"),
 		func(ctx context.Context, _ *struct{}) (*body[list[secrets.Secret]], error) {
-			if d.Secrets == nil {
-				return &body[list[secrets.Secret]]{list[secrets.Secret]{Items: []secrets.Secret{}}}, nil
+			ss := []secrets.Secret{}
+			if d.Secrets != nil {
+				stored, err := d.Secrets.List(ctx)
+				if err != nil {
+					return nil, fail(err)
+				}
+				ss = append(ss, stored...)
 			}
-			ss, err := d.Secrets.List(ctx)
-			if ss == nil {
-				ss = []secrets.Secret{}
+			// A file whose name is stored too is shadowed: the stored value wins.
+			for _, name := range d.SecretFiles.Names() {
+				if !slices.ContainsFunc(ss, func(s secrets.Secret) bool { return s.Name == name }) {
+					ss = append(ss, secrets.Secret{Name: name, Source: "file", Description: "from the secrets folder"})
+				}
 			}
-			return &body[list[secrets.Secret]]{list[secrets.Secret]{Items: ss}}, fail(err)
+			slices.SortFunc(ss, func(a, b secrets.Secret) int { return strings.Compare(a.Name, b.Name) })
+			return &body[list[secrets.Secret]]{list[secrets.Secret]{Items: ss}}, nil
 		})
 	type putIn struct {
 		SecretPath
