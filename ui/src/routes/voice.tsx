@@ -18,7 +18,10 @@ type Line = Schemas['VoiceLine']
 type Side = Schemas['VoiceSide']
 
 const statusKey = ['voice', 'status']
-const linesKey = (q: string) => ['voice', 'lines', q]
+interface LineFilter { q: string; category: string; voice: string }
+const ALL: LineFilter = { q: '', category: '', voice: '' }
+const linesKey = (f: LineFilter) => ['voice', 'lines', f.q, f.category, f.voice]
+const madeWith = (l: Line) => [l.provider, l.model].filter(Boolean).join(' · ')
 
 const COLOR: Record<string, string> = { ok: 'location', degraded: 'yellow', down: 'urgent', unavailable: 'urgent', off: 'gray' }
 
@@ -40,8 +43,27 @@ function SideCard({ title, side, providers }: { title: string; side: Side; provi
 function Voice() {
   const qc = useQueryClient()
   const st = useQuery({ queryKey: statusKey, queryFn: async ({ signal }) => unwrap(await api.GET('/voice/status', { signal })), refetchInterval: 15_000 })
-  const [q, setQ] = useState('')
-  const lines = useQuery({ queryKey: linesKey(q), queryFn: async ({ signal }) => unwrap(await api.GET('/voice/lines', { params: { query: { q: q || undefined } }, signal })).items })
+  const [filter, setFilter] = useState<LineFilter>(ALL)
+  const [model, setModel] = useState('')
+  const lines = useQuery({
+    queryKey: linesKey(filter),
+    queryFn: async ({ signal }) => unwrap(await api.GET('/voice/lines', {
+      params: { query: { q: filter.q || undefined, category: filter.category || undefined, voice: filter.voice || undefined } }, signal,
+    })).items,
+  })
+  // Every line, for the filters' choices and the stock-line counts.
+  const all = useQuery({ queryKey: linesKey(ALL), queryFn: async ({ signal }) => unwrap(await api.GET('/voice/lines', { signal })).items })
+  const cats = useQuery({ queryKey: ['voice', 'categories'], queryFn: async ({ signal }) => unwrap(await api.GET('/voice/categories', { signal })).categories })
+  const distinct = (xs: string[]) => [...new Set(xs.filter(Boolean))].sort()
+  const categoryOptions = [
+    { value: '', label: 'All categories' }, { value: '-', label: 'No category' },
+    ...distinct([...(cats.data ?? []).map((c) => c.name), 'system', ...(all.data ?? []).map((l) => l.category ?? '')]).map((c) => ({ value: c, label: c })),
+  ]
+  const voiceOptions = [{ value: '', label: 'All voices' }, ...distinct((all.data ?? []).map((l) => l.voice)).map((v) => ({ value: v, label: v }))]
+  const modelOptions = [{ value: '', label: 'Any model' }, ...distinct((all.data ?? []).map(madeWith)).map((m) => ({ value: m, label: m }))]
+  const shown = (lines.data ?? []).filter((l) => !model || madeWith(l) === model)
+  const filtered = filter.q !== '' || filter.category !== '' || filter.voice !== '' || model !== ''
+  const set = (patch: Partial<LineFilter>) => setFilter((f) => ({ ...f, ...patch }))
   const [text, setText] = useState('')
   const [said, setSaid] = useState<{ audio: string; cached: boolean } | null>(null)
   const speak = useMutation({
@@ -81,7 +103,7 @@ function Voice() {
       cell: (c) => c.getValue<string>() ? <Badge variant="light" color={c.row.original.name ? 'mcp' : 'gray'}>{c.getValue<string>()}</Badge> : <Text size="xs" c="dimmed">—</Text>,
     },
     { header: 'Voice', accessorKey: 'voice', size: 120, cell: (c) => <Text size="xs" className="mono">{c.getValue<string>()}</Text> },
-    { id: 'made', header: 'Made with', size: 140, accessorFn: (l) => [l.provider, l.model].filter(Boolean).join(' · '), cell: (c) => <Text size="xs">{c.getValue<string>() || '—'}</Text> },
+    { id: 'made', header: 'Made with', size: 140, accessorFn: madeWith, cell: (c) => <Text size="xs">{c.getValue<string>() || '—'}</Text> },
     { header: 'Length', accessorKey: 'duration_ms', size: 70, cell: (c) => <Text size="xs">{(c.getValue<number>() / 1000).toFixed(1)} s</Text> },
     {
       header: 'Plays', accessorKey: 'plays', size: 80,
@@ -127,7 +149,7 @@ function Voice() {
               ))}
             </Stack>
           </Card>
-          <StockLines />
+          <StockLines all={all.data ?? []} categories={cats.data ?? []} onPick={(c) => set({ category: c })} />
           <Card p="sm">
             <Text fw={600} size="sm" mb="xs">Try a line</Text>
             <Group align="flex-end">
@@ -141,11 +163,15 @@ function Voice() {
         </Stack>
       )}
       {s && s.tts.state === 'off' && <Alert color="gray" mb="md">Text to speech is off: set a provider in the voice settings.</Alert>}
-      <Group mb="xs">
-        <TextInput placeholder="Search lines" value={q} onChange={(e) => setQ(e.currentTarget.value)} aria-label="Search lines" w={280} />
-        {lines.data && <Text size="xs" c="dimmed">{lines.data.length} line{lines.data.length === 1 ? '' : 's'}</Text>}
+      <Group mb="xs" align="flex-end">
+        <TextInput placeholder="Search lines" value={filter.q} onChange={(e) => set({ q: e.currentTarget.value })} aria-label="Search lines" w={240} />
+        <Select data={categoryOptions} value={filter.category} onChange={(v) => set({ category: v ?? '' })} aria-label="Category" w={170} allowDeselect={false} />
+        <Select data={voiceOptions} value={filter.voice} onChange={(v) => set({ voice: v ?? '' })} aria-label="Voice" w={200} allowDeselect={false} />
+        <Select data={modelOptions} value={model} onChange={(v) => setModel(v ?? '')} aria-label="Made with" w={220} allowDeselect={false} />
+        {filtered && <Button variant="subtle" size="xs" onClick={() => { setFilter(ALL); setModel('') }}>Clear</Button>}
+        {lines.data && <Text size="xs" c="dimmed">{shown.length} line{shown.length === 1 ? '' : 's'}</Text>}
       </Group>
-      <DataTable view="voice-lines" data={lines.data ?? []} columns={columns} getRowId={(l) => l.id}
+      <DataTable view="voice-lines" data={shown} columns={columns} getRowId={(l) => l.id}
         empty="No voice lines yet: they are stored the first time she says them." />
       <ConfirmModal opened={!!deleting} title="Delete this take?" confirmLabel="Delete" color="urgent" loading={del.isPending}
         onClose={() => setDeleting(null)} onConfirm={() => deleting && del.mutate(deleting.id)}>
@@ -162,10 +188,8 @@ type Generated = Schemas['VoiceGenerateResult']
  * Stock lines: said word for word where a moment needs a voice at once (a call's greeting). A model writes new ones for
  * a category in the persona's voice; each is spoken and stored.
  */
-function StockLines() {
+function StockLines({ all, categories, onPick }: { all: Line[]; categories: Schemas['VoiceCategory'][]; onPick: (category: string) => void }) {
   const qc = useQueryClient()
-  const cats = useQuery({ queryKey: ['voice', 'categories'], queryFn: async ({ signal }) => unwrap(await api.GET('/voice/categories', { signal })).categories })
-  const all = useQuery({ queryKey: linesKey(''), queryFn: async ({ signal }) => unwrap(await api.GET('/voice/lines', { signal })).items })
   const [category, setCategory] = useState<string | null>('greeting')
   const [count, setCount] = useState<number>(5)
   const [result, setResult] = useState<Generated | null>(null)
@@ -178,21 +202,26 @@ function StockLines() {
       void qc.invalidateQueries({ queryKey: ['voice'] })
     },
   })
-  const have = (c: string) => (all.data ?? []).filter((l) => l.category === c).length
-  const about = cats.data?.find((c) => c.name === category)?.about
+  const have = (c: string) => all.filter((l) => l.category === c).length
+  const about = categories.find((c) => c.name === category)?.about
   return (
     <Card p="sm">
       <Text fw={600} size="sm" mb={4}>Stock lines</Text>
       <Text size="xs" c="dimmed" mb="xs">
         Said word for word where a moment needs a voice at once: a call plays a greeting as it connects. A model (Opus) writes new
-        ones for a category in the persona's voice, with audio tags; each is spoken and stored. It takes a minute or so.
+        ones for a category in the persona's voice, with audio tags; each is spoken and stored, three at a time.
       </Text>
       <Group gap={6} mb="xs">
-        {(cats.data ?? []).map((c) => <Badge key={c.name} variant={c.name === category ? 'filled' : 'light'} color="mcp">{c.name} · {have(c.name)}</Badge>)}
+        {categories.map((c) => (
+          <Tooltip key={c.name} label={`Show the ${c.name} lines below`}>
+            <Badge component="button" type="button" style={{ cursor: 'pointer' }} variant={c.name === category ? 'filled' : 'light'} color="mcp"
+              onClick={() => { setCategory(c.name); onPick(c.name) }}>{c.name} · {have(c.name)}</Badge>
+          </Tooltip>
+        ))}
       </Group>
       <Group align="flex-end">
-        <Select label="Category" data={(cats.data ?? []).map((c) => c.name)} value={category} onChange={setCategory} w={160} allowDeselect={false} />
-        <NumberInput label="How many" min={1} max={12} value={count} onChange={(v) => setCount(typeof v === 'number' ? v : 5)} w={110} />
+        <Select label="Category" data={categories.map((c) => c.name)} value={category} onChange={setCategory} w={160} allowDeselect={false} />
+        <NumberInput label="How many" min={1} max={50} value={count} onChange={(v) => setCount(typeof v === 'number' ? v : 5)} w={110} />
         <Button leftSection={<IconSparkles size={14} />} disabled={!category} loading={gen.isPending} onClick={() => gen.mutate()}>Write and record</Button>
       </Group>
       {about && <Text size="xs" c="dimmed" mt={4}>{about}</Text>}

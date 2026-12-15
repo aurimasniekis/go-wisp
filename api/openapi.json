@@ -1665,7 +1665,7 @@
           },
           "count": {
             "format": "int64",
-            "maximum": 12,
+            "maximum": 50,
             "minimum": 1,
             "type": "integer"
           },
@@ -7439,10 +7439,12 @@
             }
           },
           {
+            "description": "Only this category; - for the lines with none",
             "explode": false,
             "in": "query",
             "name": "category",
             "schema": {
+              "description": "Only this category; - for the lines with none",
               "type": "string"
             }
           },

@@ -505,6 +505,9 @@ func TestGenerate(t *testing.T) {
 	if err != nil || len(lines) != 2 {
 		t.Fatalf("greeting lines %+v, %v", lines, err)
 	}
+	if none, err := f.lines.List(ctx, voice.LineQuery{Voice: "v1", Category: voice.NoCategory}); err != nil || len(none) != 1 || none[0].Text != "Hey there!" {
+		t.Fatalf("lines with no category %+v, %v", none, err)
+	}
 	// A second request is told what the voice already has.
 	if _, err := f.svc.Generate(ctx, voice.GenerateRequest{Category: "greeting", Count: 1, Target: f.target()}, write); err != nil {
 		t.Fatal(err)

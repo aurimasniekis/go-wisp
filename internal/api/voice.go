@@ -83,7 +83,7 @@ func registerVoice(a huma.API, d *Deps) {
 
 	type listIn struct {
 		Voice    string `query:"voice" doc:"Only this voice"`
-		Category string `query:"category"`
+		Category string `query:"category" doc:"Only this category; - for the lines with none"`
 		Q        string `query:"q" doc:"Text contains, case ignored"`
 		Limit    int    `query:"limit" minimum:"0" maximum:"1000"`
 	}
@@ -173,7 +173,7 @@ func registerVoice(a huma.API, d *Deps) {
 	type generateIn struct {
 		Body struct {
 			Category string `json:"category" minLength:"1" maxLength:"64" doc:"One of the categories GET /voice/categories lists"`
-			Count    int    `json:"count" minimum:"1" maximum:"12"`
+			Count    int    `json:"count" minimum:"1" maximum:"50"`
 			// Operator picks whose persona the lines are written for; empty is the first operator's.
 			Operator string `json:"operator,omitempty" maxLength:"64"`
 		}

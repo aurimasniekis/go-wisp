@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/aurimasniekis/go-x/claude/headless"
@@ -66,7 +67,7 @@ type GenerateRequest struct {
 }
 
 // MaxGenerate is the most lines one request writes.
-const MaxGenerate = 12
+const MaxGenerate = 50
 
 // maxLineChars bounds a written line: stock lines are short.
 const maxLineChars = 160
@@ -123,8 +124,13 @@ func (s *Service) Generate(ctx context.Context, req GenerateRequest, write Write
 		return GenerateResult{WriterCostUSD: cost}, err
 	}
 	out := GenerateResult{WriterCostUSD: cost}
-	seen, made := map[string]bool{}, 0
+	// Which lines to make: in order, skipping what can't or needn't be,
+	// until Count are picked.
+	seen, picked := map[string]bool{}, 0
 	for _, l := range written {
+		if picked == req.Count {
+			break
+		}
 		g := Generated{Text: l}
 		key := Key(l)
 		switch {
@@ -144,21 +150,35 @@ func (s *Service) Generate(ctx context.Context, req GenerateRequest, write Write
 			}
 		}
 		if g.Skipped == "" {
-			sp, err := s.speak(ctx, req.Target, l, req.Category, "")
-			if err != nil {
-				g.Error = err.Error()
-			} else {
-				g.Line, g.Audio = sp.LineID, sp.AudioID
-				made++
-			}
+			picked++
 		}
 		out.Lines = append(out.Lines, g)
-		if made == req.Count {
-			break
-		}
 	}
+	// Made generateParallel at a time.
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, generateParallel)
+	for i := range out.Lines {
+		if out.Lines[i].Skipped != "" {
+			continue
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(g *Generated) {
+			defer func() { <-sem; wg.Done() }()
+			sp, err := s.speak(ctx, req.Target, g.Text, req.Category, "")
+			if err != nil {
+				g.Error = err.Error()
+				return
+			}
+			g.Line, g.Audio = sp.LineID, sp.AudioID
+		}(&out.Lines[i])
+	}
+	wg.Wait()
 	return out, nil
 }
+
+// generateParallel is how many written lines are spoken at once.
+const generateParallel = 3
 
 func generatePrompt(req GenerateRequest, about string, existing []string) string {
 	var b strings.Builder

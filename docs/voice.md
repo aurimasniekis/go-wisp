@@ -66,8 +66,9 @@ second time and starts at once.
 - **Written stock lines.** The Voice page's "Stock lines" card (`POST /voice/lines/generate {category, count}`)
   has a model (`claude-opus-5-5` through `claude -p` on the host, no tools, at most $1) write new lines of a
   category in the persona's voice (the first operator's, or `operator`), with audio tags in about half of them,
-  told which lines the voice already has. Each new line is spoken and stored under the category; repeats, lines
-  the voice already has and lines over 160 characters are skipped. Writing costs about $0.02.
+  told which lines the voice already has; up to 50 a request. Each new line is spoken and stored under the
+  category, three at a time; repeats, lines the voice already has and lines over 160 characters are skipped.
+  Writing costs about $0.02. The lines table filters by text, category (`-` for none), voice and model.
 - **What is stored:** the text as written (with tags), the key, voice, model, category, the audio, its
   character alignment (for lip sync later), duration, how often it was played and when last.
 - **Streamed takes** (calls): a reply that isn't stored is streamed (`tts.model`): its audio plays as it

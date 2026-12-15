@@ -4682,6 +4682,7 @@ export interface operations {
             query?: {
                 /** @description Only this voice */
                 voice?: string;
+                /** @description Only this category; - for the lines with none */
                 category?: string;
                 /** @description Text contains, case ignored */
                 q?: string;

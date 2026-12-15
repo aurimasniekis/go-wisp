@@ -17,6 +17,9 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/store"
 )
 
+// NoCategory asks LineQuery for the lines with no category.
+const NoCategory = "-"
+
 // ErrNotFound means no voice line has the id.
 var ErrNotFound = errors.New("voice: no such line")
 
@@ -210,7 +213,8 @@ func (s *Lines) Played(ctx context.Context, id string) error {
 
 // LineQuery selects lines to list.
 type LineQuery struct {
-	Voice    string
+	Voice string
+	// Category is one category; NoCategory the lines with none; empty any.
 	Category string
 	// Text matches the text, case ignored.
 	Text  string
@@ -223,7 +227,11 @@ func (s *Lines) List(ctx context.Context, q LineQuery) ([]Line, error) {
 	if q.Voice != "" {
 		where, args = append(where, "voice = ?"), append(args, q.Voice)
 	}
-	if q.Category != "" {
+	switch q.Category {
+	case "":
+	case NoCategory:
+		where = append(where, "category = ''")
+	default:
 		where, args = append(where, "category = ?"), append(args, q.Category)
 	}
 	if q.Text != "" {

@@ -1,4 +1,4 @@
-import { fireEvent, screen } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mockApi, renderAt } from '@/test/render'
 
@@ -49,6 +49,9 @@ describe('stock lines', () => {
     expect(await screen.findByText("[warmly] Hey, I'm here.")).toBeInTheDocument()
     expect(screen.getByText('already stored')).toBeInTheDocument()
     expect(calls.find((c) => c.path === '/voice/lines/generate')?.body).toEqual({ category: 'greeting', count: 5 })
+    // A category chip filters the lines below.
+    fireEvent.click(screen.getByText('greeting · 1'))
+    await waitFor(() => expect(calls.some((c) => c.path === '/voice/lines?category=greeting')).toBe(true))
   })
 })
 
