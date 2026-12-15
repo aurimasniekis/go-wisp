@@ -14,7 +14,6 @@ import { Route as AccessRouteImport } from './routes/access'
 import { Route as AccountRouteImport } from './routes/account'
 import { Route as AccountsRouteImport } from './routes/accounts'
 import { Route as AuditRouteImport } from './routes/audit'
-import { Route as BrainRouteImport } from './routes/brain'
 import { Route as BrainSettingsRouteImport } from './routes/brain-settings'
 import { Route as ChatRouteImport } from './routes/chat'
 import { Route as ConfigurationRouteImport } from './routes/configuration'
@@ -36,12 +35,14 @@ import { Route as StatusRouteImport } from './routes/status'
 import { Route as TelegramRouteImport } from './routes/telegram'
 import { Route as TokensRouteImport } from './routes/tokens'
 import { Route as VoiceRouteImport } from './routes/voice'
+import { Route as BrainIndexRouteImport } from './routes/brain.index'
 import { Route as ConversationsIndexRouteImport } from './routes/conversations.index'
 import { Route as ConversationsConversationIdRouteImport } from './routes/conversations.$conversationId'
 import { Route as PromptsIndexRouteImport } from './routes/prompts.index'
 import { Route as PromptsPromptIdRouteImport } from './routes/prompts.$promptId'
 import { Route as WorkersIndexRouteImport } from './routes/workers.index'
 import { Route as WorkersWorkerIdRouteImport } from './routes/workers.$workerId'
+import { Route as BrainSessionsThreadRouteImport } from './routes/brain.sessions.$thread'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -66,11 +67,6 @@ const AccountsRoute = AccountsRouteImport.update({
 const AuditRoute = AuditRouteImport.update({
   id: '/audit',
   path: '/audit',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const BrainRoute = BrainRouteImport.update({
-  id: '/brain',
-  path: '/brain',
   getParentRoute: () => rootRouteImport,
 } as any)
 const BrainSettingsRoute = BrainSettingsRouteImport.update({
@@ -178,6 +174,11 @@ const VoiceRoute = VoiceRouteImport.update({
   path: '/voice',
   getParentRoute: () => rootRouteImport,
 } as any)
+const BrainIndexRoute = BrainIndexRouteImport.update({
+  id: '/brain/',
+  path: '/brain/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ConversationsIndexRoute = ConversationsIndexRouteImport.update({
   id: '/conversations/',
   path: '/conversations/',
@@ -209,6 +210,11 @@ const WorkersWorkerIdRoute = WorkersWorkerIdRouteImport.update({
   path: '/workers/$workerId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const BrainSessionsThreadRoute = BrainSessionsThreadRouteImport.update({
+  id: '/brain/sessions/$thread',
+  path: '/brain/sessions/$thread',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -216,7 +222,6 @@ export interface FileRoutesByFullPath {
   '/account': typeof AccountRoute
   '/accounts': typeof AccountsRoute
   '/audit': typeof AuditRoute
-  '/brain': typeof BrainRoute
   '/brain-settings': typeof BrainSettingsRoute
   '/chat': typeof ChatRoute
   '/configuration': typeof ConfigurationRoute
@@ -241,9 +246,11 @@ export interface FileRoutesByFullPath {
   '/conversations/$conversationId': typeof ConversationsConversationIdRoute
   '/prompts/$promptId': typeof PromptsPromptIdRoute
   '/workers/$workerId': typeof WorkersWorkerIdRoute
+  '/brain/': typeof BrainIndexRoute
   '/conversations/': typeof ConversationsIndexRoute
   '/prompts/': typeof PromptsIndexRoute
   '/workers/': typeof WorkersIndexRoute
+  '/brain/sessions/$thread': typeof BrainSessionsThreadRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -251,7 +258,6 @@ export interface FileRoutesByTo {
   '/account': typeof AccountRoute
   '/accounts': typeof AccountsRoute
   '/audit': typeof AuditRoute
-  '/brain': typeof BrainRoute
   '/brain-settings': typeof BrainSettingsRoute
   '/chat': typeof ChatRoute
   '/configuration': typeof ConfigurationRoute
@@ -276,9 +282,11 @@ export interface FileRoutesByTo {
   '/conversations/$conversationId': typeof ConversationsConversationIdRoute
   '/prompts/$promptId': typeof PromptsPromptIdRoute
   '/workers/$workerId': typeof WorkersWorkerIdRoute
+  '/brain': typeof BrainIndexRoute
   '/conversations': typeof ConversationsIndexRoute
   '/prompts': typeof PromptsIndexRoute
   '/workers': typeof WorkersIndexRoute
+  '/brain/sessions/$thread': typeof BrainSessionsThreadRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -287,7 +295,6 @@ export interface FileRoutesById {
   '/account': typeof AccountRoute
   '/accounts': typeof AccountsRoute
   '/audit': typeof AuditRoute
-  '/brain': typeof BrainRoute
   '/brain-settings': typeof BrainSettingsRoute
   '/chat': typeof ChatRoute
   '/configuration': typeof ConfigurationRoute
@@ -312,9 +319,11 @@ export interface FileRoutesById {
   '/conversations/$conversationId': typeof ConversationsConversationIdRoute
   '/prompts/$promptId': typeof PromptsPromptIdRoute
   '/workers/$workerId': typeof WorkersWorkerIdRoute
+  '/brain/': typeof BrainIndexRoute
   '/conversations/': typeof ConversationsIndexRoute
   '/prompts/': typeof PromptsIndexRoute
   '/workers/': typeof WorkersIndexRoute
+  '/brain/sessions/$thread': typeof BrainSessionsThreadRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -324,7 +333,6 @@ export interface FileRouteTypes {
     | '/account'
     | '/accounts'
     | '/audit'
-    | '/brain'
     | '/brain-settings'
     | '/chat'
     | '/configuration'
@@ -349,9 +357,11 @@ export interface FileRouteTypes {
     | '/conversations/$conversationId'
     | '/prompts/$promptId'
     | '/workers/$workerId'
+    | '/brain/'
     | '/conversations/'
     | '/prompts/'
     | '/workers/'
+    | '/brain/sessions/$thread'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -359,7 +369,6 @@ export interface FileRouteTypes {
     | '/account'
     | '/accounts'
     | '/audit'
-    | '/brain'
     | '/brain-settings'
     | '/chat'
     | '/configuration'
@@ -384,9 +393,11 @@ export interface FileRouteTypes {
     | '/conversations/$conversationId'
     | '/prompts/$promptId'
     | '/workers/$workerId'
+    | '/brain'
     | '/conversations'
     | '/prompts'
     | '/workers'
+    | '/brain/sessions/$thread'
   id:
     | '__root__'
     | '/'
@@ -394,7 +405,6 @@ export interface FileRouteTypes {
     | '/account'
     | '/accounts'
     | '/audit'
-    | '/brain'
     | '/brain-settings'
     | '/chat'
     | '/configuration'
@@ -419,9 +429,11 @@ export interface FileRouteTypes {
     | '/conversations/$conversationId'
     | '/prompts/$promptId'
     | '/workers/$workerId'
+    | '/brain/'
     | '/conversations/'
     | '/prompts/'
     | '/workers/'
+    | '/brain/sessions/$thread'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -430,7 +442,6 @@ export interface RootRouteChildren {
   AccountRoute: typeof AccountRoute
   AccountsRoute: typeof AccountsRoute
   AuditRoute: typeof AuditRoute
-  BrainRoute: typeof BrainRoute
   BrainSettingsRoute: typeof BrainSettingsRoute
   ChatRoute: typeof ChatRoute
   ConfigurationRoute: typeof ConfigurationRoute
@@ -455,9 +466,11 @@ export interface RootRouteChildren {
   ConversationsConversationIdRoute: typeof ConversationsConversationIdRoute
   PromptsPromptIdRoute: typeof PromptsPromptIdRoute
   WorkersWorkerIdRoute: typeof WorkersWorkerIdRoute
+  BrainIndexRoute: typeof BrainIndexRoute
   ConversationsIndexRoute: typeof ConversationsIndexRoute
   PromptsIndexRoute: typeof PromptsIndexRoute
   WorkersIndexRoute: typeof WorkersIndexRoute
+  BrainSessionsThreadRoute: typeof BrainSessionsThreadRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -495,13 +508,6 @@ declare module '@tanstack/react-router' {
       path: '/audit'
       fullPath: '/audit'
       preLoaderRoute: typeof AuditRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/brain': {
-      id: '/brain'
-      path: '/brain'
-      fullPath: '/brain'
-      preLoaderRoute: typeof BrainRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/brain-settings': {
@@ -651,6 +657,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof VoiceRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/brain/': {
+      id: '/brain/'
+      path: '/brain'
+      fullPath: '/brain/'
+      preLoaderRoute: typeof BrainIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/conversations/': {
       id: '/conversations/'
       path: '/conversations'
@@ -693,6 +706,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkersWorkerIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/brain/sessions/$thread': {
+      id: '/brain/sessions/$thread'
+      path: '/brain/sessions/$thread'
+      fullPath: '/brain/sessions/$thread'
+      preLoaderRoute: typeof BrainSessionsThreadRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -702,7 +722,6 @@ const rootRouteChildren: RootRouteChildren = {
   AccountRoute: AccountRoute,
   AccountsRoute: AccountsRoute,
   AuditRoute: AuditRoute,
-  BrainRoute: BrainRoute,
   BrainSettingsRoute: BrainSettingsRoute,
   ChatRoute: ChatRoute,
   ConfigurationRoute: ConfigurationRoute,
@@ -727,9 +746,11 @@ const rootRouteChildren: RootRouteChildren = {
   ConversationsConversationIdRoute: ConversationsConversationIdRoute,
   PromptsPromptIdRoute: PromptsPromptIdRoute,
   WorkersWorkerIdRoute: WorkersWorkerIdRoute,
+  BrainIndexRoute: BrainIndexRoute,
   ConversationsIndexRoute: ConversationsIndexRoute,
   PromptsIndexRoute: PromptsIndexRoute,
   WorkersIndexRoute: WorkersIndexRoute,
+  BrainSessionsThreadRoute: BrainSessionsThreadRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

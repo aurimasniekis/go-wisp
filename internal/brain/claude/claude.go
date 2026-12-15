@@ -221,7 +221,7 @@ func (c *Conv) Turn(ctx context.Context, text string) (brain.TurnResult, error) 
 			for _, b := range m.Content {
 				if b, ok := b.(headless.ToolUseBlock); ok {
 					calls[b.ID] = len(res.Tools)
-					res.Tools = append(res.Tools, brain.ToolCall{ID: b.ID, Name: b.Name, Input: b.Input})
+					res.Tools = append(res.Tools, brain.ToolCall{ID: b.ID, Name: b.Name, Input: b.Input, At: time.Now()})
 				}
 			}
 			if t := m.Text(); t != "" {
@@ -232,6 +232,7 @@ func (c *Conv) Turn(ctx context.Context, text string) (brain.TurnResult, error) 
 				if b, ok := b.(headless.ToolResultBlock); ok {
 					if i, ok := calls[b.ToolUseID]; ok {
 						res.Tools[i].Output, res.Tools[i].IsError = resultText(b.Content), b.IsError
+						res.Tools[i].DurationMS = float64(time.Since(res.Tools[i].At)) / float64(time.Millisecond)
 					}
 				}
 			}

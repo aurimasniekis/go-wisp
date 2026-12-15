@@ -1065,6 +1065,28 @@ type SessionView struct {
 // Prompt returns the system prompt and model every brain session starts with.
 func (s *Supervisor) Prompt() (prompt, model string) { return s.prompt, s.cfg.Model }
 
+// RoutineView is a routine with its next run (a cron routine's).
+type RoutineView struct {
+	Routine
+	Next *time.Time `json:"next,omitempty"`
+}
+
+// Routines returns the routines, with the next run of the cron ones.
+func (s *Supervisor) Routines() []RoutineView {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]RoutineView, 0, len(s.routines))
+	for _, r := range s.routines {
+		v := RoutineView{Routine: r.Routine}
+		if !r.next.IsZero() {
+			next := r.next
+			v.Next = &next
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
 func (s *Supervisor) Sessions() []SessionView {
 	s.mu.Lock()
 	defer s.mu.Unlock()

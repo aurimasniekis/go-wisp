@@ -477,10 +477,25 @@ The UI uses go-spaceman's stack with go-orbit's colours.
   - Feedback, with a count of open feedback;
   - Chat: the web chat with an operator's live assistant ([gateways.md](gateways.md#web-chat));
   - Playground;
-  - Brain: each live assistant's brain with its sessions, their holds, questions and workers, and a wake for
-    admins (`GET /brain/live`, `POST /brain/wake`); below it, every brain session from its items, newest first,
-    with its purpose, origin, turns, cost, problems, end and conversation (`GET /brain/sessions`, playground ones
-    on request). Live assistants run once Telegram is enabled or the web chat is first used;
+  - Brain: what the brain did, has planned and is doing:
+    - the period's numbers (24 hours, 7 days or 30 days, `GET /brain/stats`): sessions by origin, turns with
+      their failures and times, tool calls, cost, notes, workers, problems and advice;
+    - Scheduled: every session's `wake_at` timer ("at 19:00, remind me…"), every cron routine's next run and every
+      question's deadline, by time, and what sessions wait on (events, states, workers); the routines on events
+      and states below it (`GET /brain/live`, whose brains carry their `routines` with `next`);
+    - the open sessions; turns by hour and what woke the brain (triggers); recent problems and advice;
+    - every tool called, with its calls, failures and average and longest time (`ToolCall.duration_ms`, from
+      the call to its result in the stream);
+    - every brain session, newest first, with its purpose, origin, turns, tool calls and failures, time working,
+      cost, problems and outcome, filtered by origin, state or problems (`GET /brain/sessions`, playground ones
+      on request);
+    - each live assistant's Pulse feed, world and, for admins, a wake (`POST /brain/wake`).
+
+    A session opens on its own page (`/brain/sessions/{thread}`, `GET /brain/sessions/{thread}` with its items
+    and, while it runs, its holds): its steps in order (start, wakes, turns, tool calls, notes, holds, problems,
+    advice, workers, end), each with its time, time since the start and how long it took, opening to its record;
+    the turns in full as a conversation shows them; its facts, what it waits on and its tools. Live assistants
+    run once Telegram is enabled or the web chat is first used;
   - Workers: the brain's workers, each with its terminal (live while it runs, a replay after, an asciicast
     download), which conversations also show inline ([brain.md](brain.md#workers));
   - Voice: both speech sides, the system lines and the stored voice lines;

@@ -130,9 +130,10 @@ export interface FeedbackFilters {
 }
 
 /** Feedback threads (comments with their replies), newest first, a page at a time. */
-export function useFeedback(filters: FeedbackFilters, limit = 50) {
+export function useFeedback(filters: FeedbackFilters, limit = 50, enabled = true) {
   return useInfiniteQuery({
     queryKey: keys.feedback({ ...filters, limit }),
+    enabled,
     initialPageParam: '',
     getNextPageParam: (last: { next_before?: string }) => last.next_before || undefined,
     queryFn: async ({ pageParam, signal }): Promise<Schemas['ListThread']> =>

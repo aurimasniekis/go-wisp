@@ -80,4 +80,22 @@ func TestBrainSessions(t *testing.T) {
 	if st, _, _ := o.do("POST", "/brain/wake", map[string]any{"operator": "me", "text": "x"}); st != 403 {
 		t.Errorf("an operator account waking a brain: %d", st)
 	}
+
+	// One session with its items; another operator's is not found for this account.
+	if st, _, l := c.do("GET", "/brain/sessions/th-1", nil); st != 200 || l["session"].(map[string]any)["thread"] != "th-1" || len(l["items"].([]any)) == 0 {
+		t.Errorf("a session: %d %v", st, l)
+	}
+	if st, _, _ := o.do("GET", "/brain/sessions/th-1", nil); st != 404 {
+		t.Errorf("another operator's session: %d", st)
+	}
+	if st, _, _ := c.do("GET", "/brain/sessions/nope", nil); st != 404 {
+		t.Errorf("no such session: %d", st)
+	}
+	// The stats count sessions by origin, over the operators the account sees.
+	if st, _, l := c.do("GET", "/brain/stats?hours=720", nil); st != 200 || l["sessions"] != 3.0 || l["problems"] != 1.0 {
+		t.Errorf("stats: %d %v", st, l)
+	}
+	if st, _, l := o.do("GET", "/brain/stats?hours=720", nil); st != 200 || l["sessions"] != 1.0 || l["by_origin"].(map[string]any)["api"] != 1.0 {
+		t.Errorf("an operator account's stats: %d %v", st, l)
+	}
 }

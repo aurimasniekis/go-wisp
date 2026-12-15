@@ -42,7 +42,12 @@ export function fmtCost(usd: number | undefined | null): string {
 /** Milliseconds as "850 ms" or "2.4 s". */
 export function fmtMs(ms: unknown): string {
   if (typeof ms !== 'number' || !Number.isFinite(ms)) return '—'
-  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`
+  if (ms < 1000) return `${Math.round(ms)} ms`
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`
+  const s = Math.round(ms / 1000)
+  if (s < 3600) return `${Math.floor(s / 60)} min ${s % 60} s`
+  const m = Math.round(s / 60)
+  return m < 1440 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.floor(m / 1440)} d ${Math.floor((m % 1440) / 60)} h`
 }
 
 /** A size in bytes for people: 512 B, 120 KB, 3.4 MB. */

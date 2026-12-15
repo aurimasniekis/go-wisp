@@ -180,6 +180,9 @@ type Query struct {
 	Trace string
 	// Conversation limits the items to one conversation; empty means all.
 	Conversation string
+	// Thread limits the items to one thread (a brain session's); empty
+	// means all.
+	Thread string
 	// After returns only items with a greater id.
 	After string
 	// Limit is the most items returned; 100 when zero.
@@ -192,8 +195,8 @@ func List(ctx context.Context, db *store.DB, q Query) ([]Item, error) {
 		q.Limit = 100
 	}
 	rows, err := db.Read().QueryContext(ctx, `SELECT id, ts, trace, span, parent, caused_by, actor, type, source, thread, conversation, data
-		FROM items WHERE (? = '' OR trace = ?) AND (? = '' OR conversation = ?) AND id > ? ORDER BY id LIMIT ?`,
-		q.Trace, q.Trace, q.Conversation, q.Conversation, q.After, q.Limit)
+		FROM items WHERE (? = '' OR trace = ?) AND (? = '' OR conversation = ?) AND (? = '' OR thread = ?) AND id > ? ORDER BY id LIMIT ?`,
+		q.Trace, q.Trace, q.Conversation, q.Conversation, q.Thread, q.Thread, q.After, q.Limit)
 	if err != nil {
 		return nil, err
 	}

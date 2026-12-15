@@ -195,6 +195,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/brain/sessions/{thread}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One brain session with all its items (wakes, turns, tool calls, notes, problems) and, while it runs, its holds */
+        get: operations["brain-session"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/brain/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the brain did lately: sessions by origin, wakes, turns and their times, tools and their errors, problems */
+        get: operations["brain-stats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/brain/wake": {
         parameters: {
             query?: never;
@@ -1182,6 +1216,31 @@ export interface components {
             text: string;
             urgency: string;
         };
+        BrainRoutineView: {
+            cond?: string;
+            cron?: string;
+            description: string;
+            filter?: {
+                [key: string]: string;
+            };
+            id: string;
+            /** Format: date-time */
+            next?: string;
+            state?: string;
+            subject?: string;
+        };
+        BrainSessionDetail: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/BrainSessionDetail.json
+             */
+            readonly $schema?: string;
+            items: components["schemas"]["TraceItem"][];
+            live?: components["schemas"]["BrainSessionView"];
+            more?: boolean;
+            session: components["schemas"]["ConversationBrainSession"];
+        };
         BrainSessionView: {
             claude_id?: string;
             /** Format: double */
@@ -1310,9 +1369,14 @@ export interface components {
             cost_usd: number;
             /** Format: date-time */
             ended_at?: string;
+            /** Format: date-time */
+            last_at: string;
             model?: string;
+            /** Format: int64 */
+            notes: number;
             operator: string;
             origin: string;
+            outcome?: string;
             playground: boolean;
             /** Format: int64 */
             problems: number;
@@ -1323,7 +1387,54 @@ export interface components {
             summary?: string;
             thread: string;
             /** Format: int64 */
+            tool_errors: number;
+            /** Format: int64 */
+            tools: number;
+            /** Format: double */
+            turn_ms: number;
+            /** Format: int64 */
             turns: number;
+            /** Format: int64 */
+            workers: number;
+        };
+        ConversationBrainStats: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/ConversationBrainStats.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            advice: number;
+            by_origin: {
+                [key: string]: number;
+            };
+            /** Format: double */
+            cost_usd: number;
+            hours: components["schemas"]["ConversationHourStat"][];
+            /** Format: int64 */
+            notes: number;
+            /** Format: int64 */
+            problems: number;
+            recent: components["schemas"]["ConversationIncident"][];
+            /** Format: int64 */
+            sessions: number;
+            /** Format: date-time */
+            since: string;
+            tools: components["schemas"]["ConversationToolStat"][];
+            /** Format: double */
+            turn_avg_ms: number;
+            /** Format: int64 */
+            turn_errors: number;
+            /** Format: double */
+            turn_max_ms: number;
+            /** Format: int64 */
+            turns: number;
+            wakes: {
+                [key: string]: number;
+            };
+            /** Format: int64 */
+            workers: number;
         };
         ConversationDetail: {
             /**
@@ -1352,6 +1463,26 @@ export interface components {
             started_at: string;
             summary: components["schemas"]["ConversationSummary"];
         };
+        ConversationHourStat: {
+            /** Format: double */
+            cost_usd: number;
+            /** Format: date-time */
+            hour: string;
+            /** Format: int64 */
+            problems: number;
+            /** Format: int64 */
+            turns: number;
+        };
+        ConversationIncident: {
+            /** Format: date-time */
+            at: string;
+            conversation?: string;
+            id: string;
+            operator: string;
+            text: string;
+            thread: string;
+            type: string;
+        };
         ConversationSummary: {
             /** Format: double */
             cost_usd: number;
@@ -1364,6 +1495,20 @@ export interface components {
             sessions: number;
             /** Format: int64 */
             turns: number;
+        };
+        ConversationToolStat: {
+            /**
+             * Format: double
+             * @description Over the calls that were timed
+             */
+            avg_ms: number;
+            /** Format: int64 */
+            calls: number;
+            /** Format: int64 */
+            errors: number;
+            /** Format: double */
+            max_ms: number;
+            name: string;
         };
         CreateInBody: {
             /**
@@ -1628,6 +1773,7 @@ export interface components {
             model?: string;
             operator: string;
             pulse?: components["schemas"]["PulsefeedStatus"];
+            routines: components["schemas"]["BrainRoutineView"][];
             running: boolean;
             sessions: components["schemas"]["BrainSessionView"][];
             world: components["schemas"]["AssistantWorld"];
@@ -2888,6 +3034,10 @@ export interface operations {
         parameters: {
             query?: {
                 operator?: string;
+                /** @description Only sessions started by this origin (front, routine, event, state, schedule, api) */
+                origin?: string;
+                /** @description Only sessions with problems or a failed outcome */
+                problems?: boolean;
                 /** @description Open sessions (no end yet) or ended ones */
                 state?: "open" | "ended" | "";
                 /** @description Only playground sessions (true) or real ones (false) */
@@ -2909,6 +3059,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ListBrainSession"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "brain-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainSessionDetail"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "brain-stats": {
+        parameters: {
+            query?: {
+                operator?: string;
+                /** @description How far back, in hours */
+                hours?: number;
+                /** @description Include the playground's items */
+                playground?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationBrainStats"];
                 };
             };
             /** @description Error */

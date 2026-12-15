@@ -458,6 +458,8 @@ type Brain struct {
 	Running  bool                `json:"running"`
 	Model    string              `json:"model,omitempty"`
 	Sessions []brain.SessionView `json:"sessions"`
+	// Routines are the brain's routines, with a cron one's next run.
+	Routines []brain.RoutineView `json:"routines"`
 	// Pulse is what the operator's Pulse feed has read; nil without one.
 	Pulse *pulsefeed.Status `json:"pulse,omitempty"`
 	// World is the states and events the assistant knows, and the status
@@ -475,11 +477,12 @@ func (m *Manager) Brains() []Brain {
 	m.mu.Unlock()
 	out := make([]Brain, 0, len(runs))
 	for _, r := range runs {
-		b := Brain{Operator: r.a.Operator.ID, Sessions: []brain.SessionView{}, World: r.a.World()}
+		b := Brain{Operator: r.a.Operator.ID, Sessions: []brain.SessionView{}, Routines: []brain.RoutineView{}, World: r.a.World()}
 		if s := r.a.Brain(); s != nil {
 			b.Running = true
 			_, b.Model = s.Prompt()
 			b.Sessions = s.Sessions()
+			b.Routines = s.Routines()
 		}
 		if r.feed != nil {
 			st := r.feed.Status()

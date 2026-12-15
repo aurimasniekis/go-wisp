@@ -44,6 +44,10 @@ type ToolCall struct {
 	Input   json.RawMessage `json:"input,omitempty"`
 	Output  string          `json:"output,omitempty"`
 	IsError bool            `json:"is_error,omitempty"`
+	// At is when the model asked for the call, DurationMS how long its
+	// result took to come back (as the stream showed them).
+	At         time.Time `json:"at,omitzero"`
+	DurationMS float64   `json:"duration_ms,omitempty"`
 }
 
 // TurnResult is what a turn did.

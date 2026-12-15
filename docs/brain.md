@@ -346,7 +346,7 @@ Everything the brain does becomes an item in the same list as the Front's (see [
 | `brain.unrouted` | A wake no session or routine wanted, and why. |
 | `brain.turn` | A turn starts: the envelope. The span of everything below. |
 | `brain.thinking` | The model's thinking. |
-| `brain.tool_call` | A tool call: name, input, output or error. |
+| `brain.tool_call` | A tool call: name, input, output or error, when it was asked for (`at`) and how long its result took (`duration_ms`). |
 | `brain.turn_end` | The turn's result: duration, process start, steps, tokens, cost, and any error. |
 | `brain.note` | A note handed to the Front, questions included. |
 | `brain.ask_end` | A question closed: `answered`, `expired` (with the default applied, if any) or `dropped`. |
