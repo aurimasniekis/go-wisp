@@ -273,6 +273,9 @@ grant on `evt.wisp.>`. Store its `.creds` as the secret, or as a file in the sec
 - **Failures:** NATS reconnects by itself; a session that fails connects again after 1 s, doubling to a minute, and
   is logged when its error changes. The Brain page shows each feed: connected or not, its subject, what it read and
   the last error.
+- **Seeing it:** the Brain page's "States, events and status", and under Configuration › Status, "What the rules
+  see", list each operator's current states, the latest event of each subject and the status the rules give, with
+  each name copying as the expression that reads it (`states["me.location"]`, `events["evt.…"].data`).
 
 Events published while wisp was down are not replayed. The playground and `wisp chat` take events and states by
 hand.

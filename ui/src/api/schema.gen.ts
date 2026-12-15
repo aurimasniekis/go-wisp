@@ -1072,6 +1072,35 @@ export interface components {
             field: string;
             message: string;
         };
+        AssistantWorld: {
+            computed: {
+                [key: string]: string;
+            };
+            direct: {
+                [key: string]: string;
+            };
+            events: components["schemas"]["AssistantWorldEvent"][];
+            fields: string[];
+            problems?: {
+                [key: string]: string;
+            };
+            states: components["schemas"]["AssistantWorldState"][];
+        };
+        AssistantWorldEvent: {
+            /** Format: date-time */
+            at: string;
+            data?: {
+                [key: string]: unknown;
+            };
+            subject: string;
+        };
+        AssistantWorldState: {
+            active: boolean;
+            name: string;
+            /** Format: date-time */
+            since?: string;
+            value: unknown;
+        };
         Attachment: {
             /**
              * Format: uri
@@ -1603,6 +1632,7 @@ export interface components {
             pulse?: components["schemas"]["PulsefeedStatus"];
             running: boolean;
             sessions: components["schemas"]["BrainSessionView"][];
+            world: components["schemas"]["AssistantWorld"];
         };
         LiveInBody: {
             /**

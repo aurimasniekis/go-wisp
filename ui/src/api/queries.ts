@@ -139,3 +139,12 @@ export function useFeedback(filters: FeedbackFilters, limit = 50) {
       unwrap(await api.GET('/feedback', { params: { query: { ...filters, limit, before: pageParam || undefined } }, signal })),
   })
 }
+
+/** The live assistants' brains, with what each knows of its operator's world; polled. */
+export function useLiveBrains() {
+  return useQuery({
+    queryKey: ['brain', 'live'],
+    refetchInterval: 10_000,
+    queryFn: async ({ signal }) => unwrap(await api.GET('/brain/live', { signal })).items,
+  })
+}

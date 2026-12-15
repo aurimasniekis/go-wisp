@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -214,6 +216,62 @@ func (a *Assistant) Status() (direct, computed front.Status) {
 	a.smu.Lock()
 	defer a.smu.Unlock()
 	return maps.Clone(a.direct), maps.Clone(a.computed)
+}
+
+// World is what the assistant knows of the operator's world: the Pulse
+// states and the latest event of each subject, and the status they give.
+type World struct {
+	States []WorldState `json:"states"`
+	// Events are the latest event of each subject, newest first, at most
+	// MaxWorldEvents.
+	Events []WorldEvent `json:"events"`
+	// Direct are the status fields set directly; Computed the ones the
+	// status rules gave; Problems why a rule gave nothing, by field.
+	Direct   front.Status      `json:"direct"`
+	Computed front.Status      `json:"computed"`
+	Fields   []string          `json:"fields"`
+	Problems map[string]string `json:"problems,omitempty"`
+}
+
+// WorldState is one Pulse state.
+type WorldState struct {
+	Name   string    `json:"name"`
+	Value  any       `json:"value"`
+	Active bool      `json:"active"`
+	Since  time.Time `json:"since,omitzero"`
+}
+
+// WorldEvent is the latest event on a subject.
+type WorldEvent struct {
+	Subject string         `json:"subject"`
+	At      time.Time      `json:"at"`
+	Data    map[string]any `json:"data,omitempty"`
+}
+
+// MaxWorldEvents bounds the events World returns.
+const MaxWorldEvents = 100
+
+// World returns what the assistant knows of the operator's world now.
+func (a *Assistant) World() World {
+	w := World{States: []WorldState{}, Events: []WorldEvent{}, Fields: a.mapper.Fields()}
+	for name, s := range a.mapper.States() {
+		w.States = append(w.States, WorldState{Name: name, Value: s.Value, Active: s.Active, Since: s.Since})
+	}
+	slices.SortFunc(w.States, func(x, y WorldState) int { return strings.Compare(x.Name, y.Name) })
+	for subject, e := range a.mapper.Events() {
+		w.Events = append(w.Events, WorldEvent{Subject: subject, At: e.At, Data: e.Data})
+	}
+	slices.SortFunc(w.Events, func(x, y WorldEvent) int { return y.At.Compare(x.At) })
+	if len(w.Events) > MaxWorldEvents {
+		w.Events = w.Events[:MaxWorldEvents]
+	}
+	a.smu.Lock()
+	w.Direct, w.Computed = maps.Clone(a.direct), maps.Clone(a.computed)
+	if len(a.problems) > 0 {
+		w.Problems = maps.Clone(a.problems)
+	}
+	a.smu.Unlock()
+	return w
 }
 
 // ComputedFields names the status fields computed from states and events.

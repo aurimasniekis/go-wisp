@@ -143,6 +143,13 @@ func (m *Mapper) States() map[string]State {
 	return maps.Clone(m.states)
 }
 
+// Events returns the latest event of each subject.
+func (m *Mapper) Events() map[string]Event {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return maps.Clone(m.events)
+}
+
 // Status computes the fields with an expr. A field whose expression fails or
 // returns a value it doesn't have is left out, and its problem is returned,
 // by field.

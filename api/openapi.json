@@ -140,6 +140,98 @@
         ],
         "type": "object"
       },
+      "AssistantWorld": {
+        "additionalProperties": false,
+        "properties": {
+          "computed": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "direct": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/AssistantWorldEvent"
+            },
+            "type": "array"
+          },
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "problems": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "states": {
+            "items": {
+              "$ref": "#/components/schemas/AssistantWorldState"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "states",
+          "events",
+          "direct",
+          "computed",
+          "fields"
+        ],
+        "type": "object"
+      },
+      "AssistantWorldEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "data": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "at"
+        ],
+        "type": "object"
+      },
+      "AssistantWorldState": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "value": {}
+        },
+        "required": [
+          "name",
+          "value",
+          "active"
+        ],
+        "type": "object"
+      },
       "Attachment": {
         "additionalProperties": false,
         "properties": {
@@ -1673,12 +1765,16 @@
               "$ref": "#/components/schemas/BrainSessionView"
             },
             "type": "array"
+          },
+          "world": {
+            "$ref": "#/components/schemas/AssistantWorld"
           }
         },
         "required": [
           "operator",
           "running",
-          "sessions"
+          "sessions",
+          "world"
         ],
         "type": "object"
       },

@@ -1,6 +1,6 @@
 import { Badge, Button, Drawer, Group, Text, Tooltip } from '@mantine/core'
 import { IconPlus } from '@tabler/icons-react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Resource } from '@/api/client'
 import { useResources } from '@/api/queries'
 import { fmtAgo, fmtDateTime } from '@/lib/format'
@@ -15,7 +15,7 @@ import { PageHeader } from './PageHeader'
 type Open = { mode: 'new' } | { mode: 'edit'; id: string } | null
 
 /** One configuration kind (lib/kinds.ts): its resources in order, and a JSON editor to create, change or delete one. */
-export function ResourcePage({ kind }: { kind: string }) {
+export function ResourcePage({ kind, children }: { kind: string; children?: ReactNode }) {
   const info = KINDS[kind]
   const q = useResources(kind)
   const [open, setOpen] = useState<Open>(null)
@@ -51,6 +51,7 @@ export function ResourcePage({ kind }: { kind: string }) {
         defaultSort={[{ id: 'position', desc: false }]} filterLabel={`Filter ${info.title.toLowerCase()}`}
         empty={q.isPending ? 'Loading…' : `No ${info.title.toLowerCase()} yet.`}
         onRowClick={(r) => setOpen({ mode: 'edit', id: r.id })} rowLabel={(r) => `Edit ${info.noun} ${r.id}`} />
+      {children}
       <Drawer opened={open !== null} onClose={() => setOpen(null)} position="right" size="xl"
         title={open?.mode === 'edit' ? <Group gap="xs">Edit {info.noun} <Text span className="mono" fw={600}>{open.id}</Text></Group> : `New ${info.noun}`}>
         {open?.mode === 'new' && (

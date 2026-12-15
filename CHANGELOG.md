@@ -37,6 +37,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- The console shows what the status rules see: each operator's Pulse states, the latest event of each subject and the status they give, on the Brain page and under Configuration › Status, where the rules are written.
 - Wisp publishes what happens on it to Pulse: with `publish: true` in an operator's `pulse` section, conversations,
   messages, Front turns, brain sessions, notes, tool calls, workers, calls and problems go out as
   `evt.wisp.<entity>.<action>` events, metadata only (docs/brain.md, "Publishing").

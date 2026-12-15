@@ -1,13 +1,14 @@
-import { Badge, Button, Card, Group, SegmentedControl, Select, Stack, Switch, Table, Text, TextInput, Title, Tooltip } from '@mantine/core'
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Accordion, Badge, Button, Card, Group, SegmentedControl, Select, Stack, Switch, Table, Text, TextInput, Title, Tooltip } from '@mantine/core'
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { api, check, unwrap, type Schemas } from '@/api/client'
-import { useMe } from '@/api/queries'
+import { useLiveBrains, useMe } from '@/api/queries'
 import { AnchorLink } from '@/components/AnchorLink'
 import { BrainSessionList } from '@/components/BrainSessionList'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
+import { PulseWorld } from '@/components/PulseWorld'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { fmtAgo, fmtCost, fmtDateTime, shortId } from '@/lib/format'
 import { notifyOk } from '@/lib/notify'
@@ -17,11 +18,7 @@ export const Route = createFileRoute('/brain')({ component: Brain })
 const liveKey = ['brain', 'live'] as const
 
 function Brain() {
-  const live = useQuery({
-    queryKey: liveKey,
-    refetchInterval: 10_000,
-    queryFn: async ({ signal }) => unwrap(await api.GET('/brain/live', { signal })).items,
-  })
+  const live = useLiveBrains()
   return (
     <>
       <PageHeader title="Brain" description="The live assistants' brain sessions with their holds, and every session's history." />
@@ -77,6 +74,14 @@ function LiveBrain({ brain }: { brain: Schemas['LiveBrain'] }) {
         <Text size="xs" c="dimmed">{brain.sessions.length} session{brain.sessions.length === 1 ? '' : 's'}</Text>
       </Group>
       <PulseLine pulse={brain.pulse} />
+      <Accordion variant="contained" chevronPosition="left" mb="sm">
+        <Accordion.Item value="world">
+          <Accordion.Control>
+            <Text size="sm">States, events and status <Text span size="xs" c="dimmed">· {brain.world.states.length} state{brain.world.states.length === 1 ? '' : 's'}, {brain.world.events.length} subject{brain.world.events.length === 1 ? '' : 's'}</Text></Text>
+          </Accordion.Control>
+          <Accordion.Panel><PulseWorld world={brain.world} /></Accordion.Panel>
+        </Accordion.Item>
+      </Accordion>
       {!brain.running && <Text size="sm" c="dimmed">This assistant runs without a brain: set the brain's image in the <AnchorLink to="/brain-settings">brain settings</AnchorLink>.</Text>}
       {brain.running && <BrainSessionList sessions={brain.sessions} empty="No sessions right now." />}
       {brain.running && admin && <Wake brain={brain} />}

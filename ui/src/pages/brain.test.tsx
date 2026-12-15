@@ -13,7 +13,10 @@ describe('brain page', () => {
   it('shows live sessions with their holds, wakes one, and lists the history', async () => {
     const calls = mockApi({
       'GET /brain/live': { items: [{ operator: 'me', running: true, model: 'sonnet', sessions: [session],
-        pulse: { subject: 'evt.home.>', connected: true, events: 12, states: 1, last_read: new Date().toISOString(), publishing: true, published: 7, dropped: 1, publish_error: 'evt.wisp.x: permissions violation' } }] },
+        pulse: { subject: 'evt.home.>', connected: true, events: 12, states: 1, last_read: new Date().toISOString(), publishing: true, published: 7, dropped: 1, publish_error: 'evt.wisp.x: permissions violation' },
+        world: { fields: ['place'], direct: { activity: 'idle' }, computed: { place: 'office' }, problems: { },
+          states: [{ name: 'me.location', value: { place: 'work_kaunas' }, active: true, since: new Date().toISOString() }],
+          events: [{ subject: 'evt.home.door.opened', at: new Date().toISOString(), data: { door: 'front' } }] } }] },
       'GET /brain/sessions': {
         items: [{ thread: 'th-0', operator: 'me', conversation: 'c-1', playground: false, purpose: 'morning brief', origin: 'routine', routine: 'morning',
           started_at: new Date().toISOString(), ended_at: new Date().toISOString(), summary: 'sent', turns: 3, cost_usd: 0.1, problems: 1 }],
@@ -26,6 +29,12 @@ describe('brain page', () => {
     expect(screen.getByText('Pulse connected')).toBeInTheDocument()
     expect(screen.getByText(/12 events · 1 state change/)).toBeInTheDocument()
     expect(screen.getByText(/published 7 · 1 dropped/)).toBeInTheDocument()
+    fireEvent.click(screen.getByText('States, events and status'))
+    expect(await screen.findByText('states["me.location"]')).toBeInTheDocument()
+    expect(screen.getByText('{"place":"work_kaunas"}')).toBeInTheDocument()
+    expect(screen.getByText('events["evt.home.door.opened"].data')).toBeInTheDocument()
+    expect(screen.getByText('office')).toBeInTheDocument()
+    expect(screen.getByText('from a rule')).toBeInTheDocument()
     expect(await screen.findByText('watch home.away == true (once): remind')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'morning brief' })).toHaveAttribute('href', '/conversations/c-1')
     expect(screen.getByText('1 problem')).toBeInTheDocument()

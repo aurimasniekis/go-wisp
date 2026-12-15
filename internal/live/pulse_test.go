@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -151,6 +152,11 @@ func TestPulseFeed(t *testing.T) {
 		return live.Brain{}
 	}
 	wait("connected", func(b live.Brain) bool { return b.Pulse.Connected && !b.Pulse.LastRead.IsZero() })
+	// The console sees the states, and the status they give.
+	if w := m.Brains()[0].World; len(w.States) == 0 || w.States[0].Name != "car.driving" || w.Computed["activity"] != "driving" ||
+		!slices.Contains(w.Fields, "activity") {
+		t.Errorf("world: %+v", w)
+	}
 	if _, computed := a.Status(); computed["activity"] != "driving" {
 		got := computed["activity"]
 		t.Errorf("activity = %q, want driving from the starting state", got)

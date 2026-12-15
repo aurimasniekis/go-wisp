@@ -454,6 +454,9 @@ type Brain struct {
 	Sessions []brain.SessionView `json:"sessions"`
 	// Pulse is what the operator's Pulse feed has read; nil without one.
 	Pulse *pulsefeed.Status `json:"pulse,omitempty"`
+	// World is the states and events the assistant knows, and the status
+	// they give.
+	World assistant.World `json:"world"`
 }
 
 // Brains returns each live assistant's brain, by operator.
@@ -466,7 +469,7 @@ func (m *Manager) Brains() []Brain {
 	m.mu.Unlock()
 	out := make([]Brain, 0, len(runs))
 	for _, r := range runs {
-		b := Brain{Operator: r.a.Operator.ID, Sessions: []brain.SessionView{}}
+		b := Brain{Operator: r.a.Operator.ID, Sessions: []brain.SessionView{}, World: r.a.World()}
 		if s := r.a.Brain(); s != nil {
 			b.Running = true
 			_, b.Model = s.Prompt()
