@@ -1,5 +1,6 @@
 // Package pulsefeed follows an operator's Pulse over NATS and feeds its events
-// and state changes to the operator's assistant (docs/brain.md, "Pulse").
+// and state changes to the operator's assistant (docs/brain.md, "Pulse"),
+// and publishes what happens on wisp under evt.wisp.> (publish.go).
 //
 // It connects with the operator's Pulse client credentials, subscribes to the
 // events (live, from when it connected), and reads each state's latest change
@@ -71,6 +72,8 @@ type Source interface {
 	States(ctx context.Context) ([]Change, error)
 	// Connected reports whether the connection is up now.
 	Connected() bool
+	// Publish publishes one event and waits for Pulse to store it.
+	Publish(ctx context.Context, subject, typ string, data any) error
 	Close()
 }
 
@@ -80,9 +83,15 @@ type Config struct {
 	Connect func(ctx context.Context) (Source, error)
 	Target  Target
 	Subject string
+	// Publish sends what Publish is given; without it Publish drops it.
+	// The feed then also skips the events under evt.wisp.>: its own.
+	Publish bool
 	Now     func() time.Time
 	Log     *slog.Logger
 }
+
+// queueSize bounds the events waiting to be published; more are dropped.
+const queueSize = 1024
 
 // Status is what the feed has done, for the console.
 type Status struct {
@@ -92,6 +101,14 @@ type Status struct {
 	Events    int       `json:"events"`
 	States    int       `json:"states"`
 	LastRead  time.Time `json:"last_read,omitzero"`
+	// Publishing is whether the feed publishes wisp's own events.
+	// Published counts wisp's own events stored in Pulse; Dropped the ones
+	// that a full queue or a refusal lost; PublishError is the last
+	// refusal.
+	Publishing   bool   `json:"publishing"`
+	Published    int    `json:"published"`
+	Dropped      int    `json:"dropped"`
+	PublishError string `json:"publish_error,omitempty"`
 }
 
 // Feed follows Pulse. Create it with New and call Run.
@@ -102,6 +119,7 @@ type Feed struct {
 	st   Status
 	src  Source
 	revs map[string]uint64 // state name -> last applied revision
+	out  chan Out
 }
 
 // New returns a Feed.
@@ -115,7 +133,59 @@ func New(cfg Config) *Feed {
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
-	return &Feed{cfg: cfg, st: Status{Subject: cfg.Subject}, revs: map[string]uint64{}}
+	return &Feed{cfg: cfg, st: Status{Subject: cfg.Subject, Publishing: cfg.Publish}, revs: map[string]uint64{}, out: make(chan Out, queueSize)}
+}
+
+// Publish queues an event to publish, without waiting: while Pulse is
+// away it waits in the queue, and a full queue drops it.
+func (f *Feed) Publish(o Out) {
+	if !f.cfg.Publish {
+		return
+	}
+	select {
+	case f.out <- o:
+	default:
+		f.mu.Lock()
+		f.st.Dropped++
+		f.mu.Unlock()
+	}
+}
+
+// publish sends the queued events over src until ctx ends.
+func (f *Feed) publish(ctx context.Context, src Source) {
+	last := ""
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case o := <-f.out:
+			pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			err := src.Publish(pctx, o.Subject, o.Type, o.Data)
+			cancel()
+			if ctx.Err() != nil {
+				// Shut down or reconnecting: the event goes back, or is
+				// dropped when the queue filled meanwhile.
+				f.Publish(o)
+				return
+			}
+			f.mu.Lock()
+			if err != nil {
+				f.st.Dropped++
+				f.st.PublishError = o.Subject + ": " + err.Error()
+			} else {
+				f.st.Published++
+			}
+			f.mu.Unlock()
+			if err != nil && err.Error() != last {
+				f.cfg.Log.Warn("pulse feed: publish", "subject", o.Subject, "err", err)
+			}
+			if err != nil {
+				last = err.Error()
+			} else {
+				last = ""
+			}
+		}
+	}
 }
 
 // Status returns what the feed has done so far.
@@ -204,7 +274,10 @@ func (f *Feed) session(ctx context.Context) error {
 	if err := errors.Join(errs...); err != nil {
 		f.cfg.Log.Warn("pulse feed: starting states", "err", err)
 	}
-	f.cfg.Log.Info("pulse feed: following", "subject", f.cfg.Subject, "states", len(changes))
+	f.cfg.Log.Info("pulse feed: following", "subject", f.cfg.Subject, "states", len(changes), "publish", f.cfg.Publish)
+	if f.cfg.Publish {
+		go f.publish(ctx, src)
+	}
 	f.mu.Lock()
 	f.st.Error, f.st.LastRead = "", f.cfg.Now()
 	f.mu.Unlock()
@@ -225,6 +298,9 @@ func (f *Feed) session(ctx context.Context) error {
 // Handle passes one event on: a state change as a state (when newer than
 // the last applied), and every event as an event.
 func (f *Feed) Handle(ctx context.Context, e Event) error {
+	if f.cfg.Publish && strings.HasPrefix(e.Subject, PublishPrefix) {
+		return nil // wisp's own
+	}
 	var errs []error
 	if e.Change != nil {
 		errs = append(errs, f.apply(ctx, *e.Change, false))

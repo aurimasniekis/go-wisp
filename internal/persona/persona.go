@@ -144,6 +144,11 @@ type PulseFeed struct {
 	// Subject is the events to follow, a pattern the client's subscribe
 	// grants cover; "evt.>" when empty. State changes are read from it too.
 	Subject string `yaml:"subject,omitempty" json:"subject,omitempty"`
+	// Publish publishes what happens on wisp for the operator under
+	// evt.wisp.> (conversations, sessions, workers, notes, calls):
+	// metadata only, never what was said. The client needs publish grants
+	// on evt.wisp.>.
+	Publish bool `yaml:"publish,omitempty" json:"publish,omitempty"`
 }
 
 // Location returns the operator's time zone.

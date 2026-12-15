@@ -54,6 +54,11 @@ func (s *natsSource) Connected() bool { return s.c.Conn().IsConnected() }
 
 func (s *natsSource) Close() { s.c.Close() }
 
+func (s *natsSource) Publish(ctx context.Context, subject, typ string, data any) error {
+	_, err := s.c.Publish(ctx, subject, typ, data)
+	return err
+}
+
 func (s *natsSource) Follow(ctx context.Context, subject string, fn func(Event)) error {
 	sub, err := s.c.Subscribe(ctx, subject, func(_ context.Context, e pulse.Event) error {
 		fn(fromEnvelope(e))

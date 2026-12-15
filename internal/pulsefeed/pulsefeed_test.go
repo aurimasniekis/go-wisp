@@ -3,7 +3,9 @@ package pulsefeed
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -54,6 +56,10 @@ type fakeSource struct {
 	live   []Event
 	states []Change
 	sent   chan struct{}
+
+	mu        sync.Mutex
+	published []string
+	refuse    string
 }
 
 func (s *fakeSource) Follow(ctx context.Context, _ string, fn func(Event)) error {
@@ -72,6 +78,16 @@ func (s *fakeSource) States(context.Context) ([]Change, error) {
 
 func (s *fakeSource) Connected() bool { return true }
 func (s *fakeSource) Close()          {}
+
+func (s *fakeSource) Publish(_ context.Context, subject, _ string, _ any) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.refuse != "" && strings.HasPrefix(subject, s.refuse) {
+		return errors.New("permissions violation")
+	}
+	s.published = append(s.published, subject)
+	return nil
+}
 
 func TestFeed(t *testing.T) {
 	tg := &target{seeded: map[string]any{}}
@@ -126,5 +142,58 @@ func TestApplyKeepsNewest(t *testing.T) {
 	_ = f.apply(ctx, change("x", 6, "newer"), false)
 	if fmt.Sprint(tg.states) != "[x=new x=newer]" || len(tg.seeded) != 0 {
 		t.Errorf("states %v, seeded %v", tg.states, tg.seeded)
+	}
+}
+
+// TestPublish: wisp's events wait for the connection, a refusal drops one
+// and counts it, and the feed skips its own events coming back.
+func TestPublish(t *testing.T) {
+	tg := &target{seeded: map[string]any{}}
+	src := &fakeSource{sent: make(chan struct{}), refuse: "evt.wisp.refused",
+		live: []Event{{ID: "e1", Subject: "evt.wisp.message.sent"}, {ID: "e2", Subject: "evt.home.door.opened"}}}
+	f := New(Config{Target: tg, Publish: true, Connect: func(context.Context) (Source, error) { return src, nil }})
+	f.Publish(Out{Subject: "evt.wisp.session.started", Type: "wisp.session.started.v1"})
+	f.Publish(Out{Subject: "evt.wisp.refused.x", Type: "wisp.refused.x.v1"})
+	f.Publish(Out{Subject: "evt.wisp.session.finished", Type: "wisp.session.finished.v1"})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); f.Run(ctx) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		st := f.Status()
+		if st.Published+st.Dropped == 3 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	<-src.sent
+	cancel()
+	<-done
+	st := f.Status()
+	if st.Published != 2 || st.Dropped != 1 || !strings.Contains(st.PublishError, "permissions violation") {
+		t.Errorf("status %+v", st)
+	}
+	src.mu.Lock()
+	if fmt.Sprint(src.published) != "[evt.wisp.session.started evt.wisp.session.finished]" {
+		t.Errorf("published %v", src.published)
+	}
+	src.mu.Unlock()
+	tg.mu.Lock()
+	if fmt.Sprint(tg.events) != "[evt.home.door.opened]" {
+		t.Errorf("events %v: its own should be skipped", tg.events)
+	}
+	tg.mu.Unlock()
+
+	off := New(Config{Target: tg})
+	off.Publish(Out{Subject: "evt.wisp.x.y"})
+	if len(off.out) != 0 {
+		t.Error("a feed that doesn't publish queued an event")
+	}
+	full := New(Config{Target: tg, Publish: true})
+	for range queueSize + 3 {
+		full.Publish(Out{Subject: "evt.wisp.x.y"})
+	}
+	if st := full.Status(); st.Dropped != 3 {
+		t.Errorf("a full queue dropped %d", st.Dropped)
 	}
 }

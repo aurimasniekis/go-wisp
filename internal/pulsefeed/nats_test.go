@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -111,6 +112,23 @@ func TestNATSSource(t *testing.T) {
 	}
 	if fmt.Sprint(seen) != "[evt.pulse.state.changed.car.driving evt.home.door.closed]" {
 		t.Errorf("followed %v; the unsigned state change must be dropped", seen)
+	}
+
+	// wisp publishes its own events: stored in the stream as Pulse events.
+	if err := src.Publish(ctx, "evt.wisp.session.started", "wisp.session.started.v1", map[string]any{"origin": "front"}); err != nil {
+		t.Fatal(err)
+	}
+	stream, err := js.Stream(ctx, pulse.DefaultStream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := stream.GetLastMsgForSubject(ctx, "evt.wisp.session.started")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := envelope.Decode(msg.Subject, msg.Header, msg.Data)
+	if ev.Type != "wisp.session.started.v1" || !strings.Contains(string(ev.Data), `"origin":"front"`) {
+		t.Errorf("published %+v", ev)
 	}
 }
 

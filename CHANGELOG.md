@@ -32,6 +32,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Wisp publishes what happens on it to Pulse: with `publish: true` in an operator's `pulse` section, conversations,
+  messages, Front turns, brain sessions, notes, tool calls, workers, calls and problems go out as
+  `evt.wisp.<entity>.<action>` events, metadata only (docs/brain.md, "Publishing").
 - Secrets from files: `wisp serve --secrets-dir` (`WISP_SECRETS_DIR`), such as `/run/secrets`, gives `${NAME}` the
   file `NAME`'s contents when no secret of that name is stored, ahead of the environment. The Secrets page lists
   them, read-only. For a Pulse client's `.creds` mounted by the deployment, say.

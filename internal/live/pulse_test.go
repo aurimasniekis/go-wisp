@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -104,7 +105,7 @@ func TestPulseFeed(t *testing.T) {
 	defer db.Close()
 	d := setup.Default()
 	d.Operators = []persona.Operator{{ID: "me", Name: "Sam Example",
-		Pulse: &persona.PulseFeed{URL: ns.ClientURL(), Creds: "${PULSE_CREDS}", API: api.URL, Subject: "evt.>"}}}
+		Pulse: &persona.PulseFeed{URL: ns.ClientURL(), Creds: "${PULSE_CREDS}", API: api.URL, Subject: "evt.>", Publish: true}}}
 	for i, f := range d.Catalog.Status {
 		if f.Name == "activity" {
 			d.Catalog.Status[i].Expr = `states["car.driving"] == true ? "driving" : nil`
@@ -119,6 +120,11 @@ func TestPulseFeed(t *testing.T) {
 			return creds
 		}
 		return ""
+	}
+	// Everything wisp publishes, from the start.
+	sub, err := nc.SubscribeSync("evt.wisp.>")
+	if err != nil {
+		t.Fatal(err)
 	}
 	var a *assistant.Assistant
 	m := live.New(live.Config{DB: db, Lookup: lookup, Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {
@@ -158,5 +164,28 @@ func TestPulseFeed(t *testing.T) {
 	if _, computed := a.Status(); computed["activity"] == "driving" {
 		got := computed["activity"]
 		t.Errorf("activity still %q after car.driving went false", got)
+	}
+
+	// What happens on wisp goes to Pulse: a message from the operator
+	// starts a conversation; neither carries the message's text.
+	_, _ = m.Message(ctx, "me", front.Msg{ID: "tg-9", Source: "telegram_chat", Text: "the secret words"})
+	got := map[string]bool{}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) && (!got["evt.wisp.message.received"] || !got["evt.wisp.conversation.started"]) {
+		msg, err := sub.NextMsg(time.Second)
+		if err != nil {
+			continue
+		}
+		got[msg.Subject] = true
+		if strings.Contains(string(msg.Data), "secret") {
+			t.Errorf("%s carries the text: %s", msg.Subject, msg.Data)
+		}
+	}
+	if !got["evt.wisp.message.received"] || !got["evt.wisp.conversation.started"] {
+		t.Errorf("published %v", got)
+	}
+	wait("published", func(b live.Brain) bool { return b.Pulse.Publishing && b.Pulse.Published >= 2 })
+	if b := m.Brains()[0]; b.Pulse.Events != 2 {
+		t.Errorf("wisp's own events reached the assistant: %d events", b.Pulse.Events)
 	}
 }

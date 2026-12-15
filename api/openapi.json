@@ -2565,6 +2565,10 @@
           "connected": {
             "type": "boolean"
           },
+          "dropped": {
+            "format": "int64",
+            "type": "integer"
+          },
           "error": {
             "type": "string"
           },
@@ -2575,6 +2579,16 @@
           "last_read": {
             "format": "date-time",
             "type": "string"
+          },
+          "publish_error": {
+            "type": "string"
+          },
+          "published": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "publishing": {
+            "type": "boolean"
           },
           "states": {
             "format": "int64",
@@ -2588,7 +2602,10 @@
           "subject",
           "connected",
           "events",
-          "states"
+          "states",
+          "publishing",
+          "published",
+          "dropped"
         ],
         "type": "object"
       },

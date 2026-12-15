@@ -1917,11 +1917,17 @@ export interface components {
         };
         PulsefeedStatus: {
             connected: boolean;
+            /** Format: int64 */
+            dropped: number;
             error?: string;
             /** Format: int64 */
             events: number;
             /** Format: date-time */
             last_read?: string;
+            publish_error?: string;
+            /** Format: int64 */
+            published: number;
+            publishing: boolean;
             /** Format: int64 */
             states: number;
             subject: string;

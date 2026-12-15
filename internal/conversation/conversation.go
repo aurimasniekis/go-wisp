@@ -140,6 +140,17 @@ type Config struct {
 	// Playground marks the conversations this tracker starts as playground
 	// ones (wisp serve's playground runs its own operators).
 	Playground bool
+	// Changed is told when a conversation starts or ends. It must not
+	// block or call the tracker.
+	Changed func(Change)
+}
+
+// Change is a conversation that started or ended.
+type Change struct {
+	ID, Operator, Origin, Source, Follows string
+	Started, Last                         time.Time
+	Live, Ended                           bool
+	Summary                               Summary
 }
 
 // Tracker assigns conversations to items and forwards them to Next.
@@ -455,6 +466,10 @@ func field(data any, key string) any {
 func (t *Tracker) push(c conv, isNew bool) {
 	if t.closed {
 		return
+	}
+	if t.cfg.Changed != nil && (isNew || c.ended) {
+		t.cfg.Changed(Change{ID: c.id, Operator: c.trace, Origin: c.origin, Source: c.source, Follows: c.follows,
+			Started: c.started, Last: c.last, Live: c.live, Ended: c.ended, Summary: c.sum})
 	}
 	select {
 	case t.ops <- op{c: c, isNew: isNew}:

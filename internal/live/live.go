@@ -65,6 +65,11 @@ type Manager struct {
 
 	// startMu makes Ensure start the assistants once; ctx is theirs, until
 	// Close.
+	// feeds are the running operators' Pulse feeds that publish, by
+	// operator: apart from mu, since items arrive while mu is held.
+	feedMu sync.Mutex
+	feeds  map[string]*pulsefeed.Feed
+
 	startMu sync.Mutex
 	started bool
 	ctx     context.Context
@@ -101,7 +106,7 @@ func New(cfg Config) *Manager {
 	if cfg.Items == nil {
 		cfg.Items = trace.Discard
 	}
-	m := &Manager{cfg: cfg, runs: map[string]*run{}, gateways: map[string]Gateway{}}
+	m := &Manager{cfg: cfg, runs: map[string]*run{}, gateways: map[string]Gateway{}, feeds: map[string]*pulsefeed.Feed{}}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	return m
 }
@@ -140,7 +145,8 @@ func (m *Manager) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	tr, err := conversation.New(ctx, conversation.Config{DB: m.cfg.DB, Next: m.cfg.Items, Settings: d.Conversations, Log: m.cfg.Log})
+	tr, err := conversation.New(ctx, conversation.Config{DB: m.cfg.DB, Next: publishing{m}, Settings: d.Conversations, Log: m.cfg.Log,
+		Changed: func(c conversation.Change) { m.publish(c.Operator, pulsefeed.FromConversation(c)) }})
 	if err != nil {
 		return err
 	}
@@ -207,7 +213,10 @@ func (m *Manager) startLocked(ctx context.Context, d setup.Data, operator string
 			}
 			return pulsefeed.Connect(pulsefeed.NATS{URL: p.URL, Creds: []byte(creds), API: p.API, Name: "wisp-" + operator, Log: log})(ctx)
 		}
-		r.feed = pulsefeed.New(pulsefeed.Config{Target: a, Subject: p.Subject, Log: log, Connect: connect})
+		r.feed = pulsefeed.New(pulsefeed.Config{Target: a, Subject: p.Subject, Publish: p.Publish, Log: log, Connect: connect})
+		m.feedMu.Lock()
+		m.feeds[operator] = r.feed
+		m.feedMu.Unlock()
 		var fctx context.Context
 		fctx, r.stopFeed = context.WithCancel(context.Background())
 		r.feedDone = make(chan struct{})
@@ -392,6 +401,7 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 	old := m.runs
 	m.runs, m.failed = map[string]*run{}, map[string]string{}
 	m.mu.Unlock()
+	m.dropFeeds()
 	for id, r := range old {
 		if err := r.close(); err != nil {
 			m.cfg.Log.Warn("live: stop", "operator", id, "err", err)
@@ -419,6 +429,7 @@ func (m *Manager) Close() error {
 	runs := m.runs
 	m.runs = map[string]*run{}
 	m.mu.Unlock()
+	m.dropFeeds()
 	var errs []error
 	for _, r := range runs {
 		errs = append(errs, r.close())
@@ -489,4 +500,32 @@ func volumeName(operator string) string {
 		}
 		return '_'
 	}, operator)
+}
+
+// publishing passes items on to the item sink and publishes them to their
+// operator's Pulse.
+type publishing struct{ m *Manager }
+
+func (p publishing) Emit(it trace.Item) {
+	p.m.cfg.Items.Emit(it)
+	if o, ok := pulsefeed.FromItem(it); ok {
+		p.m.publish(it.Trace, o)
+	}
+}
+
+// publish queues an event on the operator's feed, when it publishes.
+func (m *Manager) publish(operator string, o pulsefeed.Out) {
+	m.feedMu.Lock()
+	f := m.feeds[operator]
+	m.feedMu.Unlock()
+	if f != nil {
+		f.Publish(o)
+	}
+}
+
+// dropFeeds forgets the feeds of runs being stopped.
+func (m *Manager) dropFeeds() {
+	m.feedMu.Lock()
+	m.feeds = map[string]*pulsefeed.Feed{}
+	m.feedMu.Unlock()
 }

@@ -53,6 +53,13 @@ function PulseLine({ pulse }: { pulse?: Schemas['PulsefeedStatus'] }) {
       <Text size="xs" c="dimmed" className="mono">{pulse.subject}</Text>
       <Text size="xs" c="dimmed">{pulse.events} event{pulse.events === 1 ? '' : 's'} · {pulse.states} state change{pulse.states === 1 ? '' : 's'}{pulse.last_read ? ` · read ${fmtAgo(pulse.last_read)}` : ''}</Text>
       {pulse.error && <Text size="xs" c="urgent.4" lineClamp={1}>{pulse.error}</Text>}
+      {pulse.publishing && (
+        <Tooltip label={pulse.publish_error ?? 'What happens on wisp, under evt.wisp.> (metadata only).'} multiline maw={360}>
+          <Text size="xs" c={pulse.publish_error ? 'urgent.4' : 'dimmed'}>
+            published {pulse.published}{pulse.dropped ? ` · ${pulse.dropped} dropped` : ''}
+          </Text>
+        </Tooltip>
+      )}
     </Group>
   )
 }

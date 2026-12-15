@@ -248,10 +248,12 @@ pulse:
   creds: ${PULSE_CREDS}               # the operator's Pulse client (.creds), a secret
   api: https://pulse.example.com      # pulsed, for the keys that sign state changes
   subject: evt.>                      # what to follow; state changes are under it
+  publish: true                       # publish what happens on wisp under evt.wisp.>
 ```
 
-Create a Pulse client for wisp with a `subscribe` grant on `evt.>` (or narrower), and store its `.creds` as the
-secret. Pulse's MCP server stays for looking things up (tick it **Brain**); NATS is for following.
+Create a Pulse client for wisp with a `subscribe` grant on `evt.>` (or narrower), and, to publish, a `publish`
+grant on `evt.wisp.>`. Store its `.creds` as the secret, or as a file in the secrets folder
+([console.md](console.md#secrets)). Pulse's MCP server stays for looking things up (tick it **Brain**); NATS is for following.
 
 - **Start:** the feed subscribes to the subject (new events only), then reads each state's latest change event
   (`evt.pulse.state.changed.<name>`, last per subject from the `EVENTS` stream) and sets the states without counting
@@ -266,6 +268,34 @@ secret. Pulse's MCP server stays for looking things up (tick it **Brain**); NATS
 
 Events published while wisp was down are not replayed. The playground and `wisp chat` take events and states by
 hand.
+
+### Publishing
+
+With `publish: true`, the live assistant publishes what happens on wisp to Pulse, as `evt.wisp.<entity>.<action>`
+events of type `wisp.<entity>.<action>.v1` (`internal/pulsefeed/publish.go`). **Metadata only:** ids, kinds,
+sources, times, counts and costs. Never what was said: no message, reply, note, question or summary text, no
+worker goal, no tool input or output.
+
+| Subject | When | Data, besides `operator`, `conversation`, `thread`, `source`, `item` |
+|---|---|---|
+| `conversation.started`, `.ended` | a conversation starts or ends | origin, live, follows, started_at; at the end last_at, items, turns, sessions, cost_usd, problems |
+| `message.received` | the operator writes or speaks | chars, files, stt_conf |
+| `message.sent` | the Front replies, sends or calls | kind, target, chars, files |
+| `task.created` | the Front hands the brain a task | ability |
+| `turn.completed` | a Front turn ends | ttft_ms, first_words_ms, total_ms, cost_usd, compacted |
+| `status.changed`, `source.changed` | the operator's status, a source going live | status; active |
+| `session.started`, `.woken`, `.finished` | brain sessions | origin, ability, routine, model, mcp; origin, subject, ref; auto, turns, cost_usd |
+| `wake.unrouted` | a wake no session takes | origin, subject |
+| `note.created`, `ask.ended` | the brain tells or asks the operator | kind, urgency, via, files; outcome |
+| `tool.called` | a brain tool call | name, is_error |
+| `worker.<event>` | a worker starts, ends a turn, is blocked, asks permission, … | worker, phase, turn, repo, blocked_on, reason, exit_code, permission, allowed |
+| `call.<state>` | a Telegram call rings, goes live, ends | call, direction, reason |
+| `file.received` | the operator sends a file | attachment, kind, mime, size |
+| `guard.applied`, `problem.reported` | a runtime rule acts; something fails | rule; area |
+
+The events wait in a queue of 1,024 while Pulse is away; more are dropped and counted, as is an event Pulse
+refuses (a missing grant). The feed skips `evt.wisp.>` events coming back, so the brain is never woken by its own.
+The Brain page shows what was published and dropped, and the last refusal. The playground doesn't publish.
 
 ## Items
 
