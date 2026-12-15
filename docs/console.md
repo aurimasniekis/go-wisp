@@ -489,13 +489,15 @@ The UI uses go-spaceman's stack with go-orbit's colours.
   - Telegram: the account's state, its login and log-out, and the operators found ([gateways.md](gateways.md));
   - Health: the checks and their recent changes;
   - a **Configuration** hub: Operators, Personas, Front, Brain, Sources, Status, Abilities, Phrases, Prompts, MCP
-    servers, Routines, Settings (the settings documents together);
+    servers, Routines, Settings (one tab per settings document, the open one in the URL: `?doc=voice`);
   - an **Access** hub: Accounts, API tokens, Secrets, SSO providers;
   - Audit: the audit log, filtered, with a check of its chain (admins).
 
 **Pages:**
 
 - Lists are tables. Editing happens in forms that send `If-Match`, and a conflict offers to reload.
+- A form whose document has groups (an object, or a list or map of objects: a voice's `tts` and `stt`, an
+  operator's `pulse`) shows each group on its own tab, after a General tab with the plain fields.
 - Prompts have go-spaceman's draft card with publish, version list, diff and roll back.
 - Secrets show their name, version and rotation time, with a write-only field to set a new value.
 - The change feed keeps open pages current.

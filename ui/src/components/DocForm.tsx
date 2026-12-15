@@ -1,5 +1,5 @@
 import {
-  ActionIcon, Autocomplete, Button, Card, Checkbox, Fieldset, Group, JsonInput, MultiSelect, NumberInput, Select, Stack, Switch, TagsInput, Text, Textarea,
+  ActionIcon, Autocomplete, Button, Card, Checkbox, Fieldset, Group, JsonInput, MultiSelect, NumberInput, Select, Stack, Switch, Tabs, TagsInput, Text, Textarea,
   TextInput, Tooltip,
 } from '@mantine/core'
 import { IconArrowDown, IconArrowUp, IconPlus, IconTrash } from '@tabler/icons-react'
@@ -15,15 +15,52 @@ const asList = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
  * A configuration document as a form (lib/forms.ts). Keys the form doesn't know are kept as they are; an optional
  * field left empty is taken out of the document.
  */
+/**
+ * A document's form. A document with groups (objects, and lists or maps of objects) shows each group on its own tab,
+ * after a General tab with the plain fields, rather than all of them in one long column.
+ */
 export function DocForm({ form, value, onChange }: { form: FormField; value: Obj; onChange: (v: Obj) => void }) {
-  return <ObjectFields fields={form.fields ?? []} value={value} onChange={onChange} />
+  const fields = form.fields ?? []
+  const groups = fields.filter(isGroup)
+  const plain = fields.filter((f) => !isGroup(f))
+  const first = plain.length > 0 ? GENERAL : groups[0]?.key ?? GENERAL
+  const [tab, setTab] = useState<string>(first)
+  if (groups.length === 0 || fields.length < 3) return <ObjectFields fields={fields} value={value} onChange={onChange} />
+  return (
+    <Tabs value={tab} onChange={(v) => setTab(v ?? first)} keepMounted={false}>
+      <Tabs.List mb="sm">
+        {plain.length > 0 && <Tabs.Tab value={GENERAL}>General</Tabs.Tab>}
+        {groups.map((g) => <Tabs.Tab key={g.key} value={g.key!}>{g.label}</Tabs.Tab>)}
+      </Tabs.List>
+      {plain.length > 0 && (
+        <Tabs.Panel value={GENERAL}>
+          <ObjectFields fields={plain} value={value} onChange={onChange} />
+        </Tabs.Panel>
+      )}
+      {groups.map((g) => (
+        <Tabs.Panel key={g.key} value={g.key!}>
+          <Stack gap="sm">
+            {g.doc && <Text size="sm" c="dimmed">{g.doc}</Text>}
+            <ObjectFields fields={[{ ...g, doc: undefined }]} value={value} onChange={onChange} bare />
+          </Stack>
+        </Tabs.Panel>
+      ))}
+    </Tabs>
+  )
 }
 
-function ObjectFields({ fields, value, onChange }: { fields: FormField[]; value: Obj; onChange: (v: Obj) => void }) {
+const GENERAL = '__general'
+
+/** A field that gets a tab of its own: an object, or a list or map of objects. */
+function isGroup(f: FormField): boolean {
+  return f.type === 'object' || ((f.type === 'list' || f.type === 'map') && f.item?.type === 'object')
+}
+
+function ObjectFields({ fields, value, onChange, bare = false }: { fields: FormField[]; value: Obj; onChange: (v: Obj) => void; bare?: boolean }) {
   return (
     <Stack gap="sm">
       {fields.map((f) => (
-        <FieldInput key={f.key} f={f} value={value[f.key!]} onChange={(v) => {
+        <FieldInput key={f.key} f={f} bare={bare} value={value[f.key!]} onChange={(v) => {
           const next = { ...value }
           if (f.optional && isEmpty(v)) delete next[f.key!]
           else next[f.key!] = v

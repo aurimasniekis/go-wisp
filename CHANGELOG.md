@@ -30,6 +30,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Changed
 
+- The Settings page shows one settings document per tab (the open one in the URL), and forms show their groups on tabs instead of one long column.
 - The Pulse feed follows Pulse over NATS with the operator's own Pulse client (`pulse: {url, creds, api, subject}`),
   instead of polling its MCP server: events arrive live, state changes are verified with pulsed's signing keys, and
   the feed starts from each state's latest change. The MCP server stays for lookups.
