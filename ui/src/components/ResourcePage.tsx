@@ -8,6 +8,7 @@ import { formOf } from '@/lib/forms'
 import { KINDS } from '@/lib/kinds'
 import { DataTable, type ColumnDef } from './DataTable'
 import { DocEditor } from './DocEditor'
+import { McpCheckPanel, McpState, useMcpHealth } from './mcp/McpStatus'
 import { ErrorAlert } from './ErrorAlert'
 import { PageHeader } from './PageHeader'
 
@@ -20,6 +21,7 @@ export function ResourcePage({ kind }: { kind: string }) {
   const [open, setOpen] = useState<Open>(null)
   const items = q.data ?? []
   const current = open?.mode === 'edit' ? items.find((r) => r.id === open.id) : undefined
+  const mcp = kind === 'mcp_server'
 
   const columns: ColumnDef<Resource>[] = [
     { header: '#', accessorKey: 'position', size: 50 },
@@ -28,6 +30,7 @@ export function ResourcePage({ kind }: { kind: string }) {
       header: 'Summary', id: 'summary', accessorFn: (r) => info.summary((r.doc ?? {}) as Record<string, unknown>),
       cell: (c) => <Text size="sm" lineClamp={2}>{c.getValue<string>()}</Text>,
     },
+    ...(mcp ? [{ header: 'Health', id: 'health', size: 110, enableSorting: false, cell: (c) => <McpHealthCell name={c.row.original.id} /> } satisfies ColumnDef<Resource>] : []),
     { header: 'Rev', accessorKey: 'revision', size: 60, cell: (c) => <Badge variant="default">{c.getValue<number>()}</Badge> },
     {
       header: 'Changed', accessorKey: 'updated_at', size: 170,
@@ -53,6 +56,7 @@ export function ResourcePage({ kind }: { kind: string }) {
         {open?.mode === 'new' && (
           <DocEditor kind={kind} form={formOf(kind)} noun={info.noun} template={info.template} onSaved={(r) => setOpen({ mode: 'edit', id: r.id })} />
         )}
+        {open?.mode === 'edit' && current && mcp && <McpCheckPanel name={current.id} />}
         {open?.mode === 'edit' && current && (
           <DocEditor key={current.id} kind={kind} form={formOf(kind)} noun={info.noun} base={current} latest={current} allowDelete onDeleted={() => setOpen(null)} />
         )}
@@ -60,4 +64,9 @@ export function ResourcePage({ kind }: { kind: string }) {
       </Drawer>
     </>
   )
+}
+
+function McpHealthCell({ name }: { name: string }) {
+  const q = useMcpHealth()
+  return <McpState r={q.data?.find((r) => r.name === name)} />
 }

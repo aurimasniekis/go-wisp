@@ -24,6 +24,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/config"
 	"github.com/aurimasniekis/go-wisp/internal/feedback"
 	"github.com/aurimasniekis/go-wisp/internal/live"
+	"github.com/aurimasniekis/go-wisp/internal/mcpcheck"
 	"github.com/aurimasniekis/go-wisp/internal/obs"
 	"github.com/aurimasniekis/go-wisp/internal/playground"
 	"github.com/aurimasniekis/go-wisp/internal/prompts"
@@ -80,6 +81,8 @@ type Deps struct {
 	Audit *auditlog.Log
 	// Attachments are the files operators sent; nil serves none.
 	Attachments *attachment.Store
+	// MCP checks the MCP servers; nil turns its endpoints off.
+	MCP *mcpcheck.Checker
 }
 
 // Config is the OpenAPI description's configuration.
@@ -137,6 +140,7 @@ func register(a huma.API, d *Deps) {
 	registerBrain(a, d)
 	registerAudit(a, d)
 	registerChat(a, d)
+	registerMCP(a, d)
 }
 
 // --- authentication ---

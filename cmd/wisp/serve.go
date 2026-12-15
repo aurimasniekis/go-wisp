@@ -26,6 +26,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/auditlog"
 	"github.com/aurimasniekis/go-wisp/internal/config"
 	"github.com/aurimasniekis/go-wisp/internal/feedback"
+	"github.com/aurimasniekis/go-wisp/internal/mcpcheck"
 	"github.com/aurimasniekis/go-wisp/internal/playground"
 	"github.com/aurimasniekis/go-wisp/internal/prompts"
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
@@ -138,9 +139,11 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	for _, g := range d.Chats {
 		lm.AddGateway(g)
 	}
-	if err := hl.Checker.Add(telegramCheck(tg), assistantsCheck(lm), ssoCheck(d.SignIn)); err != nil {
+	d.MCP = mcpcheck.New(mcpcheck.Config{DB: conn, Lookup: lookupFrom(ctx, d.Secrets), Log: log})
+	if err := hl.Checker.Add(telegramCheck(tg), assistantsCheck(lm), mcpCheck(d.MCP), ssoCheck(d.SignIn)); err != nil {
 		return err
 	}
+	go keepMCP(ctx, d.MCP, bus, log)
 	go keepVoice(ctx, vp.Holder, bus, log)
 	go hl.Run(ctx, 15*time.Second)
 

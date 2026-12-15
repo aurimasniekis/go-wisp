@@ -213,6 +213,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/config/mcp_server/{id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check an MCP server now: connect with its secrets and list its tools (a stdio server's command runs on this host) */
+        post: operations["check-mcp-server"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/config/{kind}": {
         parameters: {
             query?: never;
@@ -327,6 +344,23 @@ export interface paths {
         };
         /** The server's health checks: each check's status, since when, its last error, and the recent changes */
         get: operations["get-health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/health/mcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The MCP servers' last checks: whether wisp could connect, their tools, and what uses them */
+        get: operations["get-mcp-health"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1528,6 +1562,28 @@ export interface components {
             readonly $schema?: string;
             active: boolean;
             source: string;
+        };
+        McpcheckResult: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/McpcheckResult.json
+             */
+            readonly $schema?: string;
+            /** Format: date-time */
+            checked_at?: string;
+            error?: string;
+            /** Format: int64 */
+            latency_ms?: number;
+            name: string;
+            on_host?: boolean;
+            /** @enum {string} */
+            state: "ok" | "failed" | "missing_secret" | "untested";
+            /** @description The URL, or the command, as the setup writes it (secret references unexpanded) */
+            target: string;
+            tools?: string[];
+            transport: string;
+            used_by?: string[];
         };
         ObsChangeView: {
             /** Format: date-time */
@@ -2826,6 +2882,38 @@ export interface operations {
             };
         };
     };
+    "check-mcp-server": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The server's name */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpcheckResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
     "list-resources": {
         parameters: {
             query?: never;
@@ -3167,6 +3255,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ObsHealthView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "get-mcp-health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpcheckResult"][];
                 };
             };
             /** @description Error */

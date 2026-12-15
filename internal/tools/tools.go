@@ -222,6 +222,15 @@ func (s Server) texts() []string {
 	return out
 }
 
+// Secrets names the secrets s refers to, each once, in order.
+func (s Server) Secrets() []string {
+	var out []string
+	for _, r := range s.refs() {
+		out = append(out, r.name)
+	}
+	return out
+}
+
 // refs returns the references in s, each name once; a name counts as having a
 // default only if every reference to it has one.
 func (s Server) refs() []secretRef {

@@ -1608,6 +1608,72 @@
         ],
         "type": "object"
       },
+      "McpcheckResult": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/McpcheckResult.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "checked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "latency_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "on_host": {
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "ok",
+              "failed",
+              "missing_secret",
+              "untested"
+            ],
+            "type": "string"
+          },
+          "target": {
+            "description": "The URL, or the command, as the setup writes it (secret references unexpanded)",
+            "type": "string"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "transport": {
+            "type": "string"
+          },
+          "used_by": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "transport",
+          "target",
+          "state"
+        ],
+        "type": "object"
+      },
       "ObsChangeView": {
         "additionalProperties": false,
         "properties": {
@@ -4481,6 +4547,49 @@
         ]
       }
     },
+    "/config/mcp_server/{id}/check": {
+      "post": {
+        "operationId": "check-mcp-server",
+        "parameters": [
+          {
+            "description": "The server's name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The server's name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpcheckResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Check an MCP server now: connect with its secrets and list its tools (a stdio server's command runs on this host)",
+        "tags": [
+          "Configuration"
+        ]
+      }
+    },
     "/config/{kind}": {
       "get": {
         "operationId": "list-resources",
@@ -5112,6 +5221,40 @@
           }
         },
         "summary": "The server's health checks: each check's status, since when, its last error, and the recent changes",
+        "tags": [
+          "System"
+        ]
+      }
+    },
+    "/health/mcp": {
+      "get": {
+        "operationId": "get-mcp-health",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/McpcheckResult"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "The MCP servers' last checks: whether wisp could connect, their tools, and what uses them",
         "tags": [
           "System"
         ]

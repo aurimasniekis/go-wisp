@@ -498,12 +498,25 @@ The UI uses go-spaceman's stack with go-orbit's colours.
 | `voice.tts`, `voice.stt` | no | the provider's health from `speech.Resilient` (healthy, on the fallback, down), and `off` when voice is not configured |
 | `telegram` | no | the account's state: degraded unless off or logged in ([gateways.md](gateways.md)) |
 | `signin.sso` | no | the stored SSO configuration is in use (degraded when it can't be, with the reason) |
-| `front.<operator>`, `brain.<operator>` | no | the live assistant's session is up |
+| `assistants` | no | the live assistants started, each with all its brain's MCP servers (`not_started`, `mcp_missing`) |
+| `mcp` | no | every MCP server checked (below) connects and lists its tools (`unreachable` names those that don't) |
 
 `GET /healthz` and `GET /readyz` answer without sign-in (for a load balancer or container probe): `/healthz`
 says only `ok`; `/readyz` has the overall state and each check's name, state and public code, never the error
 details. `GET /api/v1/health` (area `health`) has the details, and the console's **Health** page shows them:
 each check's state, since when, its last error, and the recent changes.
+
+**MCP servers.** wisp checks the setup's MCP servers itself (`internal/mcpcheck`): it resolves a server's
+secrets, connects as an MCP client and lists its tools, within 15 s. The result is the state (`ok`, `failed`,
+`missing_secret`, `untested`), the error (with the server's secret values taken out), the tools, the latency and
+what uses the server (`brain`, `ability:<id>`, `pulse:<operator>`).
+
+- HTTP and SSE servers are checked at start, every 5 minutes, and 2 s after a setup or secret change.
+- A stdio server is checked only on request, since that runs its command on wisp's host; the brain runs it in its
+  container, which may differ. Until then it is `untested`, which the `mcp` check ignores.
+- `GET /api/v1/health/mcp` (area `health`) lists the last results; `POST /api/v1/config/mcp_server/{id}/check`
+  (area `config`, write) checks one now. The **Health** page lists every server with a **Test** button, and the
+  **MCP servers** page shows each one's state, with its tools and a **Test** button in its editor.
 
 **Metrics.** go-x `metrics` on a private Prometheus registry with namespace `wisp`: build info, readiness, the
 HTTP, store, job and health families, and Wisp's own:

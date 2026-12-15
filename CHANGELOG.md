@@ -20,6 +20,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- MCP server checks: wisp connects to each MCP server with its secrets and lists its tools (HTTP and SSE every
+  5 minutes and after a change, stdio on request). The Health page lists every server, the MCP servers page shows
+  each one's state, its tools and a Test button, and a new `mcp` health check degrades when one fails.
 - Built-in prompts follow wisp: at start, a Front or brain prompt nobody edited (its text is an earlier built-in)
   gets the current built-in as its next version; edited and custom prompts are left alone.
 - The Front can send a voice note from any source when the operator asks for one: `send` to `telegram_voice`.

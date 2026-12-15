@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { api, unwrap, type Schemas } from '@/api/client'
 import { ErrorAlert } from '@/components/ErrorAlert'
+import { McpHealthTable } from '@/components/mcp/McpStatus'
 import { PageHeader } from '@/components/PageHeader'
 import { fmtAgo, fmtDateTime } from '@/lib/format'
 
@@ -60,6 +61,9 @@ function Health() {
               </Table.Tbody>
             </Table>
           </Card>
+          <Text fw={600} size="sm">MCP servers</Text>
+          <Text size="xs" c="dimmed">Checked from this host every 5 minutes and after a change; stdio servers only when tested.</Text>
+          <McpHealthTable />
           <Text fw={600} size="sm">Recent changes</Text>
           {v.changes.length === 0 ? <Text size="sm" c="dimmed">No check has changed since the server started.</Text> : (
             <Card p={0}>
