@@ -1,0 +1,25 @@
+.note {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--mantine-radius-sm);
+}
+
+.note:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+.note[data-active] {
+  background: var(--mantine-primary-color-light);
+}
+
+.mono {
+  font-family: var(--mantine-font-family-monospace);
+  font-size: var(--mantine-font-size-xs);
+}
+
+.quote {
+  border-left: 2px solid var(--mantine-color-default-border);
+  padding-left: 8px;
+  font-style: italic;
+}
