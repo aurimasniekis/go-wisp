@@ -13,6 +13,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/tools"
 	"github.com/aurimasniekis/go-wisp/internal/worker"
 )
 
@@ -42,7 +43,7 @@ func openWorkers(ctx context.Context, o *workerOpts, conn *store.DB, dataDir str
 	if err != nil {
 		return nil, err
 	}
-	m, err := worker.Open(ctx, worker.Config{Dir: dir, Hook: []string{self}, Rules: workerRules(conn),
+	m, err := worker.Open(ctx, worker.Config{Dir: dir, Hook: []string{self}, Rules: workerRules(conn, lookup, log),
 		Auth: func() (settings.Auth, error) { return assistant.Credential(lookup) }, Log: log.With("component", "workers")})
 	if err != nil {
 		log.Warn("brain workers are off: they did not start", "err", err)
@@ -52,14 +53,27 @@ func openWorkers(ctx context.Context, o *workerOpts, conn *store.DB, dataDir str
 }
 
 // workerRules reads the workers' repositories and rules from the brain
-// settings on each start.
-func workerRules(conn *store.DB) func(ctx context.Context) (worker.Rules, error) {
+// settings, and their MCP servers (those for workers), on each start. A
+// server that can't be given (a secret not set) is left out with a warning.
+func workerRules(conn *store.DB, lookup assistant.Lookup, log *slog.Logger) func(ctx context.Context) (worker.Rules, error) {
 	return func(ctx context.Context) (worker.Rules, error) {
 		d, err := setup.FromResources(ctx, conn.Read())
 		if err != nil {
 			return worker.Rules{}, err
 		}
-		return worker.Rules{Allow: d.Brain.Workers.Allow, Repos: d.Brain.Workers.Repos}, nil
+		var names []string
+		for _, name := range d.MCP.For(tools.ForWorkers) {
+			if _, err := d.MCP.Profile([]string{name}, lookup); err != nil {
+				log.Warn("workers: MCP server left out", "server", name, "err", err)
+				continue
+			}
+			names = append(names, name)
+		}
+		servers, err := d.MCP.Profile(names, lookup)
+		if err != nil {
+			return worker.Rules{}, err
+		}
+		return worker.Rules{Allow: d.Brain.Workers.Allow, Repos: d.Brain.Workers.Repos, MCP: servers}, nil
 	}
 }
 

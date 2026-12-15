@@ -346,6 +346,10 @@ The brain's sessions stay headless; only workers are interactive.
   or an empty directory. The repositories a session may name are the brain settings' `workers.repos`
   (name: absolute path), read at each start, so a change in the console applies to the next worker. `wisp serve
   --workers=false` turns workers off.
+- **MCP servers.** A worker gets the servers ticked **Workers** (`for: [workers]`), read at each start, and only
+  those (strict). Their tools are allowed (`mcp__<server>`), but their deny lists; their secrets are staged for the
+  launch like the hook token, never in the terminal's environment or a settings file. A server whose secret is not
+  set is left out with a warning.
 - **Settings.** Rendered per job (go-x `claude/settings`, under `<data>/workers/<worker>/config`): the directory
   trusted, edits in it accepted (`acceptEdits`), the rules every worker gets (`workers.allow`, such as
   `Bash(go test:*)`), its launch files protected from edits, and `AskUserQuestion` and plan mode denied, so a

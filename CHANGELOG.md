@@ -25,6 +25,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Workers get the MCP servers ticked **Workers**, their tools allowed but the denied ones, their secrets staged for the launch.
 - Who may use an MCP server is set on the server: `for: [brain, workers]`, the **Available for** checkboxes in the
   console. The brain settings' `mcp` list is gone; the `mcp_for` migration moves it onto the servers, and a setup
   file's `brain.mcp` still works. The example setup no longer seeds placeholder servers.

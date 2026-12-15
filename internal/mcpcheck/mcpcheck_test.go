@@ -55,7 +55,7 @@ func TestCheck(t *testing.T) {
 		return tools.Server{Def: settings.MCPServer{Type: "http", URL: url, Headers: map[string]string{"Authorization": "Bearer ${" + token + "}"}}}
 	}
 	d.MCP = tools.Set{
-		"notes":  http(hs.URL, "NOTES_TOKEN"),
+		"notes":  func() tools.Server { s := http(hs.URL, "NOTES_TOKEN"); s.For = []string{tools.ForWorkers}; return s }(),
 		"events": http("https://events.example.com/mcp", "EVENTS_TOKEN"),
 		"gone":   {Def: settings.MCPServer{Type: "http", URL: deadURL + "/mcp?key=${GONE_KEY}"}},
 		"local":  {Def: settings.MCPServer{Command: "notes-mcp", Args: []string{"--stdio"}}},
@@ -71,7 +71,7 @@ func TestCheck(t *testing.T) {
 	for _, r := range c.Status() {
 		by[r.Name] = r
 	}
-	if r := by["notes"]; r.State != mcpcheck.StateOK || !slices.Equal(r.Tools, []string{"add_note", "list_notes"}) || !slices.Equal(r.UsedBy, []string{"brain"}) {
+	if r := by["notes"]; r.State != mcpcheck.StateOK || !slices.Equal(r.Tools, []string{"add_note", "list_notes"}) || !slices.Equal(r.UsedBy, []string{"brain", "workers"}) {
 		t.Errorf("notes: %+v", r)
 	}
 	if r := by["events"]; r.State != mcpcheck.StateNoSecret || !strings.Contains(r.Error, "EVENTS_TOKEN") {
