@@ -322,6 +322,13 @@ func (t *Tracker) assign(it *trace.Item) *conv {
 			return c
 		}
 	}
+	// The runtime's items on a live source (a call's state, what the
+	// recognizer heard, a greeting) belong to its open conversation.
+	if it.Source != "" && it.Thread == "" {
+		if c := t.bySource[key]; c != nil && c.live && !c.ended {
+			return c
+		}
+	}
 	// A turn is the brain at work and starts its thread's conversation;
 	// bookkeeping (a session restored at startup, a hold, a session's end)
 	// only joins an open one.

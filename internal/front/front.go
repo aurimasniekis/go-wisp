@@ -103,9 +103,12 @@ type Input struct {
 	// Status replaces the operator's status; nil leaves it as it is.
 	Status Status
 	// Live sets live sources (calls) active or not.
-	Live  map[string]bool
-	Msgs  []Msg
-	Notes []Note
+	Live map[string]bool
+	// Greeted is what was already said on an active live source without a
+	// turn (a call's greeting, played as the call connected), by source.
+	Greeted map[string]string
+	Msgs    []Msg
+	Notes   []Note
 }
 
 // Delivery is something to say: a reply, a send or a call.
@@ -298,6 +301,9 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 	for _, src := range slices.Sorted(maps.Keys(in.Live)) {
 		f.setLive(src, in.Live[src], "")
 	}
+	for _, src := range slices.Sorted(maps.Keys(in.Greeted)) {
+		f.greeted(src, in.Greeted[src])
+	}
 	if len(in.Msgs)+len(in.Notes) == 0 {
 		return Output{}, nil
 	}
@@ -451,6 +457,11 @@ func (f *Front) check(in Input) error {
 			errs = append(errs, fmt.Errorf("%q is not a live source", src))
 		}
 	}
+	for src := range in.Greeted {
+		if s, ok := c.Source(src); !ok || !s.Live {
+			errs = append(errs, fmt.Errorf("greeted: %q is not a live source", src))
+		}
+	}
 	ids := map[string]bool{}
 	for _, m := range in.Msgs {
 		if _, ok := c.Source(m.Source); !ok {
@@ -496,6 +507,21 @@ func (f *Front) setLive(src string, active bool, span string) {
 	f.emit(trace.Item{Span: span, Type: "source.status", Source: src, Data: map[string]any{"active": active}})
 }
 
+// greeted puts what was said on an active live source into its status line
+// for the next turn.
+func (f *Front) greeted(src, text string) {
+	if !f.live[src] || strings.TrimSpace(text) == "" {
+		return
+	}
+	for i := range f.pendingLive {
+		if f.pendingLive[i].source == src && f.pendingLive[i].active {
+			f.pendingLive[i].said = text
+			return
+		}
+	}
+	f.pendingLive = append(f.pendingLive, liveLine{source: src, active: true, said: text})
+}
+
 func (f *Front) shortThread(job string) string {
 	if s, ok := f.threadShort[job]; ok {
 		return s
@@ -531,10 +557,16 @@ func (f *Front) ensureSession(ctx context.Context) error {
 		f.recent, f.receipts = nil, nil
 	}
 	f.recap, f.restart = f.restart != "" && len(f.recent) > 0, ""
+	said := map[string]string{} // a greeting not yet shown stays
+	for _, l := range f.pendingLive {
+		if l.said != "" {
+			said[l.source] = l.said
+		}
+	}
 	f.shown, f.pendingLive = nil, nil
 	for _, src := range slices.Sorted(maps.Keys(f.live)) {
 		if f.live[src] {
-			f.pendingLive = append(f.pendingLive, liveLine{source: src, active: true})
+			f.pendingLive = append(f.pendingLive, liveLine{source: src, active: true, said: said[src]})
 		}
 	}
 	sum := sha256.Sum256([]byte(prompt))

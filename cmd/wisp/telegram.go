@@ -231,7 +231,9 @@ func (noAssistants) Message(context.Context, string, front.Msg) (front.Output, e
 func (noAssistants) SetLive(context.Context, string, string, bool) (front.Output, error) {
 	return front.Output{}, errors.New("no assistants")
 }
-func (noAssistants) Emit(trace.Item) {}
+func (noAssistants) Greeted(context.Context, string, string, string) error { return nil }
+func (noAssistants) Greetings(string) []string                             { return nil }
+func (noAssistants) Emit(trace.Item)                                       {}
 
 // telegramParts are what startTelegram needs.
 type telegramParts struct {

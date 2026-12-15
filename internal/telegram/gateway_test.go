@@ -195,12 +195,14 @@ func (f *fakeCalls) get() *fakeMedia { f.mu.Lock(); defer f.mu.Unlock(); return 
 // assistants answers every message on a source with a reply on it, through
 // the gateway, as the live assistants would.
 type assistants struct {
-	mu    sync.Mutex
-	g     *Gateway
-	msgs  []front.Msg
-	live  []bool
-	items []trace.Item
-	reply func(m front.Msg) string
+	mu       sync.Mutex
+	g        *Gateway
+	msgs     []front.Msg
+	live     []bool
+	greeted  []string
+	greeting []string
+	items    []trace.Item
+	reply    func(m front.Msg) string
 }
 
 func (a *assistants) Operators() []persona.Operator {
@@ -229,6 +231,19 @@ func (a *assistants) SetLive(_ context.Context, _, _ string, active bool) (front
 	defer a.mu.Unlock()
 	a.live = append(a.live, active)
 	return front.Output{}, nil
+}
+
+func (a *assistants) Greeted(_ context.Context, _, _, text string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.greeted = append(a.greeted, text)
+	return nil
+}
+
+func (a *assistants) Greetings(string) []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.greeting
 }
 
 func (a *assistants) Emit(it trace.Item) { a.mu.Lock(); a.items = append(a.items, it); a.mu.Unlock() }
@@ -534,6 +549,31 @@ func TestCallConversation(t *testing.T) {
 	// Another call can come in now.
 	if _, busy := f.g.byOp["me"]; busy {
 		t.Fatal("the call is still registered")
+	}
+}
+
+// TestCallGreeting: an incoming call that stays quiet is greeted with one
+// of the persona's lines, and the Front is told what it said.
+func TestCallGreeting(t *testing.T) {
+	rec := speechtest.NewRecognizer("tgtest", speechtest.Session{})
+	synth := &speechtest.Synthesizer{Rate: 16000}
+	f := newGateway(t, voiceFor(t, both(), synth, rec))
+	f.a.greeting = []string{"Hey there!"}
+	m := f.connect(t)
+	eventually(t, "the greeting", func() bool { return m.loudFrames() > 0 })
+	if got := synth.Texts(); len(got) != 1 || got[0] != "Hey there!" {
+		t.Fatalf("spoke %q", got)
+	}
+	eventually(t, "the Front told", func() bool {
+		f.a.mu.Lock()
+		defer f.a.mu.Unlock()
+		return len(f.a.greeted) == 1 && f.a.greeted[0] == "Hey there!"
+	})
+	if l := f.a.lives(); len(l) != 1 || !l[0] {
+		t.Fatalf("live %v: the call goes live as it connects", l)
+	}
+	if len(f.a.messages()) != 0 {
+		t.Fatal("a greeting is not a turn")
 	}
 }
 

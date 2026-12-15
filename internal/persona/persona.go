@@ -98,6 +98,10 @@ type Section struct {
 type Lines struct {
 	Good []string `yaml:"good" json:"good,omitempty"`
 	Bad  []string `yaml:"bad" json:"bad,omitempty"`
+	// Greetings are spoken word for word when a call connects and the
+	// operator hasn't said anything yet: one at random, from the voice-line
+	// store once it has been made. A persona's own replace the base's.
+	Greetings []string `yaml:"greetings" json:"greetings,omitempty"`
 }
 
 // Operator is the one person the Front talks to.
@@ -239,6 +243,10 @@ func Merge(base, p Persona) (Persona, error) {
 	out.Never = dedupe(append(slices.Clone(base.Never), p.Never...))
 	out.Lines.Bad = dedupe(append(slices.Clone(base.Lines.Bad), p.Lines.Bad...))
 	out.Lines.Good = dedupe(append(slices.Clone(base.Lines.Good), p.Lines.Good...))
+	out.Lines.Greetings = dedupe(slices.Clone(base.Lines.Greetings))
+	if len(p.Lines.Greetings) > 0 {
+		out.Lines.Greetings = dedupe(slices.Clone(p.Lines.Greetings))
+	}
 	if err := errors.Join(errs...); err != nil {
 		return out, err
 	}

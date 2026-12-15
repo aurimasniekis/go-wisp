@@ -92,7 +92,7 @@ conversation view shows what was heard (as text) and what was said (as text with
 
 | Type | Data |
 |---|---|
-| `speech.heard` | source, provider, model, duration, text, language, latency (end of speech → text); no audio |
+| `speech.heard` | source, provider, model, duration, text, language; live: `speech_ms` (first partial words → final transcript) and `commit_ms` (last partial words → final transcript); a voice note: `took_ms`; no audio |
 | `speech.spoken` | source, text (as written, with tags), provider, voice, model, `line` (voice line id), `cached` (true: no generation), `audio`, characters billed, duration, first audio (ms after the request), mode (`stream` or `whole`) |
 | `speech.problem` | source, side (`tts` or `stt`), provider, the error, and what was done (fallback, text instead) |
 

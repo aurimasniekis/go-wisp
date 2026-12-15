@@ -305,6 +305,32 @@ func TestLiveSource(t *testing.T) {
 	}
 }
 
+// TestGreeted: a call's greeting, played as it connected, reaches the next
+// turn on the call's status line, without a turn of its own.
+func TestGreeted(t *testing.T) {
+	t.Parallel()
+	f, s, _ := newFront(t, front.Declared, `<reply to="telegram_call" re="m1">It's at five.</reply>`)
+	out, err := f.Handle(t.Context(), front.Input{Live: map[string]bool{"telegram_call": true}})
+	if err != nil || len(out.Deliveries) > 0 {
+		t.Fatalf("going live: %+v, %v", out, err)
+	}
+	if _, err := f.Handle(t.Context(), front.Input{Greeted: map[string]string{"telegram_call": `Hey! "What's up?"`}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.sent) != 0 {
+		t.Fatalf("%d turns before the operator spoke, want none", len(s.sent))
+	}
+	if _, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("c1", "telegram_call", "when is the dentist?")}}); err != nil {
+		t.Fatal(err)
+	}
+	if want := `<status source="telegram_call" state="active" said="Hey! 'What's up?'"/>`; !strings.Contains(s.last(), want) {
+		t.Errorf("the greeting should reach the turn:\n%s", s.last())
+	}
+	if _, err := f.Handle(t.Context(), front.Input{Greeted: map[string]string{"telegram_chat": "hi"}}); err == nil {
+		t.Error("a greeting on a source that isn't live: want an error")
+	}
+}
+
 func TestImplied(t *testing.T) {
 	t.Parallel()
 	f, _, _ := newFront(t, front.Implied,

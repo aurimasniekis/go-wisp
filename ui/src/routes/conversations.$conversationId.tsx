@@ -13,8 +13,9 @@ import { FeedbackForm } from '@/components/feedback/FeedbackForm'
 import { FeedbackThread } from '@/components/feedback/FeedbackThread'
 import { PageHeader } from '@/components/PageHeader'
 import { labelOptions } from '@/lib/feedback'
-import { fmtCost, fmtDateTime, shortId } from '@/lib/format'
+import { fmtCost, fmtDateTime, fmtMs, shortId } from '@/lib/format'
 import { buildTimeline } from '@/lib/timeline'
+import { callStats, spread } from '@/lib/voicestats'
 
 export const Route = createFileRoute('/conversations/$conversationId')({
   validateSearch: (s: Record<string, unknown>): { item?: string } => ({ item: typeof s.item === 'string' && s.item ? s.item : undefined }),
@@ -33,6 +34,7 @@ function ConversationPage() {
   useLiveConversation(conversationId, open)
   const threads = useMemo(() => fb.data?.pages.flatMap((p) => p.items) ?? [], [fb.data])
   const timeline = useMemo(() => buildTimeline(c?.items ?? [], c?.sessions ?? []), [c?.items, c?.sessions])
+  const call = useMemo(() => callStats(c?.items ?? []), [c?.items])
 
   const view = useMemo<ConversationView>(() => {
     const byItem = new Map<string, Thread[]>()
@@ -87,6 +89,12 @@ function ConversationPage() {
                     ['Cost', fmtCost(c.summary.cost_usd)],
                     ['Problems', String(c.summary.problems)],
                   ]} />
+                  {call && (
+                    <>
+                      <Title order={6} mt={4}>Call timings</Title>
+                      <Facts rows={callRows(call)} />
+                    </>
+                  )}
                   {c.follows && (
                     <Text size="xs">Follows <AnchorLink to="/conversations/$conversationId" params={{ conversationId: c.follows }} search={{}} className="mono">{shortId(c.follows)}</AnchorLink></Text>
                   )}
@@ -118,6 +126,23 @@ function ConversationPage() {
       </Modal>
     </ConversationContext.Provider>
   )
+}
+
+/** A call's timings as rows: the median and, in brackets, the slowest. */
+function callRows(s: NonNullable<ReturnType<typeof callStats>>): [string, string][] {
+  const both = (xs: number[]) => {
+    const v = spread(xs)
+    return v ? `${fmtMs(v.median)} (slowest ${fmtMs(v.max)})` : '—'
+  }
+  const rows: [string, string][] = []
+  if (s.greeting !== undefined) rows.push(['Connected → greeting', fmtMs(s.greeting)])
+  if (s.firstHeard !== undefined) rows.push(['Connected → first words heard', fmtMs(s.firstHeard)])
+  rows.push(
+    [`Heard → answer playing (${s.answers.length})`, both(s.answers)],
+    ['Last words → transcript', both(s.commits)],
+    ['Making the audio', both(s.tts)],
+  )
+  return rows
 }
 
 function Facts({ rows }: { rows: [string, string][] }) {

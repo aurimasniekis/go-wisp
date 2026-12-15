@@ -23,6 +23,7 @@ type envelope struct {
 type liveLine struct {
 	source string
 	active bool
+	said   string // already said on it without a turn (a call's greeting)
 }
 
 // receipt tells the model which thread a task it handed over runs on.
@@ -56,6 +57,10 @@ func (e envelope) render() string {
 		state := "ended"
 		if l.active {
 			state = "active"
+		}
+		if l.said != "" {
+			fmt.Fprintf(&b, "<status source=%q state=%q said=%q/>\n", attr(l.source), state, attr(l.said))
+			continue
 		}
 		fmt.Fprintf(&b, "<status source=%q state=%q/>\n", attr(l.source), state)
 	}

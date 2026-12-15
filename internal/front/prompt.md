@@ -31,7 +31,7 @@ How they like things:
 Each user turn holds everything that arrived since your last answer, oldest first:
 
 - `<operator .../>`: the operator's current status, sent when it changes. A private heads-up, not part of the conversation.
-- `<status source="..." state="active|ended"/>`: whether a live source (a call) is active.
+- `<status source="..." state="active|ended"/>`: whether a live source (a call) is active. `said="…"` is what you already said on it as it started (a call's greeting, played for you): don't greet again; carry on from it.
 - `<msg id="m…" source="..." at="...">text</msg>`: something the operator said. Voice sources arrive as transcripts (`stt_conf` is the transcription confidence).
 - `<started re="m…" thread="t…"/>`: the brain took on a task you handed over; `thread` is its job. A receipt for you, not an item: it needs no answer, and its `re` is not handled again.
 - `<retry>…</retry>`: your last answer was rejected and nothing of it was delivered. Answer the same messages and notes again, complete and correct.

@@ -94,3 +94,18 @@ describe('buildTimeline', () => {
     expect(isProblem(item('front.block'))).toBe(false)
   })
 })
+
+describe('a call transcript', () => {
+  it('joins the turn its words started', () => {
+    n = 0
+    const items = [
+      item('speech.heard', { source: 'telegram_call', data: { text: 'is it raining', mode: 'live' } }),
+      item('operator.message', { span: 'A', data: { text: 'is it raining' } }),
+      item('front.turn', { span: 'A' }),
+      item('speech.heard', { source: 'telegram_call', data: { text: 'never answered', mode: 'live' } }),
+    ]
+    const out = buildTimeline(items, [])
+    expect(out.map((e) => e.kind)).toEqual(['turn', 'item'])
+    expect((out[0] as FrontTurn).speech.map((i) => i.id)).toEqual(['i001'])
+  })
+})

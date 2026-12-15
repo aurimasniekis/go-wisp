@@ -233,6 +233,13 @@ func TestCall(t *testing.T) {
 	if got := r.emit(time.Minute, msg("c2", "telegram_call", "are you there")); got != call {
 		t.Errorf("a message on the call in %s", got)
 	}
+	heard := trace.Item{Type: "speech.heard", Source: "telegram_call", Actor: trace.Actor{Kind: trace.ActorRuntime, ID: "voice"}}
+	if got := r.emit(time.Minute, heard); got != call {
+		t.Errorf("what the call's recognizer heard in %q, want the call", got)
+	}
+	if got := r.emit(time.Minute, trace.Item{Type: "telegram.message", Source: "telegram_chat"}); got != "" {
+		t.Errorf("a runtime item on another source joined %q", got)
+	}
 	// A call has no quiet gap.
 	r.tr.Sweep(t0.Add(3 * time.Hour))
 	if got := r.emit(3*time.Hour, msg("c3", "telegram_call", "still here")); got != call {

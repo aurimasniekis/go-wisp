@@ -27,6 +27,8 @@ const (
 	LineSTTDown    = "stt_down"
 	LineTTSDown    = "tts_down"
 	CategorySystem = "system"
+	// CategoryGreeting are the lines a call is greeted with.
+	CategoryGreeting = "greeting"
 )
 
 // DefaultSystemLines are what the persona says when a side is down.

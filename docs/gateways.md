@@ -124,10 +124,17 @@ reason). Operators that could not be found are listed on the console page.
 | `telegram_video_call` | as `telegram_call` | as `telegram_call`; the video is a still picture until the avatar exists |
 
 - **Incoming call** from an operator: accepted at once (declined while another call with the same operator is
-  going, or when NTgCalls is not loaded). The source becomes live (`Input.Live`), and the persona greets after
-  `greet_after` (2.5 s) unless the operator speaks first.
+  going, or when NTgCalls is not loaded). The source becomes live (`Input.Live`) as the call connects, which
+  starts the call's conversation; its `connected` item carries `setup_ms` (ringing to connected). After
+  `greet_after` (2.5 s), unless the operator has spoken, one of the persona's `lines.greetings` plays
+  ([personas.md](personas.md)): a stored voice line (category `greeting`) once it has been made, so it starts at
+  once. The Front is told what it said (`Input.Greeted`, the `said` of the call's status line) and doesn't
+  greet again; a greeting is not a turn.
 - **In the call:** the operator's audio (48 kHz, 10 ms frames) goes to the live recognizer in 100 ms batches;
-  each final utterance is a `speech.heard` item and a message on `telegram_call`. Replies are spoken (stored
+  each final utterance is a `speech.heard` item (with `speech_ms`, from the first partial words to the final
+  transcript, and `commit_ms`, from the last partial words to it) and a message on `telegram_call`. The call's
+  items join its conversation, whose page shows the call's timings (connected → greeting and → first words,
+  heard → answer playing, last words → transcript, making the audio). Replies are spoken (stored
   voice lines first, [voice.md](voice.md)) and played in 10 ms frames, silence in between. When the operator
   starts speaking, what is playing stops (a `barge_in` call item).
 - **Speech down:** with speech to text or text to speech down when the call connects or during it, the call

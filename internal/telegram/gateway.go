@@ -42,6 +42,10 @@ type Assistants interface {
 	Operators() []persona.Operator
 	Message(ctx context.Context, operator string, m front.Msg) (front.Output, error)
 	SetLive(ctx context.Context, operator, source string, active bool) (front.Output, error)
+	// Greeted tells the Front what a call's greeting said.
+	Greeted(ctx context.Context, operator, source, text string) error
+	// Greetings are the persona's lines for greeting a call.
+	Greetings(operator string) []string
 	Emit(it trace.Item)
 }
 
@@ -175,7 +179,10 @@ func (g *Gateway) inbox(operator string, f func()) {
 }
 
 func (g *Gateway) emit(operator, span, source, typ string, data map[string]any) {
-	now := g.cfg.Now()
+	g.emitAt(g.cfg.Now(), operator, span, source, typ, data)
+}
+
+func (g *Gateway) emitAt(now time.Time, operator, span, source, typ string, data map[string]any) {
 	if operator == "" {
 		operator = traceGateway
 	}

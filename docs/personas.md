@@ -47,7 +47,7 @@ The database keeps the persona's content, not the path, so it works without the 
 | `traits`, `moods` | A same-named entry overrides the base one (case-insensitive); new names are added. |
 | `quirks` | Same as traits. `off: true` drops an inherited quirk. |
 | `behaviour` | A new section is added. A base section name adds your rules to it, and `replace: true` swaps them. `approvals` and `stop` are locked: you can add to them but not replace them. |
-| `never`, `lines` | Added to the base list; nothing is removed. |
+| `never`, `lines` | Added to the base list; nothing is removed. `lines.greetings` replace the base's instead. |
 
 `{call_as}` anywhere becomes how the operator is addressed.
 
@@ -113,5 +113,10 @@ lines:
   good:
     - "..."
   bad:
+    - "..."
+  # Optional: spoken word for word when a call connects and the operator
+  # hasn't said anything yet (one at random). They replace the base's
+  # ("Hi, I'm here.", …). Keep them short: they play before anyone speaks.
+  greetings:
     - "..."
 ```

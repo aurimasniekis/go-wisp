@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"math/rand/v2"
 	"strings"
 	"time"
 
@@ -300,6 +301,28 @@ func (s *Service) speak(ctx context.Context, t Target, text, category, name stri
 	return sp, nil
 }
 
+// Greet speaks one of texts at random (stored as a greeting line, so it
+// plays at once the next time); with no texts, a random stored greeting
+// line of the voice. It returns what was said.
+func (s *Service) Greet(ctx context.Context, t Target, texts []string) (Spoken, string, error) {
+	if len(texts) == 0 {
+		l, ok, err := s.cfg.Lines.Category(ctx, s.cfg.Settings.TTS.Voice, CategoryGreeting)
+		if err != nil || !ok {
+			return Spoken{}, "", errors.Join(err, ErrNothingToSay)
+		}
+		start := s.cfg.Now()
+		sp, err := s.play(ctx, l)
+		if err != nil {
+			return Spoken{}, "", err
+		}
+		s.spokenItem(t, l.Text, sp, start, "whole")
+		return sp, l.Text, nil
+	}
+	text := texts[rand.IntN(len(texts))] //nolint:gosec // variety, not security
+	sp, err := s.speak(ctx, t, text, CategoryGreeting, "")
+	return sp, text, err
+}
+
 // Store keeps a finished line (a streamed take) in the voice-line store.
 func (s *Service) Store(ctx context.Context, line *speech.Line, model string) (Spoken, error) {
 	return s.store(ctx, line, line.Text, "", "", model)
@@ -380,10 +403,28 @@ func (s *Service) Hear(ctx context.Context, t Target, pcm audio.PCM) (Heard, err
 
 // HeardLive records a live recognizer's final utterance (a call) as
 // speech.heard; like Hear, no audio is kept.
-func (s *Service) HeardLive(t Target, text, language string, took time.Duration) {
-	s.obs.Request("stt", s.live.Name(), "ok", took)
-	s.emit(t, "speech.heard", map[string]any{"text": text, "language": language, "provider": s.live.Name(), "mode": "live",
-		"took_ms": took.Milliseconds()})
+func (s *Service) HeardLive(t Target, text, language string, tm LiveTiming) {
+	s.obs.Request("stt", s.live.Name(), "ok", tm.Speech)
+	data := map[string]any{"text": text, "language": language, "provider": s.live.Name(), "mode": "live",
+		"took_ms": tm.Speech.Milliseconds()}
+	if tm.Speech > 0 {
+		data["speech_ms"] = tm.Speech.Milliseconds()
+	}
+	if tm.Commit > 0 {
+		data["commit_ms"] = tm.Commit.Milliseconds()
+	}
+	s.emit(t, "speech.heard", data)
+}
+
+// LiveTiming is how a live transcript came about, as the recognizer's
+// events show it (zero when they don't).
+type LiveTiming struct {
+	// Speech is from the first sign of speech (a speech-start event or the
+	// first partial transcript) to the final transcript.
+	Speech time.Duration
+	// Commit is from the last partial transcript to the final one: about
+	// how long after the operator stopped talking the transcript came.
+	Commit time.Duration
 }
 
 // Problem records a speech problem found outside the service (a call's

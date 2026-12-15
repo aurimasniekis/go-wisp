@@ -294,6 +294,22 @@ func (m *Manager) SetLive(ctx context.Context, operator, source string, active b
 	return out, err
 }
 
+// Greeted tells the operator's Front what was already said on a live source
+// as it started (a call's greeting), for its next turn.
+func (m *Manager) Greeted(ctx context.Context, operator, source, text string) error {
+	_, err := m.handle(ctx, operator, front.Input{Greeted: map[string]string{source: text}})
+	return err
+}
+
+// Greetings are the lines the operator's persona greets a call with.
+func (m *Manager) Greetings(operator string) []string {
+	r, err := m.get(operator)
+	if err != nil {
+		return nil
+	}
+	return r.a.Persona.Lines.Greetings
+}
+
 // Live says whether an operator has a live source going.
 func (m *Manager) Live(operator string) bool {
 	r, err := m.get(operator)

@@ -136,6 +136,7 @@ export function buildTimeline(items: Item[], sessions: Item[] = []): Entry[] {
     }
     out.push({ kind: 'item', item: it })
   }
+  attachHeard(out)
   if (!sessions.length) return out
   const bySpan = new Map(sessions.map((s) => [s.span ?? '', s]))
   const placed = new Set<string>()
@@ -175,5 +176,22 @@ export function entryItems(e: Entry): Item[] {
         ...(e.session ? [e.session] : []), ...e.events, ...e.problems, ...(e.end ? [e.end] : []),
         ...e.turns.flatMap((t) => [...(t.turn ? [t.turn] : []), ...t.thinking, ...t.tools, ...t.notes, ...t.problems, ...(t.end ? [t.end] : []), ...t.other]),
       ]
+  }
+}
+
+/**
+ * A call's transcripts are recorded before the Front turn they start (they have no span): each joins the next turn
+ * whose operator message is its text.
+ */
+function attachHeard(out: Entry[]) {
+  for (let i = 0; i < out.length; i++) {
+    const e = out[i]
+    if (e.kind !== 'item' || e.item.type !== 'speech.heard') continue
+    const text = str(dataOf(e.item).text)
+    const turn = out.slice(i + 1, i + 6).find((t): t is FrontTurn => t.kind === 'turn' && t.inputs.some((m) => m.type === 'operator.message' && str(dataOf(m).text) === text))
+    if (!turn) continue
+    turn.speech.unshift(e.item)
+    out.splice(i, 1)
+    i--
   }
 }

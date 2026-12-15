@@ -38,6 +38,7 @@ type call struct {
 
 	mu        sync.Mutex
 	media     Media
+	created   time.Time
 	connected time.Time
 	live      bool
 	spoke     bool // the operator spoke
@@ -51,7 +52,7 @@ type call struct {
 func (g *Gateway) newCall(id int32, user int64, op persona.Operator, outgoing bool, opening string) *call {
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &call{g: g, id: id, user: user, op: op, outgoing: outgoing, opening: opening, ctx: ctx, cancel: cancel,
-		in: make(chan []int16, 500), down: map[string]bool{}}
+		in: make(chan []int16, 500), down: map[string]bool{}, created: g.cfg.Now()}
 	g.mu.Lock()
 	g.calls[id] = c
 	g.byOp[op.ID] = c
@@ -60,6 +61,10 @@ func (g *Gateway) newCall(id int32, user int64, op persona.Operator, outgoing bo
 }
 
 func (c *call) item(state string, data map[string]any) {
+	c.itemAt(c.g.cfg.Now(), state, data)
+}
+
+func (c *call) itemAt(at time.Time, state string, data map[string]any) {
 	if data == nil {
 		data = map[string]any{}
 	}
@@ -68,7 +73,7 @@ func (c *call) item(state string, data map[string]any) {
 	if c.outgoing {
 		data["direction"] = "out"
 	}
-	c.g.emit(c.op.ID, "", SourceCall, "telegram.call", data)
+	c.g.emitAt(at, c.op.ID, "", SourceCall, "telegram.call", data)
 }
 
 func (c *call) target(turn string) voice.Target {
@@ -254,13 +259,21 @@ func (c *call) onConnected() {
 		return
 	}
 	c.connected = c.g.cfg.Now()
+	at, ring := c.connected, c.connected.Sub(c.created)
 	c.mu.Unlock()
-	c.item("connected", nil)
-	go c.player()
-
 	svc := c.g.cfg.Voice.Get()
 	canHear := svc != nil && svc.CanHear() && svc.Recognizer() != nil
 	canSpeak := svc != nil && svc.CanSpeak()
+	connected := map[string]any{"setup_ms": ring.Milliseconds()}
+	if canHear {
+		// The call's conversation starts as it connects, and the connected
+		// item is its first (queued after the live state, which starts it).
+		c.setLive(true)
+		c.g.inbox(c.op.ID, func() { c.itemAt(at, "connected", connected) })
+	} else {
+		c.itemAt(at, "connected", connected) // a call it can't hear never reaches the assistant
+	}
+	go c.player()
 	if !canHear {
 		c.sideDown("stt")
 	} else {
@@ -270,7 +283,6 @@ func (c *call) onConnected() {
 		c.sideDown("tts")
 	}
 	if c.outgoing {
-		c.setLive(true)
 		if canSpeak && c.opening != "" {
 			if err := c.say(c.ctx, "", c.opening); err != nil {
 				c.g.cfg.Log.Warn("telegram: the call's opening line", "err", err)
@@ -278,17 +290,46 @@ func (c *call) onConnected() {
 		}
 		return
 	}
-	if !canHear {
+	if !canHear || !canSpeak {
 		return // no greeting: the system line says why, then the call ends
 	}
-	c.after(c.g.cfg.Settings.Greet(), func() {
-		c.mu.Lock()
-		spoke := c.spoke
-		c.mu.Unlock()
-		if !spoke {
-			c.setLive(true) // the Front greets when the call starts
+	// The phone needs a moment before it plays audio: the greeting waits
+	// greet_after, and only if the operator hasn't spoken first.
+	c.after(c.g.cfg.Settings.Greet(), c.greet)
+}
+
+// greet plays one of the persona's greetings (a stored line once it has
+// been made) and tells the Front what it said.
+func (c *call) greet() {
+	if c.hasSpoken() {
+		return
+	}
+	svc := c.g.cfg.Voice.Get()
+	if svc == nil || !svc.CanSpeak() {
+		return
+	}
+	sp, text, err := svc.Greet(c.ctx, c.target(""), c.g.cfg.Assistants.Greetings(c.op.ID))
+	if err != nil {
+		if !errors.Is(err, voice.ErrNothingToSay) && c.ctx.Err() == nil {
+			c.g.cfg.Log.Warn("telegram: the call's greeting", "err", err)
+		}
+		return
+	}
+	if c.hasSpoken() {
+		return // they spoke while it was being made
+	}
+	c.play(sp.Line.Audio)
+	c.g.inbox(c.op.ID, func() {
+		if err := c.g.cfg.Assistants.Greeted(context.Background(), c.op.ID, SourceCall, text); err != nil {
+			c.g.problem(c.op.ID, SourceCall, "tell the Front the call's greeting", err)
 		}
 	})
+}
+
+func (c *call) hasSpoken() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.spoke
 }
 
 // setLive makes the call live for the assistant (once, in the operator's
@@ -376,7 +417,10 @@ func (c *call) listen() {
 		}
 		defer func() { _ = st.Close() }()
 		go c.feed(st)
-		start := time.Now()
+		// An utterance: from the first sign of speech to its final
+		// transcript (some recognizers send no speech-start event: the first
+		// partial transcript stands in).
+		var start, lastPartial time.Time
 		for ev, err := range st.Events(c.ctx) {
 			if err != nil {
 				if c.ctx.Err() == nil && !errors.Is(err, speech.ErrSessionEnded) {
@@ -387,14 +431,31 @@ func (c *call) listen() {
 			}
 			switch ev.Kind {
 			case speech.SpeechStarted:
-				start = time.Now()
+				if start.IsZero() {
+					start = time.Now()
+				}
 				c.bargeIn()
+			case speech.Partial:
+				now := time.Now()
+				if start.IsZero() {
+					start = now
+				}
+				lastPartial = now
 			case speech.Final:
 				text := strings.TrimSpace(ev.Text)
 				if text == "" {
 					continue
 				}
-				svc.HeardLive(c.target(""), text, ev.Language, time.Since(start))
+				now := time.Now()
+				var tm voice.LiveTiming
+				if !start.IsZero() {
+					tm.Speech = now.Sub(start)
+				}
+				if !lastPartial.IsZero() {
+					tm.Commit = now.Sub(lastPartial)
+				}
+				start, lastPartial = time.Time{}, time.Time{}
+				svc.HeardLive(c.target(""), text, ev.Language, tm)
 				c.heard(text)
 			}
 		}

@@ -27,8 +27,15 @@ export function describe(it: Item): { title: string; text?: string; lang?: CodeL
       const how = n.kind ? ` (${n.kind}${n.urgency ? `, ${n.urgency}` : ''})` : ''
       return { title: n.written ? `Note written${how}` : `Note to the Front${how}`, text: n.content ? `${n.text}\n\n${n.content}` : n.text }
     }
-    case 'speech.heard':
-      return { title: `Heard${d.simulated ? ' (simulated)' : ''}${d.provider && !d.simulated ? ` · ${str(d.provider)}` : ''}${typeof d.took_ms === 'number' ? ` · ${fmtMs(d.took_ms)}` : ''}`, text: str(d.text) }
+    case 'speech.heard': {
+      const live = str(d.mode) === 'live'
+      // A live transcript: how long the speech took and how long after the last words it came (older items: took_ms
+      // ran from the recognizer's start, so it is left out). A voice note: how long transcribing took.
+      const timing = live
+        ? `${typeof d.speech_ms === 'number' ? ` · ${fmtMs(d.speech_ms)} of speech` : ''}${typeof d.commit_ms === 'number' ? ` · transcript ${fmtMs(d.commit_ms)} after the last words` : ''}`
+        : typeof d.took_ms === 'number' ? ` · ${fmtMs(d.took_ms)}` : ''
+      return { title: `Heard${d.simulated ? ' (simulated)' : ''}${d.provider && !d.simulated ? ` · ${str(d.provider)}` : ''}${timing}`, text: str(d.text) }
+    }
     case 'speech.spoken':
       return { title: `Spoken${d.cached ? ' (stored voice line)' : ''} · ${str(d.provider)}${d.voice ? ` · voice ${str(d.voice)}` : ''}${typeof d.took_ms === 'number' ? ` · ${fmtMs(d.took_ms)}` : ''}`, text: str(d.text) }
     case 'speech.problem':
