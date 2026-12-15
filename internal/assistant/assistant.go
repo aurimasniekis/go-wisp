@@ -76,6 +76,9 @@ type Assistant struct {
 	Persona  persona.Persona
 	Operator persona.Operator
 	Location *time.Location
+	// Skipped are the brain's MCP servers left out at the start, each with
+	// why (a secret not set, say).
+	Skipped []string
 
 	handler interface {
 		Handle(ctx context.Context, in front.Input) (front.Output, error)
@@ -138,6 +141,18 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	if o.Deliver == nil {
 		return nil, errors.New("assistant: the brain needs Deliver")
 	}
+	// An MCP server the brain can't be given (a secret not set, say) costs only its own tools: the brain starts
+	// with the rest, and the problem is recorded.
+	var skipped []string
+	d.Brain.MCP, skipped = usableMCP(d, d.Brain.MCP, o.Lookup)
+	for _, p := range skipped {
+		if o.Log != nil {
+			o.Log.Warn("brain: MCP server left out", "operator", op.ID, "problem", p)
+		}
+		o.Sink.Emit(trace.Item{ID: trace.NewID(time.Now()), TS: time.Now(), Trace: op.ID, Type: "brain.problem",
+			Actor: trace.Actor{Kind: trace.ActorBrain}, Data: map[string]any{"error": p, "what": "MCP server left out"}})
+	}
+	a.Skipped = skipped
 	start := o.StartBrain
 	if start == nil {
 		start = func(ctx context.Context, d setup.Data, lookup Lookup) (brain.Engine, func() error, error) {
@@ -361,6 +376,22 @@ func startContainer(ctx context.Context, d setup.Data, lookup Lookup, volume str
 	}
 	eng := brainclaude.New(brainclaude.Config{Host: host, WorkRoot: "/work", Auth: auth, Profile: servers, MaxTurns: st.MaxTurns})
 	return eng, host.Close, nil
+}
+
+// usableMCP returns the named MCP servers that can be given to a launch,
+// and a problem for each one left out.
+func usableMCP(d setup.Data, names []string, lookup Lookup) (keep, skipped []string) {
+	if lookup == nil {
+		lookup = func(string) string { return "" }
+	}
+	for _, name := range names {
+		if _, err := d.MCP.Profile([]string{name}, lookup); err != nil {
+			skipped = append(skipped, err.Error())
+			continue
+		}
+		keep = append(keep, name)
+	}
+	return keep, skipped
 }
 
 // abilityMCP is the abilities' MCP server lists, by ability.

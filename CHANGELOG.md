@@ -8,6 +8,10 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- A brain MCP server that can't be set up (its secret not set, say) no longer stops the operator's whole live
+  assistant, and with it Telegram: the brain starts without that server, and a `brain.problem` item, the
+  Telegram page and the new `assistants` health check say why. Adding a missing secret now restarts the live
+  assistants.
 - Actions that ask for a recent sign-in outside the account pages (the Telegram login, managing accounts) sent
   the browser to sign-in, which came straight back, instead of asking for the password: a step-up 401 was taken
   for a lost session.

@@ -56,8 +56,10 @@ type Manager struct {
 	cfg     Config
 	tracker *conversation.Tracker
 
-	mu       sync.Mutex
-	runs     map[string]*run
+	mu   sync.Mutex
+	runs map[string]*run
+	// failed is why an operator's assistant didn't start, by operator.
+	failed   map[string]string
 	gateways map[string]Gateway
 	changed  bool
 	closed   bool
@@ -156,7 +158,35 @@ func (m *Manager) Start(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-func (m *Manager) startLocked(ctx context.Context, d setup.Data, operator string) error {
+// Problems are what keeps the operators' assistants from working fully: an
+// assistant that didn't start, and MCP servers its brain was started
+// without; by operator.
+func (m *Manager) Problems() map[string][]string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string][]string{}
+	for id, why := range m.failed {
+		out[id] = append(out[id], "the assistant didn't start: "+why)
+	}
+	for id, r := range m.runs {
+		for _, s := range r.a.Skipped {
+			out[id] = append(out[id], "its brain runs without an MCP server: "+s)
+		}
+	}
+	return out
+}
+
+func (m *Manager) startLocked(ctx context.Context, d setup.Data, operator string) (err error) {
+	defer func() {
+		if m.failed == nil {
+			m.failed = map[string]string{}
+		}
+		if err != nil {
+			m.failed[operator] = err.Error()
+		} else {
+			delete(m.failed, operator)
+		}
+	}()
 	r := &run{live: map[string]bool{}}
 	a, err := m.cfg.Start(context.WithoutCancel(ctx), d, assistant.Options{Operator: operator, Sink: m.tracker, Brain: true,
 		Deliver: func(out front.Output) { m.route(context.Background(), operator, out) }, Lookup: m.cfg.Lookup, Workers: m.cfg.Workers,
@@ -358,7 +388,7 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 	}
 	m.changed = false
 	old := m.runs
-	m.runs = map[string]*run{}
+	m.runs, m.failed = map[string]*run{}, map[string]string{}
 	m.mu.Unlock()
 	for id, r := range old {
 		if err := r.close(); err != nil {

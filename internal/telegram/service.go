@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -176,6 +178,16 @@ func (s *Service) resolve(ctx context.Context) {
 			problems = append(problems, e.Error())
 		}
 		s.cfg.Log.Warn("telegram: resolve", "err", err)
+	}
+	// An operator whose assistant isn't running can't be found: say why,
+	// rather than only that no operator was.
+	if p, ok := s.cfg.Assistants.(interface{ Problems() map[string][]string }); ok {
+		all := p.Problems()
+		for _, id := range slices.Sorted(maps.Keys(all)) {
+			for _, why := range all[id] {
+				problems = append(problems, fmt.Sprintf("operator %s: %s", id, why))
+			}
+		}
 	}
 	g.mu.Lock()
 	ops := make([]string, 0, len(g.userOf))

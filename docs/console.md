@@ -182,8 +182,8 @@ and when it was last rotated. The API is **write-only**:
 Each value is opened only when it is handed over. What uses secrets:
 
 - MCP server definitions refer to them as `${NAME}` ([brain.md](brain.md#mcp-servers)). At a launch, the names are
-  looked up in the store first, then in the process environment, which still works for development. A secret
-  found in neither stops the launch.
+  looked up in the store first, then in the process environment, which still works for development. A server
+  whose secret is found in neither is left out of the launch, with a problem item; the rest still start.
 - The brain's credential is the secret `CLAUDE_CODE_OAUTH_TOKEN` (or `ANTHROPIC_API_KEY`).
 - The OIDC client secret.
 - Gateway tokens, once the gateways exist.

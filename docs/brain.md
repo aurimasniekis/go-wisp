@@ -112,8 +112,11 @@ section. The `brain` section lists the ones sessions get. Each launch gets them 
 - **Servers:** a `--mcp-config` file with `--strict-mcp-config`. A session gets the listed servers and the
   `brain` server, and nothing from a `.mcp.json` it could write itself.
 - **Secrets:** referenced by name, as `${ORBIT_TOKEN}` in a header, URL, command, argument or env value, and
-  never written into the setup. The values come from wisp's environment when the brain starts. A missing one
-  stops the start, unless it has a default (`${NAME:-value}`). The values go into claude's process
+  never written into the setup. The values come from the secrets store, then wisp's environment, when the
+  brain starts. A server with a missing one (and no default, `${NAME:-value}`), or one the setup doesn't
+  define, is left out: the brain starts with the others, a `brain.problem` item and a warning say which and
+  why, and the `assistants` health check is degraded until it's fixed. Adding the secret restarts the live
+  assistants with it. The values go into claude's process
   environment only, never into a file or onto a command line. Claude Code expands the references itself.
   Use names of your own (`ORBIT_TOKEN`). In a remote server's URL and headers, Claude Code reads its own
   credential variables, and other well-known ones such as `NPM_TOKEN`, as empty.

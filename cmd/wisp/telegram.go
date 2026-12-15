@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -293,7 +295,12 @@ func startTelegram(ctx context.Context, p telegramParts) (svc *telegram.Service,
 				return
 			case c := <-sub.C():
 				switch {
-				case c.Type == "secret" || c.Type == setup.KindSettings && c.ID == setup.SettingsTelegram:
+				case c.Type == "secret":
+					// A secret may be the account's or one the assistants were
+					// missing (an MCP server's, say): restart both.
+					restart = time.After(time.Second)
+					changed = time.After(2 * time.Second)
+				case c.Type == setup.KindSettings && c.ID == setup.SettingsTelegram:
 					restart = time.After(time.Second)
 				case playground.Affects(c, setup.Kinds):
 					changed = time.After(2 * time.Second)
@@ -318,5 +325,29 @@ func telegramCheck(svc *telegram.Service) health.Check {
 			return health.Degrade(svc.Status().State, err)
 		}
 		return nil
+	}}
+}
+
+// assistantsCheck is the live assistants' health check: degraded while an
+// operator's assistant didn't start or its brain runs without an MCP server.
+func assistantsCheck(lm *live.Manager) health.Check {
+	return health.Check{Name: "assistants", Func: func(context.Context) error {
+		all := lm.Problems()
+		if len(all) == 0 {
+			return nil
+		}
+		var lines []string
+		failed := false
+		for _, id := range slices.Sorted(maps.Keys(all)) {
+			for _, why := range all[id] {
+				lines = append(lines, "operator "+id+": "+why)
+				failed = failed || strings.HasPrefix(why, "the assistant didn't start")
+			}
+		}
+		code := "mcp_missing"
+		if failed {
+			code = "not_started"
+		}
+		return health.Degrade(code, errors.New(strings.Join(lines, "; ")))
 	}}
 }

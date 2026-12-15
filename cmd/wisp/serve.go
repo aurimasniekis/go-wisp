@@ -133,7 +133,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	for _, g := range d.Chats {
 		lm.AddGateway(g)
 	}
-	if err := hl.Checker.Add(telegramCheck(tg), ssoCheck(d.SignIn)); err != nil {
+	if err := hl.Checker.Add(telegramCheck(tg), assistantsCheck(lm), ssoCheck(d.SignIn)); err != nil {
 		return err
 	}
 	go keepVoice(ctx, vp.Holder, bus, log)

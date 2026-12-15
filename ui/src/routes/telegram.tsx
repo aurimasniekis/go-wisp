@@ -122,7 +122,7 @@ function Telegram() {
               <Stack gap="xs">
                 <Text fw={600}>Operators found</Text>
                 {(s.operators ?? []).length === 0
-                  ? <Text size="sm" c="dimmed">No operator has a Telegram account set (telegram: on the operator), or none was found.</Text>
+                  ? <Text size="sm" c="dimmed">No operator found. Set telegram: on the operator (a user id, @username or +phone); if it is set, the problems below say why it wasn't found.</Text>
                   : <Group gap="xs">{(s.operators ?? []).map((o) => <Badge key={o} variant="default">{o}</Badge>)}</Group>}
               </Stack>
             </Card>
