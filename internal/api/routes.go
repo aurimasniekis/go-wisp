@@ -402,7 +402,8 @@ func registerConversations(a huma.API, d *Deps) {
 			return &body[list[conversation.Conversation]]{out}, nil
 		})
 	type getIn struct {
-		ID string `path:"id"`
+		ID    string `path:"id"`
+		After string `query:"after" doc:"Only the items after this item id (a live view's next poll)"`
 	}
 	huma.Register(a, op("get-conversation", http.MethodGet, "/conversations/{id}", "A conversation with its items and feedback", "Conversations"),
 		func(ctx context.Context, in *getIn) (*body[ConversationDetail], error) {
@@ -410,7 +411,7 @@ func registerConversations(a huma.API, d *Deps) {
 			if err != nil {
 				return nil, err
 			}
-			items, err := trace.List(ctx, d.DB, trace.Query{Conversation: c.ID, Limit: maxItems + 1})
+			items, err := trace.List(ctx, d.DB, trace.Query{Conversation: c.ID, After: in.After, Limit: maxItems + 1})
 			if err != nil {
 				return nil, fail(err)
 			}

@@ -3,7 +3,7 @@ import { IconMessagePlus } from '@tabler/icons-react'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import type { Thread } from '@/api/client'
-import { useConversation, useFeedback } from '@/api/queries'
+import { useConversation, useFeedback, useLiveConversation } from '@/api/queries'
 import { AnchorLink } from '@/components/AnchorLink'
 import { ConversationBadges } from '@/components/conversation/ConversationBadges'
 import { ConversationContext, type ConversationView } from '@/components/conversation/context'
@@ -29,6 +29,8 @@ function ConversationPage() {
   const fb = useFeedback({ conversation: conversationId }, 200)
   const [commenting, setCommenting] = useState<string | null>(null)
   const c = q.data
+  const open = !!c && !c.ended_at
+  useLiveConversation(conversationId, open)
   const threads = useMemo(() => fb.data?.pages.flatMap((p) => p.items) ?? [], [fb.data])
   const timeline = useMemo(() => buildTimeline(c?.items ?? [], c?.sessions ?? []), [c?.items, c?.sessions])
 
@@ -43,7 +45,12 @@ function ConversationPage() {
   return (
     <ConversationContext.Provider value={view}>
       <PageHeader
-        title={<Group gap="xs">Conversation <Text span className="mono" c="dimmed" size="sm">{conversationId}</Text></Group>}
+        title={
+          <Group gap="xs">
+            Conversation <Text span className="mono" c="dimmed" size="sm">{conversationId}</Text>
+            {open && <Tooltip label="Still open: new items appear as they happen"><Badge variant="dot" color="location">Live</Badge></Tooltip>}
+          </Group>
+        }
         description={<AnchorLink to="/conversations" size="sm">All conversations</AnchorLink>}
         actions={<Button leftSection={<IconMessagePlus size={14} />} onClick={() => setCommenting('')} disabled={!c}>Feedback</Button>} />
       <ErrorAlert error={q.error} />

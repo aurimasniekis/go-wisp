@@ -1,6 +1,8 @@
-import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
+import { mergeLive, pollAfter } from '@/lib/liveConversation'
 import { auth } from './auth'
-import { api, unwrap, type Schemas } from './client'
+import { api, unwrap, type ConversationDetail, type Schemas } from './client'
 import { keys } from './keys'
 import { setSession } from './session'
 
@@ -82,6 +84,42 @@ export function useConversation(id: string) {
     queryKey: keys.conversation(id),
     queryFn: async ({ signal }) => unwrap(await api.GET('/conversations/{id}', { params: { path: { id } }, signal })),
   })
+}
+
+/** How often an open conversation's page looks for new items. */
+export const LIVE_POLL_MS = 3_000
+
+/**
+ * Keeps an open conversation's page current: every LIVE_POLL_MS while the tab is visible it asks for the items after
+ * the ones on screen (with an overlap) and folds them in.
+ */
+export function useLiveConversation(id: string, open: boolean) {
+  const qc = useQueryClient()
+  useEffect(() => {
+    if (!open) return
+    const key = keys.conversation(id)
+    let busy = false
+    let stopped = false
+    const tick = async () => {
+      const cur = qc.getQueryData<ConversationDetail>(key)
+      if (busy || !cur || document.visibilityState === 'hidden') return
+      busy = true
+      try {
+        const after = pollAfter(cur.items)
+        const next = unwrap(await api.GET('/conversations/{id}', { params: { path: { id }, query: after ? { after } : {} } }))
+        if (!stopped) qc.setQueryData<ConversationDetail>(key, (old) => (old ? mergeLive(old, next) : old))
+      } catch {
+        // The next tick tries again.
+      } finally {
+        busy = false
+      }
+    }
+    const timer = setInterval(() => void tick(), LIVE_POLL_MS)
+    return () => {
+      stopped = true
+      clearInterval(timer)
+    }
+  }, [id, open, qc])
 }
 
 export type FeedbackStateFilter = 'open' | 'acknowledged' | 'resolved' | 'wont_fix' | 'unresolved'

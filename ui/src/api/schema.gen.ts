@@ -3100,7 +3100,10 @@ export interface operations {
     };
     "get-conversation": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only the items after this item id (a live view's next poll) */
+                after?: string;
+            };
             header?: never;
             path: {
                 id: string;

@@ -37,6 +37,26 @@ describe('conversation page', () => {
     expect(screen.getByText('overall fine')).toBeInTheDocument()
   })
 
+  it('follows an open conversation live, and stops when it ends', async () => {
+    const asked = item('I1', 'operator.message', { span: 'S', source: 'web_chat', actor: { kind: 'operator' }, data: { text: 'Is it raining?' } })
+    const reply = item('I2', 'front.block', { span: 'S', source: 'web_chat', data: { kind: 'reply', target: 'web_chat', text: 'Dry all day.' } })
+    let gets = 0
+    const calls = mockApi({
+      'GET /conversations/C1': () => {
+        const done = ++gets > 1
+        return { ...conv, ...(done ? { ended_at: '2026-01-01T10:05:00Z' } : {}), more: false, feedback_items: [], sessions: [], items: done ? [asked, reply] : [asked] }
+      },
+      'GET /feedback': { items: [] },
+    })
+    renderAt('/conversations/C1')
+    expect(await screen.findByText('Live')).toBeInTheDocument()
+    expect(await screen.findByText('Dry all day.', {}, { timeout: 6000 })).toBeInTheDocument()
+    expect(screen.queryByText('Live')).not.toBeInTheDocument()
+    const n = calls.filter((c) => c.path.startsWith('/conversations/C1')).length
+    await new Promise((r) => setTimeout(r, 3500))
+    expect(calls.filter((c) => c.path.startsWith('/conversations/C1')).length).toBe(n)
+  }, 15_000)
+
   it('lists conversations with their filters from the URL', async () => {
     const calls = mockApi({ 'GET /conversations': { items: [{ ...conv, feedback: 2 }] }, 'GET /config/operator': { items: [] }, 'GET /config/source': { items: [] }, 'GET /feedback': { items: [] } })
     renderAt('/conversations?problems=true&state=open')

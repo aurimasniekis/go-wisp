@@ -265,6 +265,11 @@ func TestConversationsAndFeedback(t *testing.T) {
 		t.Errorf("sessions: %v", full["sessions"])
 	}
 	itemID := full["items"].([]any)[1].(map[string]any)["id"].(string)
+	first := full["items"].([]any)[0].(map[string]any)["id"].(string)
+	if st, _, after := c.do("GET", "/conversations/"+id+"?after="+first, nil); st != 200 || len(after["items"].([]any)) != 1 ||
+		after["items"].([]any)[0].(map[string]any)["id"] != itemID {
+		t.Errorf("after the first item: %d %v", st, after["items"])
+	}
 	if st, _, _ := c.do("POST", "/feedback", map[string]any{"conversation": id}); st != http.StatusUnprocessableEntity {
 		t.Errorf("empty feedback: %d", st)
 	}

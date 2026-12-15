@@ -22,6 +22,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- An open conversation's page follows it live: new items appear as they happen, with a Live badge; `GET /conversations/{id}` takes `after`.
 - `wisp config list|get|put|delete`: one setup resource at a time from the terminal, checked like the console's.
 - MCP server checks: wisp connects to each MCP server with its secrets and lists its tools (HTTP and SSE every
   5 minutes and after a change, stdio on request). The Health page lists every server, the MCP servers page shows

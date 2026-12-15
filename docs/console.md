@@ -291,6 +291,9 @@ system). Spoken audio belongs to the voice-line cache, not to conversations, so 
 - **Conversations:** a list, filterable by operator, source, origin, date, feedback and problems.
 - **Conversation page:** a timeline of every item, nested by span: messages, Front turns with their envelope and
   output, tasks, brain sessions with their thinking and tool calls, notes, and deliveries.
+- **Live:** while a conversation is open (not ended) its page shows a **Live** badge and, every 3 s while the tab
+  is visible, asks `GET /conversations/{id}?after=<item id>` for the newer items. It reaches back 10 s, since
+  items are written in batches, and drops the ones it has. It stops when the conversation ends.
 - **What the models were sent:** each Front session the conversation's turns ran in (a session spans many
   conversations, so the API returns them beside the items, as `sessions`) and each brain session, with the system
   prompt it was given behind a toggle. Envelopes, outputs, tool calls and raw records are highlighted

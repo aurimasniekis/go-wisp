@@ -4963,6 +4963,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Only the items after this item id (a live view's next poll)",
+            "explode": false,
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "description": "Only the items after this item id (a live view's next poll)",
+              "type": "string"
+            }
           }
         ],
         "responses": {
