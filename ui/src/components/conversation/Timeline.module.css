@@ -45,3 +45,55 @@
   border-left: 2px solid var(--mantine-color-default-border);
   padding-left: var(--mantine-spacing-sm);
 }
+
+.railBad {
+  border-left: 2px solid var(--mantine-color-urgent-6);
+  padding-left: var(--mantine-spacing-sm);
+}
+
+/* Prose (what people and models said) reads in the UI font; .pre is for code and records. */
+.prose {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  margin: 0;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A turn's or a session's outcome. */
+.result {
+  border-left: 3px solid var(--mantine-color-mcp-6);
+  background: var(--mantine-color-mcp-light);
+  border-radius: var(--mantine-radius-sm);
+  padding: 6px 10px;
+}
+
+.turn {
+  border-left: 2px solid var(--mantine-color-mcp-light);
+  padding-left: var(--mantine-spacing-sm);
+}
+
+.brainCard {
+  border-color: var(--mantine-color-mcp-light);
+}
+
+/* The per-item actions show on hover and focus, and on the item the page was opened on. */
+.actions {
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.item:hover .actions,
+.item:focus-within .actions,
+.focus .actions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .actions {
+    opacity: 1;
+  }
+}

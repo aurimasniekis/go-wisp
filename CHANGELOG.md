@@ -8,6 +8,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- The brain session page and the conversation view were hard to read. A brain session on the conversation page now starts closed to its purpose, numbers and last word. A turn shows its envelope behind a toggle, each tool call on one line with its arguments, status and duration, and its result in a box. Events and turns are in time order, prose is no longer in mono, times are 24-hour, and the Steps table no longer wraps or cuts its columns (with gaps over a minute marked). Also fixed: a finished session showed as "running" when a turn recorded its end, the brain's own notes were blank, and every restart added a "restored" line to each finished session.
 - A brain session reopened by a later wake read as ended (and could be listed twice) on the Brain page: its end is now its latest one, unless a wake came after it.
 - The `data.disk` health check warned all the time on a big home disk: it now wants a flat 10 GB free instead of 5% of the disk.
 - "Send it as a voice note" was forgotten when the result came minutes later, and the voice note boiled a menu down to prices in 40 words. The Front now marks the task with the form (`<task as="voice">`); the job's notes come back marked and must go out in that form. Content the operator asked for is read whole on voice, by name, with the names (dishes, places) kept in their original language inside English sentences, and the default Telegram voice note allows 200 words.

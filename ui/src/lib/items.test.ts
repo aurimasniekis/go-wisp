@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Item } from '@/api/client'
-import { describe as describeItem, toolName } from './items'
+import { describe as describeItem, noteOf, toolName } from './items'
 
 const item = (type: string, data: unknown, extra: Partial<Item> = {}): Item => ({ id: 'x', ts: '', trace: 't', actor: { kind: 'front' }, type, data, ...extra })
 
@@ -41,5 +41,15 @@ describe('items', () => {
   })
   it('falls back to the type', () => {
     expect(describeItem(item('something.new', null)).title).toBe('something.new')
+  })
+})
+
+describe('noteOf', () => {
+  it('reads the note the brain wrote (Go keys) and the one the Front was handed', () => {
+    const mine = { id: 'i1', ts: '2026-01-01T00:00:00Z', trace: 'op', actor: { kind: 'brain' }, type: 'brain.note', data: { ID: 'n-1', Kind: 'tell', Text: 'Liked it.', Content: 'DANCE' } }
+    const theirs = { ...mine, id: 'i2', data: { id: 'n-1', short: 'n1', kind: 'tell', urgency: 'normal', text: 'Liked it.' } }
+    expect(noteOf(mine)).toMatchObject({ text: 'Liked it.', kind: 'tell', content: 'DANCE', written: true })
+    expect(describeItem(mine).title).toBe('Note written (tell)')
+    expect(describeItem(theirs).title).toBe('Note to the Front (tell, normal)')
   })
 })

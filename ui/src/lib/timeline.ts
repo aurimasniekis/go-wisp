@@ -92,6 +92,9 @@ export function buildTimeline(items: Item[], sessions: Item[] = []): Entry[] {
     const span = it.span ?? ''
     if (span && brainSpans.has(span)) {
       const t = thread(it.thread || brainSpans.get(span) || '', it)
+      // The session's start and end belong to it, even when a turn recorded them.
+      if (it.type === 'brain.end') { t.end = it; continue }
+      if (it.type === 'brain.session') { t.session = it; continue }
       let bt = t.turns.find((x) => x.span === span)
       if (!bt) {
         bt = { span, thinking: [], tools: [], notes: [], problems: [], other: [] }

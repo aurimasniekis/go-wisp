@@ -136,7 +136,7 @@ describe('playground', () => {
     expect(await within(chat).findByText('remind Sam at 17:00')).toBeInTheDocument()
     const lines = within(chat).getAllByText(/remind me at five|Sure\.|remind Sam at 17:00|Reminder set\./).map((n) => n.textContent)
     expect(lines).toEqual(['remind me at five', 'Sure.', 'remind Sam at 17:00', 'Reminder set.'])
-    expect(within(chat).getByText(/Brain · Brain note/)).toBeInTheDocument()
+    expect(within(chat).getByText(/Brain · Note to the Front/)).toBeInTheDocument()
     es.emit('playground', { seq: 3, at: '2026-01-01T10:02:00Z', kind: 'system', cause: 'setup', note: 'the setup changed: clear the playground to use it',
       problems: [], tasks: [], deliveries: [] })
     expect(await within(chat).findByText('The setup changed: clear the playground to use it')).toBeInTheDocument()

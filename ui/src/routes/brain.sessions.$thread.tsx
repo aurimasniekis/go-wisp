@@ -77,7 +77,7 @@ function SessionPage() {
                   data={[{ value: 'steps', label: 'Steps' }, { value: 'turns', label: 'Turns in full' }]} />
               </Group>
               {view === 'steps' ? <Steps items={d.items} started={s.started_at} /> : entries.map((e) =>
-                e.kind === 'brain' ? <BrainThreadCard key={e.thread} thread={e} />
+                e.kind === 'brain' ? <BrainThreadCard key={e.thread} thread={e} open />
                   : e.kind === 'item' ? <Card key={e.item.id} p="xs"><Line item={e.item} /></Card> : null,
               )}
             </Stack>
@@ -246,6 +246,23 @@ function stepAt(i: Item): number {
   return Number.isNaN(at) ? Date.parse(i.ts) : at
 }
 
+/** A step's second line: what a tool was given and gave back, what woke a turn, or the item's text. */
+function stepText(i: Item, text?: string): string | undefined {
+  const d = dataOf(i)
+  if (i.type === 'brain.turn') {
+    const n = Array.isArray(d.wakes) ? d.wakes.length : 0
+    return `${n} wake${n === 1 ? '' : 's'}${d.resumed ? ' · resumed its claude session' : ''}`
+  }
+  if (i.type === 'brain.tool_call') {
+    const input = d.input && typeof d.input === 'object' && Object.keys(d.input).length ? JSON.stringify(d.input) : ''
+    const out = str(d.output)
+    return [input, out && `→ ${out}`].filter(Boolean).join('  ') || undefined
+  }
+  return text
+}
+
+const nowrap = { whiteSpace: 'nowrap', width: '1%' } as const
+
 /** Every step of the session in order: when, how long after the start, what, how long it took. */
 function Steps({ items, started }: { items: Item[]; started: string }) {
   const t0 = Date.parse(started)
@@ -254,32 +271,45 @@ function Steps({ items, started }: { items: Item[]; started: string }) {
   if (steps.length === 0) return <Text size="sm" c="dimmed">No steps recorded.</Text>
   return (
     <Card p={0}>
-      <Table.ScrollContainer minWidth={640}>
-        <Table verticalSpacing={4} highlightOnHover>
+      <Table.ScrollContainer minWidth={720}>
+        <Table verticalSpacing="xs" horizontalSpacing="sm" highlightOnHover>
           <Table.Thead>
-            <Table.Tr><Table.Th w={80}>Time</Table.Th><Table.Th w={70}>After</Table.Th><Table.Th w={90}>Step</Table.Th><Table.Th>What</Table.Th><Table.Th w={80}>Took</Table.Th></Table.Tr>
+            <Table.Tr>
+              <Table.Th style={nowrap}>Time</Table.Th>
+              <Table.Th style={nowrap}>After</Table.Th>
+              <Table.Th style={nowrap}>Step</Table.Th>
+              <Table.Th>What</Table.Th>
+              <Table.Th style={{ ...nowrap, textAlign: 'right' }}>Took</Table.Th>
+            </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
-            {steps.map(({ i, at }) => {
+            {steps.map(({ i, at }, n) => {
+              const gap = n > 0 ? at - steps[n - 1].at : 0
               const k = KIND[i.type] ?? { label: i.type, color: 'gray' }
               const { title, text } = describe(i)
+              const more = stepText(i, text)
               const ms = took(i)
               const bad = failed(i)
               const shown = open === i.id
               return [
-                <Table.Tr key={i.id} id={`step-${i.id}`} style={{ cursor: 'pointer' }} onClick={() => setOpen(shown ? null : i.id)}>
-                  <Table.Td><Tooltip label={fmtDateTime(at)}><Text size="xs" className="mono">{fmtTime(at)}</Text></Tooltip></Table.Td>
-                  <Table.Td><Text size="xs" c="dimmed">+{fmtMs(Math.max(0, at - t0))}</Text></Table.Td>
-                  <Table.Td><Badge size="xs" variant="light" color={bad ? 'urgent' : k.color}>{k.label}</Badge></Table.Td>
-                  <Table.Td>
-                    <Text size="xs" fw={500} c={bad ? 'urgent.4' : undefined} lineClamp={1}>{title}</Text>
-                    {text && <Text size="xs" c="dimmed" lineClamp={shown ? undefined : 1}>{text}</Text>}
+                gap >= 60_000 && (
+                  <Table.Tr key={`${i.id}-gap`}>
+                    <Table.Td colSpan={5} py={4}><Text size="xs" c="dimmed" ta="center">— {fmtMs(gap)} later —</Text></Table.Td>
+                  </Table.Tr>
+                ),
+                <Table.Tr key={i.id} id={`step-${i.id}`} bg={i.type === 'brain.turn' ? 'var(--mantine-color-default-hover)' : undefined} style={{ cursor: 'pointer', verticalAlign: 'top' }} onClick={() => setOpen(shown ? null : i.id)} aria-expanded={shown}>
+                  <Table.Td style={nowrap}><Tooltip label={fmtDateTime(at)}><Text size="xs" className="mono">{fmtTime(at)}</Text></Tooltip></Table.Td>
+                  <Table.Td style={nowrap}><Text size="xs" c="dimmed">+{fmtMs(Math.max(0, at - t0))}</Text></Table.Td>
+                  <Table.Td style={nowrap}><Badge size="sm" variant="light" color={bad ? 'urgent' : k.color}>{k.label}</Badge></Table.Td>
+                  <Table.Td style={{ minWidth: 0 }}>
+                    <Text size="sm" fw={500} c={bad ? 'urgent.4' : undefined} lineClamp={shown ? undefined : 1}>{title}</Text>
+                    {more && <Text size="xs" c="dimmed" mt={2} lineClamp={shown ? undefined : 2} style={{ overflowWrap: 'anywhere' }}>{more}</Text>}
                   </Table.Td>
-                  <Table.Td><Text size="xs">{ms !== undefined ? fmtMs(ms) : ''}</Text></Table.Td>
+                  <Table.Td style={{ ...nowrap, textAlign: 'right' }}><Text size="xs" fw={ms !== undefined && ms >= 5000 ? 600 : undefined}>{ms !== undefined ? fmtMs(ms) : ''}</Text></Table.Td>
                 </Table.Tr>,
                 shown && (
                   <Table.Tr key={`${i.id}-open`}>
-                    <Table.Td colSpan={5}><Line item={i} /></Table.Td>
+                    <Table.Td colSpan={5} px="md" py="sm" bg="var(--mantine-color-default-hover)"><Line item={i} /></Table.Td>
                   </Table.Tr>
                 ),
               ]
@@ -287,7 +317,7 @@ function Steps({ items, started }: { items: Item[]; started: string }) {
           </Table.Tbody>
         </Table>
       </Table.ScrollContainer>
-      {steps.length > 0 && <Text size="xs" c="dimmed" p="xs">Click a step for its full record. {steps.length} steps.</Text>}
+      <Text size="xs" c="dimmed" p="sm">{steps.length} steps. Click one for its full record.</Text>
     </Card>
   )
 }

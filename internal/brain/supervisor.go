@@ -265,7 +265,11 @@ func (s *Supervisor) restore() error {
 		}
 		s.sessions[ss.thread] = ss
 		s.order = append(s.order, ss.thread)
-		s.emit(ss, "brain.restored", map[string]any{"state": ss.state, "claude_id": ss.claudeID, "interrupted": v.Interrupted, "workers": v.Workers})
+		// A finished session is loaded only to be reopened by a later wake:
+		// saying so on every restart would only fill its record.
+		if !ss.finished || v.Interrupted || len(v.Workers) > 0 {
+			s.emit(ss, "brain.restored", map[string]any{"state": ss.state, "claude_id": ss.claudeID, "interrupted": v.Interrupted, "workers": v.Workers})
+		}
 		var why []string
 		if v.Interrupted {
 			why = append(why, "Wisp restarted while your last turn ran, so it was cut short: check what was done before you go on.")

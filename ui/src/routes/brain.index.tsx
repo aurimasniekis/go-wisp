@@ -11,7 +11,7 @@ import { PageHeader } from '@/components/PageHeader'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { PulseWorld } from '@/components/PulseWorld'
 import { toolName } from '@/lib/items'
-import { fmtAgo, fmtCost, fmtDateTime, fmtMs, fmtTime, shortId } from '@/lib/format'
+import { fmtAgo, fmtCost, fmtDateTime, fmtMs, shortId } from '@/lib/format'
 import { notifyOk } from '@/lib/notify'
 
 export const Route = createFileRoute('/brain/')({ component: Brain })
@@ -153,11 +153,11 @@ function Schedule({ brains }: { brains: Schemas['LiveBrain'][] }) {
           <Table.Tbody>
             {planned.map((p, i) => (
               <Table.Tr key={i}>
-                <Table.Td w={150}>
+                <Table.Td style={{ whiteSpace: 'nowrap', width: '1%' }}>
                   <Tooltip label={fmtDateTime(p.at)}><Text size="sm" fw={500}>{fmtWhen(p.at)}</Text></Tooltip>
                   {p.repeat && <Text size="xs" c="dimmed" className="mono">{p.repeat}</Text>}
                 </Table.Td>
-                <Table.Td w={90}><Badge size="xs" variant="light" color={p.kind === 'routine' ? 'mcp' : p.kind === 'question' ? 'time' : 'location'}>{p.kind}</Badge></Table.Td>
+                <Table.Td style={{ width: '1%' }}><Badge size="xs" variant="light" color={p.kind === 'routine' ? 'mcp' : p.kind === 'question' ? 'time' : 'location'}>{p.kind}</Badge></Table.Td>
                 <Table.Td>
                   {p.thread
                     ? <AnchorLink size="sm" to="/brain/sessions/$thread" params={{ thread: p.thread }} lineClamp={1}>{p.label}</AnchorLink>
@@ -196,10 +196,11 @@ function Schedule({ brains }: { brains: Schemas['LiveBrain'][] }) {
 export function fmtWhen(at: number, now = Date.now()): string {
   const day = (x: number) => { const d = new Date(x); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() }
   const days = Math.round((day(at) - day(now)) / 86_400_000)
-  if (days === 0) return `today ${fmtTime(at)}`
-  if (days === 1) return `tomorrow ${fmtTime(at)}`
-  if (days === -1) return `yesterday ${fmtTime(at)}`
-  return fmtDateTime(at)
+  const time = new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  if (days === 0) return `today ${time}`
+  if (days === 1) return `tomorrow ${time}`
+  if (days === -1) return `yesterday ${time}`
+  return `${new Date(at).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} ${time}`
 }
 
 const stateColor = (s: string) => (s === 'active' ? 'location' : s === 'waiting' ? 'time' : s === 'failed' ? 'urgent' : 'gray')

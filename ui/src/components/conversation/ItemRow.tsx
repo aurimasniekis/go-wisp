@@ -34,13 +34,15 @@ export function ItemRow({ item, children, compact }: { item: Item; children: Rea
         <Box style={{ flex: 1, minWidth: 0 }}>{children}</Box>
         <Group gap={2} wrap="nowrap">
           {mine.length > 0 && <Badge size="xs" color="time" variant="light">{mine.length}</Badge>}
-          <Tooltip label={fmtDateTime(item.ts)}><Text size="xs" c="dimmed" className="mono">{fmtTime(item.ts)}</Text></Tooltip>
-          <Tooltip label="Feedback on this item">
-            <ActionIcon size="sm" aria-label={`Feedback on ${item.type} ${item.id}`} onClick={() => comment(item.id)}><IconMessagePlus size={14} /></ActionIcon>
-          </Tooltip>
-          <Tooltip label={raw ? 'Hide the raw record' : 'Show the raw record'}>
-            <ActionIcon size="sm" aria-label={`Raw record of ${item.type} ${item.id}`} aria-expanded={raw} onClick={() => setRaw((r) => !r)}><IconBraces size={14} /></ActionIcon>
-          </Tooltip>
+          <Tooltip label={fmtDateTime(item.ts)}><Text size="xs" c="dimmed" className={`mono ${classes.num}`}>{fmtTime(item.ts)}</Text></Tooltip>
+          <Group gap={2} wrap="nowrap" className={raw ? undefined : classes.actions}>
+            <Tooltip label="Feedback on this item">
+              <ActionIcon size="sm" aria-label={`Feedback on ${item.type} ${item.id}`} onClick={() => comment(item.id)}><IconMessagePlus size={14} /></ActionIcon>
+            </Tooltip>
+            <Tooltip label={raw ? 'Hide the raw record' : 'Show the raw record'}>
+              <ActionIcon size="sm" aria-label={`Raw record of ${item.type} ${item.id}`} aria-expanded={raw} onClick={() => setRaw((r) => !r)}><IconBraces size={14} /></ActionIcon>
+            </Tooltip>
+          </Group>
         </Group>
       </Group>
       <Collapse in={raw}>{raw && <Box mt={4}><RawData item={item} /></Box>}</Collapse>

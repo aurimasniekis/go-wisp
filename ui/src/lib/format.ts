@@ -1,7 +1,7 @@
 /** Display formatting: times in the browser's zone, costs and durations. */
 
-const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-const timeOnly = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
+const timeOnly = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
 
 function parse(v: string | number | Date | undefined | null): Date | undefined {

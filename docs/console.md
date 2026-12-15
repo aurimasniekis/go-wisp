@@ -303,6 +303,14 @@ system). Spoken audio belongs to the voice-line cache, not to conversations, so 
 - **Conversations:** a list, filterable by operator, source, origin, date, feedback and problems.
 - **Conversation page:** a timeline of every item, nested by span: messages, Front turns with their envelope and
   output, tasks, brain sessions with their thinking and tool calls, notes, and deliveries.
+  - A brain session starts closed, as its purpose, state, numbers (turns, tool calls, time, cost) and last word,
+    with a link to its page on the Brain page; open, it shows how it started on one line, then its turns, wakes,
+    notes and problems in the order they happened (restores in a row as one line).
+  - A turn shows its time, duration, cost and tool calls; its envelope behind a toggle; each tool call on one line
+    with its arguments, an error badge and its duration (a failed one opens with its input and output); and its
+    result in a box.
+  - Prose reads in the UI font, code and records in mono; problems are alerts; times are 24-hour; an item's
+    feedback and raw-record buttons show on hover or focus.
 - **Live:** while a conversation is open (not ended) its page shows a **Live** badge and, every 3 s while the tab
   is visible, asks `GET /conversations/{id}?after=<item id>` for the newer items. It reaches back 10 s, since
   items are written in batches, and drops the ones it has. It stops when the conversation ends.

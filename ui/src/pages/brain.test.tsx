@@ -124,5 +124,8 @@ describe('brain session page', () => {
     fireEvent.click(screen.getByText('remind me when I leave'))
     fireEvent.click(screen.getByText('Turns in full'))
     expect(await screen.findByText('Turn 1')).toBeInTheDocument()
+    expect(screen.getByText(/Envelope · 0 wakes/)).toBeInTheDocument()
+    // The failed tool call opens on its own, with its input and output.
+    expect(screen.getAllByText('Output').length).toBe(1)
   })
 })

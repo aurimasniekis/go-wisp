@@ -7,13 +7,26 @@ import { dataOf, str } from './timeline'
  * A one-line title and an optional text for any item, for the timeline's compact rows; `lang` highlights the text (the
  * Front's and the brain's envelopes and outputs are tag-shaped).
  */
+/**
+ * A brain.note item's note. The brain records the note it wrote as its Go struct (Text, Kind, ID); the Front records
+ * the note it was handed (text, kind, short) when the turn's notes reach it.
+ */
+export function noteOf(it: Item): { text: string; kind: string; urgency: string; content: string; via: string; written: boolean } {
+  const d = dataOf(it)
+  const pick = (k: string) => str(d[k]) || str(d[k[0].toUpperCase() + k.slice(1)])
+  return { text: pick('text'), kind: pick('kind'), urgency: pick('urgency'), content: pick('content'), via: pick('via'), written: 'ID' in d || 'Text' in d }
+}
+
 export function describe(it: Item): { title: string; text?: string; lang?: CodeLang } {
   const d = dataOf(it)
   switch (it.type) {
     case 'operator.message':
       return { title: `Operator on ${it.source || 'a source'}`, text: str(d.text) }
-    case 'brain.note':
-      return { title: `Brain note${d.kind ? ` (${str(d.kind)}${d.urgency ? `, ${str(d.urgency)}` : ''})` : ''}`, text: d.content ? `${str(d.text)}\n\n${str(d.content)}` : str(d.text) }
+    case 'brain.note': {
+      const n = noteOf(it)
+      const how = n.kind ? ` (${n.kind}${n.urgency ? `, ${n.urgency}` : ''})` : ''
+      return { title: n.written ? `Note written${how}` : `Note to the Front${how}`, text: n.content ? `${n.text}\n\n${n.content}` : n.text }
+    }
     case 'speech.heard':
       return { title: `Heard${d.simulated ? ' (simulated)' : ''}${d.provider && !d.simulated ? ` · ${str(d.provider)}` : ''}${typeof d.took_ms === 'number' ? ` · ${fmtMs(d.took_ms)}` : ''}`, text: str(d.text) }
     case 'speech.spoken':

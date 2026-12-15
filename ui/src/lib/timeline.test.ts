@@ -74,6 +74,19 @@ describe('buildTimeline', () => {
     expect((tl[0] as FrontTurn).notices).toHaveLength(1)
   })
 
+  it('gives a session its end when a turn recorded it', () => {
+    n = 0
+    const items = [
+      item('brain.session', { thread: 'T' }),
+      item('brain.turn', { span: 'B', thread: 'T' }),
+      item('brain.turn_end', { span: 'B', thread: 'T' }),
+      item('brain.end', { span: 'B', thread: 'T' }),
+    ]
+    const t = buildTimeline(items)[0] as BrainThread
+    expect(t.end?.type).toBe('brain.end')
+    expect(t.turns[0].other).toEqual([])
+  })
+
   it('flags problems', () => {
     expect(isProblem(item('front.problem'))).toBe(true)
     expect(isProblem(item('brain.tool_call', { data: { is_error: true } }))).toBe(true)
