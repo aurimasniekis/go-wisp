@@ -103,7 +103,9 @@ func healthChecks(conn *store.DB, dataDir string, h *voice.Holder) []health.Chec
 	return []health.Check{
 		{Name: "db", Required: true, Func: func(ctx context.Context) error { return conn.Read().PingContext(ctx) }},
 		health.DirWritable("data.writable", dataDir),
-		health.DiskSpace("data.disk", dataDir, 1<<30, 5),
+		// A flat 10 GB, not a share of the disk: on a big, busy home disk 5% is
+		// tens of GB and warns all the time.
+		health.DiskSpace("data.disk", dataDir, 10_000_000_000, 0),
 		side("voice.tts", func(s voice.Status) voice.Side { return s.TTS }),
 		side("voice.stt", func(s voice.Status) voice.Side { return s.STT }),
 	}
