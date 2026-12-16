@@ -148,6 +148,10 @@ reason). Operators that could not be found are listed on the console page.
   reply has played, plus 0.8 s, with the reason "the assistant hung up". A call that fails
   to connect becomes a problem item.
 - **Files** (photos, documents, audio, video, animations): see [Files](#files).
+- **Long texts** over Telegram's limit (4096 UTF-16 units) go out in pieces of at most 4000, cut at a paragraph,
+  line or word break; each piece has its own `telegram.message` item (`part`, `parts`). TDLib queues a message
+  and sends it after; one it then fails to send is logged and recorded as a `telegram.problem` ("not sent", with
+  Telegram's error), since its `telegram.message` was recorded when it was queued.
 - **Voice notes** in are transcribed and passed on as `telegram_voice` messages; out they are spoken and sent
   as voice notes ([voice.md](voice.md#voice-notes)). One that can't be heard is answered in the chat, with a
   `telegram.problem` item; one that can't be spoken goes to `telegram_chat` instead.

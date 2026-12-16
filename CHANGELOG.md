@@ -8,6 +8,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- Telegram: a text over Telegram's 4096-character limit is sent in pieces, cut at paragraph, line or word breaks, instead of being lost. A message TDLib accepted but then failed to send is logged and recorded as a `telegram.problem` ("not sent") instead of passing as sent.
 - A Pulse state that has ended (expired or cleared) is no longer active in the status rules when it keeps a value (`me.at_work` keeps `{"place": null}`, an iPhone driving state `{"driving": false}`): `state(name).active` is Pulse's own flag, not guessed from the value.
 - A live transcript's recorded time ran from when the call's recognizer opened (136 s by the end of a call), because ElevenLabs sends no speech-start event; it now runs from the first partial words, with the end-of-turn wait (`commit_ms`) recorded too.
 - The Pulse feed reads states with one plain consumer, left to expire, instead of an ordered one: every start used to try to delete consumers, which Pulse's credentials may not, and NATS logged a permission violation each time. NATS's asynchronous errors and the subscription's own trouble (missed heartbeats) now go to the log, labelled as such.

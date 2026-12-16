@@ -810,3 +810,58 @@ func TestVoiceNotes(t *testing.T) {
 		t.Error("no voice note item")
 	}
 }
+
+// TestLongTextAndFailedSend: a text over Telegram's limit goes out in
+// pieces, and a message TDLib later fails to send is recorded as a problem.
+func TestLongTextAndFailedSend(t *testing.T) {
+	f := newGateway(t, voiceFor(t, ttsOnly(), &speechtest.Synthesizer{}, nil))
+	ctx := t.Context()
+	op := f.a.Operators()[0]
+	para := strings.Repeat("Šaltibarščiai 4,50 €; cepelinai 6,90 €. ", 40) // ~1600 characters
+	long := para + "\n\n" + para + "\n\n" + para + "\n\n" + para
+	if err := f.g.Deliver(ctx, op, front.Delivery{Kind: front.KindSend, Target: SourceChat, Text: long}, "t1"); err != nil {
+		t.Fatal(err)
+	}
+	sent := f.client.snapshot().sent
+	if len(sent) < 2 {
+		t.Fatalf("sent %d pieces of a %d-character text", len(sent), len([]rune(long)))
+	}
+	var total int
+	for _, s := range sent {
+		if units(s) > maxTextUnits || strings.HasPrefix(s, " ") || strings.HasSuffix(s, " ") {
+			t.Fatalf("piece of %d units: %q…", units(s), s[:40])
+		}
+		total += len([]rune(s))
+	}
+	if total < len([]rune(long))-10 {
+		t.Fatalf("pieces hold %d of %d characters", total, len([]rune(long)))
+	}
+	parts := f.a.itemsOf("telegram.message")
+	if len(parts) != len(sent) || data(parts[0])["parts"] != len(sent) {
+		t.Fatalf("items %+v", parts)
+	}
+
+	// TDLib confirms the first and fails the second.
+	f.g.Handle(ctx, update("updateMessageSendSucceeded", map[string]any{"old_message_id": 1, "message": map[string]any{"id": 501}}))
+	f.g.Handle(ctx, update("updateMessageSendFailed", map[string]any{"old_message_id": 2, "message": map[string]any{"id": 2},
+		"error": map[string]any{"@type": "error", "code": 400, "message": "MESSAGE_TOO_LONG"}}))
+	f.g.Handle(ctx, update("updateMessageSendFailed", map[string]any{"old_message_id": 99, "error": map[string]any{"code": 400, "message": "x"}}))
+	probs := f.a.itemsOf("telegram.problem")
+	if len(probs) != 1 || data(probs[0])["error"] != "MESSAGE_TOO_LONG" || data(probs[0])["problem"] != "not sent" || probs[0].Span != "t1" {
+		t.Fatalf("problems %+v", probs)
+	}
+}
+
+func TestSplitText(t *testing.T) {
+	if got := splitText("short", 10); len(got) != 1 || got[0] != "short" {
+		t.Fatalf("short: %q", got)
+	}
+	got := splitText("one two\n\nthree four five six", 12)
+	if len(got) != 3 || got[0] != "one two" || got[1] != "three four" || got[2] != "five six" {
+		t.Fatalf("split %q", got)
+	}
+	// No break at all: cut anyway, emoji (two UTF-16 units) counted as two.
+	if got := splitText(strings.Repeat("😀", 5), 4); len(got) != 3 || got[0] != "😀😀" {
+		t.Fatalf("emoji %q", got)
+	}
+}

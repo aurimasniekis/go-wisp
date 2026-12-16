@@ -85,7 +85,15 @@ type Gateway struct {
 	inboxes map[string]chan func()
 	calls   map[int32]*call
 	byOp    map[string]*call // the operator's current call
+	// sending: messages TDLib has queued and not yet confirmed or failed,
+	// by their temporary id.
+	sending map[int64]queued
 	closed  bool
+}
+
+// queued is a sent message waiting for TDLib's verdict.
+type queued struct {
+	op, turn, source, kind string
 }
 
 // NewGateway returns a Gateway; Resolve finds the operators' accounts.
@@ -97,7 +105,7 @@ func NewGateway(cfg GatewayConfig) *Gateway {
 		cfg.Now = time.Now
 	}
 	return &Gateway{cfg: cfg, byUser: map[int64]persona.Operator{}, userOf: map[string]int64{}, allowed: map[int64]bool{},
-		inboxes: map[string]chan func(){}, calls: map[int32]*call{}, byOp: map[string]*call{}}
+		inboxes: map[string]chan func(){}, calls: map[int32]*call{}, byOp: map[string]*call{}, sending: map[int64]queued{}}
 }
 
 // Channel is the sources' channel the gateway serves.
@@ -205,6 +213,8 @@ func (g *Gateway) Handle(ctx context.Context, u td.Update) {
 		if c, ok := td.CallOf(u); ok {
 			g.callUpdate(ctx, c)
 		}
+	case "updateMessageSendSucceeded", "updateMessageSendFailed":
+		g.sent(u)
 	case "updateNewCallSignalingData":
 		if s, ok := td.CallSignalOf(u); ok {
 			g.mu.Lock()
@@ -590,13 +600,72 @@ func (g *Gateway) send(ctx context.Context, op persona.Operator, source, turn, t
 	if !ok {
 		return ErrNotResolved
 	}
-	id, err := g.cfg.Client.SendText(ctx, user, text)
-	if err != nil {
-		return err
+	parts := splitText(text, maxTextUnits)
+	for i, part := range parts {
+		id, err := g.cfg.Client.SendText(ctx, user, part)
+		if err != nil {
+			return err
+		}
+		g.queued(id, queued{op: op.ID, turn: turn, source: source, kind: "text"})
+		data := map[string]any{"direction": "out", "kind": "text", "message": id, "chars": len([]rune(part))}
+		if len(parts) > 1 {
+			data["part"], data["parts"] = i+1, len(parts)
+		}
+		g.emit(op.ID, turn, source, "telegram.message", data)
 	}
-	g.emit(op.ID, turn, source, "telegram.message", map[string]any{"direction": "out", "kind": "text", "message": id,
-		"chars": len([]rune(text))})
 	return nil
+}
+
+// queued notes a message TDLib has accepted, to report it if sending it
+// fails later.
+func (g *Gateway) queued(id int64, q queued) {
+	if id == 0 {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.sending) >= maxSending { // verdicts that never came: forget them
+		clear(g.sending)
+	}
+	g.sending[id] = q
+}
+
+// maxSending bounds the messages waiting for TDLib's verdict.
+const maxSending = 1000
+
+// sendResult is updateMessageSendSucceeded or updateMessageSendFailed.
+type sendResult struct {
+	OldID td.Int64 `json:"old_message_id"`
+	Error *struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+	ErrorCode    int    `json:"error_code"`    // older TDLib
+	ErrorMessage string `json:"error_message"` // older TDLib
+}
+
+// sent takes TDLib's verdict on a queued message: a failure is logged and
+// recorded (telegram.problem), since the message was recorded as sent when
+// it was queued.
+func (g *Gateway) sent(u td.Update) {
+	var r sendResult
+	if err := json.Unmarshal(u.Raw, &r); err != nil {
+		return
+	}
+	g.mu.Lock()
+	q, ok := g.sending[int64(r.OldID)]
+	delete(g.sending, int64(r.OldID))
+	g.mu.Unlock()
+	if !ok || u.Type != "updateMessageSendFailed" {
+		return
+	}
+	code, msg := r.ErrorCode, r.ErrorMessage
+	if r.Error != nil {
+		code, msg = r.Error.Code, r.Error.Message
+	}
+	g.cfg.Log.Warn("telegram: a message was not sent", "operator", q.op, "kind", q.kind, "message", int64(r.OldID), "code", code, "err", msg)
+	g.emit(q.op, q.turn, q.source, "telegram.problem", map[string]any{"problem": "not sent", "kind": q.kind,
+		"message": int64(r.OldID), "code": code, "error": msg})
 }
 
 // Telegram's limits for a file sent: a photo's size (larger ones go as
