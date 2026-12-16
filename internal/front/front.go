@@ -133,6 +133,10 @@ type Task struct {
 	Thread string
 	New    bool
 	Text   string
+	// Said is what the operator wrote or said, word for word, when the task
+	// answers their message: Text is the Front's own words for it, which
+	// can lose a name ("ilunch" read as "lunch").
+	Said string
 }
 
 // Output is what a turn produced. Delivering and running tasks belong to
@@ -915,6 +919,9 @@ func (f *Front) apply(t *turn, b Block, out *Output) {
 		data["why"] = b.Why
 	case KindTask:
 		task := Task{Re: ext, Text: b.Text}
+		if isMsg {
+			task.Said = msg.Text
+		}
 		if b.Thread != "" {
 			task.Thread = f.threadJob[b.Thread]
 		} else {

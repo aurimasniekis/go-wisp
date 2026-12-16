@@ -33,9 +33,11 @@ type Wake struct {
 	// Thread names the session it belongs to; empty lets the router decide.
 	Thread string `json:"thread,omitempty"`
 	// Subject is an event's subject or a state's name.
-	Subject string         `json:"subject,omitempty"`
-	Text    string         `json:"text,omitempty"`
-	Data    map[string]any `json:"data,omitempty"`
+	Subject string `json:"subject,omitempty"`
+	Text    string `json:"text,omitempty"`
+	// Said is the operator's own words behind a Front wake (front.Task.Said).
+	Said string         `json:"said,omitempty"`
+	Data map[string]any `json:"data,omitempty"`
 	// Ref is what caused it: a subscription, watch, timer or routine id.
 	Ref string `json:"ref,omitempty"`
 	// Note is the note that subscription, watch or timer carried.

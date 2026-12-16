@@ -425,6 +425,9 @@ func TestTaskAs(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := out.Tasks[0].Thread
+	if out.Tasks[0].Said != "send me the menu as a voice message" {
+		t.Errorf("the task does not carry the operator's words: %+v", out.Tasks[0])
+	}
 	out, err = f.Handle(t.Context(), front.Input{Notes: []front.Note{{ID: "p1", Thread: job, Kind: front.NoteTell, Text: "The menu.", Content: "cepelinai", At: at}}})
 	if err != nil {
 		t.Fatal(err)

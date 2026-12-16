@@ -57,6 +57,9 @@ func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
 			}
 		}
 		b.WriteString(escBody.Replace(body))
+		if w.Said != "" && w.Said != w.Text {
+			fmt.Fprintf(&b, "\n<said>%s</said>", escBody.Replace(w.Said))
+		}
 		b.WriteString("</wake>\n")
 	}
 	b.WriteString("</wakes>\n")

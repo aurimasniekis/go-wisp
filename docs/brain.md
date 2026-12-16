@@ -253,6 +253,10 @@ The Front hands the brain a `front.Task`:
 - a new job, with `new`, in plain words;
 - or an answer or a change for a job, with its `thread`.
 
+When the task answers the operator's message, it also carries `said`: the message word for word. The Front's text
+is its own words and can lose a name (lowercase "ilunch" read as lunch, not iLunch), so the wake shows both, the
+operator's in `<said>`, and the prompt says names and details there win.
+
 ## Joining the Front
 
 The hub (`internal/hub`) holds one operator's Front and brain:

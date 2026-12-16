@@ -253,7 +253,7 @@ func TestTaskTellFinish(t *testing.T) {
 		call("brain", "note", map[string]any{"kind": "tell", "text": "Reminder set for 6 pm."})
 		call("brain", "finish", map[string]any{"summary": "done"})
 	})
-	r.task(t, front.Task{Thread: "J1", New: true, Text: "remind me to buy milk at 6"})
+	r.task(t, front.Task{Thread: "J1", New: true, Text: "remind me to buy milk at 6", Said: "remind me 2 buy milk at 6 <pls>"})
 	if n := r.Notes(); len(n) != 1 || n[0].Kind != front.NoteTell || n[0].Thread != "J1" || n[0].Urgency != UrgencyNormal {
 		t.Fatalf("notes = %+v", n)
 	}
@@ -264,6 +264,10 @@ func TestTaskTellFinish(t *testing.T) {
 	// The envelope is in the operator's zone.
 	if env := r.eng.turns["J1"][0]; !strings.Contains(env, `<turn now="Mon 2026-12-14 08:00" zone="Europe/Vilnius">`) {
 		t.Fatalf("envelope: %s", env)
+	}
+	// The operator's own words go with the task, escaped.
+	if env := r.eng.turns["J1"][0]; !strings.Contains(env, "remind me to buy milk at 6\n<said>remind me 2 buy milk at 6 &lt;pls&gt;</said></wake>") {
+		t.Fatalf("envelope without the operator's words: %s", env)
 	}
 }
 

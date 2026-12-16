@@ -8,6 +8,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- The brain sees the operator's own words with a task (`<said>` in the wake), not only the Front's rewording, which could lose a name: "check ilunch menu" became a task about lunch menus in general, not iLunch's.
 - Telegram: a text over Telegram's 4096-character limit is sent in pieces, cut at paragraph, line or word breaks, instead of being lost. A message TDLib accepted but then failed to send is logged and recorded as a `telegram.problem` ("not sent") instead of passing as sent.
 - A Pulse state that has ended (expired or cleared) is no longer active in the status rules when it keeps a value (`me.at_work` keeps `{"place": null}`, an iPhone driving state `{"driving": false}`): `state(name).active` is Pulse's own flag, not guessed from the value.
 - A live transcript's recorded time ran from when the call's recognizer opened (136 s by the end of a call), because ElevenLabs sends no speech-start event; it now runs from the first partial words, with the end-of-turn wait (`commit_ms`) recorded too.

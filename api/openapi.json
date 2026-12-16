@@ -703,6 +703,9 @@
           "ref": {
             "type": "string"
           },
+          "said": {
+            "type": "string"
+          },
           "subject": {
             "type": "string"
           },
