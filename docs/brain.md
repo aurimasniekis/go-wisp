@@ -422,6 +422,11 @@ A routine has exactly one trigger: `cron` (in the operator's zone), `subject` (w
 `state` (with a `cond`). `make brain-image` builds the image from `docker/brain.Dockerfile`: Alpine, Claude
 Code, git, curl, jq and ripgrep, running as an unprivileged user in `/work`.
 
+Each live assistant (and each playground run with a brain) starts one container, removed when it stops or wisp
+shuts down (Ctrl-C or SIGTERM). Containers carry the label `wisp.brain.owner=<database path>`; a wisp starting
+removes the ones its database's earlier run left behind (a crash, a kill -9). Containers of another database's wisp
+are left alone.
+
 ## Workers
 
 With workers, a session **coordinates**: it calls the operator's services (MCP) itself and hands what they don't

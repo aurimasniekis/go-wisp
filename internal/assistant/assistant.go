@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -456,7 +457,7 @@ func startContainer(ctx context.Context, d setup.Data, lookup Lookup, volume str
 	if err != nil {
 		return nil, nil, err
 	}
-	var opts []hostexec.StartOption
+	opts := []hostexec.StartOption{hostexec.WithRunArgs("--label", ContainerLabel+"="+containerOwner())}
 	if volume != "" {
 		opts = append(opts, hostexec.WithVolume(volume+":/work"))
 	}
@@ -466,6 +467,52 @@ func startContainer(ctx context.Context, d setup.Data, lookup Lookup, volume str
 	}
 	eng := brainclaude.New(brainclaude.Config{Host: host, WorkRoot: "/work", Auth: auth, Profile: servers, MaxTurns: st.MaxTurns})
 	return eng, host.Close, nil
+}
+
+// ContainerLabel marks the brain containers wisp starts; its value names the
+// wisp that started them (SetContainerOwner), so a wisp starting again can
+// remove those it left behind (RemoveStaleContainers).
+const ContainerLabel = "wisp.brain.owner"
+
+var owner struct {
+	sync.Mutex
+	id string
+}
+
+// SetContainerOwner names this wisp in its brain containers' label: its
+// database's path, say. Call it once at start, before any brain starts.
+func SetContainerOwner(id string) {
+	owner.Lock()
+	defer owner.Unlock()
+	owner.id = id
+}
+
+func containerOwner() string {
+	owner.Lock()
+	defer owner.Unlock()
+	if owner.id == "" {
+		return "unknown"
+	}
+	return owner.id
+}
+
+// RemoveStaleContainers removes the brain containers an earlier run of this
+// wisp (the same owner) left behind: a crash or a kill skips the removal on
+// shutdown. Call it at start, before any brain starts. It returns how many
+// it removed.
+func RemoveStaleContainers(ctx context.Context) (int, error) {
+	out, err := exec.CommandContext(ctx, "docker", "ps", "-aq", "--filter", "label="+ContainerLabel+"="+containerOwner()).Output() //nolint:gosec // fixed program; the owner is one argument, no shell
+	if err != nil {
+		return 0, fmt.Errorf("list brain containers: %w", err)
+	}
+	ids := strings.Fields(string(out))
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	if err := exec.CommandContext(ctx, "docker", append([]string{"rm", "-f"}, ids...)...).Run(); err != nil { //nolint:gosec // ids from docker ps
+		return 0, fmt.Errorf("remove brain containers: %w", err)
+	}
+	return len(ids), nil
 }
 
 // usableMCP returns the named MCP servers that can be given to a launch,

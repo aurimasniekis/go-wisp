@@ -22,6 +22,7 @@ import (
 	"github.com/aurimasniekis/go-x/spa"
 
 	"github.com/aurimasniekis/go-wisp/internal/api"
+	"github.com/aurimasniekis/go-wisp/internal/assistant"
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/auditlog"
 	"github.com/aurimasniekis/go-wisp/internal/config"
@@ -112,6 +113,14 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	dataDir := filepath.Dir(*dbPath)
+	if abs, err := filepath.Abs(*dbPath); err == nil {
+		assistant.SetContainerOwner(abs)
+	}
+	if n, err := assistant.RemoveStaleContainers(ctx); err != nil {
+		log.Debug("brain: stale containers", "err", err) // no docker: no brain either
+	} else if n > 0 {
+		log.Info("brain: removed containers an earlier run left", "count", n)
+	}
 	hl, metrics, err := newObs(dataDir, log)
 	if err != nil {
 		return err
