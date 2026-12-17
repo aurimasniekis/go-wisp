@@ -33,7 +33,8 @@ type pending struct {
 
 // unanswered returns the operator messages and brain notes of the last
 // resumeWindow that no Front block answers (a block's re names them), in
-// order, once each. One the Front was given maxTries times already (it
+// order, once each. A note the brain withdrew (asking for advice, the
+// brain.advice item's withdrawn) never went to the Front, and is not to. One the Front was given maxTries times already (it
 // failed each time) is left.
 func (m *Manager) unanswered(ctx context.Context, operator string, now time.Time) ([]pending, error) {
 	rows, err := m.cfg.DB.Read().QueryContext(ctx, `SELECT i.type, i.source, i.data,
@@ -46,6 +47,9 @@ func (m *Manager) unanswered(ctx context.Context, operator string, now time.Time
 			OR i.type = 'brain.note' AND json_extract(i.data, '$.ID') IS NOT NULL)
 		AND NOT EXISTS (SELECT 1 FROM items b WHERE b.trace = i.trace AND b.type = 'front.block' AND b.ts >= i.ts
 			AND json_extract(b.data, '$.re') = COALESCE(json_extract(i.data, '$.id'), json_extract(i.data, '$.ID')))
+		AND NOT EXISTS (SELECT 1 FROM items w, json_each(w.data, '$.withdrawn') j
+			WHERE w.trace = i.trace AND w.type = 'brain.advice' AND w.ts >= i.ts
+			AND j.value = json_extract(i.data, '$.ID'))
 		ORDER BY i.id`, operator, now.Add(-resumeWindow).UnixMilli())
 	if err != nil {
 		return nil, err

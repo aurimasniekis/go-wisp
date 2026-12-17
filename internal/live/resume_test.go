@@ -46,6 +46,9 @@ func TestResume(t *testing.T) {
 	put(3*time.Minute-time.Second, "front.block", "telegram_chat", map[string]any{"kind": "reply", "re": "tg-6", "text": "yes"})
 	put(2*time.Minute, "operator.message", "telegram_call", map[string]any{"id": "call-1", "text": "words in a call"})
 	put(time.Minute, "operator.message", "telegram_chat", map[string]any{"id": "tg-7", "text": "what is the reviewer working on?"})
+	// A note the brain withdrew when it asked for advice never reached the Front: not given at a restart.
+	put(55*time.Second, "brain.note", "", front.Note{ID: "note-0", Kind: front.NoteTell, Text: "I couldn't do it."})
+	put(54*time.Second, "brain.advice", "", map[string]any{"problem": "search failed", "withdrawn": []string{"note-0"}})
 	put(50*time.Second, "brain.note", "", front.Note{ID: "note-1", Kind: front.NoteTell, Text: "The backup finished."})
 
 	sess := &script{answers: []string{
@@ -84,6 +87,13 @@ func TestResume(t *testing.T) {
 	if len(got) != 2 || !strings.Contains(got[0].Text, "PR 12") || got[0].Re != "tg-7" || got[1].Text != "The backup finished." {
 		t.Fatalf("delivered: %+v", got)
 	}
+	sess.mu.Lock()
+	for _, env := range sess.seen {
+		if strings.Contains(env, "couldn't do it") {
+			t.Errorf("a withdrawn note was given to the Front:\n%s", env)
+		}
+	}
+	sess.mu.Unlock()
 
 	// Answered now: a second restart gives nothing.
 	items2 := trace.NewDBSink(db, nil)

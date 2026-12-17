@@ -89,7 +89,8 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
 - **The Front too:** an operator message or a brain note of the last 15 minutes that no Front block answers
   (wisp stopped during its turn) is handed to the Front again once its channel's gateway is back (up to 2
   minutes), so the operator isn't left waiting. Not a call's words (the call ended with the restart), not the
-  playground's, and not one the Front was given three times already (`internal/live/resume.go`).
+  playground's, not one the Front was given three times already, and not a note the brain withdrew before it
+  reached the Front (it asked for advice: `brain.advice`'s `withdrawn`) (`internal/live/resume.go`).
 - Done and failed sessions are kept for a week, so a follow-up on their thread still reaches them.
 
 The playground's brain and `wisp chat` stay in memory.

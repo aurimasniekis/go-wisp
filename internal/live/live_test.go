@@ -20,11 +20,13 @@ import (
 type script struct {
 	mu      sync.Mutex
 	answers []string
+	seen    []string // the envelopes it was given
 }
 
-func (s *script) Turn(context.Context, string) (front.Answer, error) {
+func (s *script) Turn(_ context.Context, env string) (front.Answer, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.seen = append(s.seen, env)
 	if len(s.answers) == 0 {
 		return front.Answer{}, errors.New("script: no answer left")
 	}
