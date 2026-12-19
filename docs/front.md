@@ -187,6 +187,7 @@ status:
 | `ago(t)` | How long since `t`, as a duration: `ago(events["evt.home.door.opened"].at) < minutes(5)`. |
 | `minutes(n)`, `hours(n)` | Durations. |
 | `hour()`, `weekday()` | The hour (0–23) and the weekday (`"monday"`…) in the operator's zone. |
+| `clock(t)` | `t` in the operator's zone, for people: `"09:23"` today, `"Thu 09:23"` in the last 6 days, `"2026-12-10 09:23"` before. `clock(date(states["me.iphone.visit"].arrived_at))`. |
 
 **When it runs:**
 - Expressions are compiled when the setup is checked. A field with values must return one of them; the check

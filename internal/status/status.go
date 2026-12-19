@@ -62,6 +62,7 @@ type env struct {
 	Hours   func(n int) time.Duration       `expr:"hours"`
 	Hour    func() int                      `expr:"hour"`
 	Weekday func() string                   `expr:"weekday"`
+	Clock   func(t time.Time) string        `expr:"clock"`
 }
 
 // Compile checks the fields' expressions; the setup check calls it.
@@ -183,6 +184,7 @@ func (m *Mapper) Status() (front.Status, map[string]string) {
 		Hours:   func(n int) time.Duration { return time.Duration(n) * time.Hour },
 		Hour:    func() int { return now.In(m.loc).Hour() },
 		Weekday: func() string { return strings.ToLower(now.In(m.loc).Weekday().String()) },
+		Clock:   func(t time.Time) string { return clock(t, now, m.loc) },
 	}
 	st := front.Status{}
 	problems := map[string]string{}
@@ -248,4 +250,20 @@ func Text(v any) string {
 		return fmt.Sprint(v)
 	}
 	return string(b)
+}
+
+// clock writes t in the operator's zone for a person: "09:23" today,
+// "Thu 09:23" within the last 6 days, "2026-12-10 09:23" before that (or
+// ahead of today).
+func clock(t, now time.Time, loc *time.Location) string {
+	t, now = t.In(loc), now.In(loc)
+	day := func(x time.Time) time.Time { return time.Date(x.Year(), x.Month(), x.Day(), 0, 0, 0, 0, loc) }
+	switch d := day(now).Sub(day(t)); {
+	case d == 0:
+		return t.Format("15:04")
+	case d > 0 && d < 7*24*time.Hour:
+		return t.Format("Mon 15:04")
+	default:
+		return t.Format("2006-01-02 15:04")
+	}
 }

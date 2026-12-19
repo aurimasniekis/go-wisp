@@ -94,7 +94,7 @@ export function PulseWorld({ world }: { world: World }) {
       <Text size="xs" c="dimmed">
         A rule is an expression over these: <span className="mono">states["me.location"].place == "home" ? "home" : nil</span>,{' '}
         <span className="mono">ago(events["evt.x.y.z"].at) &lt; minutes(30)</span>, <span className="mono">hour()</span>,{' '}
-        <span className="mono">weekday()</span>; nil leaves the field unset. Click a name to copy it.
+        <span className="mono">weekday()</span>, <span className="mono">clock(t)</span> (a time in the operator&apos;s zone); nil leaves the field unset. Click a name to copy it.
       </Text>
     </Stack>
   )

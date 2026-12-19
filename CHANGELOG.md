@@ -57,6 +57,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Status expressions have `clock(t)`: a time in the operator's zone, for people ("09:23" today, "Thu 09:23" this week, the date before).
 - Call replies are streamed: a reply that isn't a stored line starts playing with its first audio instead of after all of it has been made, and is stored once finished. The call's timings count from the first audio.
 - Stock voice lines written by a model: on the Voice page, pick a category (greeting, filler, ack, done, sorry, goodbye) and a count, and Opus writes new lines (up to 50) in the persona's voice, with audio tags, each spoken and stored under the category. The lines table filters by category, voice and model. A call's greeting picks from these too.
 - `voice.tts.volume`: how loud spoken audio plays in calls and is sent in voice notes, in percent (1–200, default 100). It applies at playback, so stored voice lines follow it too.

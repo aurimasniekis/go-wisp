@@ -28,6 +28,7 @@ func TestStatus(t *testing.T) {
 		{Name: "quiet", Values: vals("true", "false"), Expr: `hour() >= 23 || hour() < 7`},
 		{Name: "door", Expr: `events["evt.home.door.opened"] != nil && ago(events["evt.home.door.opened"].at) < minutes(5) ? events["evt.home.door.opened"].data.door : nil`},
 		{Name: "day", Expr: `weekday()`},
+		{Name: "when", Expr: `clock(now()) + ", " + clock(now() - hours(25)) + ", " + clock(date("2026-12-01T08:00:00Z"))`},
 		{Name: "place", Values: vals("home", "away"), Expr: `"moon"`},
 		{Name: "since", Doc: "set directly"},
 	}
@@ -39,6 +40,9 @@ func TestStatus(t *testing.T) {
 		t.Errorf("computed fields: %v", m.Fields())
 	}
 	st, problems := m.Status()
+	if st["when"] != "23:30, Sun 22:30, 2026-12-01 09:00" {
+		t.Errorf("clock: %q", st["when"])
+	}
 	if st["quiet"] != "true" || st["day"] != "monday" || st["activity"] != "" || st["door"] != "" {
 		t.Errorf("before any state: %v", st)
 	}
