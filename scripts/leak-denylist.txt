@@ -8,3 +8,11 @@
 #   <hash>  # persona name, added 2026-12-14
 #
 # See docs/dev/conventions.md#leak-check.
+
+6800fe4719ae3cf082088e6e384e9fd9c561010decc4ec3d2b120b7c679acfa6  # persona name, added 2026-12-21
+71b28412b56fc24c73a0cf3130cf593fcdb61c9417aafc187ac6801ce7c96578  # internal domain, added 2026-12-21
+545f6f48bc61250696312ee92442e32dd83c6fc0320ff97989d66666a7e53c6b  # internal domain, added 2026-12-21
+97cc0c1092aaa71c5c4a639ebdd6897a9a4ac8882cb4dcdb6ac614b63da674bb  # internal domain, added 2026-12-21
+b667dc218208a4b7c091f2f64e7dd43dc5e361cd9bdb7675ad0f2fc404886a07  # private domain, added 2026-12-21
+1f1c1102489c3f2381c077053b8001c5ec42bcbd35585cac43796b5ddfe7f156  # server name, added 2026-12-21
+7460ea14afc2c85273e3a1f110138c68477a57da605d35a31295afc21ad4b17e  # private repository name, added 2026-12-21
