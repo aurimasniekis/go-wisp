@@ -3,11 +3,13 @@ package auditlog_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"path/filepath"
 	"testing"
 
 	"github.com/aurimasniekis/go-x/audit"
 	"github.com/aurimasniekis/go-x/auditchain"
+	"github.com/aurimasniekis/go-x/httpmw"
 
 	"github.com/aurimasniekis/go-wisp/internal/auditlog"
 	"github.com/aurimasniekis/go-wisp/internal/store"
@@ -50,6 +52,16 @@ func TestMiddleware(t *testing.T) {
 	}
 	if del.Action != "terralink.delete" || del.Outcome != audit.OutcomeFailure || del.Details["status"] != float64(422) {
 		t.Errorf("delete: %+v", del)
+	}
+	// Behind a trusted proxy the address is the resolved one, not the peer's.
+	client := netip.MustParseAddr("2001:db8::7")
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/terralink/resources/y", nil)
+	h.ServeHTTP(httptest.NewRecorder(), r.WithContext(httpmw.WithClientIP(r.Context(), client)))
+	if recs, err = l.Chain.Query(t.Context(), auditchain.Filter{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := recs[len(recs)-1].Event.Meta.IP; got != client {
+		t.Errorf("address %s, want %s", got, client)
 	}
 	if auditlog.Outcome(403) != audit.OutcomeDenied || auditlog.Outcome(204) != audit.OutcomeSuccess {
 		t.Error("outcomes")

@@ -6,6 +6,13 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+### Added
+
+- `wisp serve --trusted-proxies` (`WISP_TRUSTED_PROXIES`): CIDR ranges of the reverse proxies in front of the console.
+  From these, the client's address is read from `X-Forwarded-For`, so sign-in throttling, sessions, API tokens and
+  the audit log no longer see one shared address. Empty by default: the header is ignored. The access log now has
+  `client_ip`.
+
 ### Fixed
 
 - A `${NAME}` reference no longer reads wisp's key-encryption key from the secrets folder: not by a name starting

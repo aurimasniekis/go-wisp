@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -26,6 +27,7 @@ import (
 	"github.com/aurimasniekis/go-x/auth/sqlstore"
 	"github.com/aurimasniekis/go-x/auth/token"
 	"github.com/aurimasniekis/go-x/auth/webapi"
+	"github.com/aurimasniekis/go-x/httpmw"
 	"github.com/aurimasniekis/go-x/keyring"
 	"github.com/aurimasniekis/go-x/ratelimit"
 
@@ -126,6 +128,7 @@ func (s *Service) Reload(ctx context.Context) error {
 		webapi.WithCookie(session.Cookie{Name: "wisp_session", Secure: u.Scheme == "https"}),
 		webapi.WithIssuer("Wisp"),
 		webapi.WithSealer(s.cfg.Keyring.Sealer(secrets.PurposeTOTP)),
+		webapi.WithClientIP(clientIP),
 		webapi.WithThrottle(s.backoff),
 		webapi.WithClock(s.cfg.Now),
 		webapi.WithLogger(s.cfg.Log),
@@ -158,6 +161,20 @@ func (s *Service) Reload(ctx context.Context) error {
 	}
 	s.api.Store(api)
 	return nil
+}
+
+// clientIP is the client's address for throttling, sessions and audit: the
+// one httpmw.Resolver found (behind trusted proxies, see wisp serve), else
+// the TCP peer. It never reads a forwarding header itself.
+func clientIP(r *http.Request) netip.Addr {
+	if ip := httpmw.ClientIPFrom(r.Context()); ip.IsValid() {
+		return ip
+	}
+	ap, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil {
+		return netip.Addr{}
+	}
+	return ap.Addr().Unmap()
 }
 
 // SSOProblem is why the stored SSO configuration is not in use, or "".
