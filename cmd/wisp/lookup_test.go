@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aurimasniekis/go-x/keyring"
+
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
 )
 
@@ -110,11 +112,7 @@ func TestChatLookupWithoutKEK(t *testing.T) {
 // writeKey writes a new key-encryption key to path.
 func writeKey(t *testing.T, path string) string {
 	t.Helper()
-	tmp := filepath.Join(t.TempDir(), "kek")
-	if _, err := secrets.LoadKEK(tmp); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := keyring.WriteKEKFile(path, keyring.GenerateKEK()); err != nil {
 		t.Fatal(err)
 	}
 	return path

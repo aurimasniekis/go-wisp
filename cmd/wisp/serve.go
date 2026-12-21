@@ -93,13 +93,13 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	d.SecretFiles = secretFiles(*secretsDir, *dbPath).WithKEK(kek)
 	kr, err := secrets.OpenKeyring(ctx, conn, kek)
 	clear(kek)
 	if err != nil {
 		return err
 	}
 	d.Secrets = secrets.New(conn, kr, feed)
-	d.SecretFiles = secretFiles(*secretsDir, *dbPath)
 	lookup := lookupFrom(ctx, d.Secrets, d.SecretFiles)
 	check := secretCheck(ctx, d.Secrets)
 	access := secretAccess{lookup: lookup, check: check}

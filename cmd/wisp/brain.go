@@ -28,6 +28,7 @@ func secretLookup(ctx context.Context, conn *store.DB, dbPath string, warn io.Wr
 		fmt.Fprintf(warn, "warning: stored secrets are not read, only the secrets folder and the environment: %v\n", err)
 		return lookupFrom(ctx, nil, files), nil, nil
 	}
+	files = files.WithKEK(kek)
 	kr, err := secrets.OpenKeyring(ctx, conn, kek)
 	clear(kek)
 	if err != nil {
@@ -66,7 +67,8 @@ const EnvSecretsDir = "WISP_SECRETS_DIR" //nolint:gosec // the name of a folder,
 
 // lookupFrom resolves ${NAME} references: the stored secret, else the file
 // NAME in the secrets folder, else the environment variable NAME. st may be
-// nil. The folder and the environment never give wisp's key-encryption key.
+// nil. The folder and the environment never give wisp's key-encryption key,
+// by its variables' names or by its value (secrets.Files.IsKEK).
 func lookupFrom(ctx context.Context, st *secrets.Store, files secrets.Files) assistant.Lookup {
 	return func(name string) string {
 		if st != nil {
@@ -91,6 +93,9 @@ func lookupFrom(ctx context.Context, st *secrets.Store, files secrets.Files) ass
 		if v, ok := files.Value(name); ok {
 			return v
 		}
-		return os.Getenv(name)
+		if v := os.Getenv(name); !files.IsKEK(v) {
+			return v
+		}
+		return ""
 	}
 }

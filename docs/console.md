@@ -191,10 +191,22 @@ and when it was last rotated. The API is **write-only**:
    page lists the folder's files, marked `file`, read-only; a stored secret of the same name wins.
 3. **The environment:** the variable `NAME` of wisp's process, which also suits development.
 
-The key-encryption key stays out of the setup's reach: neither the folder nor the environment gives a name starting
-`WISP_KEK`, and the folder neither gives nor lists the file `WISP_KEK_FILE` (or the `--dev` key) leads to, under
-any name, links to it included. A copy of the key in another file is not recognised, nor is the key file when
-`WISP_KEK_FILE` is not set for that process: keep no key in the folder that wisp is not told about.
+The key-encryption key stays out of the setup's reach:
+
+- Neither the folder nor the environment gives a name starting `WISP_KEK`.
+- The folder neither gives nor lists the file `WISP_KEK_FILE` (or the `--dev` key) leads to, under any name, links
+  to it included.
+- Nor does it give or list any file whose content is the key, and the environment gives no variable holding it: the
+  key the process loaded, the one in `WISP_KEK`, and the one now in the `WISP_KEK_FILE` or `--dev` key file. So a
+  copy or a renamed file is refused too, and after the key file is replaced while wisp runs, both the old and the new
+  key are.
+- When the key file can't be read (missing, no permission, not holding a key), wisp can't tell which key it holds, so
+  it refuses every value that reads as a key. Other secrets are not affected. A missing `--dev` key file is normal
+  and refuses nothing.
+
+A process that has no key at all (no `WISP_KEK_FILE`, `WISP_KEK` or `--dev` key) can't recognise it: keep no key
+in the folder that wisp is not told about. An older key that the process never loaded and that is no longer in the
+key file is not recognised either.
 
 `wisp chat` without a key-encryption key warns that it reads no stored secrets, only the folder and the
 environment.
