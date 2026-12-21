@@ -56,7 +56,8 @@ make check   # everything CI runs
 `make check` changes no files: unformatted code fails it, and `make fmt` fixes that. It runs `go vet`,
 golangci-lint, actionlint, the generated-code drift check, the Go tests with the race detector, govulncheck,
 the leak check, the companion check (skipped while it has no project), the UI checks and the build. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest, and [docs/dev/conventions.md](docs/dev/conventions.md)
-explains where each convention comes from.
+explains where each convention comes from. Changes reach `main` through a pull request from a branch named
+`<type>/<topic>`; nothing is committed straight to `main`.
 
 ## Licensing
 
