@@ -2,6 +2,11 @@
 version: 2
 project_name: wisp
 
+# The binaries embed the web UI (-tags embedui), so it is built into ui/dist first. Needs Node and pnpm.
+before:
+  hooks:
+    - make ui
+
 builds:
   - id: wisp
     main: ./cmd/wisp
@@ -10,6 +15,7 @@ builds:
       - CGO_ENABLED=0
     flags:
       - -trimpath
+    tags: [embedui]
     ldflags:
       - -s -w -X main.version={{ .Version }}
     goos: [linux, darwin]

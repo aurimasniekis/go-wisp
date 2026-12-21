@@ -250,7 +250,7 @@ The hashes are a guard against accidents, not a secret. A short or common name c
 | Formatter target | gofmt check inside `lint` | Separate `fmt` and `fmt-check` (go-x names) | The task asks for `fmt`. |
 | Generate target names | `gen` (OR, PH, X) or `generate` (SM, HP) | `gen` and `gen-check`, with `generate` and `generate-check` as aliases | The task names `generate` and `generate:check`. Make targets use hyphens, like `sqlc-check` and `api-check`. |
 | Release platforms | OR/PH also build windows and darwin amd64 | linux amd64/arm64, darwin arm64 | Required by the bootstrap task; matches go-hallpass. |
-| Release extras | Container image to GHCR and Docker Hub; `before: make web` | Binaries only | No UI or image to ship yet. |
+| Release extras | Container image to GHCR and Docker Hub; `before: make web` | Binaries only, with `before: make ui` | No image to ship yet. |
 | Docs site | VitePress `site/` and `pages.yaml` | None | Nothing to publish yet. |
 | `.editorconfig`, `.gitattributes`, CODEOWNERS, templates | Only some or only go-x | All present | Required by the bootstrap task; go-x style. |
 | `.gitignore` | Project build outputs | Also `personas/*` except `personas/default/`, and `private/` anywhere | Private persona bundles and assets must not be committed by accident. |

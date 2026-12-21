@@ -537,7 +537,7 @@ The UI uses go-spaceman's stack with go-orbit's colours.
 
 - The source is in `ui/`, and Vite builds to `ui/dist`.
 - `ui/embed_ui.go` (build tag `embedui`, as go-spaceman's) embeds the build. Without the tag, the binary serves a
-  "UI not built" page.
+  "UI not built" page. Released binaries are built with the tag: GoReleaser runs `make ui` first.
 - `make ui` builds it, `make build` builds the UI and the binary, and `ui-check` runs `tsc`, the Vitest tests and
   the drift check of the generated types.
 

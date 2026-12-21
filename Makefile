@@ -169,12 +169,13 @@ endif
 check: fmt-check vet lint gen-check leak-check race vuln companion-check ui-check build
 
 # ---- Release ----
-# Local snapshot of the release archives in dist/ (never published). CI releases only from pushed v* tags.
 # The brain's container image (docker/brain.Dockerfile); the setup's brain.image names it.
 BRAIN_IMAGE ?= wisp-brain:latest
 brain-image:
 	docker build -f docker/brain.Dockerfile -t $(BRAIN_IMAGE) docker
 
+# Local snapshot of the release archives in dist/ (never published). CI releases only from pushed v* tags.
+# The binaries embed the web UI, which GoReleaser builds first (make ui), so this needs Node and pnpm.
 release-snapshot:
 	$(GO) run github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION) release --snapshot --clean
 
