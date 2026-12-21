@@ -46,7 +46,11 @@ func chatCmd(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 	operatorID := fs.String("operator", "", "operator id (default: the first)")
 	source := fs.String("source", "web_chat", "source to start on")
 	withBrain := fs.Bool("brain", true, "run the brain when the setup has its image (it needs a credential too)")
+	brainLimits := limitFlags(fs)
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := brainLimits(); err != nil {
 		return err
 	}
 	conn, err := openDB(ctx, *db)

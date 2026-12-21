@@ -517,7 +517,7 @@ func startContainer(ctx context.Context, d setup.Data, lookup Lookup, check Secr
 	if err != nil {
 		return nil, nil, err
 	}
-	opts := []hostexec.StartOption{hostexec.WithRunArgs("--label", ContainerLabel+"="+containerOwner())}
+	opts := append(containerLimits().startOptions(), hostexec.WithRunArgs("--label", ContainerLabel+"="+containerOwner()))
 	if volume != "" {
 		opts = append(opts, hostexec.WithVolume(volume+":/work"))
 	}

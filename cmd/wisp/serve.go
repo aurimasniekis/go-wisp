@@ -55,6 +55,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	withPlayground := fs.Bool("playground", true, "serve the playground, which runs operators' assistants on demand (real model calls)")
 	wf := workerFlags(fs)
 	libDir := libDirFlag(fs)
+	brainLimits := limitFlags(fs)
 	metricsAddr := fs.String("metrics-addr", "", "also serve the Prometheus metrics on this address, without authentication (for a local scraper)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -64,6 +65,9 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	}
 	trusted, err := trustedProxies(*proxies)
 	if err != nil {
+		return err
+	}
+	if err := brainLimits(); err != nil {
 		return err
 	}
 	if *publicURL == "" {
