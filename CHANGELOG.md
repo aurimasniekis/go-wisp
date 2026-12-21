@@ -12,6 +12,14 @@ generated from Conventional Commits by the release workflow.
   From these, the client's address is read from `X-Forwarded-For`, so sign-in throttling, sessions, API tokens and
   the audit log no longer see one shared address. Empty by default: the header is ignored. The access log now has
   `client_ip`.
+- Limits for the brain's containers: `--brain-memory`, `--brain-cpus`, `--brain-pids` and `--brain-network` on
+  `wisp serve` and `wisp chat` (`WISP_BRAIN_*`). The host's network is refused. A daemon without cgroups does not
+  enforce the memory, CPU and process limits (docs/brain.md, "Sandbox").
+
+### Changed
+
+- Brain containers now start with limits by default (2 GB of memory without extra swap, 2 CPUs, 512 processes), with
+  all capabilities dropped and `no-new-privileges`. The network is Docker's default, as before.
 
 ### Fixed
 

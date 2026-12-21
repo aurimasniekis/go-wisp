@@ -113,6 +113,29 @@ container before claude starts. Its parts:
 The `brain` MCP server is served from the wisp process and bridged into the session (go-x `mcpbridge`). Its
 tools act on the session itself, so nothing about it enters the container.
 
+**Limits.** Every brain container starts with no Linux capabilities (`--cap-drop ALL`), `no-new-privileges` and
+bounded memory, CPU and processes. `wisp serve` and `wisp chat` take these flags, each with an environment variable
+as its default. An empty value means the default; an invalid one stops the command at start.
+
+| Flag | Variable | Default | Value |
+|---|---|---|---|
+| `--brain-memory` | `WISP_BRAIN_MEMORY` | `2g` | At least `6m`: bytes, or a number with `b`, `k`, `m` or `g`. No swap is added. |
+| `--brain-cpus` | `WISP_BRAIN_CPUS` | `2` (1 on a one-CPU machine) | CPUs, such as `1.5`. |
+| `--brain-pids` | `WISP_BRAIN_PIDS` | `512` | Processes and threads at once. |
+| `--brain-network` | `WISP_BRAIN_NETWORK` | Docker's default network | An existing Docker network. |
+
+The limits are per container, shared by the turns running in it.
+
+**Network.** The default network usually reaches the local network and may reach services on the host. To keep
+brains off them, create a network, restrict it with the host's firewall and name it with `--brain-network`; wisp
+does not filter traffic itself. The network must still reach the model's API and the brain's MCP servers.
+`host` and `container:…` are refused. A network that does not exist is reported when a brain starts.
+
+**Enforcement.** The Docker daemon enforces memory, CPU and process limits through cgroups. A daemon without them
+(rootless without cgroup v2 delegation, say) still accepts the options, and `docker inspect` shows them, but
+nothing is limited. Check with `docker info --format '{{.CgroupDriver}} {{.MemoryLimit}} {{.PidsLimit}}'`: a driver
+of `none` or a `false` means the limits are not applied. Capabilities and `no-new-privileges` don't need cgroups.
+
 ### MCP servers
 
 The operator's services (reminders, calendar, music, Pulse, …) are MCP servers named in the setup's `mcp`
