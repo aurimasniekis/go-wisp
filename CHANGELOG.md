@@ -8,6 +8,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- A `${NAME}` reference no longer reads wisp's key-encryption key from the secrets folder: not by a name starting
+  `WISP_KEK`, nor, under any name, from the file `WISP_KEK_FILE` or the `--dev` key leads to; the Secrets page does
+  not list it either. `wisp chat` without a key-encryption key now warns that stored secrets are not read.
 - The Front, the memory dreams and the voice page's stock-line writer use the configured
   `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret (stored or a file), so it is enough for all of wisp, in a
   container too. Developers who are logged in to Claude Code locally: a configured credential now takes effect for

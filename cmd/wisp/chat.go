@@ -69,7 +69,7 @@ func chatCmd(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 	defer stopSweep()
 	go sink.Run(sweepCtx, time.Minute)
 	ch := &chat{out: out, source: *source, status: front.Status{}}
-	lookup, check, err := secretLookup(ctx, conn, *db)
+	lookup, check, err := secretLookup(ctx, conn, *db, out)
 	if err != nil {
 		return err
 	}

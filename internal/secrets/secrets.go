@@ -296,6 +296,9 @@ func (l *Lookup) Get(name string) string {
 			return v
 		}
 	}
+	if Hidden(name) {
+		return ""
+	}
 	v := os.Getenv(name)
 	if v != "" {
 		l.FromEnv = append(l.FromEnv, name)

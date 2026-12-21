@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/base64"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -112,7 +113,7 @@ func TestSecretLookup(t *testing.T) {
 	t.Setenv(secrets.EnvKEKFile, "")
 	t.Setenv(secrets.EnvKEK, "")
 
-	lookup, check, err := secretLookup(ctx, conn, db)
+	lookup, check, err := secretLookup(ctx, conn, db, io.Discard)
 	if err != nil || check != nil {
 		t.Fatalf("without a key: %v, check %v", err, check != nil)
 	}
@@ -121,7 +122,7 @@ func TestSecretLookup(t *testing.T) {
 	}
 
 	t.Setenv(secrets.EnvKEK, base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
-	lookup, check, err = secretLookup(ctx, conn, db)
+	lookup, check, err = secretLookup(ctx, conn, db, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

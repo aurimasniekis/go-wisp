@@ -99,7 +99,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	d.Secrets = secrets.New(conn, kr, feed)
-	d.SecretFiles = secrets.Files{Dir: *secretsDir}
+	d.SecretFiles = secretFiles(*secretsDir, *dbPath)
 	lookup := lookupFrom(ctx, d.Secrets, d.SecretFiles)
 	check := secretCheck(ctx, d.Secrets)
 	if d.Audit, err = auditlog.Open(ctx, conn, kr.Sealer(secrets.PurposeAudit)); err != nil {

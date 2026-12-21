@@ -170,8 +170,8 @@ Secrets are stored encrypted in the database, as in go-spaceman and go-hallpass,
 - **The KEK:** read from a file (`WISP_KEK_FILE`, mode 0400, kept outside the data directory) or from `WISP_KEK`.
   Back it up separately from the database. `--dev` creates one in the data directory. Without a KEK, the server
   refuses to start.
-- **Rotation:** `wisp keys rotate` makes a new data key, a background job re-seals the old values, and
-  `wisp keys retire` removes the old key afterwards.
+- **Rotation:** not built. The plan is `wisp keys rotate` (not built) to make a new data key, a background job to
+  re-seal the old values, and `wisp keys retire` (not built) to remove the old key afterwards.
 
 A secret is a name in environment-variable form (`ORBIT_TOKEN`), with a description, the sealed value, a version
 and when it was last rotated. The API is **write-only**:
@@ -189,8 +189,15 @@ and when it was last rotated. The API is **write-only**:
    already has as files, such as a Pulse client's `.creds`: mount it as `/run/secrets/PULSE_CREDS` and refer to
    `${PULSE_CREDS}`. The file is read at each use, so a changed file counts from the next connection. The Secrets
    page lists the folder's files, marked `file`, read-only; a stored secret of the same name wins.
-3. **The environment:** the variable `NAME` of wisp's process, which also suits development. Never `WISP_KEK` or
-   `WISP_KEK_FILE`: the key-encryption key stays out of the setup's reach.
+3. **The environment:** the variable `NAME` of wisp's process, which also suits development.
+
+The key-encryption key stays out of the setup's reach: neither the folder nor the environment gives a name starting
+`WISP_KEK`, and the folder neither gives nor lists the file `WISP_KEK_FILE` (or the `--dev` key) leads to, under
+any name, links to it included. A copy of the key in another file is not recognised, nor is the key file when
+`WISP_KEK_FILE` is not set for that process: keep no key in the folder that wisp is not told about.
+
+`wisp chat` without a key-encryption key warns that it reads no stored secrets, only the folder and the
+environment.
 
 Each value is opened only when it is handed over. What uses secrets:
 
