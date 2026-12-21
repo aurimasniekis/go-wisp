@@ -10,7 +10,50 @@ import (
 
 	"github.com/aurimasniekis/go-x/claude/settings"
 	"github.com/aurimasniekis/go-x/term/recording"
+
+	"github.com/aurimasniekis/go-wisp/internal/secrets"
 )
+
+// TestRealCoreKEK: once the key-encryption key's variables are held, neither
+// the herdr core wisp starts nor a worker in its terminals has them.
+// WISP_TEST_HERDR=1 turns it on.
+func TestRealCoreKEK(t *testing.T) {
+	if os.Getenv("WISP_TEST_HERDR") != "1" {
+		t.Skip("set WISP_TEST_HERDR=1 to run against a real herdr core")
+	}
+	if _, err := exec.LookPath("hc"); err != nil {
+		t.Skip("no hc on PATH")
+	}
+	for _, name := range []string{secrets.EnvKEKFile, secrets.EnvKEK} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(name, "orbit-kek")
+			t.Setenv("ORBIT_MARKER", "1")
+			defer secrets.HoldKEKEnv()()
+			dir, _ := filepath.EvalSymlinks(t.TempDir())
+			out := filepath.Join(dir, "env")
+			fake := filepath.Join(dir, "claude")
+			if err := os.WriteFile(fake, []byte("#!/bin/sh\nenv > '"+out+"'\n"), 0o700); err != nil { //nolint:gosec // a test script
+				t.Fatal(err)
+			}
+			r := newRealRig(t, dir, fake)
+			if _, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "hello"}); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			r.waitEvent(EventFinished)
+			b, err := os.ReadFile(out) //nolint:gosec // the test's own file
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := "\n" + string(b)
+			if strings.Contains(env, "\n"+secrets.EnvKEK) || strings.Contains(env, "orbit-kek") {
+				t.Error("the worker got the key's variables")
+			}
+			if !strings.Contains(env, "\nORBIT_MARKER=1") {
+				t.Error("not wisp's environment")
+			}
+		})
+	}
+}
 
 // TestRealCore runs a worker in a real herdr core (hc and herdr-core on
 // PATH) with a stand-in for Claude Code. WISP_TEST_HERDR=1 turns it on.

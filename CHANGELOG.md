@@ -15,6 +15,10 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- The processes wisp starts (the Front, dreams and the stock-line writer, stdio MCP servers, the Docker CLI, the
+  workers' herdr core and terminals) no longer inherit `WISP_KEK_FILE` or `WISP_KEK`. A herdr core that an earlier
+  wisp left running (after a crash or a kill) still has them: stop it once after upgrading. A process running as
+  wisp's user can still read the key file.
 - A `${NAME}` reference no longer reads wisp's key-encryption key from the secrets folder: not by a name starting
   `WISP_KEK`, nor, under any name, from the file `WISP_KEK_FILE` or the `--dev` key leads to, nor from a copy or a
   renamed file (the key is recognised by its content, in environment variables too); the Secrets page does not list it

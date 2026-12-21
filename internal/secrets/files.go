@@ -81,10 +81,10 @@ func (f Files) IsKEK(value string) bool {
 	if f.loaded != nil && is(*f.loaded) {
 		return true
 	}
-	if env, ok := kekDigest(os.Getenv(EnvKEK)); ok && is(env) {
+	if env, ok := kekDigest(kekEnv(EnvKEK)); ok && is(env) {
 		return true
 	}
-	if p := os.Getenv(EnvKEKFile); p != "" {
+	if p := kekEnv(EnvKEKFile); p != "" {
 		if cur, err := kekFileDigest(p); err != nil || is(cur) {
 			return true
 		}
@@ -144,7 +144,7 @@ func kekFileDigest(path string) (sum [sha256.Size]byte, err error) {
 
 // isKEKFile reports whether st is the file WISP_KEK_FILE or DevKEK leads to.
 func (f Files) isKEKFile(st os.FileInfo) bool {
-	for _, p := range []string{os.Getenv(EnvKEKFile), f.DevKEK} {
+	for _, p := range []string{kekEnv(EnvKEKFile), f.DevKEK} {
 		if p == "" {
 			continue
 		}

@@ -22,7 +22,7 @@ func secretLookup(ctx context.Context, conn *store.DB, dbPath string, warn io.Wr
 	files := secretFiles(os.Getenv(EnvSecretsDir), dbPath)
 	kek, err := secrets.LoadKEK(devKEK(dbPath))
 	if err != nil {
-		if os.Getenv(secrets.EnvKEKFile) != "" || os.Getenv(secrets.EnvKEK) != "" {
+		if secrets.HasKEKEnv() {
 			return nil, nil, err
 		}
 		fmt.Fprintf(warn, "warning: stored secrets are not read, only the secrets folder and the environment: %v\n", err)

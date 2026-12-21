@@ -192,6 +192,13 @@ Secrets are stored encrypted in the database, as in go-spaceman and go-hallpass,
 - **The KEK:** read from a file (`WISP_KEK_FILE`, mode 0400, kept outside the data directory) or from `WISP_KEK`.
   Back it up separately from the database. `--dev` creates one in the data directory. Without a KEK, the server
   refuses to start.
+- **Child processes:** wisp takes `WISP_KEK_FILE` and `WISP_KEK` out of its own environment before it starts
+  anything, so no process it starts has them: the `claude` runs on its host, stdio MCP servers, the Docker CLI, or
+  the workers' herdr core and terminals. This keeps the key from being passed around by accident; it is no barrier
+  against a process running as wisp's user (the workers and stdio MCP servers do). Such a process can read the key
+  file and the `--dev` key, and on Linux the environment wisp was started with (`/proc/<pid>/environ`), which
+  still holds `WISP_KEK` or the key file's path. To keep the key from them, they need another user or a container
+  that does not have it.
 - **Rotation:** not built. The plan is `wisp keys rotate` (not built) to make a new data key, a background job to
   re-seal the old values, and `wisp keys retire` (not built) to remove the old key afterwards.
 

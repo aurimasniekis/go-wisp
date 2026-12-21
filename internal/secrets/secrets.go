@@ -69,11 +69,15 @@ const (
 // creating it (development only: it sits next to the data). Errors never
 // hold the key.
 func LoadKEK(devFile string) ([]byte, error) {
-	if p := os.Getenv(EnvKEKFile); p != "" {
+	if p := kekEnv(EnvKEKFile); p != "" {
 		return keyring.LoadKEK(p)
 	}
-	if os.Getenv(EnvKEK) != "" {
-		return keyring.LoadKEKEnv(EnvKEK)
+	if v := kekEnv(EnvKEK); v != "" {
+		kek, err := keyring.ParseKEK(v)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", EnvKEK, err)
+		}
+		return kek, nil
 	}
 	if devFile != "" {
 		return keyring.DevKEKFile(devFile)
