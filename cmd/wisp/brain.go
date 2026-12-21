@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/aurimasniekis/go-wisp/internal/assistant"
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
@@ -47,9 +48,16 @@ func secretCheck(ctx context.Context, st *secrets.Store) assistant.SecretCheck {
 }
 
 // secretFiles are the secrets folder dir's files, without the key-encryption
-// key of the database at dbPath.
+// key of the database at dbPath. They warn once, on standard error, when a
+// key file can't be read.
 func secretFiles(dir, dbPath string) secrets.Files {
-	return secrets.Files{Dir: dir, DevKEK: filepath.Join(filepath.Dir(dbPath), "dev.kek")}
+	var once sync.Once
+	return secrets.Files{Dir: dir, DevKEK: filepath.Join(filepath.Dir(dbPath), "dev.kek"),
+		Unreadable: func(err error) {
+			once.Do(func() {
+				fmt.Fprintf(os.Stderr, "wisp: warning: the key-encryption key file can't be read, so secrets that read as a key are refused: %v\n", err)
+			})
+		}}
 }
 
 // devKEK returns the dev.kek wisp serve --dev keeps next to the database,

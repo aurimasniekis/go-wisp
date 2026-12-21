@@ -10,6 +10,7 @@ import (
 	"net/http/cookiejar"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -259,7 +260,8 @@ func checkCalls(t *testing.T, fake *headlesstest.Fake, child, key, token string)
 	}
 }
 
-// testServeKEK runs serve: what it starts itself lacks the variables.
+// testServeKEK runs serve: what it starts itself lacks the variables, and its
+// secret files know the key it loaded.
 func testServeKEK(t *testing.T, byValue bool, db, out, folder, keyFile, key string) {
 	for _, name := range []string{"docker", "herdr-core", "orbit-mcp"} {
 		files, _ := filepath.Glob(filepath.Join(out, name+".*"))
@@ -338,5 +340,27 @@ func testServeKEK(t *testing.T, byValue bool, db, out, folder, keyFile, key stri
 		for _, env := range dumped(t, out, name) {
 			noKEK(t, child, env, key)
 		}
+	}
+	if byValue {
+		return // WISP_KEK itself names the key: nothing to replace
+	}
+
+	// The key file is replaced while serve runs: a copy of the key it loaded
+	// stays refused.
+	remove(t, keyFile)
+	writeKey(t, keyFile)
+	code, body = do(http.MethodGet, "/api/v1/secrets", "")
+	var list struct{ Items []secrets.Secret }
+	if err := json.Unmarshal(body, &list); code != http.StatusOK || err != nil {
+		t.Fatalf("secrets: %d %v", code, err)
+	}
+	var files []string
+	for _, s := range list.Items {
+		if s.Source == "file" {
+			files = append(files, s.Name)
+		}
+	}
+	if !slices.Equal(files, []string{"ORBIT_TOKEN"}) {
+		t.Errorf("secret files listed: %v, want only ORBIT_TOKEN", files)
 	}
 }

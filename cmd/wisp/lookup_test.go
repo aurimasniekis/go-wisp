@@ -124,3 +124,42 @@ func symlink(t *testing.T, to, at string) {
 		t.Fatal(err)
 	}
 }
+
+// TestUnreadableKEKWarning: a key file that can't be read is warned about
+// once, without values, however many secrets are refused for it.
+func TestUnreadableKEKWarning(t *testing.T) {
+	dir, outside := t.TempDir(), t.TempDir()
+	value := writeKey(t, filepath.Join(dir, "ORBIT_KEY"))
+	b, err := os.ReadFile(value) //nolint:gosec // the test's own file
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, err := os.Create(filepath.Join(outside, "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = log.Close() }()
+	old := os.Stderr
+	os.Stderr = log
+	defer func() { os.Stderr = old }()
+
+	t.Setenv("WISP_KEK", "")
+	t.Setenv("WISP_KEK_FILE", filepath.Join(outside, "missing"))
+	files := secretFiles(dir, filepath.Join(outside, "wisp.db"))
+	lookup := lookupFrom(t.Context(), nil, files)
+	for range 3 {
+		if lookup("ORBIT_KEY") != "" {
+			t.Fatal("a key-shaped value was given")
+		}
+	}
+	got, err := os.ReadFile(log.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(got), "can't be read"); n != 1 {
+		t.Errorf("%d warnings: %s", n, got)
+	}
+	if strings.Contains(string(got), strings.TrimSpace(string(b))) {
+		t.Error("the warning holds a value")
+	}
+}
