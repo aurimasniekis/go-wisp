@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,6 +48,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	addr := fs.String("addr", "127.0.0.1:8740", "address to listen on")
 	dev := fs.Bool("dev", false, "development: listen on this machine only, and keep a key-encryption key next to the database")
 	publicURL := fs.String("public-url", "", "the origin the console is served from (default http://<addr>); sign-in checks requests come from it")
+	proxies := fs.String("trusted-proxies", os.Getenv(EnvTrustedProxies), "comma-separated CIDR ranges of the reverse proxies in front of the console: from these, the client's address is read from X-Forwarded-For (default: none) ("+EnvTrustedProxies+")")
 	uiDir := fs.String("ui-dir", "", "serve the web UI from this directory instead of the embedded build")
 	secretsDir := fs.String("secrets-dir", os.Getenv(EnvSecretsDir), "a folder of secret files, one per name (such as /run/secrets): ${NAME} reads the file NAME when no secret is stored ("+EnvSecretsDir+")")
 	withTerralink := fs.Bool("terralink", false, "serve the Terralink Link, for managing the configuration with Terraform")
@@ -59,6 +61,10 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if *dev && !loopbackAddr(*addr) {
 		return errors.New("--dev listens on this machine only: use a 127.0.0.1 or [::1] address")
+	}
+	trusted, err := trustedProxies(*proxies)
+	if err != nil {
+		return err
 	}
 	if *publicURL == "" {
 		*publicURL = "http://" + *addr
@@ -212,14 +218,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		mux.Handle(api.Prefix+"/.well-known/terralink", tl)
 		log.Info("terralink link enabled", "link", terralink.ID, "version", f.Version(), "digest", f.Digest())
 	}
-	h := httpmw.Chain(
-		httpmw.RequestID(httpmw.RequestIDConfig{}),
-		httpmw.AccessLog(httpmw.AccessLogConfig{Logger: log}),
-		httpmw.Recover(log, httpmw.Problem),
-		httpmw.SecurityHeaders(httpmw.SecurityConfig{CSP: csp}),
-		httpmw.NoStore(api.Prefix+"/"),
-		httpmw.LimitBody(1<<20, httpmw.Problem),
-	)(metrics.HTTPMiddleware(mux))
+	h := consoleMiddleware(log, trusted)(metrics.HTTPMiddleware(mux))
 
 	var g httpserver.Group
 	g.Logger = log
@@ -239,6 +238,34 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	}()
 	fmt.Fprintf(out, "wisp console on http://%s (sign in at %s; API clients send an API token)\n", g.Addr("console"), *publicURL)
 	return g.Run(ctx)
+}
+
+// EnvTrustedProxies is the default of serve's --trusted-proxies.
+const EnvTrustedProxies = "WISP_TRUSTED_PROXIES"
+
+// trustedProxies parses the comma-separated ranges of the trusted reverse
+// proxies; a single address counts as its own range.
+func trustedProxies(list string) ([]netip.Prefix, error) {
+	ps, err := httpmw.ParsePrefixes(strings.Split(list, ",")...)
+	if err != nil {
+		return nil, fmt.Errorf("--trusted-proxies (%s): %w", EnvTrustedProxies, err)
+	}
+	return ps, nil
+}
+
+// consoleMiddleware wraps the console's routes. It resolves the client's
+// address first, for the access log, sign-in and the audit log: the TCP
+// peer, or what X-Forwarded-For says when the peer is a trusted proxy.
+func consoleMiddleware(log *slog.Logger, trusted []netip.Prefix) func(http.Handler) http.Handler {
+	return httpmw.Chain(
+		httpmw.RequestID(httpmw.RequestIDConfig{}),
+		httpmw.Resolver{Trusted: trusted}.Middleware,
+		httpmw.AccessLog(httpmw.AccessLogConfig{Logger: log}),
+		httpmw.Recover(log, httpmw.Problem),
+		httpmw.SecurityHeaders(httpmw.SecurityConfig{CSP: csp}),
+		httpmw.NoStore(api.Prefix+"/"),
+		httpmw.LimitBody(1<<20, httpmw.Problem),
+	)
 }
 
 // uiCSP is the web UI's policy, as go-spaceman's: scripts only from the

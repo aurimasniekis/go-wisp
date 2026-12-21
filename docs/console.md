@@ -90,6 +90,28 @@ wisp account list | passwd <username> | reset-2fa <username> | delete <username>
 passes Vite's). Unsafe requests must come from it, cookies are Secure when it is https, and SSO redirect URIs are
 `<public-url>/api/v1/auth/sso/<provider>/callback`.
 
+**Behind a reverse proxy**, every request comes from the proxy's address, so all visitors would share one network
+throttle and one address in the audit log. `wisp serve --trusted-proxies` (or `WISP_TRUSTED_PROXIES`) names the
+proxies, as comma-separated CIDR ranges or single addresses, IPv4 or IPv6:
+
+```
+wisp serve --public-url https://wisp.example.com --trusted-proxies 192.0.2.10/32,2001:db8::10/128
+```
+
+- The default is empty: the client's address is the TCP peer's, and `X-Forwarded-For` is ignored.
+- When the peer is in a trusted range, the client is the rightmost `X-Forwarded-For` entry that is not. Entries
+  further left come from the client and are not believed. At an empty or malformed entry the walk stops at the
+  last address it accepted (the peer, with one proxy). When every entry is trusted, the leftmost one counts.
+- The resolved address is what sign-in throttling, sessions, API tokens, the audit log and the access log use.
+- Only `X-Forwarded-For` is read, not `Forwarded`, `X-Real-IP` or `CF-Connecting-IP`. Each proxy must append the
+  address it saw to the header (or, the first one, replace it).
+- An invalid range stops `serve` at start.
+
+**Keep the ranges narrow: name only the proxies.** Anyone who can connect from a trusted range can claim any
+address, so they can dodge the sign-in throttle, throttle someone else and forge the audit log. Never use
+`0.0.0.0/0` or `::/0`, and don't trust a whole private network that other machines or containers share. If clients
+can also reach wisp directly, they must not be in a trusted range.
+
 **Configuration:**
 
 - `sso_provider` resources: `id`, `label`, `issuer`, `client_id`, `client_secret` (a `${NAME}` secret), `scopes`,
