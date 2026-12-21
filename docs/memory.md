@@ -32,8 +32,8 @@ Memory is off until `settings/memory` turns it on.
 - Only dreams and the operator write notes. A dream must cite its evidence for every change, and the operator can
   edit, undo and review everything.
 
-**Where this comes from.** rust-wisp kept one Markdown profile per person and rewrote it whole on every dream. That
-part worked: the talker never wrote memory, and a background pass did the consolidation. Here two things change:
+**Where this comes from.** The earlier version kept one Markdown profile per person and rewrote it whole on every
+dream. That part worked: the talker never wrote memory, and a background pass did the consolidation. Here two things change:
 - the profile becomes a collection of small notes, one per subject (a person, a place, a preference, a project),
   with history and three-way merges;
 - edits become ops checked in code. Each must cite what it rests on, the caps hold, and pinned notes are read-only.
@@ -190,7 +190,7 @@ WISP_MEMORY_SMOKE=/tmp/copy.db go test ./internal/memory/ -run TestSmokeDream -v
 - **Forgetting what was said.** Deleting a note or undoing a revision removes it from memory at once, but the
   conversation items it came from stay, so a later dream may learn it again. Two things are still missing:
   - purging that evidence;
-  - stopping a dream already running from writing a forgotten fact back (rust-wisp's forget epoch).
+  - stopping a dream already running from writing a forgotten fact back (the earlier version's forget epoch).
 - **Retention of history.** `Collection.Maintain` (keep N days or revisions) is not run yet.
 - **Items for dreams.** Dreams and hand edits are recorded in the memory's own history and the dreamer's proposals,
   not as items.
