@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/aurimasniekis/go-x/claude/settings"
@@ -93,5 +94,46 @@ func TestCheck(t *testing.T) {
 	}
 	if _, err := c.Check(ctx, "nope"); err == nil {
 		t.Error("unknown server: no error")
+	}
+}
+
+// TestCheckAllAndCheckDoNotRace runs the periodic check and a manual check of
+// the same server at the same time: CheckAll logs the results it keeps while
+// Check writes to them, which -race reports if the two share one map.
+func TestCheckAllAndCheckDoNotRace(t *testing.T) {
+	ctx := t.Context()
+	dead := httptest.NewServer(http.NotFoundHandler())
+	deadURL := dead.URL
+	dead.Close()
+
+	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "wisp.db"), Migrations: migrations.Main(), Extra: migrations.Go()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	d := setup.Default()
+	d.Operators = []persona.Operator{{ID: "me", Name: "Sam Example"}}
+	d.MCP = tools.Set{
+		"gone":  {Def: settings.MCPServer{Type: "http", URL: deadURL + "/mcp"}},
+		"gone2": {Def: settings.MCPServer{Type: "http", URL: deadURL + "/other"}},
+	}
+	if _, err := setup.Seed(ctx, setup.NewStores(db), d, "test"); err != nil {
+		t.Fatal(err)
+	}
+	c := mcpcheck.New(mcpcheck.Config{DB: db, Lookup: func(string) string { return "" }})
+	for range 20 {
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			c.CheckAll(ctx)
+		}()
+		go func() {
+			defer wg.Done()
+			if _, err := c.Check(ctx, "gone"); err != nil {
+				t.Error(err)
+			}
+		}()
+		wg.Wait()
 	}
 }
