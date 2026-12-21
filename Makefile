@@ -25,7 +25,7 @@ HAS_COMPANION := $(wildcard companion/Cargo.toml)
 HAS_UI := $(wildcard ui/pnpm-lock.yaml)
 
 .PHONY: all tools build test test-go race vet lint golint lint-actions fmt fmt-check gen gen-check generate \
-	generate-check vuln leak-check companion-check ui-deps ui ui-check test-companion test-ui check release-snapshot brain-image clean serve serve-dev account
+	generate-check vuln leak-check companion-check ui-deps ui third-party-licenses ui-check test-companion test-ui check release-snapshot brain-image clean serve serve-dev account
 
 all: build
 
@@ -147,6 +147,11 @@ ui-deps:
 ui: ui-deps
 	cd ui && $(PNPM) run build
 
+# The licence texts of what the UI embeds, which the release archives ship (.goreleaser.yml).
+UI_LICENSES := third_party_licenses/npm.txt
+third-party-licenses: ui-deps
+	cd ui && node scripts/third-party-licences.mjs ../$(UI_LICENSES)
+
 ui-check:
 ifeq ($(HAS_UI),)
 	@echo "ui-check: skipped (no ui/pnpm-lock.yaml yet)"
@@ -155,6 +160,7 @@ else
 	cd ui && $(PNPM) run gen:api
 	@git diff --exit-code -- ui/src/api/schema.gen.ts || { echo "ui-check: ui/src/api/schema.gen.ts is out of date with api/openapi.json; run pnpm gen:api in ui and commit it"; exit 1; }
 	cd ui && $(PNPM) run typecheck && $(PNPM) run lint && $(PNPM) run test && $(PNPM) run build
+	cd ui && node scripts/third-party-licences.mjs ../$(UI_LICENSES)
 endif
 
 test-ui:

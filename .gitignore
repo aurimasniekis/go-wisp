@@ -35,6 +35,9 @@ private/
 /ui/playwright-report/
 /ui/blob-report/
 
+# Generated licence texts for the release archives (make third-party-licenses).
+/third_party_licenses/
+
 # Editors and operating systems.
 .DS_Store
 .idea/
