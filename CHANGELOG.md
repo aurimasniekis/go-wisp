@@ -15,6 +15,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- Checking an MCP server while the periodic check was finishing could crash wisp.
 - The processes wisp starts (the Front, dreams and the stock-line writer, stdio MCP servers, the Docker CLI, the
   workers' herdr core and terminals) no longer inherit `WISP_KEK_FILE` or `WISP_KEK`. A herdr core that an earlier
   wisp left running (after a crash or a kill) still has them: stop it once after upgrading. A process running as
