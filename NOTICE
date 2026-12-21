@@ -2,3 +2,7 @@ Wisp
 Copyright 2026 Aurimas Niekis
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The web UI embedded in the released binaries includes third-party software, among it Ghostty (MIT) compiled to
+WebAssembly, and the Inter and JetBrains Mono fonts (SIL Open Font License 1.1). Their licence texts are in
+third_party_licenses/ in each release archive (make third-party-licenses).

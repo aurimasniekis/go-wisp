@@ -2,6 +2,12 @@
 version: 2
 project_name: wisp
 
+# The binaries embed the web UI (-tags embedui), so it is built into ui/dist first, with the licence texts of
+# what it embeds. Needs Node and pnpm. The build runs third-party code, so it gets no release token.
+before:
+  hooks:
+    - env -u GITHUB_TOKEN -u GH_TOKEN make ui third-party-licenses
+
 builds:
   - id: wisp
     main: ./cmd/wisp
@@ -10,6 +16,7 @@ builds:
       - CGO_ENABLED=0
     flags:
       - -trimpath
+    tags: [embedui]
     ldflags:
       - -s -w -X main.version={{ .Version }}
     goos: [linux, darwin]
@@ -29,6 +36,7 @@ archives:
       - README.md
       - CHANGELOG.md
       - SECURITY.md
+      - third_party_licenses/*
 
 checksum:
   name_template: checksums.txt
