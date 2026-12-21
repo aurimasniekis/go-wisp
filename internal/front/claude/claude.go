@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/aurimasniekis/go-x/claude/headless"
+	"github.com/aurimasniekis/go-x/claude/settings"
 
+	"github.com/aurimasniekis/go-wisp/internal/claudeauth"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 )
 
@@ -26,6 +28,9 @@ type Config struct {
 	// never reads a subscription login.
 	Bare         bool
 	MaxBudgetUSD float64
+	// Auth returns the credential, read at each start; nil or a zero Auth
+	// leaves the CLI its own environment and login.
+	Auth func() settings.Auth
 	// Options are extra headless options (tests: WithBinary).
 	Options []headless.Option
 	Log     *slog.Logger
@@ -85,6 +90,9 @@ func Start(ctx context.Context, cfg Config, model, prompt string) (*Session, err
 	}
 	if cfg.MaxBudgetUSD > 0 {
 		opts = append(opts, headless.WithMaxBudgetUSD(cfg.MaxBudgetUSD))
+	}
+	if cfg.Auth != nil {
+		opts = append(opts, claudeauth.Options(cfg.Auth())...)
 	}
 	s, err := headless.New().Start(ctx, append(opts, cfg.Options...)...)
 	if err != nil {

@@ -13,7 +13,8 @@ import (
 
 // secretLookup resolves secrets from the secrets store when a key-encryption
 // key is at hand (WISP_KEK_FILE, WISP_KEK, or the dev.kek wisp serve --dev
-// left next to the database), else from the environment alone. Values are
+// left next to the database), else from the secrets folder and the
+// environment. Values are
 // never printed or logged.
 func secretLookup(ctx context.Context, conn *store.DB, dbPath string) (assistant.Lookup, error) {
 	kek, err := secrets.LoadKEK(devKEK(dbPath))
@@ -21,7 +22,7 @@ func secretLookup(ctx context.Context, conn *store.DB, dbPath string) (assistant
 		if os.Getenv(secrets.EnvKEKFile) != "" || os.Getenv(secrets.EnvKEK) != "" {
 			return nil, err
 		}
-		return os.Getenv, nil
+		return lookupFrom(ctx, nil, secrets.Files{Dir: os.Getenv(EnvSecretsDir)}), nil
 	}
 	kr, err := secrets.OpenKeyring(ctx, conn, kek)
 	clear(kek)

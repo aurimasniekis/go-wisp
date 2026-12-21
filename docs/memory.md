@@ -97,7 +97,7 @@ Each piece of evidence keeps its time, source and conversation. The dream leaves
 - the playground's conversations;
 - items younger than a minute, so that items written slightly out of order are not skipped.
 
-**The model.** `dreamer.Headless` runs `claude -p` on this host, with the same login as the Front.
+**The model.** `dreamer.Headless` runs `claude -p` on this host, with the same credential as the Front ([console.md](console.md)).
 - It works in a throwaway workspace holding the collection, the evidence and `DREAM.md`.
 - It has only Read, Glob, Grep, Edit and Write inside that workspace: no MCP servers, no settings, no shell.
 - The model comes from `memory.model` (sonnet by default), and `max_cost_usd` caps each dream.

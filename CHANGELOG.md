@@ -8,6 +8,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- The Front and the memory dreams use the configured `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret
+  (stored or a file), so it is enough for all of wisp, in a container too. Developers who are logged in to Claude
+  Code locally: a configured credential now takes effect for the Front and the dreams instead of that login.
 - A restart no longer sends a brain note that was withdrawn: when a session asks the advisor, the notes it wrote that turn are held back, but a restart counted them as unanswered and handed them to the Front (an old "I couldn't queue them" played after the remixes were queued).
 - Brain containers no longer pile up: wisp shuts down cleanly on SIGTERM too (it removed its containers only on Ctrl-C), and at start it removes the containers an earlier run of the same database left behind (a crash or a kill), found by their `wisp.brain.owner` label.
 - The brain sees the operator's own words with a task (`<said>` in the wake), not only the Front's rewording, which could lose a name: "check ilunch menu" became a task about lunch menus in general, not iLunch's.

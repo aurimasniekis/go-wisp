@@ -16,10 +16,12 @@ import (
 	"time"
 
 	"github.com/aurimasniekis/go-x/claude/headless"
+	"github.com/aurimasniekis/go-x/claude/settings"
 	"github.com/aurimasniekis/go-x/llm/core"
 	"github.com/aurimasniekis/go-x/llm/dreamer"
 	xmem "github.com/aurimasniekis/go-x/llm/memory"
 
+	"github.com/aurimasniekis/go-wisp/internal/claudeauth"
 	"github.com/aurimasniekis/go-wisp/internal/store"
 )
 
@@ -121,6 +123,11 @@ type Config struct {
 	// Backend runs the dreams; nil runs Claude Code on this host with the
 	// settings' model.
 	Backend func(Settings) dreamer.Backend
+	// Auth returns the credential of Claude Code's dreams, read at each
+	// dream; nil or a zero Auth leaves the CLI its own environment and login.
+	Auth func() settings.Auth
+	// Options are extra options of Claude Code's dreams (tests: WithBinary).
+	Options []headless.Option
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 	// Settle leaves out items younger than this from dreams, so items
@@ -194,8 +201,12 @@ func (s *Service) backend(set Settings) dreamer.Backend {
 	}
 	// Claude Code's own auto memory would put its instructions (and its
 	// frontmatter format) in the prompt: off.
-	return dreamer.Headless(headless.New(), dreamer.WithHeadlessOptions(headless.WithModel(set.model()), headless.WithLogger(s.cfg.Log),
-		headless.WithEnv("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"), headless.WithSettingsJSON(map[string]any{"autoMemoryEnabled": false})))
+	opts := []headless.Option{headless.WithModel(set.model()), headless.WithLogger(s.cfg.Log),
+		headless.WithEnv("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"), headless.WithSettingsJSON(map[string]any{"autoMemoryEnabled": false})}
+	if s.cfg.Auth != nil {
+		opts = append(opts, claudeauth.Options(s.cfg.Auth())...)
+	}
+	return dreamer.Headless(headless.New(), dreamer.WithHeadlessOptions(append(opts, s.cfg.Options...)...))
 }
 
 // Dream runs one dream for the operator now. It returns ErrBusy when one is

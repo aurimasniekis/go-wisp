@@ -130,7 +130,8 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 		o.Sink = trace.Discard
 	}
 	if o.FrontStart == nil {
-		o.FrontStart = claude.Starter(claude.Config{Bare: c.Settings.Bare, MaxBudgetUSD: c.Settings.MaxBudgetUSD})
+		o.FrontStart = claude.Starter(claude.Config{Bare: c.Settings.Bare, MaxBudgetUSD: c.Settings.MaxBudgetUSD,
+			Auth: hostAuth(o.Lookup, c.Settings.Bare)})
 	}
 	m, err := status.New(c.Status, loc, nil)
 	if err != nil {
@@ -433,6 +434,22 @@ func Credential(lookup Lookup) (settings.Auth, error) {
 		return settings.Auth{APIKey: v}, nil
 	}
 	return settings.Auth{}, errors.New("the brain needs a CLAUDE_CODE_OAUTH_TOKEN (claude setup-token) or ANTHROPIC_API_KEY secret or environment variable")
+}
+
+// hostAuth returns the credential of the Front's sessions, which run on
+// wisp's host: the brain's (Credential), but only the API key with bare,
+// which reads no other. With none it is zero, and claude uses its own login.
+func hostAuth(lookup Lookup, bare bool) func() settings.Auth {
+	return func() settings.Auth {
+		if lookup == nil {
+			return settings.Auth{}
+		}
+		if bare {
+			return settings.Auth{APIKey: lookup("ANTHROPIC_API_KEY")}
+		}
+		auth, _ := Credential(lookup) // none: the local login
+		return auth
+	}
 }
 
 // StartContainer starts the brain's container and returns an engine whose

@@ -6,12 +6,23 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/aurimasniekis/go-x/claude/settings"
 	"github.com/aurimasniekis/go-x/llm/dreamer"
 
+	"github.com/aurimasniekis/go-wisp/internal/assistant"
 	"github.com/aurimasniekis/go-wisp/internal/memory"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
 )
+
+// dreamAuth returns the dreams' credential: the brain's, else zero (the
+// local login).
+func dreamAuth(lookup assistant.Lookup) func() settings.Auth {
+	return func() settings.Auth {
+		auth, _ := assistant.Credential(lookup)
+		return auth
+	}
+}
 
 // keepMemory starts each operator's dream when it is due (docs/memory.md,
 // "Writing: the dreamer"), checking every minute until ctx ends. Dreams run

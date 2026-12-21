@@ -145,7 +145,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	d.MCP = mcpcheck.New(mcpcheck.Config{DB: conn, Lookup: lookup, Log: log})
 	liveItems := trace.NewDBSink(conn, log)
 	defer liveItems.Close()
-	if d.Memory, err = memory.New(memory.Config{DB: conn, Log: log.With("component", "memory")}); err != nil {
+	if d.Memory, err = memory.New(memory.Config{DB: conn, Auth: dreamAuth(lookup), Log: log.With("component", "memory")}); err != nil {
 		return err
 	}
 	tg, lm, stopTelegram := startTelegram(ctx, telegramParts{DB: conn, DataDir: dataDir, LibDir: *libDir, Lookup: lookup,
