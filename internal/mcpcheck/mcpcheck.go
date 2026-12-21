@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -138,7 +139,7 @@ func (c *Checker) CheckAll(ctx context.Context) {
 	}
 	c.mu.Lock()
 	prev := c.last
-	c.last = next
+	c.last = maps.Clone(next) // Check writes to it while next is logged
 	c.mu.Unlock()
 	for name, r := range next {
 		c.logChange(prev[name], r)

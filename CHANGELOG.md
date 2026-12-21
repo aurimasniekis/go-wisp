@@ -15,10 +15,15 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- Checking an MCP server while the periodic check was finishing could crash wisp.
+- The processes wisp starts (the Front, dreams and the stock-line writer, stdio MCP servers, the Docker CLI, the
+  workers' herdr core and terminals) no longer inherit `WISP_KEK_FILE` or `WISP_KEK`. A herdr core that an earlier
+  wisp left running (after a crash or a kill) still has them: stop it once after upgrading. A process running as
+  wisp's user can still read the key file.
 - A `${NAME}` reference no longer reads wisp's key-encryption key from the secrets folder: not by a name starting
   `WISP_KEK`, nor, under any name, from the file `WISP_KEK_FILE` or the `--dev` key leads to, nor from a copy or a
   renamed file (the key is recognised by its content, in environment variables too); the Secrets page does not list it
-  either. When the key file can't be read, every value that reads as a key is refused. `wisp chat` without a key-encryption key now warns that stored secrets are not read.
+  either. When the key file can't be read, every value that reads as a key is refused, with a warning. `wisp chat` without a key-encryption key now warns that stored secrets are not read.
 - The Front, the memory dreams and the voice page's stock-line writer use the configured
   `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret (stored or a file), so it is enough for all of wisp, in a
   container too. Developers who are logged in to Claude Code locally: a configured credential now takes effect for

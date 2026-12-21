@@ -10,7 +10,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"time"
 
@@ -69,11 +68,15 @@ const (
 // creating it (development only: it sits next to the data). Errors never
 // hold the key.
 func LoadKEK(devFile string) ([]byte, error) {
-	if p := os.Getenv(EnvKEKFile); p != "" {
+	if p := kekEnv(EnvKEKFile); p != "" {
 		return keyring.LoadKEK(p)
 	}
-	if os.Getenv(EnvKEK) != "" {
-		return keyring.LoadKEKEnv(EnvKEK)
+	if v := kekEnv(EnvKEK); v != "" {
+		kek, err := keyring.ParseKEK(v)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", EnvKEK, err)
+		}
+		return kek, nil
 	}
 	if devFile != "" {
 		return keyring.DevKEKFile(devFile)
@@ -271,44 +274,3 @@ func (s *Store) Value(ctx context.Context, name string) (string, bool, error) {
 	}
 	return string(v), true, nil
 }
-
-// Lookup returns a function for tools.Set.Profile and the like: a name's
-// value from the store, else from the process environment (development and
-// bootstrap). A store error makes the name look unset, and is kept for Err.
-func (s *Store) Lookup(ctx context.Context) *Lookup {
-	return &Lookup{ctx: ctx, s: s}
-}
-
-// Lookup resolves secret names; see Store.Lookup.
-type Lookup struct {
-	ctx context.Context
-	s   *Store
-	err error
-	// FromEnv lists the names that came from the environment.
-	FromEnv []string
-}
-
-// Get returns name's value.
-func (l *Lookup) Get(name string) string {
-	if l.s != nil {
-		v, ok, err := l.s.Value(l.ctx, name)
-		if err != nil {
-			l.err = errors.Join(l.err, err)
-			return ""
-		}
-		if ok {
-			return v
-		}
-	}
-	if Hidden(name) {
-		return ""
-	}
-	v := os.Getenv(name)
-	if v != "" {
-		l.FromEnv = append(l.FromEnv, name)
-	}
-	return v
-}
-
-// Err returns the store errors Get met.
-func (l *Lookup) Err() error { return l.err }

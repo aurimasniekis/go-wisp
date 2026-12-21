@@ -192,6 +192,13 @@ Secrets are stored encrypted in the database, as in go-spaceman and go-hallpass,
 - **The KEK:** read from a file (`WISP_KEK_FILE`, mode 0400, kept outside the data directory) or from `WISP_KEK`.
   Back it up separately from the database. `--dev` creates one in the data directory. Without a KEK, the server
   refuses to start.
+- **Child processes:** wisp takes `WISP_KEK_FILE` and `WISP_KEK` out of its own environment before it starts
+  anything, so no process it starts has them: the `claude` runs on its host, stdio MCP servers, the Docker CLI, or
+  the workers' herdr core and terminals. This keeps the key from being passed around by accident; it is no barrier
+  against a process running as wisp's user (the workers and stdio MCP servers do). Such a process can read the key
+  file and the `--dev` key, and on Linux the environment wisp was started with (`/proc/<pid>/environ`), which
+  still holds `WISP_KEK` or the key file's path. To keep the key from them, they need another user or a container
+  that does not have it.
 - **Rotation:** not built. The plan is `wisp keys rotate` (not built) to make a new data key, a background job to
   re-seal the old values, and `wisp keys retire` (not built) to remove the old key afterwards.
 
@@ -222,9 +229,14 @@ The key-encryption key stays out of the setup's reach:
   key the process loaded, the one in `WISP_KEK`, and the one now in the `WISP_KEK_FILE` or `--dev` key file. So a
   copy or a renamed file is refused too, and after the key file is replaced while wisp runs, both the old and the new
   key are.
+- The key is recognised only in the forms wisp accepts as a key: base64 of its 32 bytes (standard or URL alphabet,
+  padded or not), with white space around it and line breaks in it ignored. Hex, raw bytes, a quoted value and the
+  like are not recognised.
+- Any key wisp has not loaded, such as one staged to replace the current key, is an ordinary secret. Keep staged
+  keys outside the secrets folder.
 - When the key file can't be read (missing, no permission, not holding a key), wisp can't tell which key it holds, so
   it refuses every value that reads as a key. Other secrets are not affected. A missing `--dev` key file is normal
-  and refuses nothing.
+  and refuses nothing. wisp warns once, on standard error, when it first refuses a value for this.
 
 A process that has no key at all (no `WISP_KEK_FILE`, `WISP_KEK` or `--dev` key) can't recognise it: keep no key
 in the folder that wisp is not told about. An older key that the process never loaded and that is no longer in the

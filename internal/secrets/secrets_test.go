@@ -78,15 +78,6 @@ func TestSecrets(t *testing.T) {
 	if _, _, err := s.Value(ctx, "OTHER"); err == nil {
 		t.Error("a value moved to another row opened")
 	}
-	// Lookup: the store first, then the environment.
-	t.Setenv("ONLY_ENV", "from-env")
-	l := s.Lookup(ctx)
-	if l.Get("ORBIT_TOKEN") != "tok-2" || l.Get("ONLY_ENV") != "from-env" || l.Get("MISSING") != "" || len(l.FromEnv) != 1 {
-		t.Errorf("lookup: %v", l.FromEnv)
-	}
-	if l.Get("OTHER") != "" || l.Err() == nil {
-		t.Error("lookup of a broken value")
-	}
 	// A wrong KEK is refused.
 	other := make([]byte, keyring.KEKSize)
 	other[0] = 1

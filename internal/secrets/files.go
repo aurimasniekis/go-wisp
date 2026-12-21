@@ -31,6 +31,9 @@ type Files struct {
 	Dir string
 	// DevKEK is the development key-encryption key's path, if there is one.
 	DevKEK string
+	// Unreadable, when set, is told why a key file can't be read each time a
+	// value is refused for that. The error never holds a file's content.
+	Unreadable func(error)
 	// loaded is the digest of the key this process loaded (WithKEK).
 	loaded *[sha256.Size]byte
 }
@@ -81,21 +84,35 @@ func (f Files) IsKEK(value string) bool {
 	if f.loaded != nil && is(*f.loaded) {
 		return true
 	}
-	if env, ok := kekDigest(os.Getenv(EnvKEK)); ok && is(env) {
+	if env, ok := kekDigest(kekEnv(EnvKEK)); ok && is(env) {
 		return true
 	}
-	if p := os.Getenv(EnvKEKFile); p != "" {
-		if cur, err := kekFileDigest(p); err != nil || is(cur) {
+	if p := kekEnv(EnvKEKFile); p != "" {
+		cur, err := kekFileDigest(p)
+		if err != nil {
+			f.unreadable(err)
+		}
+		if err != nil || is(cur) {
 			return true
 		}
 	}
 	if f.DevKEK != "" {
 		cur, err := kekFileDigest(f.DevKEK)
-		if err == nil && is(cur) || err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			f.unreadable(err)
+			return true
+		}
+		if err == nil && is(cur) {
 			return true
 		}
 	}
 	return false
+}
+
+func (f Files) unreadable(err error) {
+	if f.Unreadable != nil {
+		f.Unreadable(err)
+	}
 }
 
 // kekDigest is the digest of the key s reads as, if it reads as one.
@@ -144,7 +161,7 @@ func kekFileDigest(path string) (sum [sha256.Size]byte, err error) {
 
 // isKEKFile reports whether st is the file WISP_KEK_FILE or DevKEK leads to.
 func (f Files) isKEKFile(st os.FileInfo) bool {
-	for _, p := range []string{os.Getenv(EnvKEKFile), f.DevKEK} {
+	for _, p := range []string{kekEnv(EnvKEKFile), f.DevKEK} {
 		if p == "" {
 			continue
 		}

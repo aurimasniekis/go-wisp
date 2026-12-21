@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/aurimasniekis/go-wisp/internal/secrets"
 	"github.com/aurimasniekis/go-wisp/internal/store"
 	"github.com/aurimasniekis/go-wisp/migrations"
 )
@@ -54,6 +55,9 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+	// Before anything is started: no child of wisp gets the key-encryption
+	// key's variables.
+	defer secrets.HoldKEKEnv()()
 	if len(args) == 0 {
 		_, err := fmt.Fprintf(out, "wisp %s\n", version)
 		return err
