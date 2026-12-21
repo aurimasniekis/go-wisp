@@ -1,7 +1,9 @@
 package assistant
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
+	"github.com/aurimasniekis/go-wisp/internal/secrets"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 )
 
@@ -49,6 +52,9 @@ func TestFrontCredential(t *testing.T) {
 		{name: "bare", bare: true, secrets: map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "oauth-secret", "ANTHROPIC_API_KEY": "key-secret"}, key: "key-secret"},
 		{name: "token does not open", check: broken("CLAUDE_CODE_OAUTH_TOKEN"), fails: "CLAUDE_CODE_OAUTH_TOKEN does not open"},
 		{name: "key does not open", check: broken("ANTHROPIC_API_KEY"), fails: "ANTHROPIC_API_KEY does not open"},
+		{name: "token works, key does not open", secrets: map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "oauth-secret"}, check: broken("ANTHROPIC_API_KEY"), oauth: "oauth-secret"},
+		{name: "key works, token does not open", secrets: map[string]string{"ANTHROPIC_API_KEY": "key-secret"}, check: broken("CLAUDE_CODE_OAUTH_TOKEN"), fails: "CLAUDE_CODE_OAUTH_TOKEN does not open"},
+		{name: "token not read", check: func(string) error { return fmt.Errorf("%w: %w", secrets.ErrRead, context.Canceled) }, fails: "CLAUDE_CODE_OAUTH_TOKEN could not be checked"},
 		{name: "bare, key does not open", bare: true, check: broken("ANTHROPIC_API_KEY"), fails: "ANTHROPIC_API_KEY does not open"},
 		{name: "bare ignores the token", bare: true, check: broken("CLAUDE_CODE_OAUTH_TOKEN"), key: "env-key", bearer: "env-bearer"},
 	} {

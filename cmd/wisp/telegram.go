@@ -115,12 +115,12 @@ func telegramLogin(ctx context.Context, dbPath, libDir string, in io.Reader, out
 		return err
 	}
 	defer func() { _ = conn.Close() }()
-	kr, err := openKeyring(ctx, conn, dbPath)
+	kr, files, err := openKeyring(ctx, conn, dbPath, secretFiles(os.Getenv(EnvSecretsDir), dbPath))
 	if err != nil {
 		return err
 	}
 	sec := secrets.New(conn, kr, nil)
-	svc := telegram.NewService(telegramConfig(conn, filepath.Dir(dbPath), libDir, lookupFrom(ctx, sec, secrets.Files{Dir: os.Getenv(EnvSecretsDir)}), kr, nil, nil,
+	svc := telegram.NewService(telegramConfig(conn, filepath.Dir(dbPath), libDir, lookupFrom(ctx, sec, files), kr, nil, nil,
 		slog.New(slog.DiscardHandler)))
 	if err := svc.Start(ctx); err != nil {
 		return err
@@ -193,14 +193,16 @@ func telegramLogin(ctx context.Context, dbPath, libDir string, in io.Reader, out
 }
 
 // openKeyring opens the keyring as serve does, with the dev key-encryption
-// key next to the database when there is one.
-func openKeyring(ctx context.Context, conn *store.DB, dbPath string) (*keyring.Keyring, error) {
+// key next to the database when there is one. It returns files knowing that
+// key, so that they never give it.
+func openKeyring(ctx context.Context, conn *store.DB, dbPath string, files secrets.Files) (*keyring.Keyring, secrets.Files, error) {
 	kek, err := secrets.LoadKEK(devKEK(dbPath))
 	if err != nil {
-		return nil, err
+		return nil, files, err
 	}
 	defer clear(kek)
-	return secrets.OpenKeyring(ctx, conn, kek)
+	kr, err := secrets.OpenKeyring(ctx, conn, kek)
+	return kr, files.WithKEK(kek), err
 }
 
 // telegramConfig is the Telegram service's configuration over the stored
@@ -241,7 +243,8 @@ type telegramParts struct {
 	DB      *store.DB
 	DataDir string
 	LibDir  string
-	Lookup  assistant.Lookup
+	// Lookup and SecretCheck are set by startTelegram (secretAccess).
+	Lookup assistant.Lookup
 	// SecretCheck goes to the assistants with Lookup.
 	SecretCheck assistant.SecretCheck
 	Keyring     *keyring.Keyring
@@ -262,7 +265,8 @@ type telegramParts struct {
 // restarts the account; an operators' change rebuilds the assistants and
 // finds the accounts again. stop ends them and waits. lm is the live
 // assistants, for the console's brain page.
-func startTelegram(ctx context.Context, p telegramParts) (svc *telegram.Service, lm *live.Manager, stop func()) {
+func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (svc *telegram.Service, lm *live.Manager, stop func()) {
+	p = access.telegram(p)
 	conn, log, bus := p.DB, p.Log, p.Bus
 	lm = live.New(live.Config{DB: conn, Items: p.Items, Lookup: p.Lookup, SecretCheck: p.SecretCheck, Workers: p.Workers, Attachments: p.Files, ServiceTools: p.ServiceTools, Memory: p.Memory, Log: log})
 	cfg := telegramConfig(conn, p.DataDir, p.LibDir, p.Lookup, p.Keyring, lm, p.Voice, log)

@@ -41,4 +41,10 @@ func TestFiles(t *testing.T) {
 	if !secrets.Hidden("WISP_KEK") || !secrets.Hidden("WISP_KEK_FILE") || secrets.Hidden("PULSE_CREDS") {
 		t.Error("hidden")
 	}
+	write("WISP_KEK", "the key")
+	write("MASTER", "the key")
+	t.Setenv(secrets.EnvKEKFile, filepath.Join(dir, "MASTER"))
+	if got := f.Names(); len(got) != 1 || got[0] != "PULSE_CREDS" {
+		t.Errorf("names with the key in the folder %v", got)
+	}
 }

@@ -1,7 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
+	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -112,7 +115,7 @@ func TestSecretLookup(t *testing.T) {
 	t.Setenv(secrets.EnvKEKFile, "")
 	t.Setenv(secrets.EnvKEK, "")
 
-	lookup, check, err := secretLookup(ctx, conn, db)
+	lookup, check, err := secretLookup(ctx, conn, db, io.Discard)
 	if err != nil || check != nil {
 		t.Fatalf("without a key: %v, check %v", err, check != nil)
 	}
@@ -121,7 +124,7 @@ func TestSecretLookup(t *testing.T) {
 	}
 
 	t.Setenv(secrets.EnvKEK, base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
-	lookup, check, err = secretLookup(ctx, conn, db)
+	lookup, check, err = secretLookup(ctx, conn, db, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,5 +141,16 @@ func TestSecretLookup(t *testing.T) {
 	}
 	if got := lookup("ANTHROPIC_API_KEY"); got != "" {
 		t.Errorf("a secret that does not open was replaced by %q", got)
+	}
+	if err := check("ANTHROPIC_API_KEY"); errors.Is(err, secrets.ErrRead) {
+		t.Errorf("a secret that does not open reads as not read: %v", err)
+	}
+
+	// A cancelled context is a read failure, not a broken secret.
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	err = secretCheck(cancelled, secrets.New(conn, nil, nil))("ANTHROPIC_API_KEY")
+	if !errors.Is(err, secrets.ErrRead) || !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled: %v", err)
 	}
 }
