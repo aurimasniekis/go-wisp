@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -72,9 +73,13 @@ func lookupFrom(ctx context.Context, st *secrets.Store, files secrets.Files) ass
 			v, ok, err := st.Value(ctx, name)
 			switch {
 			case err != nil:
-				// A stored value that does not open is not replaced by
-				// another: whatever needs it fails, naming it.
-				fmt.Fprintf(os.Stderr, "wisp: secret %s does not open: %v\n", name, err)
+				// A stored value that does not open, or is not read, is not
+				// replaced by another: whatever needs it fails, naming it.
+				what := "does not open"
+				if errors.Is(err, secrets.ErrRead) {
+					what = "could not be read"
+				}
+				fmt.Fprintf(os.Stderr, "wisp: secret %s %s: %v\n", name, what, err)
 				return ""
 			case ok:
 				return v

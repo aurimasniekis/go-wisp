@@ -102,6 +102,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	d.SecretFiles = secretFiles(*secretsDir, *dbPath)
 	lookup := lookupFrom(ctx, d.Secrets, d.SecretFiles)
 	check := secretCheck(ctx, d.Secrets)
+	access := secretAccess{lookup: lookup, check: check}
 	if d.Audit, err = auditlog.Open(ctx, conn, kr.Sealer(secrets.PurposeAudit)); err != nil {
 		return err
 	}
@@ -134,7 +135,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err := hl.Checker.Add(healthChecks(conn, dataDir, vp.Holder)...); err != nil {
 		return err
 	}
-	if d.Workers, err = openWorkers(ctx, wf, conn, dataDir, lookup, check, log); err != nil {
+	if d.Workers, err = openWorkers(ctx, wf, conn, dataDir, access, log); err != nil {
 		return err
 	}
 	if d.Workers != nil {
@@ -148,7 +149,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err := hostClaude(d, conn, lookup, check, log); err != nil {
 		return err
 	}
-	tg, lm, stopTelegram := startTelegram(ctx, telegramParts{DB: conn, DataDir: dataDir, LibDir: *libDir, Lookup: lookup, SecretCheck: check,
+	tg, lm, stopTelegram := startTelegram(ctx, access, telegramParts{DB: conn, DataDir: dataDir, LibDir: *libDir,
 		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Files: d.Attachments, Items: metrics.Items(liveItems), ServiceTools: serviceTools(d.MCP), Bus: bus, Memory: d.Memory, Log: log})
 	defer stopTelegram()
 	d.Telegram, d.Live = tg, lm
@@ -175,8 +176,8 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	if *withPlayground {
 		items := trace.NewDBSink(conn, log)
 		defer items.Close()
-		d.Playground = playground.New(playground.Config{DB: conn, Items: items, Attachments: d.Attachments, Lookup: lookup, SecretCheck: check, Voice: vp.Holder,
-			Workers: brainWorkers(d.Workers), Memory: d.Memory, Log: log})
+		d.Playground = playground.New(access.playground(playground.Config{DB: conn, Items: items, Attachments: d.Attachments, Voice: vp.Holder,
+			Workers: brainWorkers(d.Workers), Memory: d.Memory, Log: log}))
 		defer func() { _ = d.Playground.Close() }()
 		go keepPlaygrounds(ctx, d.Playground, bus, log)
 	}

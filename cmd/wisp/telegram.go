@@ -241,7 +241,8 @@ type telegramParts struct {
 	DB      *store.DB
 	DataDir string
 	LibDir  string
-	Lookup  assistant.Lookup
+	// Lookup and SecretCheck are set by startTelegram (secretAccess).
+	Lookup assistant.Lookup
 	// SecretCheck goes to the assistants with Lookup.
 	SecretCheck assistant.SecretCheck
 	Keyring     *keyring.Keyring
@@ -262,7 +263,8 @@ type telegramParts struct {
 // restarts the account; an operators' change rebuilds the assistants and
 // finds the accounts again. stop ends them and waits. lm is the live
 // assistants, for the console's brain page.
-func startTelegram(ctx context.Context, p telegramParts) (svc *telegram.Service, lm *live.Manager, stop func()) {
+func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (svc *telegram.Service, lm *live.Manager, stop func()) {
+	p = access.telegram(p)
 	conn, log, bus := p.DB, p.Log, p.Bus
 	lm = live.New(live.Config{DB: conn, Items: p.Items, Lookup: p.Lookup, SecretCheck: p.SecretCheck, Workers: p.Workers, Attachments: p.Files, ServiceTools: p.ServiceTools, Memory: p.Memory, Log: log})
 	cfg := telegramConfig(conn, p.DataDir, p.LibDir, p.Lookup, p.Keyring, lm, p.Voice, log)

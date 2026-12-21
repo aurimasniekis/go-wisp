@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -139,5 +141,16 @@ func TestSecretLookup(t *testing.T) {
 	}
 	if got := lookup("ANTHROPIC_API_KEY"); got != "" {
 		t.Errorf("a secret that does not open was replaced by %q", got)
+	}
+	if err := check("ANTHROPIC_API_KEY"); errors.Is(err, secrets.ErrRead) {
+		t.Errorf("a secret that does not open reads as not read: %v", err)
+	}
+
+	// A cancelled context is a read failure, not a broken secret.
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	err = secretCheck(cancelled, secrets.New(conn, nil, nil))("ANTHROPIC_API_KEY")
+	if !errors.Is(err, secrets.ErrRead) || !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled: %v", err)
 	}
 }

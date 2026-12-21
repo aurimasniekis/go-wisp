@@ -250,6 +250,10 @@ func (s *Store) record(ctx context.Context, tx *store.Tx, name, action string, r
 	return err
 }
 
+// ErrRead is Value failing to read a stored secret (the database, a cancelled
+// context), which says nothing about whether it opens.
+var ErrRead = errors.New("secrets: read")
+
 // Value opens a secret's value, to hand it to what uses it. It returns
 // ok false when there is no such secret.
 func (s *Store) Value(ctx context.Context, name string) (string, bool, error) {
@@ -259,7 +263,7 @@ func (s *Store) Value(ctx context.Context, name string) (string, bool, error) {
 		return "", false, nil
 	}
 	if err != nil {
-		return "", false, err
+		return "", false, fmt.Errorf("%w %s: %w", ErrRead, name, err)
 	}
 	v, err := s.kr.Open(Purpose, aad(name), sealed)
 	if err != nil {

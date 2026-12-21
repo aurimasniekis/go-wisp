@@ -28,6 +28,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/memory"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/prompts"
+	"github.com/aurimasniekis/go-wisp/internal/secrets"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/status"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
@@ -437,14 +438,17 @@ var ErrNoCredential = errors.New("the brain needs a CLAUDE_CODE_OAUTH_TOKEN (cla
 // Credential returns the brain's credential: CLAUDE_CODE_OAUTH_TOKEN
 // (claude setup-token), else ANTHROPIC_API_KEY, else ErrNoCredential. A
 // stored one that does not open (check) is an error, so that no other takes
-// its place.
+// its place; the API key is not looked at when there is a token.
 func Credential(lookup Lookup, check SecretCheck) (settings.Auth, error) {
 	const token, key = "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY" //nolint:gosec // names, not credentials
-	if err := opens(check, token, key); err != nil {
+	if err := opens(check, token); err != nil {
 		return settings.Auth{}, err
 	}
 	if v := lookup(token); v != "" {
 		return settings.Auth{OAuthToken: v}, nil
+	}
+	if err := opens(check, key); err != nil {
+		return settings.Auth{}, err
 	}
 	if v := lookup(key); v != "" {
 		return settings.Auth{APIKey: v}, nil
@@ -452,17 +456,19 @@ func Credential(lookup Lookup, check SecretCheck) (settings.Auth, error) {
 	return settings.Auth{}, ErrNoCredential
 }
 
-// opens reports the first of the stored secrets names that does not open.
-func opens(check SecretCheck, names ...string) error {
+// opens reports the stored secret name not opening, or not being read.
+func opens(check SecretCheck, name string) error {
 	if check == nil {
 		return nil
 	}
-	for _, name := range names {
-		if err := check(name); err != nil {
-			return fmt.Errorf("the stored secret %s does not open (set it again, or delete it): %w", name, err)
-		}
+	err := check(name)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, secrets.ErrRead):
+		return fmt.Errorf("the stored secret %s could not be checked: %w", name, err)
 	}
-	return nil
+	return fmt.Errorf("the stored secret %s does not open (set it again, or delete it): %w", name, err)
 }
 
 // HostAuth returns the credential of the claude runs on wisp's host (the

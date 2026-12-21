@@ -210,7 +210,7 @@ Each value is opened only when it is handed over. What uses secrets:
   of a Claude Code login there, and an inherited `ANTHROPIC_AUTH_TOKEN` is removed from their environment (so a
   gateway set up that way on the host does not override it). Without it they use that login and wisp's environment.
   With the `bare` setting the Front takes `ANTHROPIC_API_KEY` only. A stored credential that does not open is an
-  error: no other takes its place.
+  error: no other takes its place. The API key is not looked at while there is a token.
 - The OIDC client secret.
 - Gateway tokens, once the gateways exist.
 
