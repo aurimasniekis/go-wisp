@@ -29,8 +29,8 @@ type Config struct {
 	Bare         bool
 	MaxBudgetUSD float64
 	// Auth returns the credential, read at each start; nil or a zero Auth
-	// leaves the CLI its own environment and login.
-	Auth func() settings.Auth
+	// leaves the CLI its own environment and login. An error fails the start.
+	Auth func() (settings.Auth, error)
 	// Options are extra headless options (tests: WithBinary).
 	Options []headless.Option
 	Log     *slog.Logger
@@ -67,6 +67,13 @@ func Start(ctx context.Context, cfg Config, model, prompt string) (*Session, err
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
+	var auth settings.Auth
+	if cfg.Auth != nil {
+		var err error
+		if auth, err = cfg.Auth(); err != nil {
+			return nil, fmt.Errorf("claude: credential: %w", err)
+		}
+	}
 	dir, err := os.MkdirTemp("", "wisp-front-")
 	if err != nil {
 		return nil, fmt.Errorf("claude: working dir: %w", err)
@@ -91,9 +98,7 @@ func Start(ctx context.Context, cfg Config, model, prompt string) (*Session, err
 	if cfg.MaxBudgetUSD > 0 {
 		opts = append(opts, headless.WithMaxBudgetUSD(cfg.MaxBudgetUSD))
 	}
-	if cfg.Auth != nil {
-		opts = append(opts, claudeauth.Options(cfg.Auth())...)
-	}
+	opts = append(opts, claudeauth.Options(auth)...)
 	s, err := headless.New().Start(ctx, append(opts, cfg.Options...)...)
 	if err != nil {
 		_ = os.RemoveAll(dir)

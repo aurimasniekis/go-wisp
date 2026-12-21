@@ -63,8 +63,11 @@ func TestPlayground(t *testing.T) {
 		`<reply to="web_chat" re="m1">Sure, at five.</reply><task re="m1" ability="reminders">remind Sam at 17:00</task>`,
 	}}
 	items := trace.NewDBSink(db, nil)
-	m := playground.New(playground.Config{DB: db, Items: items,
+	m := playground.New(playground.Config{DB: db, Items: items, SecretCheck: func(string) error { return nil },
 		Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {
+			if o.SecretCheck == nil {
+				t.Error("the assistant got no secret check")
+			}
 			o.FrontStart = func(context.Context, string, string) (front.Session, error) { return sess, nil }
 			return assistant.Start(ctx, d, o)
 		}})

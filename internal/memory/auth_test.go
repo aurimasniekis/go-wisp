@@ -1,6 +1,7 @@
 package memory_test
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -22,13 +23,18 @@ func TestMain(m *testing.M) {
 // environment, never in its arguments, and keeps its own without one.
 func TestDreamCredential(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "env-token")
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "env-bearer")
 	for _, tc := range []struct {
-		name string
-		auth settings.Auth
-		want string
+		name               string
+		auth               settings.Auth
+		err                error
+		oauth, key, bearer string
 	}{
-		{name: "stored token", auth: settings.Auth{OAuthToken: "oauth-secret"}, want: "oauth-secret"},
-		{name: "no secret", want: "env-token"},
+		{name: "stored token", auth: settings.Auth{OAuthToken: "oauth-secret"}, oauth: "oauth-secret"},
+		{name: "stored key", auth: settings.Auth{APIKey: "key-secret"}, key: "key-secret"},
+		{name: "no secret", oauth: "env-token", bearer: "env-bearer"},
+		{name: "secret does not open", err: errors.New("does not open")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := openDB(t)
@@ -41,24 +47,46 @@ func TestDreamCredential(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer fake.Close()
-			svc, err := memory.New(memory.Config{DB: db, Auth: func() settings.Auth { return tc.auth },
+			var asked int
+			svc, err := memory.New(memory.Config{DB: db, Auth: func() (settings.Auth, error) { asked++; return tc.auth, tc.err },
 				Options: []headless.Option{headless.WithBinary(fake.Path())}})
 			if err != nil {
 				t.Fatal(err)
+			}
+			// Checking whether a dream is due and reviewing need no credential.
+			if _, err := svc.Due(t.Context(), "me", memory.Settings{Enabled: true}, time.UTC); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.Dreamer("me", memory.Settings{Enabled: true}); err != nil {
+				t.Fatal(err)
+			}
+			if asked != 0 {
+				t.Fatalf("the credential was read %d times before a dream", asked)
 			}
 			if _, err := svc.Dream(t.Context(), "me", memory.Settings{Enabled: true}); err == nil {
 				t.Fatal("want the fake's failure")
 			}
 			calls, err := fake.Calls()
-			if err != nil || len(calls) == 0 {
-				t.Fatalf("calls %d: %v", len(calls), err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.err != nil {
+				if len(calls) != 0 {
+					t.Fatalf("claude ran %d times without its credential", len(calls))
+				}
+				return
+			}
+			if len(calls) == 0 {
+				t.Fatal("claude did not run")
 			}
 			call := calls[len(calls)-1]
-			if got, _ := call.Getenv("CLAUDE_CODE_OAUTH_TOKEN"); got != tc.want {
-				t.Errorf("CLAUDE_CODE_OAUTH_TOKEN = %q, want %q", got, tc.want)
+			for name, want := range map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": tc.oauth, "ANTHROPIC_API_KEY": tc.key, "ANTHROPIC_AUTH_TOKEN": tc.bearer} {
+				if got, _ := call.Getenv(name); got != want {
+					t.Errorf("%s = %q, want %q", name, got, want)
+				}
 			}
-			if strings.Contains(strings.Join(call.Args, " "), "oauth-secret") {
-				t.Error("the token is on the command line")
+			if args := strings.Join(call.Args, " "); strings.Contains(args, "oauth-secret") || strings.Contains(args, "key-secret") {
+				t.Error("a secret is on the command line")
 			}
 		})
 	}

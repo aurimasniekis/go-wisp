@@ -10,7 +10,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/aurimasniekis/go-x/claude/headless"
+	"github.com/aurimasniekis/go-x/claude/settings"
 	"github.com/aurimasniekis/go-x/speech"
+
+	"github.com/aurimasniekis/go-wisp/internal/claudeauth"
 )
 
 // Category is a kind of stock line: said as it is, with no model, where a
@@ -251,18 +254,27 @@ func parseLines(text string) ([]string, error) {
 // DefaultWriterModel writes stock lines.
 const DefaultWriterModel = "claude-opus-5-5"
 
-// ClaudeWriter writes with claude -p on this host (its login), with no
-// tools, no settings, no memory and at most maxUSD.
-func ClaudeWriter(model string, maxUSD float64) Writer {
+// ClaudeWriter writes with claude -p on this host, with no tools, no
+// settings, no memory and at most maxUSD. auth returns the credential, read
+// at each call; nil or a zero Auth leaves the CLI its own environment and
+// login. extra are more options (tests: WithBinary).
+func ClaudeWriter(model string, maxUSD float64, auth func() (settings.Auth, error), extra ...headless.Option) Writer {
 	return func(ctx context.Context, prompt string) (string, float64, error) {
-		res, err := headless.New().Run(ctx, prompt,
-			headless.WithModel(model),
+		var cred settings.Auth
+		if auth != nil {
+			var err error
+			if cred, err = auth(); err != nil {
+				return "", 0, fmt.Errorf("credential: %w", err)
+			}
+		}
+		opts := []headless.Option{headless.WithModel(model),
 			headless.WithTools(),
 			headless.WithStrictMCPConfig(),
 			headless.WithSettingSources(),
 			headless.WithDisableSlashCommands(),
 			headless.WithMaxBudgetUSD(maxUSD),
-			headless.WithEnv("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"))
+			headless.WithEnv("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")}
+		res, err := headless.New().Run(ctx, prompt, append(append(opts, claudeauth.Options(cred)...), extra...)...)
 		cost := 0.0
 		if res != nil {
 			cost = res.TotalCostUSD

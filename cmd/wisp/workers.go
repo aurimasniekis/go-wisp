@@ -28,7 +28,7 @@ func workerFlags(fs *flag.FlagSet) *workerOpts {
 
 // openWorkers starts the worker manager under dataDir, or returns nil
 // (with a warning) when workers are off or cannot run here.
-func openWorkers(ctx context.Context, o *workerOpts, conn *store.DB, dataDir string, lookup assistant.Lookup, log *slog.Logger) (*worker.Manager, error) {
+func openWorkers(ctx context.Context, o *workerOpts, conn *store.DB, dataDir string, lookup assistant.Lookup, check assistant.SecretCheck, log *slog.Logger) (*worker.Manager, error) {
 	if !*o.on {
 		return nil, nil
 	}
@@ -44,7 +44,7 @@ func openWorkers(ctx context.Context, o *workerOpts, conn *store.DB, dataDir str
 		return nil, err
 	}
 	m, err := worker.Open(ctx, worker.Config{Dir: dir, Hook: []string{self}, Rules: workerRules(conn, lookup, log),
-		Auth: func() (settings.Auth, error) { return assistant.Credential(lookup) }, Log: log.With("component", "workers")})
+		Auth: func() (settings.Auth, error) { return assistant.Credential(lookup, check) }, Log: log.With("component", "workers")})
 	if err != nil {
 		log.Warn("brain workers are off: they did not start", "err", err)
 		return nil, nil

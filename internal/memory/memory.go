@@ -125,7 +125,8 @@ type Config struct {
 	Backend func(Settings) dreamer.Backend
 	// Auth returns the credential of Claude Code's dreams, read at each
 	// dream; nil or a zero Auth leaves the CLI its own environment and login.
-	Auth func() settings.Auth
+	// An error fails the dream.
+	Auth func() (settings.Auth, error)
 	// Options are extra options of Claude Code's dreams (tests: WithBinary).
 	Options []headless.Option
 	// Now is the clock; time.Now when nil.
@@ -199,14 +200,35 @@ func (s *Service) backend(set Settings) dreamer.Backend {
 	if s.cfg.Backend != nil {
 		return s.cfg.Backend(set)
 	}
+	return &claudeBackend{cfg: s.cfg, model: set.model()}
+}
+
+// claudeBackend runs a dream with Claude Code on this host. It asks for the
+// credential only when a dream runs: a Dreamer is also built to check whether
+// one is due and to review proposals.
+type claudeBackend struct {
+	cfg   Config
+	model string
+}
+
+// Workspace reports that Claude Code edits a copy of the collection.
+func (b *claudeBackend) Workspace() bool { return true }
+
+// Dream implements dreamer.Backend.
+func (b *claudeBackend) Dream(ctx context.Context, in *dreamer.Input) (*dreamer.Output, error) {
+	var auth settings.Auth
+	if b.cfg.Auth != nil {
+		var err error
+		if auth, err = b.cfg.Auth(); err != nil {
+			return nil, fmt.Errorf("memory: credential: %w", err)
+		}
+	}
 	// Claude Code's own auto memory would put its instructions (and its
 	// frontmatter format) in the prompt: off.
-	opts := []headless.Option{headless.WithModel(set.model()), headless.WithLogger(s.cfg.Log),
+	opts := []headless.Option{headless.WithModel(b.model), headless.WithLogger(b.cfg.Log),
 		headless.WithEnv("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"), headless.WithSettingsJSON(map[string]any{"autoMemoryEnabled": false})}
-	if s.cfg.Auth != nil {
-		opts = append(opts, claudeauth.Options(s.cfg.Auth())...)
-	}
-	return dreamer.Headless(headless.New(), dreamer.WithHeadlessOptions(append(opts, s.cfg.Options...)...))
+	opts = append(append(opts, claudeauth.Options(auth)...), b.cfg.Options...)
+	return dreamer.Headless(headless.New(), dreamer.WithHeadlessOptions(opts...)).Dream(ctx, in)
 }
 
 // Dream runs one dream for the operator now. It returns ErrBusy when one is

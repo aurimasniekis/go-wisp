@@ -242,11 +242,13 @@ type telegramParts struct {
 	DataDir string
 	LibDir  string
 	Lookup  assistant.Lookup
-	Keyring *keyring.Keyring
-	Voice   *voice.Holder
-	Workers brain.Workers
-	Files   *attachment.Store
-	Items   trace.Sink
+	// SecretCheck goes to the assistants with Lookup.
+	SecretCheck assistant.SecretCheck
+	Keyring     *keyring.Keyring
+	Voice       *voice.Holder
+	Workers     brain.Workers
+	Files       *attachment.Store
+	Items       trace.Sink
 	// ServiceTools returns the MCP servers' tool names (the brain's
 	// advisor).
 	ServiceTools func() map[string][]string
@@ -262,7 +264,7 @@ type telegramParts struct {
 // assistants, for the console's brain page.
 func startTelegram(ctx context.Context, p telegramParts) (svc *telegram.Service, lm *live.Manager, stop func()) {
 	conn, log, bus := p.DB, p.Log, p.Bus
-	lm = live.New(live.Config{DB: conn, Items: p.Items, Lookup: p.Lookup, Workers: p.Workers, Attachments: p.Files, ServiceTools: p.ServiceTools, Memory: p.Memory, Log: log})
+	lm = live.New(live.Config{DB: conn, Items: p.Items, Lookup: p.Lookup, SecretCheck: p.SecretCheck, Workers: p.Workers, Attachments: p.Files, ServiceTools: p.ServiceTools, Memory: p.Memory, Log: log})
 	cfg := telegramConfig(conn, p.DataDir, p.LibDir, p.Lookup, p.Keyring, lm, p.Voice, log)
 	cfg.Attachments = p.Files
 	svc = telegram.NewService(cfg)

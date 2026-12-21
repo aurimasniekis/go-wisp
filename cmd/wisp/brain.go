@@ -11,25 +11,35 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/store"
 )
 
-// secretLookup resolves secrets from the secrets store when a key-encryption
-// key is at hand (WISP_KEK_FILE, WISP_KEK, or the dev.kek wisp serve --dev
-// left next to the database), else from the secrets folder and the
-// environment. Values are
-// never printed or logged.
-func secretLookup(ctx context.Context, conn *store.DB, dbPath string) (assistant.Lookup, error) {
+// secretLookup resolves secrets from the secrets store when a
+// key-encryption key is at hand (WISP_KEK_FILE, WISP_KEK, or the dev.kek
+// wisp serve --dev left next to the database), else from the secrets folder
+// and the environment. The check is nil without the store. Values are never
+// printed or logged.
+func secretLookup(ctx context.Context, conn *store.DB, dbPath string) (assistant.Lookup, assistant.SecretCheck, error) {
+	files := secrets.Files{Dir: os.Getenv(EnvSecretsDir)}
 	kek, err := secrets.LoadKEK(devKEK(dbPath))
 	if err != nil {
 		if os.Getenv(secrets.EnvKEKFile) != "" || os.Getenv(secrets.EnvKEK) != "" {
-			return nil, err
+			return nil, nil, err
 		}
-		return lookupFrom(ctx, nil, secrets.Files{Dir: os.Getenv(EnvSecretsDir)}), nil
+		return lookupFrom(ctx, nil, files), nil, nil
 	}
 	kr, err := secrets.OpenKeyring(ctx, conn, kek)
 	clear(kek)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return lookupFrom(ctx, secrets.New(conn, kr, nil), secrets.Files{Dir: os.Getenv(EnvSecretsDir)}), nil
+	st := secrets.New(conn, kr, nil)
+	return lookupFrom(ctx, st, files), secretCheck(ctx, st), nil
+}
+
+// secretCheck reports the stored secrets that do not open.
+func secretCheck(ctx context.Context, st *secrets.Store) assistant.SecretCheck {
+	return func(name string) error {
+		_, _, err := st.Value(ctx, name)
+		return err
+	}
 }
 
 // devKEK returns the dev.kek wisp serve --dev keeps next to the database,

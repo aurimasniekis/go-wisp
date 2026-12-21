@@ -42,6 +42,8 @@ type Config struct {
 	// Items is the item sink the conversation tracker writes to.
 	Items  trace.Sink
 	Lookup assistant.Lookup
+	// SecretCheck goes to the assistants with Lookup.
+	SecretCheck assistant.SecretCheck
 	// Start replaces assistant.Start (tests).
 	Start func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error)
 	// Workers gives the brain's sessions workers; nil gives them none.
@@ -201,7 +203,7 @@ func (m *Manager) startLocked(ctx context.Context, d setup.Data, operator string
 	}()
 	r := &run{live: map[string]bool{}}
 	a, err := m.cfg.Start(context.WithoutCancel(ctx), d, assistant.Options{Operator: operator, Sink: m.tracker, Brain: true,
-		Deliver: func(out front.Output) { m.route(context.Background(), operator, out) }, Lookup: m.cfg.Lookup, Workers: m.cfg.Workers,
+		Deliver: func(out front.Output) { m.route(context.Background(), operator, out) }, Lookup: m.cfg.Lookup, SecretCheck: m.cfg.SecretCheck, Workers: m.cfg.Workers,
 		Attachments: m.cfg.Attachments, State: brainstate.New(m.cfg.DB, operator), Volume: "wisp-brain-" + volumeName(operator), ServiceTools: m.cfg.ServiceTools, Memory: m.cfg.Memory, Log: m.cfg.Log})
 	if err != nil {
 		return err
