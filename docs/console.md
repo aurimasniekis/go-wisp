@@ -197,7 +197,13 @@ Each value is opened only when it is handed over. What uses secrets:
 - MCP server definitions refer to them as `${NAME}` ([brain.md](brain.md#mcp-servers)). At a launch, the names are
   looked up as above. A server whose secret is found nowhere is left out of the launch, with a problem item; the
   rest still start.
-- The brain's credential is the secret `CLAUDE_CODE_OAUTH_TOKEN` (or `ANTHROPIC_API_KEY`).
+- Claude Code's credential is the secret `CLAUDE_CODE_OAUTH_TOKEN` (or `ANTHROPIC_API_KEY`), stored or a file.
+  The brain, the workers, the Front, the memory dreams and the stock-line writer ([voice.md](voice.md)) all get it,
+  in their environment only. With it, the runs on wisp's host (the Front, the dreams and the writer) use it instead
+  of a Claude Code login there, and an inherited `ANTHROPIC_AUTH_TOKEN` is removed from their environment (so a
+  gateway set up that way on the host does not override it). Without it they use that login and wisp's environment.
+  With the `bare` setting the Front takes `ANTHROPIC_API_KEY` only. A stored credential that does not open is an
+  error: no other takes its place.
 - The OIDC client secret.
 - Gateway tokens, once the gateways exist.
 

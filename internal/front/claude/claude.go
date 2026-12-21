@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/aurimasniekis/go-x/claude/headless"
+	"github.com/aurimasniekis/go-x/claude/settings"
 
+	"github.com/aurimasniekis/go-wisp/internal/claudeauth"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 )
 
@@ -26,6 +28,9 @@ type Config struct {
 	// never reads a subscription login.
 	Bare         bool
 	MaxBudgetUSD float64
+	// Auth returns the credential, read at each start; nil or a zero Auth
+	// leaves the CLI its own environment and login. An error fails the start.
+	Auth func() (settings.Auth, error)
 	// Options are extra headless options (tests: WithBinary).
 	Options []headless.Option
 	Log     *slog.Logger
@@ -62,6 +67,13 @@ func Start(ctx context.Context, cfg Config, model, prompt string) (*Session, err
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
+	var auth settings.Auth
+	if cfg.Auth != nil {
+		var err error
+		if auth, err = cfg.Auth(); err != nil {
+			return nil, fmt.Errorf("claude: credential: %w", err)
+		}
+	}
 	dir, err := os.MkdirTemp("", "wisp-front-")
 	if err != nil {
 		return nil, fmt.Errorf("claude: working dir: %w", err)
@@ -86,6 +98,7 @@ func Start(ctx context.Context, cfg Config, model, prompt string) (*Session, err
 	if cfg.MaxBudgetUSD > 0 {
 		opts = append(opts, headless.WithMaxBudgetUSD(cfg.MaxBudgetUSD))
 	}
+	opts = append(opts, claudeauth.Options(auth)...)
 	s, err := headless.New().Start(ctx, append(opts, cfg.Options...)...)
 	if err != nil {
 		_ = os.RemoveAll(dir)

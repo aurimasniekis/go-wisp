@@ -128,7 +128,11 @@ func TestPulseFeed(t *testing.T) {
 		t.Fatal(err)
 	}
 	var a *assistant.Assistant
-	m := live.New(live.Config{DB: db, Lookup: lookup, Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {
+	check := func(string) error { return nil }
+	m := live.New(live.Config{DB: db, Lookup: lookup, SecretCheck: check, Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {
+		if o.SecretCheck == nil {
+			t.Error("the assistant got no secret check")
+		}
 		o.Brain = false // no container here; the feed still feeds the status
 		o.FrontStart = func(context.Context, string, string) (front.Session, error) { return &script{}, nil }
 		var err error

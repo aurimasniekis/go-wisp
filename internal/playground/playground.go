@@ -38,6 +38,8 @@ type Config struct {
 	// Items is the database item sink the playground's trackers write to.
 	Items  trace.Sink
 	Lookup assistant.Lookup
+	// SecretCheck goes to the assistants with Lookup.
+	SecretCheck assistant.SecretCheck
 	// Start replaces assistant.Start (tests).
 	Start func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error)
 	// Voice speaks replies on sources with spoken output; nil leaves them
@@ -324,7 +326,7 @@ func (m *Manager) rebuild(ctx context.Context, operator, why string) (*Run, erro
 	}
 	r := &Run{operator: operator, voice: m.cfg.Voice, tracker: tr, started: time.Now(), live: map[string]bool{}, sts: map[string]string{}, st: front.Status{}, log: l}
 	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: brainTap{next: tr, log: l}, Brain: m.brains[operator],
-		Deliver: r.delivered, Lookup: m.cfg.Lookup, KeepSession: true, Workers: m.cfg.Workers, Attachments: m.cfg.Attachments, Memory: m.cfg.Memory, Log: m.cfg.Log})
+		Deliver: r.delivered, Lookup: m.cfg.Lookup, SecretCheck: m.cfg.SecretCheck, KeepSession: true, Workers: m.cfg.Workers, Attachments: m.cfg.Attachments, Memory: m.cfg.Memory, Log: m.cfg.Log})
 	if err != nil {
 		tr.Close()
 		l.add(Event{At: time.Now(), Kind: "error", Cause: "clear", Error: "the playground did not start: " + err.Error(),

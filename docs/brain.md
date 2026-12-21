@@ -268,8 +268,8 @@ The hub (`internal/hub`) holds one operator's Front and brain:
 - Both write to one item list under the operator's trace, and both show times in the operator's zone
   (`operator.zone`, an IANA name; UTC when empty).
 
-`wisp chat` runs the hub when the setup's brain section has an image and the environment has a credential
-(`CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`, or `ANTHROPIC_API_KEY`). The credential reaches the
+`wisp chat` runs the hub when the setup's brain section has an image and a secret or the environment holds a
+credential (`CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`, or `ANTHROPIC_API_KEY`). The credential reaches the
 container's environment only; it is never on a command line, in a log or in an item. `/event`, `/state` and
 `/wake` stand in for Pulse and outside systems, and `/sessions` lists the brain's sessions.
 

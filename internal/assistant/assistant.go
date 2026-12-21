@@ -37,6 +37,10 @@ import (
 // from the environment. Values are never printed or logged.
 type Lookup func(name string) string
 
+// SecretCheck reports why the stored secret name does not open; nil when it
+// opens or none is stored under that name.
+type SecretCheck func(name string) error
+
 // Options configure Start.
 type Options struct {
 	// Operator is the operator's id; empty means the first.
@@ -50,6 +54,9 @@ type Options struct {
 	Deliver func(front.Output)
 	// Lookup resolves the brain's credential and the MCP servers' secrets.
 	Lookup Lookup
+	// SecretCheck keeps a stored credential that does not open from being
+	// replaced by another; nil without a secrets store.
+	SecretCheck SecretCheck
 	// StartBrain starts the brain's engine; StartContainer when nil.
 	StartBrain func(ctx context.Context, d setup.Data, lookup Lookup) (brain.Engine, func() error, error)
 	// FrontStart starts the Front's sessions; Claude Code when nil.
@@ -130,7 +137,8 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 		o.Sink = trace.Discard
 	}
 	if o.FrontStart == nil {
-		o.FrontStart = claude.Starter(claude.Config{Bare: c.Settings.Bare, MaxBudgetUSD: c.Settings.MaxBudgetUSD})
+		o.FrontStart = claude.Starter(claude.Config{Bare: c.Settings.Bare, MaxBudgetUSD: c.Settings.MaxBudgetUSD,
+			Auth: HostAuth(o.Lookup, o.SecretCheck, c.Settings.Bare)})
 	}
 	m, err := status.New(c.Status, loc, nil)
 	if err != nil {
@@ -178,7 +186,7 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	start := o.StartBrain
 	if start == nil {
 		start = func(ctx context.Context, d setup.Data, lookup Lookup) (brain.Engine, func() error, error) {
-			return startContainer(ctx, d, lookup, o.Volume)
+			return startContainer(ctx, d, lookup, o.SecretCheck, o.Volume)
 		}
 	}
 	eng, stop, err := start(ctx, d, o.Lookup)
@@ -423,33 +431,79 @@ func (a *Assistant) Close() error {
 	return errors.Join(err, a.stopEng())
 }
 
+// ErrNoCredential reports that no Claude Code credential is configured.
+var ErrNoCredential = errors.New("the brain needs a CLAUDE_CODE_OAUTH_TOKEN (claude setup-token) or ANTHROPIC_API_KEY secret or environment variable")
+
 // Credential returns the brain's credential: CLAUDE_CODE_OAUTH_TOKEN
-// (claude setup-token), else ANTHROPIC_API_KEY.
-func Credential(lookup Lookup) (settings.Auth, error) {
-	if v := lookup("CLAUDE_CODE_OAUTH_TOKEN"); v != "" {
+// (claude setup-token), else ANTHROPIC_API_KEY, else ErrNoCredential. A
+// stored one that does not open (check) is an error, so that no other takes
+// its place.
+func Credential(lookup Lookup, check SecretCheck) (settings.Auth, error) {
+	const token, key = "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY" //nolint:gosec // names, not credentials
+	if err := opens(check, token, key); err != nil {
+		return settings.Auth{}, err
+	}
+	if v := lookup(token); v != "" {
 		return settings.Auth{OAuthToken: v}, nil
 	}
-	if v := lookup("ANTHROPIC_API_KEY"); v != "" {
+	if v := lookup(key); v != "" {
 		return settings.Auth{APIKey: v}, nil
 	}
-	return settings.Auth{}, errors.New("the brain needs a CLAUDE_CODE_OAUTH_TOKEN (claude setup-token) or ANTHROPIC_API_KEY secret or environment variable")
+	return settings.Auth{}, ErrNoCredential
+}
+
+// opens reports the first of the stored secrets names that does not open.
+func opens(check SecretCheck, names ...string) error {
+	if check == nil {
+		return nil
+	}
+	for _, name := range names {
+		if err := check(name); err != nil {
+			return fmt.Errorf("the stored secret %s does not open (set it again, or delete it): %w", name, err)
+		}
+	}
+	return nil
+}
+
+// HostAuth returns the credential of the claude runs on wisp's host (the
+// Front, the memory dreams and the stock-line writer): the brain's
+// (Credential), but only the API key with bare, which reads no other. With
+// none configured it is zero, and claude uses its own environment and login.
+func HostAuth(lookup Lookup, check SecretCheck, bare bool) func() (settings.Auth, error) {
+	return func() (settings.Auth, error) {
+		if lookup == nil {
+			return settings.Auth{}, nil
+		}
+		if bare {
+			const key = "ANTHROPIC_API_KEY"
+			if err := opens(check, key); err != nil {
+				return settings.Auth{}, err
+			}
+			return settings.Auth{APIKey: lookup(key)}, nil
+		}
+		auth, err := Credential(lookup, check)
+		if errors.Is(err, ErrNoCredential) {
+			return auth, nil
+		}
+		return auth, err
+	}
 }
 
 // StartContainer starts the brain's container and returns an engine whose
 // sessions run in it, with the MCP servers the brain section names, and a
 // function that removes the container. Everything the servers need is
 // resolved before the container starts.
-func StartContainer(ctx context.Context, d setup.Data, lookup Lookup) (brain.Engine, func() error, error) {
-	return startContainer(ctx, d, lookup, "")
+func StartContainer(ctx context.Context, d setup.Data, lookup Lookup, check SecretCheck) (brain.Engine, func() error, error) {
+	return startContainer(ctx, d, lookup, check, "")
 }
 
 // startContainer is StartContainer with /work on volume when it is set.
-func startContainer(ctx context.Context, d setup.Data, lookup Lookup, volume string) (brain.Engine, func() error, error) {
+func startContainer(ctx context.Context, d setup.Data, lookup Lookup, check SecretCheck, volume string) (brain.Engine, func() error, error) {
 	st := d.Brain
 	if st.Image == "" {
 		return nil, nil, errors.New("the setup's brain section has no image (make brain-image builds one)")
 	}
-	auth, err := Credential(lookup)
+	auth, err := Credential(lookup, check)
 	if err != nil {
 		return nil, nil, err
 	}

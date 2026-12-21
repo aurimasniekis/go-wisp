@@ -64,7 +64,7 @@ second time and starts at once.
   `lines.greetings` and the voice's stored `greeting` lines. Not yet used: the other categories (a `filler` while
   the Front thinks is the idea).
 - **Written stock lines.** The Voice page's "Stock lines" card (`POST /voice/lines/generate {category, count}`)
-  has a model (`claude-opus-5-5` through `claude -p` on the host, no tools, at most $1) write new lines of a
+  has a model (`claude-opus-5-5` through `claude -p` on the host with the configured credential ([console.md](console.md)), no tools, at most $1) write new lines of a
   category in the persona's voice (the first operator's, or `operator`), with audio tags in about half of them,
   told which lines the voice already has; up to 50 a request. Each new line is spoken and stored under the
   category, three at a time; repeats, lines the voice already has and lines over 160 characters are skipped.

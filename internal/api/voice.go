@@ -202,7 +202,7 @@ func registerVoice(a huma.API, d *Deps) {
 			}
 			w := d.LineWriter
 			if w == nil {
-				w = voice.ClaudeWriter(voice.DefaultWriterModel, 1)
+				w = voice.ClaudeWriter(voice.DefaultWriterModel, 1, nil)
 			}
 			res, err := s.Generate(ctx, voice.GenerateRequest{Category: in.Body.Category, Count: in.Body.Count, Speaker: speakerOf(p),
 				Target: voice.Target{Operator: "console", Source: "console", Sink: trace.Discard}}, w)

@@ -72,7 +72,8 @@ type Deps struct {
 	// Voice, Lines and Audio serve voice and stored audio; nil turns them off.
 	Voice *voice.Holder
 	// LineWriter writes stock voice lines; nil uses claude -p with
-	// voice.DefaultWriterModel.
+	// voice.DefaultWriterModel and wisp's own environment and login (serve
+	// sets one with the configured credential).
 	LineWriter voice.Writer
 	Lines      *voice.Lines
 	Audio      *audiostore.Store
