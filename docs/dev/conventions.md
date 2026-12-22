@@ -138,7 +138,7 @@ All five use **Make**. There is no Taskfile, `just`, mage or mise.
 | Versioning | SemVer `v0.x` | same | same | same | SemVer per module | SemVer, `v` tags |
 | Changelog | Keep a Changelog `CHANGELOG.md` | same | Keep a Changelog + GoReleaser groups by commit type | same | release-please | Keep a Changelog + GoReleaser groups |
 | Signing / SBOM | SPDX SBOMs with syft | SHA256SUMS | checksums; image provenance and SBOM | same | n/a | checksums only |
-| Containers | distroless-ish Debian, non-root, GHCR + Docker Hub | distroless static, non-root | distroless static nonroot, digest-pinned, GHCR + Docker Hub | same | n/a | Debian 13, non-root, digest-pinned ([Container images](#container-images)); not published yet |
+| Containers | distroless-ish Debian, non-root, GHCR + Docker Hub | distroless static, non-root | distroless static nonroot, digest-pinned, GHCR + Docker Hub | same | n/a | Debian 13, non-root, digest-pinned ([Container images](#container-images)); Docker Hub |
 | Homebrew / apt | no | no | no | no | n/a | no |
 
 ### Dependency updates
@@ -178,7 +178,7 @@ All five use **Make**. There is no Taskfile, `just`, mage or mise.
 | Practice | SM | HP | OR | PH | X | Wisp |
 |---|---|---|---|---|---|---|
 | Dockerfile | root, multi-stage, non-root 65532 | root, distroless static | `deploy/Dockerfile`, distroless static nonroot | same | none | root, multi-stage, Debian 13 slim, non-root 65532 |
-| Compose | `deploy/compose.yaml` | same | no | no | no | no |
+| Compose | `deploy/compose.yaml` | same | no | no | no | `deploy/compose.yaml` ([deployment.md](../deployment.md)) |
 | Devcontainer | no | no | no | no | no | no |
 | Tool versions | `go.mod`, `packageManager` in `web/package.json` | same | same | same | `go.mod`, tool modules | `go.mod`, `companion/rust-toolchain.toml`, `ui/package.json` + `ui/.node-version` |
 | mise / asdf / `.tool-versions` | no | no | no | no | no | no |
@@ -215,6 +215,7 @@ ui/                TypeScript web UI (Node and pnpm pins only)
 scripts/           repository automation (leak check)
 Dockerfile         wisp's container image
 docker/            the brain's container image; licence texts for wisp's
+deploy/            the Compose example, and the Dockerfiles that add Claude Code
 docs/              design docs; docs/dev/ for contributor docs
 ```
 
@@ -247,10 +248,47 @@ brain's sandbox (`make brain-image`). Both need BuildKit, Docker's default build
   `wisp-base` and `brain-base`), and are published with source images (`make image-sources`, `docker/sources/`), tagged
   `<version>-source` in the same registry repository. They hold the source of every distribution package except those in
   `docker/sources/skip.tsv`: a short list of large, permissively licensed ones, not a list of the GPL ones, so that a
-  new package is in by default. `brain-base` takes its packages' licence files from those sources, so it and
-  `brain-sources` need Alpine's source servers; `brain` doesn't.
+  new package is in by default. The list is of source packages: permissively licensed code linked into other packages (for
+  example the Rust crates in `sqv` and `ripgrep`) is not listed. `brain-base`
+  takes its packages' licence files from those sources, so it and `brain-sources` need Alpine's source servers; `brain`
+  doesn't.
 - **amd64 only.** The arm64 builds of the native libraries are not checked in a container. The brain's image also
   builds for arm64.
+
+### Publishing
+
+The release workflow's `images` job runs `scripts/publish-images.sh`: `build`, the login, then `push`. The build runs
+before the login. From the login step on, the registry token is in the runner's Docker configuration, where every later
+step can read it. The job runs in the `docker-hub` environment, which the repository's administrator limits to `v*` tags
+and gives `DOCKERHUB_TOKEN`; a repository secret of that name works too.
+
+- **What is checked** before anything is pushed: each source image lists the packages of its image, and no layer of the
+  four holds Claude Code, by its names or by the checksums the Dockerfiles pin (`scripts/check-no-claude.py`).
+- **Order.** Both source images first, then both images, then `X.Y` and `latest`.
+- **Provenance.** The job turns on Docker's containerd image store, so the index that was built and checked is the one
+  pushed.
+- **One tag at a time.** Push one version tag and wait for its run to finish before the next. The `images` jobs don't run
+  together, but GitHub keeps only one of them waiting and cancels an older one that waits. The version tags that decide
+  `X.Y` and `latest` are read from the repository just before those move.
+- **A rerun** is **Re-run failed jobs**, never **Re-run all jobs**: that runs GoReleaser again, which makes a second
+  draft release while the first is a draft, and fails on the existing files once it is published, so the `images` job
+  never starts. Rerunning the failed `images` job is safe: a tag that is there is left as it is. When only a source tag
+  was pushed, the rerun pushes the image if its packages still match, and fails if the distribution has updated one
+  since: release a new version then.
+- **CI** (`images.yml`) runs `build`, starts wisp's image and runs `push` against a registry on the runner, on pull
+  requests (except ones that only change documentation or the companion) and weekly. It has no registry secret.
+
+### For the person who tags
+
+1. Merge first, check that the latest `images` run is green, and tag a commit on `main`. One tag at a time.
+2. Consider a prerelease such as `v0.1.0-rc.1` first: it exercises the login and the push, and moves neither `X.Y` nor
+   `latest`. Its image tags are public and stay.
+3. The images are public as soon as they are pushed, while the GitHub release is still a draft.
+4. If the `images` job fails or is cancelled, use **Re-run failed jobs**, never **Re-run all jobs**, and do it soon: a
+   distribution update between the source push and the image push forces a new version.
+5. Never delete or move a tag to recover.
+6. Afterwards, compare the digests in the run's summary with Docker Hub, check that each image has its `-source` tag, and
+   deploy by digest.
 
 ## Leak check
 
@@ -283,7 +321,7 @@ The hashes are a guard against accidents, not a secret. A short or common name c
 | Formatter target | gofmt check inside `lint` | Separate `fmt` and `fmt-check` (go-x names) | The task asks for `fmt`. |
 | Generate target names | `gen` (OR, PH, X) or `generate` (SM, HP) | `gen` and `gen-check`, with `generate` and `generate-check` as aliases | The task names `generate` and `generate:check`. Make targets use hyphens, like `sqlc-check` and `api-check`. |
 | Release platforms | OR/PH also build windows and darwin amd64 | linux amd64/arm64, darwin arm64 | Required by the bootstrap task; matches go-hallpass. |
-| Release extras | Container image to GHCR and Docker Hub; `before: make web` | Binaries only, with `before: make ui third-party-licenses` | The container image is built (`make image`) but not published yet. |
+| Release extras | Container image to GHCR and Docker Hub; `before: make web` | Binaries, with `before: make ui third-party-licenses`; two images to Docker Hub only | Public images hold no Claude Code and come with source images, so a script pushes them ([Publishing](#publishing)). |
 | Docs site | VitePress `site/` and `pages.yaml` | None | Nothing to publish yet. |
 | `.editorconfig`, `.gitattributes`, CODEOWNERS, templates | Only some or only go-x | All present | Required by the bootstrap task; go-x style. |
 | `.gitignore` | Project build outputs | Also `personas/*` except `personas/default/`, and `private/` anywhere | Private persona bundles and assets must not be committed by accident. |

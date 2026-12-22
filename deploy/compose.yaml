@@ -1,0 +1,111 @@
+# Wisp on Docker Compose: one wisp on a rootless Docker daemon that serves nothing else. Read docs/deployment.md first:
+# the host, the firewall, the key and the secrets come before the first start.
+#
+# Values come from .env next to this file:
+#   WISP_BASE         the public wisp image, by digest: <image>@sha256:<digest>
+#   WISP_BRAIN_BASE   the public brain image, by digest: <brain-image>@sha256:<digest>
+#   WISP_PUBLIC_URL   the address browsers use: https://wisp.example.com
+#   WISP_DOCKER_DIR   the directory of the rootless daemon's socket: /run/user/<uid>/wisp-docker
+#   WISP_TRUSTED_PROXIES  the proxies to trust, by address (default: the two on the network "edge")
+#   WISP_DOCKER_GID   the socket's group as a container sees it (default 0, the daemon user's own group)
+#
+#   docker compose --profile images build                                          # wisp:claude and wisp-brain:claude
+#   docker network create wisp-brain                                       # once
+#   docker compose up -d
+
+name: wisp
+
+services:
+  wisp:
+    # The public image has no Claude Code; this one adds it (docs/container.md, "Adding Claude Code").
+    image: wisp:claude
+    pull_policy: never
+    build:
+      context: .
+      dockerfile: wisp.Dockerfile
+      args:
+        BASE: ${WISP_BASE:?set WISP_BASE in .env}
+    command:
+      - serve
+      - --addr=0.0.0.0:8740
+      - --public-url=${WISP_PUBLIC_URL:?set WISP_PUBLIC_URL in .env}
+      # The reverse proxy and the tunnel in front of it, each by its one address. Never a whole subnet or the gateway
+      # (for a reverse proxy outside this daemon, see docs/deployment.md, "The proxies").
+      - --trusted-proxies=${WISP_TRUSTED_PROXIES:-192.0.2.2/32,192.0.2.3/32}
+      # Workers run in this container as wisp's user: they can read the key file, the database and the Docker socket.
+      # =false turns them off.
+      - --workers=true
+      # A second assistant per operator, with a brain container of its own. =false turns it off.
+      - --playground=true
+      # Each brain container's limits, and its network, which must exist (see above).
+      - --brain-memory=2g
+      - --brain-cpus=2
+      - --brain-pids=512
+      - --brain-network=wisp-brain
+    environment:
+      WISP_KEK_FILE: /etc/wisp/kek
+      WISP_SECRETS_DIR: /run/secrets
+      DOCKER_HOST: unix:///run/wisp-docker/docker.sock
+    user: "65532:65532"
+    group_add: ["${WISP_DOCKER_GID:-0}"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      # Emptied at each restart; what they hold counts against mem_limit.
+      - /tmp:exec,mode=1777,size=1g
+      - /home/wisp:exec,uid=65532,gid=65532,mode=0700,size=512m
+    volumes:
+      - data:/data
+      # The key-encryption key: owner 65532, mode 0400. Never in the secrets folder, and never as a value here.
+      - {type: bind, source: ./key/kek, target: /etc/wisp/kek, read_only: true, bind: {create_host_path: false}}
+      # Secret files, one per name, such as CLAUDE_CODE_OAUTH_TOKEN.
+      - {type: bind, source: ./secrets, target: /run/secrets, read_only: true, bind: {create_host_path: false}}
+      # The socket's directory, not the socket: a restarted daemon makes a new one.
+      - type: bind
+        source: ${WISP_DOCKER_DIR:?set WISP_DOCKER_DIR in .env}
+        target: /run/wisp-docker
+        bind: {create_host_path: false}
+    networks: [edge]
+    healthcheck:
+      test: [CMD, curl, --noproxy, "*", -fsS, -o, /dev/null, "http://127.0.0.1:8740/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    # SIGTERM lets turns end, stops the workers and removes the brain's containers.
+    stop_grace_period: 90s
+    restart: unless-stopped
+    # Wisp, a Front per assistant and every worker share these. The daemon must enforce them: docs/deployment.md.
+    mem_limit: 4g
+    memswap_limit: 4g
+    cpus: 2
+    pids_limit: 1024
+    logging:
+      driver: json-file
+      options: {max-size: 20m, max-file: "5"}
+
+  # Not a service: "docker compose --profile images build" makes the brain's image, which wisp runs by name (the setup's
+  # brain.image).
+  brain-image:
+    profiles: [images]
+    image: wisp-brain:claude
+    pull_policy: never
+    build:
+      context: .
+      dockerfile: brain.Dockerfile
+      args:
+        BASE: ${WISP_BRAIN_BASE:?set WISP_BRAIN_BASE in .env}
+    network_mode: none
+    command: ["true"]
+
+networks:
+  # Wisp and the proxies. The proxies get fixed addresses below 192.0.2.128, the rest come from above it. Any unused
+  # subnet will do; keep --trusted-proxies in step.
+  edge:
+    ipam:
+      config:
+        - {subnet: 192.0.2.0/24, ip_range: 192.0.2.128/25, gateway: 192.0.2.1}
+
+volumes:
+  data:

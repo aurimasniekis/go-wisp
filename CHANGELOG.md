@@ -8,6 +8,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Version tags publish both images without Claude Code to Docker Hub, `aurimasniekis/wisp` and
+  `aurimasniekis/wisp-brain` (linux/amd64), with build provenance and each with its source image
+  (docs/container.md, "Published images").
 - Release archives carry the licence texts of Go and of every Go module in the binary (`third_party_licenses/go/`),
   and Ghostty's include those of the code and data in its WebAssembly build. They include libopus's and json2yaml's,
   whose code is in linked modules, and NOTICE says where to get the source of the MPL-2.0 module.
@@ -20,6 +23,9 @@ generated from Conventional Commits by the release workflow.
   large permissively licensed ones, and of NTgCalls, FFmpeg and GLib), and the brain's image without Claude Code carries
   its packages' licence texts. Without Claude Code, `wisp serve` warns at start and a chat message is answered with an
   error that says how to add it.
+- A Docker Compose example (`deploy/compose.yaml`) and a deployment guide (docs/deployment.md): a rootless Docker daemon
+  for wisp alone, limits, the key as a file, a reverse proxy behind a tunnel, moving an existing data folder, backup and
+  update.
 - `wisp serve --trusted-proxies` (`WISP_TRUSTED_PROXIES`): CIDR ranges of the reverse proxies in front of the console.
   From these, the client's address is read from `X-Forwarded-For`, so sign-in throttling, sessions, API tokens and
   the audit log no longer see one shared address. Empty by default: the header is ignored. The access log now has

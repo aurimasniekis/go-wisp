@@ -1,7 +1,8 @@
 name: release
 
 # Runs only for pushed v* tags, never for branches or pull requests. GoReleaser attaches the archives and
-# checksums to a draft GitHub release, which a maintainer reviews and publishes.
+# checksums to a draft GitHub release, which a maintainer reviews and publishes. The images without Claude Code and
+# their source images go to Docker Hub (docs/container.md, "Published images"); those are public as soon as pushed.
 on:
   push:
     tags: ["v*"]
@@ -42,3 +43,37 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  images:
+    runs-on: ubuntu-24.04
+    needs: binaries
+    timeout-minutes: 90
+    # Where DOCKERHUB_TOKEN belongs, limited to v* tags (docs/dev/conventions.md, "Publishing").
+    environment: docker-hub
+    # One at a time: two tags that ran together could move X.Y and latest back.
+    concurrency:
+      group: release-images
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Containerd image store
+        run: scripts/containerd-store.sh
+      # No caches, as above: the builder is this runner's own, empty Docker.
+      - name: Build and check
+        env:
+          BUILD_FLAGS: --provenance=mode=max
+        run: scripts/publish-images.sh build "$GITHUB_REF_NAME"
+      - name: Disk space
+        if: always()
+        run: df -h /
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: docker.io
+          username: aurimasniekis
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Push
+        run: scripts/publish-images.sh push "$GITHUB_REF_NAME"

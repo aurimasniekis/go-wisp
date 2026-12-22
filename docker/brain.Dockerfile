@@ -58,6 +58,11 @@ ENV PATH=/home/brain/.local/bin:$PATH \
 # ---- Without Claude Code ----
 FROM brain-runtime AS brain-base
 COPY --from=brain-fetch /licences/ /usr/share/licenses/
+# Here, below everything shared: the package layer must be the same for every VERSION.
+ARG VERSION=dev
+LABEL org.opencontainers.image.title="wisp brain" \
+      org.opencontainers.image.description="Sandbox of the brain's sessions, without Claude Code" \
+      org.opencontainers.image.version="${VERSION}"
 
 # ---- With Claude Code ----
 FROM brain-runtime AS brain
