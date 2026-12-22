@@ -37,13 +37,18 @@ function useChat(operator: string | null, source: Source) {
       url: () => `${chat}/stream?source=${source}&after=${last.current}`,
       onOpen: () => setConn('live'),
       onError: (closed) => setConn(closed ? 'down' : 'connecting'),
-      // Signed out (the API client goes to sign-in) or no longer allowed: asking again changes nothing. Anything else
-      // may pass.
+      // Signed out (the API client goes to sign-in): asking again changes nothing. Anything else may pass, a 403 too: a
+      // proxy with its own login can refuse while wisp is down. A check that never answers is given up after 10 s.
       mayRetry: () =>
-        api.GET('/chat/{operator}/messages', { params: { path: { operator }, query: { source, after: last.current } } }).then(
-          ({ response }) => response.status !== 401 && response.status !== 403,
-          () => true,
-        ),
+        api
+          .GET('/chat/{operator}/messages', {
+            params: { path: { operator }, query: { source, after: last.current } },
+            signal: AbortSignal.timeout(10_000),
+          })
+          .then(
+            ({ response }) => response.status !== 401,
+            () => true,
+          ),
       listen: (es) =>
         es.addEventListener('message', (ev) => {
           const m = JSON.parse((ev as MessageEvent<string>).data) as Message

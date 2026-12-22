@@ -284,12 +284,45 @@ describe('chat dock when the browser gives up on the stream', () => {
     expect(streams()).toHaveLength(7)
   })
 
-  it.each([401, 403])('stops trying after a %i', async (status) => {
-    const { calls, es } = await start({ 'GET /chat/me/messages': () => Response.json({ status, code: 'refused' }, { status }) })
+  it('stops trying after a 401', async () => {
+    const { calls, es } = await start({ 'GET /chat/me/messages': () => Response.json({ status: 401, code: 'refused' }, { status: 401 }) })
     giveUp(es)
     await pass(120_000)
     expect(streams()).toHaveLength(1)
     expect(calls.filter((c) => c.path.startsWith('/chat/me/messages'))).toHaveLength(1)
+  })
+
+  it('goes on trying after a 403, as a proxy with its own login can answer while wisp is down', async () => {
+    const { calls, es } = await start({ 'GET /chat/me/messages': () => Response.json({ status: 403, code: 'forbidden' }, { status: 403 }) })
+    giveUp(es)
+    await pass(2_000)
+    expect(streams()).toHaveLength(2)
+    giveUp(streams()[1])
+    await pass(5_000)
+    expect(streams()).toHaveLength(3)
+    expect(calls.filter((c) => c.path.startsWith('/chat/me/messages'))).toHaveLength(2)
+  })
+
+  it('tries again when the check never answers', async () => {
+    // AbortSignal.timeout runs on its own clock, which the fake timers do not drive: a stand-in that aborts after the
+    // same time on the fake clock.
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const c = new AbortController()
+      setTimeout(() => c.abort(new DOMException('The operation timed out.', 'TimeoutError')), ms)
+      return c.signal
+    })
+    // A check that hangs until its signal aborts, as fetch does.
+    const check = vi.fn((req: Request) => new Promise<Response>((_, reject) => req.signal.addEventListener('abort', () => reject(req.signal.reason))))
+    const { es } = await start()
+    vi.stubGlobal('fetch', check)
+    giveUp(es)
+    await pass(2_000)
+    expect(check).toHaveBeenCalledTimes(1)
+    expect(timeout).toHaveBeenCalledWith(10_000)
+    expect(streams()).toHaveLength(1)
+    await pass(10_000)
+    expect(streams()).toHaveLength(2)
+    timeout.mockRestore()
   })
 
   it('goes on trying while the server is away', async () => {
