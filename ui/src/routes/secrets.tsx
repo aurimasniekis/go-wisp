@@ -112,6 +112,8 @@ function SecretDialog({ dialog, onClose }: { dialog: Exclude<Dialog, { mode: 'de
 
   // The form is passed with the submit: mutationFn is replaced only in an effect, after a file's value shows.
   const save = useMutation({
+    // The variables hold the value, so the mutation cache drops them soon after the dialog is gone (the default is 5 minutes).
+    gcTime: 1_000,
     mutationFn: async ({ name, description, value }: { name: string; description: string; value: string }) => {
       const res = await api.PUT('/secrets/{name}', {
         params: { path: { name }, header: editing ? { 'If-Match': ifMatch(editing.revision) } : {} },

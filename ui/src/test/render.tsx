@@ -2,7 +2,7 @@ import { MantineProvider } from '@mantine/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
 import { render } from '@testing-library/react'
-import { vi } from 'vitest'
+import { onTestFinished, vi } from 'vitest'
 import type { Me } from '@/api/auth'
 import { routeTree } from '@/routeTree.gen'
 import { cssVariablesResolver, theme } from '@/theme/theme'
@@ -81,10 +81,14 @@ export function atFirstSight(act: () => boolean): Promise<void> {
   return new Promise((resolve) => {
     const seen = new MutationObserver(() => {
       if (!act()) return
-      seen.disconnect()
-      env.IS_REACT_ACT_ENVIRONMENT = before
+      stop()
       resolve()
     })
+    const stop = () => {
+      seen.disconnect()
+      env.IS_REACT_ACT_ENVIRONMENT = before
+    }
+    onTestFinished(stop) // a condition that never comes true must not reach the next test
     seen.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true })
   })
 }

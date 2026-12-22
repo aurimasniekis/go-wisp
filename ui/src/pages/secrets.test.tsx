@@ -95,6 +95,45 @@ describe('secrets', () => {
     expect(calls.some((c) => c.method === 'PUT')).toBe(false)
   })
 
+  // The mutation's variables hold the value: the cache must not keep it once the dialog is gone.
+  async function rotate(...answers: Response[]) {
+    mockApi({
+      'GET /system': system(true),
+      'GET /secrets': { items: [{ name: 'EXAMPLE_TOKEN', description: 'example', version: 2, revision: 5, rotated_at: '', created_at: '', updated_at: '' }] },
+      'GET /feedback': { items: [] },
+      'PUT /secrets/EXAMPLE_TOKEN': () => answers.shift(),
+    })
+    const cache = renderAt('/secrets').options.context.queryClient.getMutationCache()
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit or rotate EXAMPLE_TOKEN' }))
+    fireEvent.change(await screen.findByLabelText('New value'), { target: { value: 'dummy-value' } })
+    const save = () => fireEvent.click(screen.getByRole('button', { name: 'Rotate and save' }))
+    save()
+    const held = () => JSON.stringify(cache.getAll().map((m) => m.state.variables))
+    const gone = () => vi.waitFor(() => expect(cache.getAll()).toHaveLength(0), { timeout: 3_000 })
+    return { save, held, gone }
+  }
+  const refused = () => Response.json({ status: 500, title: 'Internal Server Error', detail: 'no' }, { status: 500 })
+  const saved = () => Response.json({ name: 'EXAMPLE_TOKEN', description: 'example', version: 3, revision: 6, rotated_at: '', created_at: '', updated_at: '' })
+  const closed = () => vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+  it('drops the value from the mutation cache once saved, a failed attempt included', async () => {
+    const { save, held, gone } = await rotate(refused(), saved())
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(held()).toContain('dummy-value')
+    save()
+    await closed()
+    await gone()
+  })
+
+  it('drops the value from the mutation cache when a failed attempt is given up', async () => {
+    const { held, gone } = await rotate(refused())
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(held()).toContain('dummy-value')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await closed()
+    await gone()
+  })
+
   it('keeps the line breaks of pasted text', async () => {
     const calls = mockApi({
       'GET /secrets': { items: [] },

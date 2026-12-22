@@ -1,3 +1,4 @@
+import { onlineManager } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOCK_KEY } from '@/components/chat/dock'
@@ -5,6 +6,33 @@ import { atFirstSight, FakeEventSource, mockApi, renderAt } from '@/test/render'
 
 const resource = (kind: string, id: string, doc: object) => ({ kind, id, doc, position: 0, revision: 1, created_at: '', updated_at: '' })
 const line = (seq: number, from: string, text: string, extra: object = {}) => ({ seq, id: `m${seq}`, from, text, at: '2026-12-15T10:00:00Z', ...extra })
+
+/** Stands in for XMLHttpRequest (used for upload progress); an upload is answered when the test says. */
+function holdUploads() {
+  const sent: { url: string; body: FormData }[] = []
+  let answer = () => {}
+  class FakeXHR {
+    upload = { onprogress: null as ((e: ProgressEvent) => void) | null }
+    status = 0
+    response: unknown = null
+    responseType = ''
+    url = ''
+    onload: (() => void) | null = null
+    onerror: (() => void) | null = null
+    onabort: (() => void) | null = null
+    open(_m: string, url: string) { this.url = url }
+    abort() { this.onabort?.() }
+    send(body: FormData) {
+      sent.push({ url: this.url, body })
+      this.status = 201
+      this.response = { id: 'f-1', operator: 'me', kind: 'photo', name: 'shot.png', mime: 'image/png', size: 2048, at: '2026-12-15T10:00:00Z' }
+      answer = () => this.onload?.()
+    }
+  }
+  vi.stubGlobal('XMLHttpRequest', FakeXHR)
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} }))
+  return { sent, finishUpload: () => answer() }
+}
 
 describe('chat dock', () => {
   beforeEach(() => {
@@ -65,29 +93,7 @@ describe('chat dock', () => {
   })
 
   it('sends pasted files with the message and shows the files', async () => {
-    // XMLHttpRequest (for upload progress), answered when the test says.
-    let finishUpload = () => {}
-    const sent: { url: string; body: FormData }[] = []
-    class FakeXHR {
-      upload = { onprogress: null as ((e: ProgressEvent) => void) | null }
-      status = 0
-      response: unknown = null
-      responseType = ''
-      url = ''
-      onload: (() => void) | null = null
-      onerror: (() => void) | null = null
-      onabort: (() => void) | null = null
-      open(_m: string, url: string) { this.url = url }
-      abort() { this.onabort?.() }
-      send(body: FormData) {
-        sent.push({ url: this.url, body })
-        this.status = 201
-        this.response = { id: 'f-1', operator: 'me', kind: 'photo', name: 'shot.png', mime: 'image/png', size: 2048, at: '2026-12-15T10:00:00Z' }
-        finishUpload = () => this.onload?.()
-      }
-    }
-    vi.stubGlobal('XMLHttpRequest', FakeXHR)
-    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} }))
+    const { sent, finishUpload } = holdUploads()
     localStorage.setItem(DOCK_KEY, JSON.stringify({ open: true, w: 380, h: 560, source: 'web_chat' }))
     const calls = mockApi({
       'GET /config/operator': { items: [resource('operator', 'me', { id: 'me' })] },
@@ -220,6 +226,76 @@ describe('chat dock over restarts and reloads', () => {
     await openChat()
     minimize()
     expect(await bubble('Open the chat')).toBeInTheDocument()
+  })
+})
+
+// A send made offline waits for the network, and another operator can be picked meanwhile.
+describe('chat dock when the operator changes before a send goes out', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks() // an earlier test's full storage would keep the window shut
+    FakeEventSource.instances = []
+    vi.stubGlobal('EventSource', FakeEventSource)
+    localStorage.clear()
+    localStorage.setItem(DOCK_KEY, JSON.stringify({ open: true, w: 380, h: 560, source: 'web_chat' }))
+    return () => onlineManager.setOnline(true)
+  })
+
+  async function sendOffline(answer: () => unknown) {
+    const calls = mockApi({
+      'GET /config/operator': { items: [resource('operator', 'alice', { id: 'alice' }), resource('operator', 'bob', { id: 'bob' })] },
+      'GET /feedback': { items: [] },
+      'POST /chat/alice/messages': answer,
+    })
+    renderAt('/feedback')
+    await waitFor(() => expect(FakeEventSource.last('/chat/alice/stream')).toBeTruthy())
+    const chat = await screen.findByRole('region', { name: 'Web chat' })
+    const message = within(chat).getByLabelText('Message')
+    act(() => onlineManager.setOnline(false))
+    fireEvent.change(message, { target: { value: 'for alice' } })
+    fireEvent.click(within(chat).getByRole('button', { name: 'Send' }))
+    const pick = async (id: string) => {
+      fireEvent.click(within(chat).getByRole('button', { name: 'Operator' }))
+      fireEvent.click(await screen.findByRole('menuitem', { name: id, hidden: true })) // jsdom has no geometry, so the menu counts as detached
+      await waitFor(() => expect(within(chat).getByRole('button', { name: 'Operator' })).toHaveTextContent(id))
+    }
+    await pick('bob')
+    const posts = () => calls.filter((c) => c.method === 'POST').map((c) => [c.path, c.body])
+    expect(posts()).toEqual([])
+    const goOnline = () => act(() => onlineManager.setOnline(true))
+    return { chat, message, pick, posts, goOnline }
+  }
+  const sentToAlice = [['/chat/alice/messages', { text: 'for alice', source: 'web_chat' }]]
+
+  it('sends to the operator it was written for and clears the sent text', async () => {
+    const { message, posts, goOnline } = await sendOffline(() => ({ message: line(1, 'operator', 'for alice') }))
+    goOnline()
+    await waitFor(() => expect(message).toHaveValue(''))
+    expect(posts()).toEqual(sentToAlice)
+  })
+
+  it('leaves what was typed and attached for the other operator', async () => {
+    const { finishUpload } = holdUploads()
+    const { chat, message, posts, goOnline } = await sendOffline(() => ({ message: line(1, 'operator', 'for alice') }))
+    fireEvent.change(message, { target: { value: 'for bob' } })
+    fireEvent.paste(message, { clipboardData: { files: [new File(['png'], 'shot.png', { type: 'image/png' })] } })
+    act(() => finishUpload())
+    expect(await within(chat).findByText('2 KB')).toBeInTheDocument()
+    goOnline()
+    // Bob's Send is off while alice's is on its way.
+    await waitFor(() => expect(within(chat).getByRole('button', { name: 'Send' })).toBeEnabled())
+    expect(posts()).toEqual(sentToAlice)
+    expect(message).toHaveValue('for bob')
+    expect(within(chat).getByText('2 KB')).toBeInTheDocument()
+  })
+
+  it('shows a failed send only in its own chat', async () => {
+    const { chat, pick, posts, goOnline } = await sendOffline(() => Response.json({ status: 500, title: 'Internal Server Error', detail: 'alice is away' }, { status: 500 }))
+    goOnline()
+    await waitFor(() => expect(posts()).toEqual(sentToAlice))
+    await waitFor(() => expect(within(chat).getByRole('button', { name: 'Send' })).toBeEnabled())
+    expect(within(chat).queryByRole('alert')).toBeNull()
+    await pick('alice')
+    expect(within(chat).getByRole('alert')).toHaveTextContent('alice is away')
   })
 })
 
