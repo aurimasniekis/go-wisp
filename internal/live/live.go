@@ -92,9 +92,17 @@ type Manager struct {
 	gateways map[string]Gateway
 	changed  bool
 	closed   bool
-	// pass is closed when the pass starting assistants ends; nil outside
-	// one.
-	pass chan struct{}
+	// underway counts the passes starting assistants and the setup changes
+	// replacing them; settled is closed once there are none, and is nil then.
+	underway int
+	settled  chan struct{}
+	// building says a pass is starting assistants, and replacing holds the
+	// operators whose assistant a change under way has yet to bring back.
+	building  bool
+	replacing map[string]bool
+	// line ends the queue of what is said to an operator's assistant, by
+	// operator: closed once the last of it has its turn.
+	line map[string]chan struct{}
 	// turns counts the turns under way or waiting for one; idle, when
 	// somebody waits for none to be left, is closed then.
 	turns int
@@ -188,7 +196,7 @@ func New(cfg Config) *Manager {
 	}
 	m := &Manager{cfg: cfg, runs: map[string]*run{}, gateways: map[string]Gateway{}, feeds: map[string]*pulsefeed.Feed{},
 		neverStarted: map[string]bool{},
-		messagesLeft: map[string]bool{}}
+		messagesLeft: map[string]bool{}, replacing: map[string]bool{}, line: map[string]chan struct{}{}}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.sending, m.giveUp = context.WithCancel(context.Background())
 	m.gen, m.genStop = context.WithCancel(m.ctx)
@@ -383,7 +391,7 @@ func (m *Manager) register(operator string, r *run) {
 func (m *Manager) Operators() []persona.Operator {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.waitPass(func() bool { return false })
+	m.waitPass(func() bool { return !m.building && len(m.replacing) == 0 })
 	out := make([]persona.Operator, 0, len(m.runs))
 	for _, r := range m.runs {
 		out = append(out, r.a.Operator)
@@ -392,14 +400,26 @@ func (m *Manager) Operators() []persona.Operator {
 	return out
 }
 
+// Has says whether what an operator says now can be given to Message: they
+// have a live assistant, or a setup change under way is replacing theirs, which
+// Message then waits for.
+func (m *Manager) Has(operator string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.waitPass(func() bool { return m.runs[operator] != nil || m.replacing[operator] || !m.building })
+	return !m.closed && (m.runs[operator] != nil || m.replacing[operator])
+}
+
+// get returns an operator's assistant. While one is being started for them, or
+// a setup change replaces theirs, it waits, unless a stop comes.
 func (m *Manager) get(operator string) (*run, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.waitPass(func() bool { return m.runs[operator] != nil })
-	if m.closed {
+	m.waitPass(func() bool { return m.runs[operator] != nil || !m.building && !m.replacing[operator] })
+	r, ok := m.runs[operator]
+	if m.closed || !ok && m.ctx.Err() != nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "the live assistants are shut down")
 	}
-	r, ok := m.runs[operator]
 	if !ok {
 		return nil, apperr.New(apperr.CodeNotFound, "no live assistant for operator %q", operator)
 	}
@@ -423,11 +443,10 @@ func (m *Manager) Message(ctx context.Context, operator string, msg front.Msg) (
 
 // SetLive starts or ends a live source (a call).
 func (m *Manager) SetLive(ctx context.Context, operator, source string, active bool) (front.Output, error) {
-	r, err := m.get(operator)
+	r, err := m.lockRun(operator)
 	if err != nil {
 		return front.Output{}, err
 	}
-	r.turn.Lock()
 	if active {
 		r.live[source] = true
 	} else {
@@ -522,7 +541,10 @@ func (m *Manager) handle(ctx context.Context, operator string, in front.Input) (
 	// that is still delivered.
 	tctx, done := m.turnContext(ctx)
 	defer done()
+	// In the order it was said, also when it has to wait for a setup change.
+	leave := m.queue(operator)
 	r, err := m.lockRun(operator)
+	leave()
 	if err != nil {
 		return front.Output{}, err
 	}
@@ -554,6 +576,26 @@ func (m *Manager) turnContext(ctx context.Context) (context.Context, func()) {
 		stop()
 		cancel()
 		end()
+	}
+}
+
+// queue waits until what was said to the operator's assistant before has its
+// turn; leave lets the next one on.
+func (m *Manager) queue(operator string) (leave func()) {
+	m.mu.Lock()
+	before, mine := m.line[operator], make(chan struct{})
+	m.line[operator] = mine
+	m.mu.Unlock()
+	if before != nil {
+		<-before
+	}
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.line[operator] == mine {
+			delete(m.line, operator)
+		}
+		close(mine)
 	}
 }
 
@@ -729,7 +771,15 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 	}
 	m.changed = false
 	m.genStop() // the pending retries, and an attempt under way
+	// From before a pass that this ends, so that nothing takes an assistant it
+	// left out for one the operator doesn't have.
+	m.begin()
 	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.end()
+	}()
 	m.build.Lock()
 	defer m.build.Unlock()
 	// The runs are taken only now: whoever is starting assistants replaces
@@ -743,6 +793,9 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 		return
 	}
 	old := m.runs
+	for id := range old {
+		m.replacing[id] = true
+	}
 	m.runs, m.failed = map[string]*run{}, map[string]string{}
 	m.dropFeeds()
 	m.mu.Unlock()

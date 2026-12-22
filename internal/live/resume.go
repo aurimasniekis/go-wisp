@@ -136,7 +136,7 @@ func (m *Manager) resume(ctx context.Context, ops []string, before time.Time, no
 			if p.note == nil && notesOnly && !m.messagesLeft[op] {
 				continue
 			}
-			if !m.resumeOne(ctx, wait, p, telegram) {
+			if !m.resumeOne(ctx, gen, wait, p, telegram) {
 				if !notesOnly {
 					for _, left := range ops[i:] {
 						m.messagesLeft[left] = true
@@ -150,11 +150,11 @@ func (m *Manager) resume(ctx context.Context, ops []string, before time.Time, no
 }
 
 // resumeOne gives one message or note again, once wait has its gateways;
-// false when ctx ended, or a stop or a setup change came meanwhile.
-func (m *Manager) resumeOne(ctx, wait context.Context, p pending, telegram bool) bool {
+// false when ctx ended, or a stop or a setup change ended gen meanwhile.
+func (m *Manager) resumeOne(ctx, gen, wait context.Context, p pending, telegram bool) bool {
 	r, err := m.get(p.operator)
 	if err != nil {
-		return ctx.Err() == nil && !interrupted(wait)
+		return ctx.Err() == nil && gen.Err() == nil
 	}
 	in := front.Input{}
 	what := ""
@@ -195,7 +195,7 @@ func (m *Manager) resumeOne(ctx, wait context.Context, p pending, telegram bool)
 	}
 	// A setup change made meanwhile has closed the assistants: what is left
 	// goes to the next resume.
-	return ctx.Err() == nil && !interrupted(wait)
+	return ctx.Err() == nil && gen.Err() == nil
 }
 
 // connecting is a gateway that stands in while the channel's own connects.

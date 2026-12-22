@@ -38,8 +38,8 @@ func (m *Manager) buildAll(d setup.Data) (failed map[string]error) {
 		gen, m.genStop = context.WithCancel(m.ctx)
 		m.gen = gen
 	}
-	done := make(chan struct{})
-	m.pass = done
+	m.begin()
+	m.building = true
 	before := time.Now()
 	m.failed, m.warned = map[string]string{}, map[string]time.Time{}
 	for _, o := range d.Operators {
@@ -64,8 +64,16 @@ func (m *Manager) buildAll(d setup.Data) (failed map[string]error) {
 		}
 	}
 	m.mu.Lock()
-	m.pass = nil
-	close(done)
+	m.building = false
+	// A change that ended this pass brings these.
+	if gen.Err() != nil && m.underway > 1 {
+		for _, o := range d.Operators {
+			if m.runs[o.ID] == nil {
+				m.replacing[o.ID] = true
+			}
+		}
+	}
+	m.end()
 	if !m.closed && gen.Err() == nil {
 		for id := range failed {
 			m.warned[id] = m.cfg.Now() // the caller logs this failure
@@ -225,13 +233,34 @@ func (m *Manager) closeRun(r *run) {
 	}
 }
 
-// waitPass waits, holding mu, for a pass that is starting assistants while
-// ready says what the caller needs isn't there yet.
+// begin counts a pass or a setup change until end; the caller holds mu.
+func (m *Manager) begin() {
+	if m.underway == 0 {
+		m.settled = make(chan struct{})
+	}
+	m.underway++
+}
+
+// end ends what begin counted; the caller holds mu.
+func (m *Manager) end() {
+	if m.underway--; m.underway == 0 {
+		close(m.settled)
+		m.settled = nil
+		clear(m.replacing)
+	}
+}
+
+// waitPass waits, holding mu, for the passes starting assistants and the setup
+// changes replacing them, while ready says what the caller needs isn't there
+// yet. A stop ends the wait.
 func (m *Manager) waitPass(ready func() bool) {
-	for m.pass != nil && !m.closed && !ready() {
-		done := m.pass
+	for m.settled != nil && !m.closed && m.ctx.Err() == nil && !ready() {
+		settled := m.settled
 		m.mu.Unlock()
-		<-done
+		select {
+		case <-settled:
+		case <-m.ctx.Done():
+		}
 		m.mu.Lock()
 	}
 }

@@ -2,9 +2,13 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -32,6 +36,113 @@ func (echo) Turn(_ context.Context, prompt string) (front.Answer, error) {
 }
 
 func (echo) Close() error { return nil }
+
+// slowClose is a Front session that echoes and, when closing is set, takes
+// until release to close.
+type slowClose struct {
+	echo
+	closing, release chan struct{}
+}
+
+func (s slowClose) Close() error {
+	select {
+	case s.closing <- struct{}{}:
+	default:
+	}
+	<-s.release
+	return nil
+}
+
+// TestChatDuringSetupChange: what is written while a setup change closes the
+// old assistants is taken at once and answered once, in order.
+func TestChatDuringSetupChange(t *testing.T) {
+	var lm *live.Manager
+	sess := slowClose{closing: make(chan struct{}, 1), release: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(sess.release) })
+	chat := webchat.New("web")
+	c := newServerWith(t, func(d *api.Deps) {
+		lm = live.New(live.Config{DB: d.DB, Start: func(ctx context.Context, sd setup.Data, o assistant.Options) (*assistant.Assistant, error) {
+			o.FrontStart = func(context.Context, string, string) (front.Session, error) { return sess, nil }
+			o.State, o.Volume = nil, ""
+			return assistant.Start(ctx, sd, o)
+		}})
+		d.Live = lm
+		d.Chats = map[string]*webchat.Gateway{webchat.Source: chat}
+		lm.AddGateway(chat)
+	})
+	t.Cleanup(func() { release(); _ = lm.Close() })
+	send := func(text string) string {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.srv.URL+api.Prefix+"/chat/me/messages", strings.NewReader(`{"text":"`+text+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+c.token)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var out struct{ Message webchat.Message }
+		if err := json.NewDecoder(res.Body).Decode(&out); err != nil || res.StatusCode != http.StatusOK {
+			t.Fatalf("send %q: %d %v", text, res.StatusCode, err)
+		}
+		return out.Message.ID
+	}
+	// answered are the messages answered, and problem the gateway's own lines.
+	answered := func() (re []string, problem bool) {
+		msgs, _ := chat.Messages("me", 0)
+		for _, m := range msgs {
+			switch m.From {
+			case webchat.FromPersona:
+				re = append(re, m.Re)
+			case webchat.FromSystem:
+				problem = true
+			}
+		}
+		return re, problem
+	}
+	wait := func(n int) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			re, problem := answered()
+			if problem {
+				t.Fatal("a message did not reach the assistant")
+			}
+			if len(re) >= n {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("answered %q", re)
+			}
+		}
+	}
+	ids := []string{send("one")} // it starts the assistant
+	wait(1)
+	changed := make(chan struct{})
+	go func() {
+		defer close(changed)
+		lm.Changed(context.Background())
+	}()
+	select {
+	case <-sess.closing:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the old assistant isn't closed")
+	}
+	for _, text := range []string{"two", "three", "four"} {
+		ids = append(ids, send(text))
+	}
+	release()
+	<-changed
+	wait(len(ids))
+	time.Sleep(100 * time.Millisecond)
+	if re, _ := answered(); !slices.Equal(re, ids) {
+		t.Errorf("answered %q, want %q", re, ids)
+	}
+}
 
 func TestChat(t *testing.T) {
 	var lm *live.Manager
