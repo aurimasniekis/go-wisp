@@ -7,16 +7,16 @@ require (
 	github.com/aurimasniekis/go-x/apperr v0.3.0
 	github.com/aurimasniekis/go-x/audio v0.1.0
 	github.com/aurimasniekis/go-x/audit v0.3.0
-	github.com/aurimasniekis/go-x/auditchain v0.1.0
+	github.com/aurimasniekis/go-x/auditchain v0.3.0
 	github.com/aurimasniekis/go-x/auth/oidc v0.2.0
 	github.com/aurimasniekis/go-x/auth/otp v0.2.0
 	github.com/aurimasniekis/go-x/auth/password v0.1.1
 	github.com/aurimasniekis/go-x/auth/rbac v0.1.0
 	github.com/aurimasniekis/go-x/auth/session v0.6.0
-	github.com/aurimasniekis/go-x/auth/sqlstore v0.1.0
+	github.com/aurimasniekis/go-x/auth/sqlstore v0.3.0
 	github.com/aurimasniekis/go-x/auth/token v0.8.0
-	github.com/aurimasniekis/go-x/auth/webapi v0.2.2
-	github.com/aurimasniekis/go-x/changefeed v0.1.0
+	github.com/aurimasniekis/go-x/auth/webapi v0.3.0
+	github.com/aurimasniekis/go-x/changefeed v0.2.0
 	github.com/aurimasniekis/go-x/claude/headless v0.5.1
 	github.com/aurimasniekis/go-x/claude/hooks v0.3.0
 	github.com/aurimasniekis/go-x/claude/interactive v0.2.0
@@ -33,8 +33,8 @@ require (
 	github.com/aurimasniekis/go-x/humakit v0.3.0
 	github.com/aurimasniekis/go-x/keyring v0.2.0
 	github.com/aurimasniekis/go-x/llm/core v0.1.0
-	github.com/aurimasniekis/go-x/llm/dreamer v0.1.0
-	github.com/aurimasniekis/go-x/llm/memory v0.1.2
+	github.com/aurimasniekis/go-x/llm/dreamer v0.3.0
+	github.com/aurimasniekis/go-x/llm/memory v0.4.0
 	github.com/aurimasniekis/go-x/mcpbridge v0.1.0
 	github.com/aurimasniekis/go-x/metrics v0.2.0
 	github.com/aurimasniekis/go-x/netpolicy v0.2.0
@@ -45,8 +45,8 @@ require (
 	github.com/aurimasniekis/go-x/spa v0.2.1
 	github.com/aurimasniekis/go-x/speech v0.1.0
 	github.com/aurimasniekis/go-x/sqlitedb v0.3.0
-	github.com/aurimasniekis/go-x/sqlkeystore v0.1.0
-	github.com/aurimasniekis/go-x/sqlmigrate v0.2.0
+	github.com/aurimasniekis/go-x/sqlkeystore v0.2.0
+	github.com/aurimasniekis/go-x/sqlmigrate v0.3.0
 	github.com/aurimasniekis/go-x/sse v0.1.0
 	github.com/aurimasniekis/go-x/term/recording v0.3.0
 	github.com/aurimasniekis/go-x/ulid v0.3.0
