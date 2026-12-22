@@ -480,7 +480,8 @@ setup file's `abilities` section is read and ignored.)
 
 A routine has exactly one trigger: `cron` (in the operator's zone), `subject` (with an optional `filter`) or
 `state` (with a `cond`). `make brain-image` builds the image from `docker/brain.Dockerfile`: Alpine, Claude
-Code, git, curl, jq and ripgrep, running as an unprivileged user in `/work`.
+Code, git, curl, jq and ripgrep, running as an unprivileged user in `/work`. Public copies hold no Claude Code
+([container.md](container.md#adding-claude-code)).
 
 Each live assistant (and each playground run with a brain) starts one container, removed when it stops or wisp
 shuts down (Ctrl-C or SIGTERM). Containers carry the label `wisp.brain.owner=<database path>`; a wisp starting

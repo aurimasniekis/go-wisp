@@ -7,7 +7,7 @@ linux/amd64 only.
 |---|---|
 | `wisp` | the console, the Front, the gateways |
 | TDLib and NTgCalls, in `/opt/wisp/lib` (`WISP_LIB_DIR`) | Telegram ([gateways.md](gateways.md#native-libraries)) |
-| `claude` (Claude Code) | the Front, memory dreams and the workers |
+| `claude` (Claude Code), not in [the public image](#without-claude-code) | the Front, memory dreams and the workers |
 | `hc` and `herdr-core` | the workers' terminals ([brain.md](brain.md#workers)) |
 | `docker` | the brain's containers, on a Docker daemon you give it ([below](#the-docker-daemon)) |
 | `git`, `curl`, `bash` | the workers |
@@ -18,20 +18,49 @@ The base is Debian 13, because the pinned TDLib needs GLIBC_2.38. The licences a
 
 ## Without Claude Code
 
-Claude Code is not open source, and its terms are Anthropic's. It is the image's last layer, so it is easy to leave out:
+Claude Code is not open source, and its terms are Anthropic's, so the public images hold none. There are two:
+
+| Image | Without Claude Code | With it, for local use |
+|---|---|---|
+| wisp (`Dockerfile`) | `make image IMAGE_TARGET=wisp-base` | `make image` |
+| the brain's (`docker/brain.Dockerfile`) | `make brain-image BRAIN_IMAGE_TARGET=brain-base` | `make brain-image` |
+
+Without it the console runs, but nothing that needs the model does: `wisp serve` warns at start, and a message gets an
+error that says Claude Code is missing.
+
+## Adding Claude Code
+
+Whoever runs wisp adds Claude Code in images of their own. `deploy/wisp.Dockerfile` and `deploy/brain.Dockerfile` do
+that: each takes an image by digest as `BASE` and adds the Claude Code that wisp pins, checked against its SHA-256.
+`docker buildx imagetools inspect <image>:<tag>` prints an image's digest.
 
 ```sh
-make image IMAGE=wisp-base:latest IMAGE_TARGET=wisp-base
+docker build -f deploy/wisp.Dockerfile --build-arg BASE=<image>@sha256:<digest> -t wisp:claude deploy
+docker build -f deploy/brain.Dockerfile --build-arg BASE=<brain-image>@sha256:<digest> -t wisp-brain:claude deploy
+docker run --rm --entrypoint claude wisp:claude --version
+docker run --rm wisp-brain:claude claude --version
 ```
 
-The console runs without it, but nothing that needs the model does. To add it, put a `claude` binary on the `PATH` in an
-image of your own, such as this one, with the version and SHA-256 that `Dockerfile` pins:
+Then run `wisp:claude` where this page says `wisp:latest`, and set the setup's `brain.image` to `wisp-brain:claude`
+(on [the daemon](#the-docker-daemon) wisp uses). Rebuild both when you move to a newer image.
 
-```dockerfile
-FROM wisp-base:latest
-ADD --checksum=sha256:<sha256> --chmod=0755 \
-  https://downloads.claude.ai/claude-code-releases/<version>/linux-x64/claude /usr/local/bin/claude
+## Source and licences
+
+Both images hold GPL and LGPL software, among others. Their licence texts are in the images: in the brain's, under
+`/usr/share/licenses`, with the list of packages and versions in `PACKAGES.tsv`.
+
+Whoever publishes the images publishes the source of their packages with them:
+
+```sh
+make image IMAGE_TARGET=wisp-base
+make brain-image BRAIN_IMAGE_TARGET=brain-base
+make image-sources   # dist/sources/wisp-sources.tar and wisp-brain-sources.tar
 ```
+
+Run the three one after another on one builder: `image-sources` then lists the packages from the same cached layers that
+the images hold. Each archive has `PACKAGES.tsv` and, for every package, Debian's source package (`debian/`) or Alpine's
+build files and the upstream archives they name (`<package>-<version>/`). Together they are about 1 GB. The NTgCalls,
+TDLib and herdr-core binaries are not distribution packages and are not in them; [NOTICE](../NOTICE) names their sources.
 
 ## Running it
 
@@ -149,7 +178,7 @@ only wisp: the workers run as wisp's user and can use the socket too.
 A daemon on another machine works too: `DOCKER_HOST=tcp://…:2376` with `DOCKER_TLS_VERIFY=1` and client certificates in
 `DOCKER_CERT_PATH`. Never use its port without TLS.
 
-- The brain's image (`make brain-image`, the setup's `brain.image`) must be on **that** daemon, or in a registry it can
+- The brain's image (`make brain-image` or [your own](#adding-claude-code), the setup's `brain.image`) must be on **that** daemon, or in a registry it can
   pull from.
 - Nothing of wisp's filesystem is mounted into the brain's containers: they keep `/work` in a volume of that daemon, and
   wisp talks to them through `docker exec`. So the two need no common paths.

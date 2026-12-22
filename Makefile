@@ -25,7 +25,8 @@ HAS_COMPANION := $(wildcard companion/Cargo.toml)
 HAS_UI := $(wildcard ui/pnpm-lock.yaml)
 
 .PHONY: all tools build test test-go race vet lint golint lint-actions fmt fmt-check gen gen-check generate \
-	generate-check vuln leak-check companion-check ui-deps ui third-party-licenses ui-check test-companion test-ui check release-snapshot image brain-image clean serve serve-dev account
+	generate-check vuln leak-check companion-check ui-deps ui third-party-licenses ui-check test-companion test-ui check release-snapshot image brain-image \
+	image-sources clean serve serve-dev account
 
 all: build
 
@@ -182,9 +183,20 @@ image:
 	docker build --platform linux/amd64 --target $(IMAGE_TARGET) --build-arg VERSION=$(VERSION) -t $(IMAGE) .
 
 # The brain's container image (docker/brain.Dockerfile); the setup's brain.image names it.
+# BRAIN_IMAGE_TARGET=brain-base leaves Claude Code out.
 BRAIN_IMAGE ?= wisp-brain:latest
+BRAIN_IMAGE_TARGET ?= brain
 brain-image:
-	docker build -f docker/brain.Dockerfile -t $(BRAIN_IMAGE) docker
+	docker build -f docker/brain.Dockerfile --target $(BRAIN_IMAGE_TARGET) -t $(BRAIN_IMAGE) docker
+
+# The source of the packages in both images, to publish beside them (docs/container.md). Run it on the builder that
+# built the images, right after them: the cached package layers are then the ones shipped.
+SOURCES_DIR ?= dist/sources
+image-sources:
+	@mkdir -p $(SOURCES_DIR)
+	docker build --platform linux/amd64 --target wisp-sources -o type=tar,dest=$(SOURCES_DIR)/wisp-sources.tar .
+	docker build --platform linux/amd64 -f docker/brain.Dockerfile --target brain-sources \
+		-o type=tar,dest=$(SOURCES_DIR)/wisp-brain-sources.tar docker
 
 # Local snapshot of the release archives in dist/ (never published). CI releases only from pushed v* tags.
 # The binaries embed the web UI, which GoReleaser builds first (make ui), so this needs Node and pnpm.

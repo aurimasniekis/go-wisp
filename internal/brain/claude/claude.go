@@ -31,6 +31,7 @@ import (
 	"github.com/aurimasniekis/go-x/mcpbridge"
 
 	"github.com/aurimasniekis/go-wisp/internal/brain"
+	"github.com/aurimasniekis/go-wisp/internal/claudeauth"
 )
 
 // Config configures the engine.
@@ -137,7 +138,11 @@ func (e *Engine) Start(ctx context.Context, spec brain.StartSpec) (brain.Convers
 			}
 			return conv, err
 		}
-		return nil, fmt.Errorf("claude: start: %w", err)
+		fix := claudeauth.MissingBrain
+		if e.cfg.Host == nil {
+			fix = claudeauth.MissingHost
+		}
+		return nil, fmt.Errorf("claude: start: %w", claudeauth.Explain(err, fix))
 	}
 	return &Conv{s: s, bridges: bridges}, nil
 }

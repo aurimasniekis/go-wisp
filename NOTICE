@@ -21,13 +21,17 @@ The container image (Dockerfile) also bundles the software below, unmodified. It
   /usr/share/common-licenses/GPL-3.
 - herdr-core (Apache-2.0) and what it includes: herdr-core/.
 - Debian packages, among them the Docker client (Apache-2.0), git (GPL-2.0), bash (GPL-3.0-or-later), curl, OpenSSL,
-  libc++, libunwind and tini, each under its own licences: /usr/share/doc/<package>/copyright. Debian publishes their
-  sources at https://sources.debian.org and https://snapshot.debian.org.
-- Claude Code: © Anthropic PBC. All rights reserved. It is not open source: use is subject to Anthropic's Commercial
-  Terms of Service, https://www.anthropic.com/legal/commercial-terms. The image target wisp-base leaves it out.
+  libc++, libunwind and tini, each under its own licences: /usr/share/doc/<package>/copyright. The source of the exact
+  versions in the image is wisp-sources.tar, built by the same Dockerfile (make image-sources) to be published with the
+  image; docs/container.md, "Source and licences".
 
-The brain's image (docker/brain.Dockerfile, built locally with make brain-image) bundles Alpine Linux packages, among
-them musl (MIT), BusyBox (GPL-2.0-only), bash (GPL-3.0-or-later), git (GPL-2.0-only), curl (curl), jq (MIT), ripgrep
-(MIT or Unlicense), CA certificates (MPL-2.0 and MIT), and GCC's libgcc and libstdc++ (GPL-2.0-or-later and
-LGPL-2.1-or-later), and Claude Code on the terms above. That image holds no copies of the licence texts; each package's
-licence and source are listed at https://pkgs.alpinelinux.org.
+The brain's image (docker/brain.Dockerfile, make brain-image) bundles Alpine Linux packages, among them musl (MIT),
+BusyBox (GPL-2.0-only), bash (GPL-3.0-or-later), git (GPL-2.0-only), curl (curl), jq (MIT), ripgrep (MIT or Unlicense),
+CA certificates (MPL-2.0 and MIT), and GCC's libgcc and libstdc++ (GPL-2.0-or-later and LGPL-2.1-or-later). In the
+image, /usr/share/licenses has each one's licence and copyright files from its source and the standard licence texts, and
+PACKAGES.tsv there lists the exact versions. Their source is wisp-brain-sources.tar (make image-sources), to be
+published with the image.
+
+Claude Code is in no public image. It is © Anthropic PBC, all rights reserved, and not open source: use is subject to
+Anthropic's Commercial Terms of Service, https://www.anthropic.com/legal/commercial-terms. The local build targets wisp
+and brain, and the Dockerfiles in deploy/, install it.

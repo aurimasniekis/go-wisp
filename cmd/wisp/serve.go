@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -26,6 +27,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/assistant"
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/auditlog"
+	"github.com/aurimasniekis/go-wisp/internal/claudeauth"
 	"github.com/aurimasniekis/go-wisp/internal/config"
 	"github.com/aurimasniekis/go-wisp/internal/feedback"
 	"github.com/aurimasniekis/go-wisp/internal/mcpcheck"
@@ -74,6 +76,9 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		*publicURL = "http://" + *addr
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if _, err := exec.LookPath("claude"); err != nil {
+		log.Warn(claudeauth.MissingHost)
+	}
 
 	conn, err := openDB(ctx, *dbPath)
 	if err != nil {

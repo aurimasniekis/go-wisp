@@ -7,6 +7,7 @@
 #   claude       Claude Code
 #   wisp-base    the image without Claude Code (--target wisp-base)
 #   wisp         the image: wisp-base and Claude Code
+#   wisp-sources the source of wisp-base's Debian packages (--target wisp-sources, make image-sources)
 #
 # Base images are pinned by digest. Every other download is pinned by version and SHA-256, and a mismatch fails the
 # build; Debian packages come at their current trixie versions. docs/dev/conventions.md ("Container images") says how
@@ -122,6 +123,15 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
   CMD ["curl", "--noproxy", "*", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8740/healthz"]
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/wisp"]
 CMD ["serve", "--addr", "0.0.0.0:8740"]
+
+# ---- Source of the Debian packages ----
+FROM runtime AS source-fetch
+COPY --from=wisp-base /var/lib/dpkg/status /tmp/status
+COPY --chmod=0755 docker/sources/debian.sh /usr/local/bin/debian-sources
+RUN debian-sources /tmp/status /out
+
+FROM scratch AS wisp-sources
+COPY --from=source-fetch /out/ /
 
 # ---- Runtime ----
 FROM wisp-base AS wisp

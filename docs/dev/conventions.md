@@ -236,12 +236,15 @@ brain's sandbox (`make brain-image`). Both need BuildKit, Docker's default build
 | Download | Pinned in | SHA-256 from |
 |---|---|---|
 | TDLib, NTgCalls | `internal/telegram/libs`; NTgCalls also in `Dockerfile`, for its notices (the build fails when they differ) | the release archive |
-| Claude Code | `Dockerfile` (`linux-x64`) and `docker/brain.Dockerfile` (`linux-x64-musl`, `linux-arm64-musl`): keep the versions equal | `https://downloads.claude.ai/claude-code-releases/<version>/manifest.json` |
+| Claude Code | `Dockerfile` (`linux-x64`) and `docker/brain.Dockerfile` (`linux-x64-musl`, `linux-arm64-musl`): keep the versions equal. `deploy/*.Dockerfile` repeat the pins (a test compares them) | `https://downloads.claude.ai/claude-code-releases/<version>/manifest.json` |
 | herdr-core | `Dockerfile`; go-x `herdr/core` names the version it was checked against (`SchemaVersion`) | `https://releases.herdr.dev/core/<version>/manifest.json` |
 
 - **Debian and Alpine packages** are not pinned: a build takes the current ones, with their security fixes.
-- **Licences.** NOTICE lists what the image bundles; the build collects the texts and fails on a Go module without one.
-  `docker/licenses/` has those that no download carries.
+- **Licences.** NOTICE lists what the images bundle; the build collects the texts and fails on a Go module without one.
+  `docker/licenses/` has those that no download carries. Public images hold no Claude Code (targets `wisp-base` and
+  `brain-base`), and are published with the source of every distribution package in them (`make image-sources`,
+  `docker/sources/`): all of them, not a list of the GPL ones, so no licence has to be classified. The brain's build
+  takes its packages' licence files from those sources, so it needs Alpine's source mirror.
 - **amd64 only.** The arm64 builds of the native libraries are not checked in a container. The brain's image also
   builds for arm64.
 
