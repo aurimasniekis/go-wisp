@@ -24,6 +24,31 @@ func (s *Supervisor) stamp(t time.Time) string {
 	return t.In(s.cfg.Location).Format("Mon 2006-01-02 15:04")
 }
 
+// permissions lists the workers' requests still to be asked about: they wait
+// while a question is open, and are asked about next. One whose own wake is in
+// this turn needs no second word. s.mu is held.
+func (s *Supervisor) permissions(b *strings.Builder, ss *session, wakes []Wake) {
+	for _, w := range s.unasked(ss) {
+		waits := ss.question != nil
+		late := ss.perms[w.name()].late
+		if !waits && !late && slices.ContainsFunc(wakes, func(k Wake) bool { return k.Ref == w.id && k.Data["permission"] == w.p.ID }) {
+			continue
+		}
+		b.WriteString("<permission")
+		attr(b, "worker", w.id)
+		attr(b, "request", w.p.ID)
+		what := fmt.Sprintf("Ask the operator about it now (%s), or deny it; no answer in time denies it.", howToAsk(w.name()))
+		switch {
+		case waits:
+			attr(b, "waits", "true")
+			what = "Your open question is not about it. It waits until that is answered or given up, and its time stands still meanwhile; ask about it then."
+		case late:
+			what = "The operator's last words came after a question of yours was given up or closed without an answer, and may answer that one, so they don't allow this. " + what
+		}
+		fmt.Fprintf(b, ">%s. %s</permission>\n", escBody.Replace(w.p.Summary), what)
+	}
+}
+
 // envelope renders one turn's input. s.mu is held.
 func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
 	var b strings.Builder
@@ -82,8 +107,10 @@ func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
 		if len(ss.workers) > 0 {
 			fmt.Fprintf(&b, "<workers>%s</workers>\n", ss.workerNames())
 		}
+		s.permissions(&b, ss, wakes)
 		if q := ss.question; q != nil {
 			b.WriteString("<asking")
+			attr(&b, "permissions", strings.Join(q.Permissions, " "))
 			attr(&b, "default", q.Default)
 			attr(&b, "expires", s.stamp(q.Expires))
 			fmt.Fprintf(&b, ">%s</asking>\n", escBody.Replace(q.Text))

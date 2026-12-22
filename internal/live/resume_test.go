@@ -45,7 +45,8 @@ func TestResume(t *testing.T) {
 	put(3*time.Minute, "operator.message", "telegram_chat", map[string]any{"id": "tg-6", "text": "answered"})
 	put(3*time.Minute-time.Second, "front.block", "telegram_chat", map[string]any{"kind": "reply", "re": "tg-6", "text": "yes"})
 	put(2*time.Minute, "operator.message", "telegram_call", map[string]any{"id": "call-1", "text": "words in a call"})
-	put(time.Minute, "operator.message", "telegram_chat", map[string]any{"id": "tg-7", "text": "what is the reviewer working on?"})
+	wrote := now.Add(-time.Minute)
+	put(time.Minute, "operator.message", "telegram_chat", map[string]any{"id": "tg-7", "text": "what is the reviewer working on?", "at": wrote})
 	// A note the brain withdrew when it asked for advice never reached the Front: not given at a restart.
 	put(55*time.Second, "brain.note", "", front.Note{ID: "note-0", Kind: front.NoteTell, Text: "I couldn't do it."})
 	put(54*time.Second, "brain.advice", "", map[string]any{"problem": "search failed", "withdrawn": []string{"note-0"}})
@@ -86,6 +87,18 @@ func TestResume(t *testing.T) {
 	g.mu.Unlock()
 	if len(got) != 2 || !strings.Contains(got[0].Text, "PR 12") || got[0].Re != "tg-7" || got[1].Text != "The backup finished." {
 		t.Fatalf("delivered: %+v", got)
+	}
+	// Given again, it still counts from when it was written.
+	var given int
+	var first, last string
+	if err := db.Read().QueryRowContext(ctx, `SELECT count(*), min(json_extract(data, '$.at')), max(json_extract(data, '$.at')) FROM items
+		WHERE type = 'operator.message' AND json_extract(data, '$.id') = 'tg-7'`).Scan(&given, &first, &last); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{first, last} {
+		if at, err := time.Parse(time.RFC3339Nano, s); err != nil || !at.Equal(wrote) || given != 2 {
+			t.Errorf("the message given again (%d items) is from %s, want %v", given, s, wrote)
+		}
 	}
 	sess.mu.Lock()
 	for _, env := range sess.seen {

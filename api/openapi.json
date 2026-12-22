@@ -446,6 +446,10 @@
           "note": {
             "type": "string"
           },
+          "shown": {
+            "format": "date-time",
+            "type": "string"
+          },
           "text": {
             "type": "string"
           },
@@ -545,6 +549,10 @@
             "type": "number"
           },
           "error": {
+            "type": "string"
+          },
+          "given_up_at": {
+            "format": "date-time",
             "type": "string"
           },
           "interrupted": {
