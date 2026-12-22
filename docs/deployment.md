@@ -153,6 +153,46 @@ table inet wisp {
 The last line is for a local network with public addresses, as is usual with IPv6; drop the lines you don't need.
 [Go-live checks](#go-live-checks) has the commands to test the result.
 
+**Load the rules at boot, before the daemon's user starts.** Rules loaded by hand are gone after a reboot, and nothing
+reports that. As root, put the table in `/etc/wisp/firewall.nft`, with these two lines above it, so that loading the file
+again replaces the table instead of adding every rule a second time:
+
+```text
+table inet wisp
+delete table inet wisp
+```
+
+Then `/etc/systemd/system/wisp-firewall.service`, and a drop-in that keeps the daemon's user from starting without it,
+`/etc/systemd/system/user@<uid>.service.d/wisp.conf`. Neither has been tried on a real host.
+
+```ini
+[Unit]
+Description=Firewall rules for Wisp
+After=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/wisp/firewall.nft
+ExecReload=/usr/sbin/nft -f /etc/wisp/firewall.nft
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```ini
+[Unit]
+Requires=wisp-firewall.service
+After=wisp-firewall.service
+```
+
+Run `systemctl daemon-reload && systemctl enable --now wisp-firewall`, and after a change to the file
+`systemctl reload wisp-firewall` (a restart or stop of the unit restarts or stops the daemon and wisp too).
+
+**A file that begins with `flush ruleset`**, as Debian's default `/etc/nftables.conf` does, deletes every table when
+`nftables.service` loads or reloads it: these, and the rules of the host's own Docker. Don't reload it on a running host;
+if you did, reload `wisp-firewall` and restart the host's Docker, if it has one.
+
 ## Images
 
 The public images hold no Claude Code ([why](container.md#without-claude-code)). You take them by digest and build two
@@ -287,11 +327,15 @@ WISP_TRUSTED_PROXIES=192.0.2.1/32
 
 - **A proxy that runs directly on the host** connects to `127.0.0.1`.
 - **A proxy in a container of another daemon** (the host's own) can't reach the host's loopback. Publish on the host's
-  address on that daemon's bridge, which the proxy reaches as `host.docker.internal` (in Compose:
-  `extra_hosts: ["host.docker.internal:host-gateway"]`). The address must exist when wisp's container starts. Any
-  other container there, and the host's neighbours if they route to that address, could connect and claim an address, so
-  the host's firewall must **let only the proxy reach the port**. With a fixed address for the proxy (not tried; only
-  its syntax was checked):
+  address on `docker0`, that daemon's default bridge, which the proxy reaches as `host.docker.internal` (in Compose:
+  `extra_hosts: ["host.docker.internal:host-gateway"]`; it means `docker0`, not the bridge of the proxy's own network).
+  The address must exist when wisp's container starts: `restart: unless-stopped` doesn't retry a failed start, so if the
+  rootless daemon starts first after a reboot, wisp stays down. Start the daemon's user after that daemon, with
+  `After=docker.service` in the `[Unit]` section of [the drop-in](#firewall) (not tried), and check with a reboot before
+  going live. Any other container there, and the host's neighbours if they route to that address, could connect and
+  claim an address, so the host's firewall must **let only the proxy reach the port**. With a fixed address for the
+  proxy, add this to `/etc/wisp/firewall.nft`, with `table inet wisp-proxy` and `delete table inet wisp-proxy` above it
+  (not tried; only its syntax was checked):
 
   ```text
   table inet wisp-proxy {
@@ -380,16 +424,18 @@ docker compose down
 | CPU | `user` and `sys` together about 2.5 s | about 5 s |
 | Values | `67108864`, `0`, `32`, `50000 100000` | other values, or no such files |
 
-Then, with wisp running:
+Then, with wisp running. If you [move existing data](#moving-an-existing-data-folder), do what needs a brain container or
+a message (the brain's part of 1 and 3, and 5) after its step 7. You can test the brain's network earlier with a
+container of your own: `docker run --rm --network wisp-brain --entrypoint sh wisp-brain:claude -c "$t" <address> <port>`.
 
 1. `docker compose exec wisp cat /sys/fs/cgroup/memory.max` prints wisp's own limit, and
    `docker exec <brain-container> cat /sys/fs/cgroup/memory.max` the brain's. As root on the host,
    `systemctl show user-<uid>.slice -p MemoryMax -p MemoryCurrent` shows the daemon's, and a current value that grows
    when a container uses memory.
 2. The log (`docker compose logs wisp`) has no `can't enforce container limits` and no `brain workers are off`.
-3. The firewall holds. Test TCP connections, not HTTP: `curl` also fails on an open port that speaks no HTTP, such as
-   SSH. For the host's own address, another machine's and the router's, take a port that is open there, and first see it
-   answer to another user of the host (not the daemon's):
+3. The firewall holds, now and again after a reboot of the host. Test TCP connections, not HTTP: `curl` also fails on
+   an open port that speaks no HTTP, such as SSH. For the host's own address, another machine's and the router's, take a
+   port that is open there, and first see it answer to another user of the host (not the daemon's):
 
    ```sh
    t='timeout 5 bash -c "</dev/tcp/$0/$1" && echo open || echo blocked'
@@ -397,7 +443,7 @@ Then, with wisp running:
    ```
 
    Then from wisp's container (the workers), from a brain's, and from a host-network container that isn't root, as a
-   worker could start. All must print `blocked`:
+   worker could start. Set `t` again in the daemon user's shell first. All must print `blocked`:
 
    ```sh
    docker compose exec wisp sh -c "$t" <address> <port>
@@ -458,12 +504,14 @@ From a Wisp that ran elsewhere. Read it to the end first.
    Wisp remembers the old paths of earlier workers' folders, so it never deletes them: remove `/data/work` entries yourself
    when you don't need them.
 6. **Start with Telegram off.** Before the first start, do the same with `settings telegram`, setting `"enabled": false`.
-   Start wisp, sign in, and look at the conversations and the Health page. Signing in and opening the console's pages, the
-   chat page included, start no assistant. **Send no chat message** (web chat or API channel): the first one starts every
+   If memory is on, set `"enabled": false` in `settings memory` the same way: a dream can otherwise start by itself and
+   call the model. Start wisp, sign in, and look at the conversations and the Health page. Signing in and opening the
+   console's pages, the chat page included, start no assistant. **Send no chat message** (web chat or API channel): the first one starts every
    operator's assistant. Overdue reminders and timers then fire and cut jobs go on, against real services, and results
    meant for Telegram don't reach you: they are only in the conversation's record and the log (`delivery failed`), and a
    reminder that has fired isn't sent again. Leave the playground alone too: its brain uses your real MCP servers.
-7. **Then turn Telegram on**, on the console's Telegram page. This starts the assistants at once, with no message needed:
+7. **Then turn Telegram on**, in the console under Configuration > Settings > Telegram. If you turned memory off, turn
+   it on first, on the same page's Memory tab. Turning Telegram on starts the assistants at once, with no message needed:
    what is overdue or cut runs now, and the Pulse feeds are read. A result that is ready before Telegram has connected can
    be lost in the same way, so look at the conversations afterwards. (After `config put` instead of the page, run
    `docker compose restart wisp`: a running wisp doesn't see that change.) The Telegram session continues without a login.
@@ -507,8 +555,8 @@ with Telegram turned off (step 6 above) before the first start.
 
 ## Update
 
-1. Read the release's changelog, and take its `deploy/` files: the Claude Code pin is in them. Put the new digests in
-   `.env` and keep the old ones.
+1. Read the release's changelog, and take its `deploy/` files: the Claude Code pin is in them. Carry your own edits of
+   `compose.yaml` (the 6 GB sizes, say) over to the new one. Put the new digests in `.env` and keep the old ones.
 2. `docker compose --profile images build`. The running wisp goes on; the downloads happen here. The new images take the
    old names, so a brain that starts from now on uses the new one: go on right away.
 3. `docker compose stop wisp`, and copy the volumes as in [Backup](#backup), without starting it again.
