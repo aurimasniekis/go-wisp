@@ -132,9 +132,10 @@ export function ChatDock() {
   }, [state.open])
   const files = useAttachments(operator, state.source)
   const drop = useDrop(files.add, !!operator)
+  // What to send is passed with the click: mutationFn is replaced only in an effect, after the send button shows.
   const send = useMutation({
-    mutationFn: async (t: string) =>
-      unwrap(await api.POST('/chat/{operator}/messages', { params: { path: { operator: operator! } }, body: { text: t, source: state.source, files: files.ids.length ? files.ids : undefined } })),
+    mutationFn: async (m: { text: string; files: string[] }) =>
+      unwrap(await api.POST('/chat/{operator}/messages', { params: { path: { operator: operator! } }, body: { text: m.text, source: state.source, files: m.files.length ? m.files : undefined } })),
     onSuccess: () => {
       setText('')
       files.clear()
@@ -142,7 +143,7 @@ export function ChatDock() {
   })
   const waiting = msgs.length > 0 && msgs[msgs.length - 1].from === 'operator'
   const canSend = !!operator && (!!text.trim() || files.ids.length > 0) && !files.uploading && !send.isPending
-  const submit = () => canSend && send.mutate(text.trim())
+  const submit = () => canSend && send.mutate({ text: text.trim(), files: files.ids })
   const resize = useResize(state, setState)
   const set = (patch: Partial<DockState>) => setState({ ...state, ...patch })
 

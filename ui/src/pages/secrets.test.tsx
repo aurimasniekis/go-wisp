@@ -1,8 +1,22 @@
 import { fireEvent, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mockApi, renderAt } from '@/test/render'
+import { atFirstSight, mockApi, renderAt } from '@/test/render'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+/** Holds back the read of a picked file until the test finishes or fails it. */
+function holdRead() {
+  let finish!: (text: string) => void
+  let fail!: (err: Error) => void
+  vi.spyOn(File.prototype, 'text').mockReturnValue(new Promise<string>((resolve, reject) => { finish = resolve; fail = reject }))
+  return { finish, fail }
+}
+
+const pick = (content: string) =>
+  fireEvent.change(document.querySelector('input[type=file]') as HTMLInputElement, { target: { files: [new File([content], 'wisp.creds')] } })
 
 const system = (secrets: boolean) => ({ version: 'dev', schema_version: 1, secrets, actor: 'dev', kinds: [] })
 
@@ -44,12 +58,41 @@ describe('secrets', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'New secret' }))
     fireEvent.change(await screen.findByLabelText(/^Name/), { target: { value: 'PULSE_CREDS' } })
     const creds = '-----BEGIN NATS USER JWT-----\neyJ0eXAi\n------END NATS USER JWT------\n'
-    const input = document.querySelector('input[type=file]') as HTMLInputElement
-    fireEvent.change(input, { target: { files: [new File([creds], 'wisp.creds')] } })
-    expect(await screen.findByText(/From wisp.creds: \d+ characters, 4 lines/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    const read = holdRead()
+    pick(creds)
+    expect(await screen.findByText('Reading wisp.creds…')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled()
+    const created = atFirstSight(() => {
+      if (!screen.queryByText(/From wisp.creds: \d+ characters, 4 lines/)) return false
+      fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+      return true
+    })
+    read.finish(creds)
+    await created
     await vi.waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
     expect((calls.find((c) => c.method === 'PUT')!.body as { value: string }).value).toBe(creds)
+  })
+
+  it('does not save while a file is read, and says when the read fails', async () => {
+    const calls = mockApi({
+      'GET /system': system(true),
+      'GET /secrets': { items: [{ name: 'EXAMPLE_TOKEN', description: 'example', version: 2, revision: 5, rotated_at: '', created_at: '', updated_at: '' }] },
+      'GET /feedback': { items: [] },
+    })
+    renderAt('/secrets')
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit or rotate EXAMPLE_TOKEN' }))
+    await screen.findByLabelText('New value')
+    const read = holdRead()
+    pick('new-value')
+    // Saving now would keep the old value and close the dialog as if the file had been taken.
+    const save = await screen.findByRole('button', { name: 'Save' })
+    expect(await screen.findByText('Reading wisp.creds…')).toBeInTheDocument()
+    expect(save).toBeDisabled()
+    fireEvent.submit(save.closest('form')!)
+    read.fail(new Error('permission denied'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not read wisp.creds: permission denied')
+    expect(screen.getByLabelText('New value')).toHaveValue('')
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
   })
 
   it('keeps the line breaks of pasted text', async () => {
