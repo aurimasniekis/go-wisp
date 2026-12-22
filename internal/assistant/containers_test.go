@@ -48,3 +48,27 @@ func TestRemoveStaleContainers(t *testing.T) {
 		t.Fatalf("another owner's container was touched: %q, %v (%s)", out, err, other)
 	}
 }
+
+// TestRemoveStaleContainersHangs: a docker that answers nothing doesn't hold
+// up the start.
+func TestRemoveStaleContainersHangs(t *testing.T) {
+	timeout := staleTimeout
+	staleTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { staleTimeout = timeout })
+	for name, script := range map[string]string{
+		"list":   "sleep 30\n",
+		"remove": "[ \"$1\" = ps ] && { echo 0123456789abcdef; exit; }\nsleep 30\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			scriptDocker(t, script)
+			began := time.Now()
+			_, err := RemoveStaleContainers(t.Context())
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("err = %v, want a deadline", err)
+			}
+			if d := time.Since(began); d > 10*time.Second {
+				t.Fatalf("took %s", d)
+			}
+		})
+	}
+}

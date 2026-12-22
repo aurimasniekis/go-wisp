@@ -563,12 +563,28 @@ func containerOwner() string {
 	return owner.id
 }
 
+// staleTimeout bounds RemoveStaleContainers, so a docker that hangs doesn't
+// hold up the start.
+var staleTimeout = 30 * time.Second // a variable for the tests
+
 // RemoveStaleContainers removes the brain containers an earlier run of this
 // wisp (the same owner) left behind: a crash or a kill skips the removal on
 // shutdown. Call it at start, before any brain starts. It returns how many
-// it removed.
+// it removed. It gives up after 30 s; the error then wraps
+// context.DeadlineExceeded.
 func RemoveStaleContainers(ctx context.Context) (int, error) {
-	out, err := exec.CommandContext(ctx, "docker", "ps", "-aq", "--filter", "label="+ContainerLabel+"="+containerOwner()).Output() //nolint:gosec // fixed program; the owner is one argument, no shell
+	ctx, cancel := context.WithTimeout(ctx, staleTimeout)
+	defer cancel()
+	docker := func(args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, "docker", args...) //nolint:gosec // fixed program; the owner and the ids are arguments, no shell
+		cmd.WaitDelay = time.Second                        // a child of docker may keep the pipe open
+		out, err := cmd.Output()
+		if err != nil && ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return out, err
+	}
+	out, err := docker("ps", "-aq", "--filter", "label="+ContainerLabel+"="+containerOwner())
 	if err != nil {
 		return 0, fmt.Errorf("list brain containers: %w", err)
 	}
@@ -576,7 +592,7 @@ func RemoveStaleContainers(ctx context.Context) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	if err := exec.CommandContext(ctx, "docker", append([]string{"rm", "-f"}, ids...)...).Run(); err != nil { //nolint:gosec // ids from docker ps
+	if _, err := docker(append([]string{"rm", "-f"}, ids...)...); err != nil {
 		return 0, fmt.Errorf("remove brain containers: %w", err)
 	}
 	return len(ids), nil
