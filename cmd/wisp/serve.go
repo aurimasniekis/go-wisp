@@ -127,7 +127,9 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	if abs, err := filepath.Abs(*dbPath); err == nil {
 		assistant.SetContainerOwner(abs)
 	}
-	if n, err := assistant.RemoveStaleContainers(ctx); err != nil {
+	if n, err := assistant.RemoveStaleContainers(ctx); errors.Is(err, context.DeadlineExceeded) {
+		log.Warn("brain: docker does not answer, containers an earlier run left were not removed", "err", err)
+	} else if err != nil {
 		log.Debug("brain: stale containers", "err", err) // no docker: no brain either
 	} else if n > 0 {
 		log.Info("brain: removed containers an earlier run left", "count", n)

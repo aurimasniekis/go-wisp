@@ -1424,6 +1424,10 @@ export interface components {
             pending?: components["schemas"]["BrainWake"][];
             purpose: string;
             question?: components["schemas"]["BrainQuestion"];
+            /** Format: int64 */
+            retries?: number;
+            /** Format: date-time */
+            retry_at?: string;
             routine?: string;
             /** Format: date-time */
             started: string;

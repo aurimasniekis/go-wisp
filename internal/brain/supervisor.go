@@ -109,11 +109,13 @@ type Supervisor struct {
 	routines []*routine
 	batch    int
 	active   int
-	idle     chan struct{}
-	closed   bool
-	ctx      context.Context
-	cancel   context.CancelFunc
-	unlisten func()
+	// lastRetry is when a retry of a failed start last began.
+	lastRetry time.Time
+	idle      chan struct{}
+	closed    bool
+	ctx       context.Context
+	cancel    context.CancelFunc
+	unlisten  func()
 
 	// dirty are the threads to save; dmu guards it and is never held while
 	// taking mu.
@@ -167,6 +169,13 @@ type session struct {
 	// unseen are the wakes of turns whose start failed: no model saw them,
 	// so the next turn gets them again.
 	unseen []Wake
+	// tries is how many retries of a failed start were scheduled, retryAt
+	// when the next one is due (retry.go).
+	tries   int
+	retryAt time.Time
+	// starting says the running turn's process is not there yet: its wakes
+	// are saved as pending.
+	starting bool
 	// stopped are the workers Close stopped, saved so the restored session
 	// hears of it.
 	stopped []string
@@ -256,13 +265,15 @@ func (s *Supervisor) restore() error {
 	s.dirty, s.saveKick, s.saveStop, s.saverDone = map[string]bool{}, make(chan struct{}, 1), make(chan struct{}), make(chan struct{})
 	s.mu.Lock()
 	s.batch++
+	var woken []*session
 	for _, v := range saved {
 		if _, ok := s.sessions[v.Thread]; ok || v.Thread == "" {
 			continue
 		}
 		ss := &session{thread: v.Thread, purpose: v.Purpose, origin: v.Origin, routine: v.Routine, started: v.Started,
 			state: v.State, subs: v.Subs, watches: v.Watches, timers: v.Timers, question: v.Question, claudeID: v.ClaudeID,
-			model: s.cfg.Model, summary: v.Summary, turns: v.Turns, notes: v.Notes, costUSD: v.CostUSD, lastErr: v.Error}
+			model: s.cfg.Model, summary: v.Summary, turns: v.Turns, notes: v.Notes, costUSD: v.CostUSD, lastErr: v.Error,
+			tries: v.Retries}
 		switch {
 		case ss.state == StateActive || ss.state == StateWaiting && ss.question == nil:
 			// Active: wisp stopped without saving the end of its turn.
@@ -285,12 +296,25 @@ func (s *Supervisor) restore() error {
 		if len(v.Workers) > 0 {
 			why = append(why, fmt.Sprintf("Wisp restarted and stopped your workers (%s): start new ones if their work is not done.", strings.Join(v.Workers, ", ")))
 		}
-		if len(v.Pending) > 0 {
+		// A session that waits for a retry keeps its wakes as they are.
+		waiting := !v.RetryAt.IsZero() && !v.Interrupted && !ss.finished
+		if waiting {
+			ss.unseen = v.Pending
+			// A clock set back must not put the retry off for long.
+			ss.retryAt = v.RetryAt
+			if latest := s.now().Add(retryDelays[len(retryDelays)-1]); ss.retryAt.After(latest) {
+				ss.retryAt = latest
+			}
+		} else if len(v.Pending) > 0 {
 			why = append(why, "What woke you and was not done follows again.")
 		}
 		if len(why) > 0 && ss.state != StateFailed {
 			s.enqueue(ss, Wake{Origin: OriginRestart, Text: strings.Join(why, " ")}, "restart")
-			for _, w := range v.Pending {
+			again := v.Pending
+			if waiting {
+				again = nil
+			}
+			for _, w := range again {
 				// A new id: the first one's items are kept.
 				w.Data = maps.Clone(w.Data)
 				if w.Data == nil {
@@ -300,6 +324,23 @@ func (s *Supervisor) restore() error {
 				w.ID = ""
 				s.enqueue(ss, w, "restart")
 			}
+			if !ss.finished {
+				woken = append(woken, ss)
+			}
+		}
+	}
+	// Sessions with the operator's words start now, and one of the others;
+	// the rest are retries due now, which Tick spaces out.
+	now := s.now()
+	for _, ss := range woken {
+		switch {
+		case !ss.retryAt.IsZero():
+			ss.unseen, ss.queue = append(ss.unseen, ss.queue...), nil
+		case slices.ContainsFunc(ss.queue, func(w Wake) bool { return w.Origin == OriginFront }):
+		case s.lastRetry.IsZero():
+			s.lastRetry = now
+		default:
+			ss.unseen, ss.queue, ss.retryAt = append(ss.unseen, ss.queue...), nil, now
 		}
 	}
 	s.mu.Unlock()
@@ -653,6 +694,7 @@ func (s *Supervisor) Tick() {
 			s.enqueue(ss, Wake{Origin: OriginSchedule, Ref: t.ID, Note: t.Note, At: now}, "timer "+t.ID)
 		}
 		ss.timers = keep
+		s.retryDue(ss, now)
 	}
 	for _, r := range s.routines {
 		if r.Cron != "" && !r.next.IsZero() && !r.next.After(now) {
@@ -700,6 +742,9 @@ func (s *Supervisor) NextDue() (time.Time, bool) {
 		}
 		if ss.question != nil {
 			consider(ss.question.Expires)
+		}
+		if !ss.retryAt.IsZero() {
+			consider(ss.retryAt)
 		}
 	}
 	for _, r := range s.routines {
@@ -799,6 +844,12 @@ func (s *Supervisor) enqueue(ss *session, w Wake, reason string) {
 		// following up, or an outside system delivering what the session
 		// waited for, reopens it.
 		ss.state, ss.finished, ss.autoFinished = StateIdle, false, false
+		ss.summary, ss.outcome = "", ""
+	}
+	if reason == "thread" && (w.Origin == OriginFront || w.Origin == OriginAPI) {
+		// A message starts the session: its retries stop, and begin again
+		// if this start fails too.
+		ss.tries, ss.retryAt = 0, time.Time{}
 	}
 	wid := s.emit(ss, "brain.wake", w)
 	s.emit(ss, "brain.route", map[string]any{"wake": w.ID, "rule": reason}, wid)
@@ -851,7 +902,9 @@ func (s *Supervisor) run(ss *session) {
 		}
 		wakes := append(ss.unseen, ss.queue...)
 		ss.unseen, ss.queue = nil, nil
+		ss.inflight, ss.starting = slices.Clone(wakes), ss.conv == nil
 		ss.state = StateActive
+		s.markDirty(ss) // a killed wisp is to find the turn, not an older state
 		for _, w := range wakes {
 			if w.Origin == OriginFront {
 				// Owed again: a note of the turn before may have cleared
@@ -923,7 +976,9 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 		}
 		conv = c
 		s.mu.Lock()
-		ss.conv = conv
+		ss.conv, ss.starting = conv, false
+		ss.tries, ss.retryAt = 0, time.Time{}
+		s.markDirty(ss)
 		if a, ok := c.(Afresher); ok && a.Afresh() {
 			s.emit(ss, "brain.problem", map[string]any{"error": "the conversation to resume is gone, started a new one", "lost": resume})
 			ss.claudeID, resume = "", ""
@@ -1043,6 +1098,7 @@ func (s *Supervisor) drop(ss *session) {
 	for _, x := range ss.timers {
 		s.emit(ss, "brain.hold", map[string]any{"event": "dropped", "kind": HoldTimer, "hold": x})
 	}
+	ss.tries, ss.retryAt = 0, time.Time{}
 	if q := ss.question; q != nil {
 		s.emit(ss, "brain.ask_end", map[string]any{"outcome": "dropped", "question": q.Text, "note": q.Note})
 	}
@@ -1054,13 +1110,14 @@ func (s *Supervisor) drop(ss *session) {
 const maxUnseen = 20
 
 // startFailed handles a turn whose process did not start: like a failed
-// turn, the session keeps what it holds and is rescued once, and the next
-// wake starts it again. The wakes are kept for that turn, as no model saw
-// them.
+// turn, the session keeps what it holds and is rescued once. The wakes are
+// kept for the next turn, as no model saw them; the ones nobody is told
+// about are tried again (retry.go).
 func (s *Supervisor) startFailed(ss *session, wakes []Wake, caused []string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ss.lastErr = err.Error()
+	ss.starting = false
 	if s.closed {
 		ss.interrupted = true // saved as inflight, given again after a restart
 		return
@@ -1082,13 +1139,7 @@ func (s *Supervisor) startFailed(ss *session, wakes []Wake, caused []string, err
 		// their words behind their back. They can ask again.
 		ss.unseen = slices.DeleteFunc(ss.unseen, func(w Wake) bool { return w.Origin == OriginFront })
 	}
-	if ss.origin == OriginRoutine && ss.turns == 0 && len(ss.queue) == 0 {
-		// A routine run that never ran: it ends here, or every failed run
-		// would be kept and run at the next restart.
-		ss.unseen = nil
-		ss.finished, ss.summary, ss.outcome = true, "did not start", OutcomeFailed
-		s.endSession(ss)
-	}
+	s.retryLater(ss, err)
 }
 
 func errText(err error) string {
@@ -1123,6 +1174,10 @@ type SessionView struct {
 	// Pending are the wakes a restart gives the session again: the cut
 	// turn's, then the queued ones.
 	Pending []Wake `json:"pending,omitempty"`
+	// Retries counts the retries of a failed start so far, RetryAt is when
+	// the next one is due.
+	Retries int       `json:"retries,omitempty"`
+	RetryAt time.Time `json:"retry_at,omitzero"`
 }
 
 // Sessions returns every session, oldest first.
@@ -1167,9 +1222,10 @@ func (s *Supervisor) view(ss *session) SessionView {
 		Started: ss.started, State: ss.state, Subs: slices.Clone(ss.subs), Watches: slices.Clone(ss.watches),
 		Timers: slices.Clone(ss.timers), Summary: ss.summary, Turns: ss.turns, Notes: ss.notes, CostUSD: ss.costUSD,
 		ClaudeID: ss.claudeID, Error: ss.lastErr, Workers: slices.Sorted(maps.Keys(ss.workers)), Interrupted: ss.interrupted}
-	if ss.interrupted {
+	if ss.interrupted || ss.starting {
 		v.Pending = slices.Clone(ss.inflight)
 	}
+	v.Retries, v.RetryAt = ss.tries, ss.retryAt
 	v.Pending = append(append(v.Pending, ss.unseen...), ss.queue...)
 	if len(v.Workers) == 0 && len(ss.stopped) > 0 {
 		v.Workers = slices.Clone(ss.stopped)
