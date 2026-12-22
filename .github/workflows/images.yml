@@ -1,24 +1,15 @@
-# Builds the published images, their sources and the checks of a release (scripts/publish-images.sh build), and starts
-# wisp's image. Nothing is pushed, and no registry secret is used. Weekly, because the builds take the distributions'
-# current packages and download from their servers.
+# Rehearses the release of the images, all but Docker Hub itself: builds them, their sources and the checks
+# (scripts/publish-images.sh build), starts wisp's image, and pushes to a registry on the runner. No registry secret is
+# used. Weekly, because the builds take the distributions' current packages and download from their servers.
 name: images
 
 on:
   pull_request:
-    paths:
-      - "Dockerfile"
-      - ".dockerignore"
-      - "docker/**"
-      - "deploy/**"
-      - "ui/**"
-      - "go.mod"
-      - "scripts/go-licences*"
-      - "scripts/go-licences/**"
-      - "internal/telegram/libs/**"
-      - "Makefile"
-      - "scripts/publish-images.sh"
-      - "scripts/check-image-sources.sh"
-      - ".github/workflows/images.yml"
+    # Everything but what is surely in no image: a list of what is would fall behind.
+    paths-ignore:
+      - "*.md"
+      - "docs/**"
+      - "companion/**"
   schedule:
     - cron: "17 4 * * 1"
 
@@ -28,24 +19,28 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
+    env:
+      WISP_REPO: localhost:5000/wisp
+      BRAIN_REPO: localhost:5000/wisp-brain
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Disk space before
-        run: df -h /
+      - name: Containerd image store
+        run: scripts/containerd-store.sh
       - name: Build and check
-        run: scripts/publish-images.sh build v0.0.0-ci
+        env:
+          BUILD_FLAGS: --provenance=mode=max
+        run: scripts/publish-images.sh build v0.0.0
       - name: Disk space after
         if: always()
         run: |
           df -h /
           docker system df
       - name: Start wisp's image
-        env:
-          IMAGE: docker.io/aurimasniekis/wisp:0.0.0-ci
         run: |
+          IMAGE=$WISP_REPO:0.0.0
           # A key made here, for this run only.
           WISP_KEK=$(head -c 32 /dev/urandom | base64)
           export WISP_KEK
@@ -61,3 +56,20 @@ jobs:
             docker logs wisp
             exit 1
           fi
+      # After the start test: the push needs nothing from it, and a failure there shows first.
+      - name: Push to a registry on the runner
+        run: |
+          docker run -d --name registry -p 127.0.0.1:5000:5000 \
+            docker.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:5000/v2/
+          # The version tags that decide X.Y and latest, from a repository made here: this one has no v0.0.0.
+          export WISP_TAGS_REMOTE="$RUNNER_TEMP/tags"
+          git init -q "$WISP_TAGS_REMOTE"
+          git -C "$WISP_TAGS_REMOTE" -c user.name=ci -c user.email=ci@example.com commit -q --allow-empty -m rehearsal
+          git -C "$WISP_TAGS_REMOTE" tag v0.0.0
+          scripts/publish-images.sh push v0.0.0
+          for ref in "$WISP_REPO:latest" "$BRAIN_REPO:0.0"; do
+            docker buildx imagetools inspect "$ref"
+          done
+          # A rerun leaves what is there.
+          scripts/publish-images.sh push v0.0.0

@@ -47,25 +47,21 @@ jobs:
   images:
     runs-on: ubuntu-24.04
     needs: binaries
+    timeout-minutes: 90
+    # Where DOCKERHUB_TOKEN belongs, limited to v* tags (docs/dev/conventions.md, "Publishing").
+    environment: docker-hub
+    # One at a time: two tags that ran together could move X.Y and latest back.
+    concurrency:
+      group: release-images
+      cancel-in-progress: false
     permissions:
       contents: read
     steps:
-      # All tags: whether X.Y and latest move depends on the other versions.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
-      # Docker's containerd image store keeps the index and provenance a build makes, so what is pushed is exactly
-      # what was built and checked.
       - name: Containerd image store
-        run: |
-          config=/etc/docker/daemon.json
-          [ -f "$config" ] || echo '{}' | sudo tee "$config" >/dev/null
-          jq '.features["containerd-snapshotter"] = true' "$config" >"$RUNNER_TEMP/daemon.json"
-          sudo cp "$RUNNER_TEMP/daemon.json" "$config"
-          sudo systemctl restart docker
-          docker info --format '{{.DriverStatus}}' | grep -F io.containerd.snapshotter
-          df -h /
+        run: scripts/containerd-store.sh
       # No caches, as above: the builder is this runner's own, empty Docker.
       - name: Build and check
         env:

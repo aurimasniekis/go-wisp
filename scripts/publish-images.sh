@@ -5,11 +5,12 @@
 # Usage: publish-images.sh build|push <version tag, such as v0.1.0>
 #
 #   build  builds the four images into the local Docker store, checks that each source image lists the packages of its
-#          image and that no image holds a claude executable. BUILD_FLAGS goes to every docker build.
-#   push   pushes what build left, sources first. It needs a Docker login, and the version tags of the repository (git)
-#          to decide whether X.Y and latest move. Safe to run again: it never replaces a version or source tag.
+#          image and that no image holds Claude Code (scripts/check-no-claude.py). BUILD_FLAGS goes to every docker build.
+#   push   pushes what build left, sources first. It needs a Docker login, and reads the version tags from the git
+#          remote to decide whether X.Y and latest move. Safe to run again: it never replaces a version or source tag.
+#          Run one push at a time.
 #
-# WISP_REPO and BRAIN_REPO name the two repositories.
+# WISP_REPO and BRAIN_REPO name the two repositories, WISP_TAGS_REMOTE the git remote (origin) with the version tags.
 set -euo pipefail
 export LC_ALL=C
 
@@ -25,19 +26,9 @@ n='(0|[1-9][0-9]*)'
 version=${tag#v}
 [[ $version != *-source && ${#version} -le 120 ]] || die "$version cannot be an image tag here"
 
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-
-# no_claude <image>: fails when the image holds a file or link named claude. Claude Code must never be published.
+# no_claude <image>: fails when a layer of the image holds Claude Code, which must never be published.
 no_claude() {
-  local id
-  id=$(docker create "$1" none)
-  docker export "$id" | tar -t >"$tmp/files" || { docker rm "$id" >/dev/null; die "cannot list the files of $1"; }
-  docker rm "$id" >/dev/null
-  if grep -E '(^|/)claude(\.exe)?$' "$tmp/files" >&2; then
-    die "$1 holds a claude executable (above): it must not be published"
-  fi
-  echo "no claude executable in $1"
+  docker save "$1" | python3 -I scripts/check-no-claude.py "$1" || die "$1 did not pass the Claude Code check"
 }
 
 check_sources() {
@@ -47,7 +38,7 @@ check_sources() {
 
 build() {
   make image IMAGE_TARGET=wisp-base IMAGE="$wisp_repo:$version" VERSION="$version"
-  make brain-image BRAIN_IMAGE_TARGET=brain-base BRAIN_IMAGE="$brain_repo:$version"
+  make brain-image BRAIN_IMAGE_TARGET=brain-base BRAIN_IMAGE="$brain_repo:$version" VERSION="$version"
   # Also runs check-image-sources.sh.
   make image-sources IMAGE="$wisp_repo:$version" BRAIN_IMAGE="$brain_repo:$version" VERSION="$version"
   local ref
@@ -68,14 +59,14 @@ published() {
   fi
 }
 
-# highest <prefix>: the highest release (no prerelease) among the repository's version tags that start with it.
+# highest <prefix>: the highest release (no prerelease) that starts with it among the version tags in $tags.
 highest() {
-  git tag --list 'v*' | { grep -E "^v$n\.$n\.$n$" || true; } | { grep "^v$1" || true; } | sort -V | tail -n 1
+  { grep -E "^v$n\.$n\.$n$" || true; } <<<"$tags" | { grep "^v$1" || true; } | sort -V | tail -n 1
 }
 
 push() {
   local repo image source
-  local -A have_image have_source
+  local -A have_image have_source pulled
 
   # What an earlier run of this version left in the registry.
   for repo in "$wisp_repo" "$brain_repo"; do
@@ -86,10 +77,21 @@ push() {
     # A published source tag stays as it is, so the image pushed now must match it, not the one just built.
     if [[ -z $image && -n $source ]]; then
       docker pull "$repo:$version-source"
+      pulled[$repo]=yes
     fi
   done
-  check_sources ||
-    die "a published source image does not list the packages of this build, and source tags are never replaced: release a new version"
+  # check-image-sources.sh exits 3 when wisp's lists differ and 4 when the brain's do.
+  local status=0 differs=
+  check_sources || status=$?
+  case $status in
+    0) ;;
+    3) differs=$wisp_repo ;;
+    4) differs=$brain_repo ;;
+  esac
+  if [[ -n $differs && -n ${pulled[$differs]:-} ]]; then
+    die "the published $differs:$version-source does not list the packages of this build, and source tags are never replaced: release a new version"
+  fi
+  [[ $status == 0 ]] || die "the source images do not pass the check against their images (above)"
 
   # Every source before any image, so no image is ever offered without its source.
   for repo in "$wisp_repo" "$brain_repo"; do
@@ -105,8 +107,12 @@ push() {
 
   # X.Y and latest point at releases only, and never go back: a prerelease moves neither, and neither does a rerun or
   # a patch of an older line once a higher version is tagged.
-  local minor=${version%.*} aliases=() alias digest
+  # The tags are read from the remote now, not from the checkout, so one pushed while this ran counts. The repository is
+  # public, so this needs no credential.
+  local minor=${version%.*} aliases=() alias digest tags
   if [[ $version != *-* ]]; then
+    tags=$(git ls-remote --tags --refs "${WISP_TAGS_REMOTE:-origin}" 'v*') || die "cannot read the version tags"
+    tags=$(sed 's|^.*refs/tags/||' <<<"$tags")
     [[ $(highest "${minor//./\\.}\\.") != "$tag" ]] || aliases+=("$minor")
     [[ $(highest "") != "$tag" ]] || aliases+=(latest)
   fi

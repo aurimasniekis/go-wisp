@@ -193,7 +193,8 @@ image:
 BRAIN_IMAGE ?= wisp-brain:latest
 BRAIN_IMAGE_TARGET ?= brain
 brain-image:
-	docker build $(BUILD_FLAGS) -f docker/brain.Dockerfile --target $(BRAIN_IMAGE_TARGET) -t $(BRAIN_IMAGE) docker
+	docker build $(BUILD_FLAGS) -f docker/brain.Dockerfile --target $(BRAIN_IMAGE_TARGET) --build-arg VERSION=$(VERSION) \
+		-t $(BRAIN_IMAGE) docker
 
 # The source images of both images, to publish with them (docs/container.md): `make image` and `make brain-image` first,
 # on the same builder. It fails unless each lists exactly the packages of its image (IMAGE, BRAIN_IMAGE).

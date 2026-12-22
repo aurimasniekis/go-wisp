@@ -251,24 +251,43 @@ brain's sandbox (`make brain-image`). Both need BuildKit, Docker's default build
   example the Rust crates in `sqv` and `ripgrep`) is not listed. `brain-base`
   takes its packages' licence files from those sources, so it and `brain-sources` need Alpine's source servers; `brain`
   doesn't.
+- **amd64 only.** The arm64 builds of the native libraries are not checked in a container. The brain's image also
+  builds for arm64.
+
 ### Publishing
 
-The release workflow's `images` job runs `scripts/publish-images.sh`: `build`, the login, then `push`. The registry token
-is in the login step only.
+The release workflow's `images` job runs `scripts/publish-images.sh`: `build`, the login, then `push`. The build runs
+before the login. From the login step on, the registry token is in the runner's Docker configuration, where every later
+step can read it. The job runs in the `docker-hub` environment, which the repository's administrator limits to `v*` tags
+and gives `DOCKERHUB_TOKEN`; a repository secret of that name works too.
 
-- **What is checked** before anything is pushed: each source image lists the packages of its image, and none of the four
-  holds a file named `claude`.
+- **What is checked** before anything is pushed: each source image lists the packages of its image, and no layer of the
+  four holds Claude Code, by its names or by the checksums the Dockerfiles pin (`scripts/check-no-claude.py`).
 - **Order.** Both source images first, then both images, then `X.Y` and `latest`.
 - **Provenance.** The job turns on Docker's containerd image store, so the index that was built and checked is the one
   pushed.
-- **A rerun** of a partly failed job is safe: a tag that is there is left as it is. When only a source tag was pushed,
-  the rerun pushes the image if its packages still match, and fails if the distribution has updated one since: release a
-  new version then.
-- **CI** (`images.yml`) runs `build` and starts wisp's image, on pull requests that touch what the images are built
-  from, and weekly. It pushes nothing and has no registry secret.
+- **One tag at a time.** Push one version tag and wait for its run to finish before the next. The `images` jobs don't run
+  together, but GitHub keeps only one of them waiting and cancels an older one that waits. The version tags that decide
+  `X.Y` and `latest` are read from the repository just before those move.
+- **A rerun** is **Re-run failed jobs**, never **Re-run all jobs**: that runs GoReleaser again, which makes a second
+  draft release while the first is a draft, and fails on the existing files once it is published, so the `images` job
+  never starts. Rerunning the failed `images` job is safe: a tag that is there is left as it is. When only a source tag
+  was pushed, the rerun pushes the image if its packages still match, and fails if the distribution has updated one
+  since: release a new version then.
+- **CI** (`images.yml`) runs `build`, starts wisp's image and runs `push` against a registry on the runner, on pull
+  requests (except ones that only change documentation or the companion) and weekly. It has no registry secret.
 
-- **amd64 only.** The arm64 builds of the native libraries are not checked in a container. The brain's image also
-  builds for arm64.
+### For the person who tags
+
+1. Merge first, check that the latest `images` run is green, and tag a commit on `main`. One tag at a time.
+2. Consider a prerelease such as `v0.1.0-rc.1` first: it exercises the login and the push, and moves neither `X.Y` nor
+   `latest`. Its image tags are public and stay.
+3. The images are public as soon as they are pushed, while the GitHub release is still a draft.
+4. If the `images` job fails or is cancelled, use **Re-run failed jobs**, never **Re-run all jobs**, and do it soon: a
+   distribution update between the source push and the image push forces a new version.
+5. Never delete or move a tag to recover.
+6. Afterwards, compare the digests in the run's summary with Docker Hub, check that each image has its `-source` tag, and
+   deploy by digest.
 
 ## Leak check
 
