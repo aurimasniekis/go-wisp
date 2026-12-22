@@ -320,7 +320,8 @@ operator it couldn't, it calls `stuck(problem, tried)`:
 **Rescue.** A job the operator asked for doesn't end in silence either. When its turn fails (an API error, a
 timeout), or ends without telling the operator anything and with nothing left to wait for, the advisor reads
 its record, and the session is woken (origin `rescue`) with the advice, once (`MaxRescue`). A process that did
-not start counts as a failed turn. If it still says
+not start counts as a failed turn. A message that only waits behind the turn doesn't count: it gets its own
+turn. If it still says
 nothing, the runtime notes the Front that the job stopped without a result, and why. The Front handles its own
 turns the same way ([front.md](front.md#the-turn-loop)).
 

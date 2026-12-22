@@ -1126,7 +1126,6 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	res, err := conv.Turn(ctx, text)
 	res.Start = startDur
 	s.mu.Lock()
-	over := ss.span == "" // Close ended the turn: it outlived the wait
 	ss.turns++
 	ss.costUSD += res.CostUSD
 	if res.SessionID != "" {
@@ -1146,8 +1145,8 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	if len(res.MCP) > 0 && startDur > 0 { // reported once per process
 		s.emit(ss, "brain.problem", map[string]any{"error": "MCP servers did not connect", "mcp": res.MCP})
 	}
-	if over {
-		s.mu.Lock()
+	s.mu.Lock()
+	if ss.span == "" { // Close ended the turn: it outlived the wait
 		ss.conv = nil
 		s.mu.Unlock()
 		s.flush(ss)
@@ -1155,7 +1154,6 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 		return
 	}
 	if err != nil {
-		s.mu.Lock()
 		ss.lastErr = err.Error()
 		ss.conv = nil
 		// Decided before the close, as after a turn that ended well: a turn
@@ -1184,7 +1182,6 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 		_ = conv.Close()
 		return
 	}
-	s.mu.Lock()
 	ss.interrupted = false
 	// A session that ends a turn with nothing to wait for can only be woken
 	// by a message on its thread, which reopens it: so it is done, even if
@@ -1294,7 +1291,7 @@ func (s *Supervisor) dropped(ss *session, wakes []Wake) {
 func (s *Supervisor) dropAsked(ss *session) {
 	var gone []Wake
 	ss.queue = slices.DeleteFunc(ss.queue, func(w Wake) bool {
-		if isMessage(w) || w.Data["expired"] == true {
+		if isMessage(w) || w.Origin == OriginSchedule && w.Data["expired"] == true {
 			return false
 		}
 		gone = append(gone, w)

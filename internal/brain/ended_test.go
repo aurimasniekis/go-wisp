@@ -281,6 +281,10 @@ func TestWakesAfterFinish(t *testing.T) {
 			r.sup.OnEvent(Event{Subject: "evt.x", At: r.clock.Now()})
 			return nil
 		}},
+		{name: "event that says expired", dropped: true, arrive: func(r *rig) error {
+			r.sup.OnEvent(Event{Subject: "evt.x", Data: map[string]any{"expired": true}, At: r.clock.Now()})
+			return nil
+		}},
 		{name: "timer", dropped: true, arrive: func(r *rig) error {
 			r.clock.Advance(time.Hour)
 			r.sup.Tick()
@@ -528,6 +532,85 @@ func TestStopAfterFinish(t *testing.T) {
 			}
 			if c.again && c.last == second && strings.Count(wakes, ">"+second+"</wake>") != 1 {
 				t.Errorf("wakes: %s", wakes)
+			}
+		})
+	}
+}
+
+// TestFailedAfterAnswer: a turn that told the operator and finished, then
+// failed, is not asked to do the job again because a later message waits.
+func TestFailedAfterAnswer(t *testing.T) {
+	r := newRig(t, Config{})
+	r.on("pay the bill", func(_ *testing.T, _ int, text string, call func(string, string, map[string]any) string) {
+		call("brain", "note", map[string]any{"kind": "tell", "text": "Paid."})
+		if !strings.Contains(text, ">pay the bill</wake>") {
+			return
+		}
+		call("brain", "finish", map[string]any{"summary": "paid"})
+		if err := r.sup.Task(front.Task{Thread: "th-1", Text: "thanks"}); err != nil {
+			t.Error(err)
+		}
+		r.eng.mu.Lock()
+		r.eng.failAfter = true
+		r.eng.mu.Unlock()
+	})
+	r.give(t, front.Task{New: true, Thread: "th-1", Text: "pay the bill"})
+	r.quiet(t)
+	turns := r.envelopes("th-1")
+	if len(turns) != 2 || strings.Contains(turns[1], "has heard nothing") {
+		t.Fatalf("turns: %q", turns)
+	}
+}
+
+// TestCloseWhileRecording: Close gives up on a turn that returned but is still
+// being recorded, and ends its session; the turn doesn't decide again.
+func TestCloseWhileRecording(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// fails, with a message waiting behind the turn.
+		fails bool
+	}{
+		{name: "turn ended well"},
+		{name: "turn failed and a message waits", fails: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			old := restartWait
+			restartWait = 50 * time.Millisecond
+			t.Cleanup(func() { restartWait = old })
+			r := newRig(t, Config{Store: &memStore{m: map[string]SessionView{}}})
+			recording, release := make(chan struct{}), make(chan struct{})
+			r.sup.cfg.Sink = sinkFunc(func(it trace.Item) {
+				r.items.Emit(it)
+				if it.Type == "brain.turn_end" {
+					close(recording)
+					<-release
+				}
+			})
+			r.on("pay the bill", func(_ *testing.T, _ int, _ string, call func(string, string, map[string]any) string) {
+				call("brain", "note", map[string]any{"kind": "tell", "text": "Paid."})
+				call("brain", "finish", map[string]any{"summary": "paid"})
+				if !c.fails {
+					return
+				}
+				if err := r.sup.Task(front.Task{Thread: "th-1", Text: "thanks"}); err != nil {
+					t.Error(err)
+				}
+				r.eng.mu.Lock()
+				r.eng.failAfter = true
+				r.eng.mu.Unlock()
+			})
+			r.give(t, front.Task{New: true, Thread: "th-1", Text: "pay the bill"})
+			<-recording
+			if err := r.sup.Close(); err != nil {
+				t.Fatal(err)
+			}
+			close(release)
+			r.quiet(t)
+			if n := len(r.of("brain.end")); n != 1 {
+				t.Errorf("brain.end: %d", n)
+			}
+			if v := r.session(t, "th-1"); v.Interrupted {
+				t.Errorf("cut after it was ended: %+v", v)
 			}
 		})
 	}

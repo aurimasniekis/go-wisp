@@ -245,7 +245,7 @@ const MaxRescue = 1
 // advice; after that the operator is told it stopped. A session the
 // operator is not waiting on needs nothing. s.mu is held.
 func (s *Supervisor) needsRescue(ss *session, why string) {
-	if !ss.owed {
+	if !ss.turnOwes {
 		return
 	}
 	if ss.rescued < MaxRescue {
