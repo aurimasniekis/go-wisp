@@ -45,6 +45,9 @@ var (
 	runTimeout = 10 * time.Minute
 	// removeTimeout is how long removing a container has.
 	removeTimeout = 30 * time.Second
+	// createWait is how long after a cut docker run its container is
+	// looked for again.
+	createWait = 2 * time.Second
 )
 
 // startLabel marks the container of one docker run, to find it when the run
@@ -76,10 +79,7 @@ func runContainer(ctx context.Context, image string, opts []hostexec.StartOption
 		return host, nil
 	}
 	if rctx.Err() != nil {
-		// The daemon may have made the container all the same.
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeTimeout/3)
-		defer cancel()
-		_, _ = removeContainers(cctx, startLabel+"="+id)
+		removeCut(context.WithoutCancel(ctx), startLabel+"="+id)
 		if errors.Is(rctx.Err(), context.DeadlineExceeded) {
 			return nil, fmt.Errorf("docker run didn't finish in time: %w", err)
 		}
@@ -89,6 +89,22 @@ func runContainer(ctx context.Context, image string, opts []hostexec.StartOption
 		return nil, withMessage(err, ee.Stderr)
 	}
 	return nil, err
+}
+
+// removeCut removes the container of a docker run that was cut off. The
+// daemon may make it all the same, a moment later (it stays "created"), so
+// when there is none yet it looks once more.
+func removeCut(ctx context.Context, label string) {
+	ctx, cancel := context.WithTimeout(ctx, removeTimeout/3)
+	defer cancel()
+	if n, err := removeContainers(ctx, label); err != nil || n > 0 {
+		return
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(createWait):
+		_, _ = removeContainers(ctx, label)
+	}
 }
 
 // maxMessage bounds how much of Docker's message an error carries.

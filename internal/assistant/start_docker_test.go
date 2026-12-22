@@ -14,9 +14,9 @@ import (
 // The docker commands of a brain container's start and removal are bounded,
 // and a failure carries Docker's own message.
 func TestStartContainerBounds(t *testing.T) {
-	probe, run, remove := probeTimeout, runTimeout, removeTimeout
-	probeTimeout, runTimeout, removeTimeout = 500*time.Millisecond, 500*time.Millisecond, 500*time.Millisecond
-	t.Cleanup(func() { probeTimeout, runTimeout, removeTimeout = probe, run, remove })
+	probe, run, remove, create := probeTimeout, runTimeout, removeTimeout, createWait
+	probeTimeout, runTimeout, removeTimeout, createWait = 500*time.Millisecond, 500*time.Millisecond, 3*time.Second, 200*time.Millisecond
+	t.Cleanup(func() { probeTimeout, runTimeout, removeTimeout, createWait = probe, run, remove, create })
 	d := setup.Default()
 	d.Brain.Image = "brain:test"
 	d.Brain.MCP = nil
@@ -28,17 +28,20 @@ func TestStartContainerBounds(t *testing.T) {
 	}
 	for name, tt := range map[string]struct {
 		// each command's part of the script
-		version, run, rm string
-		want             string // of the start's error
-		close            string // of the close's
-		removed          bool   // the cut run's container is
+		version, run, ps, rm string
+		want                 string // of the start's error
+		close                string // of the close's
+		removed              bool   // the cut run's container is
 	}{
 		"daemon down": {version: "echo 'Cannot connect to the Docker daemon' >&2; exit 1", want: "Cannot connect to the Docker daemon"},
 		"daemon hung": {version: "exec sleep 60", want: "docker didn't answer within"},
 		"run refused": {run: "echo 'docker: no such image.' >&2; echo \"Run 'docker run --help' for more information\" >&2; exit 125",
 			want: "exit status 125: docker: no such image."},
-		"run hung":    {run: "exec sleep 60", want: "didn't finish in time", removed: true},
-		"remove hung": {rm: "exec sleep 2", close: "didn't remove the brain container"},
+		"run hung": {run: "exec sleep 60", want: "didn't finish in time", removed: true},
+		// Docker makes the container a moment after the run was cut.
+		"made after the cut": {run: "exec sleep 60", want: "didn't finish in time", removed: true,
+			ps: `[ -f "$0.looked" ] || { touch "$0.looked"; exit 0; }`},
+		"remove hung": {rm: "exec sleep 5", close: "didn't remove the brain container"},
 		"all answers": {},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -46,7 +49,7 @@ func TestStartContainerBounds(t *testing.T) {
 			script := "#!/bin/sh\ncase $1 in\n" +
 				"version) " + tt.version + " ;;\n" +
 				"run) " + tt.run + "\n echo 0123456789abcdef ;;\n" +
-				"ps) echo fedcba9876543210 ;;\n" +
+				"ps) " + tt.ps + "\n echo fedcba9876543210 ;;\n" +
 				"rm) echo \"$*\" >>'" + dir + "/removed'; " + tt.rm + " ;;\nesac\n"
 			if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o700); err != nil { //nolint:gosec // a test's own program
 				t.Fatal(err)
