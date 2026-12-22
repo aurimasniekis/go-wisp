@@ -13,4 +13,6 @@ Design docs for Wisp: what each part does, why, and the decisions behind it. A p
 - [Container image](container.md): what the image holds, how to run it, and the Docker daemon it needs.
 - [Deployment](deployment.md): wisp on one server with Docker Compose: the host, the key, proxies, backup, moving an
   existing data folder.
+- [The iOS app](ios-app.md): the source and API for the iOS app: the contract, the durable message log and its event
+  stream. Design, not built.
 - [Gateways](gateways.md): live assistants and the Telegram gateway (user account, voice notes, calls).
