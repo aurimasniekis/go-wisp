@@ -527,7 +527,7 @@ The UI uses go-spaceman's stack with go-orbit's colours.
 **Stack:**
 
 - React 19, Vite 8, TanStack Router (file routes), Query and Form, all as in go-spaceman.
-- Mantine 8 components and Tabler icons.
+- Mantine 9 components and Tabler icons.
 - openapi-fetch with types generated from the OpenAPI document.
 
 **Look:** a Mantine theme built from go-orbit's tokens:
