@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/aurimasniekis/go-x/audio"
 	"github.com/aurimasniekis/go-x/claude/headless"
 	"github.com/aurimasniekis/go-x/oggopus"
@@ -50,6 +51,22 @@ type fakeClient struct {
 	signals   int
 	files     map[int32]string // id → path, for Download
 	voices    []td.VoiceNote
+	history   map[int64]td.Update     // for Message
+	held      map[int32]chan struct{} // Download of these waits, then fails
+}
+
+func (f *fakeClient) Message(_ context.Context, user, id int64) (json.RawMessage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u, ok := f.history[id]
+	if !ok || user != samUser {
+		return nil, &td.Error{Code: 404, Message: "Not Found"}
+	}
+	var v struct {
+		Message json.RawMessage `json:"message"`
+	}
+	err := json.Unmarshal(u.Raw, &v)
+	return v.Message, err
 }
 
 func (f *fakeClient) SendText(_ context.Context, user int64, text string) (int64, error) {
@@ -88,6 +105,13 @@ func (f *fakeClient) SendFile(_ context.Context, user int64, path string, photo 
 }
 
 func (f *fakeClient) Download(_ context.Context, id int32) (string, error) {
+	f.mu.Lock()
+	held := f.held[id]
+	f.mu.Unlock()
+	if held != nil {
+		<-held
+		return "", errors.New("TDLib is closed")
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	p, ok := f.files[id]
@@ -206,6 +230,40 @@ type assistants struct {
 	items    []trace.Item
 	reply    func(m front.Msg) string
 	fail     error
+	stale    bool // what waits is too old
+	expired  bool // or even older
+}
+
+// Waiting is live.Manager's, over the recorded items.
+func (a *assistants) Waiting(_ context.Context, op string) ([]front.Waiting, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	taken, files := map[any]bool{}, map[any]string{}
+	for _, it := range a.items {
+		switch {
+		case it.Trace != op:
+		case it.Type == "operator.message":
+			taken[data(it)["id"]] = true
+		case it.Type == "gateway.inbox" && data(it)["done"] == true:
+			taken[data(it)["message"]] = true
+		case it.Type == "telegram.file":
+			files[data(it)["message"]], _ = data(it)["attachment"].(string)
+		}
+	}
+	var out []front.Waiting
+	for _, it := range a.items {
+		id := data(it)["message"]
+		if it.Trace != op || it.Type != "gateway.inbox" || taken[id] {
+			continue
+		}
+		taken[id] = true
+		s, _ := id.(string)
+		kind, _ := data(it)["kind"].(string)
+		user, _ := data(it)["user"].(int64)
+		out = append(out, front.Waiting{Message: s, Kind: kind, User: user, Stale: a.stale || a.expired, Expired: a.expired,
+			Attachment: files[id]})
+	}
+	return out, nil
 }
 
 func (a *assistants) Operators() []persona.Operator {
@@ -214,8 +272,13 @@ func (a *assistants) Operators() []persona.Operator {
 
 func (a *assistants) Message(ctx context.Context, op string, m front.Msg) (front.Output, error) {
 	a.mu.Lock()
-	a.msgs = append(a.msgs, m)
 	reply, fail := a.reply, a.fail
+	if errors.Is(fail, apperr.ErrUnavailable) { // shut down: refused, not recorded
+		a.mu.Unlock()
+		return front.Output{}, fail
+	}
+	a.msgs = append(a.msgs, m)
+	a.items = append(a.items, trace.Item{Trace: op, Type: "operator.message", Source: m.Source, Data: map[string]any{"id": m.ID}})
 	a.mu.Unlock()
 	if fail != nil {
 		return front.Output{}, fail

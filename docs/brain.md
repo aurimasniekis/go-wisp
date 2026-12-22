@@ -167,7 +167,9 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
   (wisp stopped during its turn) is handed to the Front again once its channel's gateway is back (up to 2
   minutes), so the operator isn't left waiting. Not a call's words (the call ended with the restart), not the
   playground's, not one the Front was given three times already, and not a note the brain withdrew before it
-  reached the Front (it asked for advice: `brain.advice`'s `withdrawn`) (`internal/live/resume.go`).
+  reached the Front (it asked for advice: `brain.advice`'s `withdrawn`) (`internal/live/resume.go`). A Telegram
+  message the stop cut before it reached the Front is read again by the gateway
+  ([gateways.md](gateways.md#over-a-restart)).
 - **A Front turn under way when wisp is told to stop** is ended at once, whether or not its model would answer.
   It leaves no block and hands no task over, and what it had, or what waited behind it, is given again as above.
   A turn that had its answer by then is finished: the brain is still open for its tasks and the gateways for its

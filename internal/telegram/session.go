@@ -271,6 +271,10 @@ func (sc *sessionClient) SendVoiceNote(ctx context.Context, userID int64, v td.V
 func (sc *sessionClient) SendFile(ctx context.Context, userID int64, path string, photo bool, caption string) (int64, error) {
 	return sc.c().SendFile(ctx, userID, path, photo, caption)
 }
+func (sc *sessionClient) Message(ctx context.Context, userID, messageID int64) (json.RawMessage, error) {
+	return sc.c().Message(ctx, userID, messageID)
+}
+
 func (sc *sessionClient) Download(ctx context.Context, fileID int32) (string, error) {
 	return sc.c().Download(ctx, fileID)
 }

@@ -224,13 +224,28 @@ they follow in the chat on their own (a `runtime.guard` item, `files go in writi
 JPEG, PNG or WebP up to 10 MB) as a photo and anything else as a document; one file takes the text as its
 caption (up to 1024 characters), several follow it. The web chat and the playground show them with the message.
 
+### Over a restart
+
+A message is handled one at a time per operator, and downloading a file or hearing a voice note takes a while. So
+that a stop loses none of it, nor what waits behind it, each received message gets a `gateway.inbox` item before
+anything is done with it (the Telegram message id, its kind and the sender's id, never its text or its file), and
+another once the assistants took it or the operator was told why not. What the assistants refused as they were
+shut down stays open. When the account is back, the open messages the Front has not had (no `operator.message`;
+those are answered as in [brain.md](brain.md#restarts)) are read again from Telegram and taken in as usual; a file
+saved before the stop is not saved again.
+
+- One older than 15 minutes, taken up three times already, or that Telegram can't give: the operator is asked
+  once, in the chat, to send it again.
+- One deleted in Telegram meanwhile, written by an account that is no longer the operator's, or older than a day
+  is left, with a line in the log. After a week it is not looked at.
+
 ### Items
 
 `telegram.message` (in or out, the Telegram message id, kind: text, voice, file, and the length; never the
 text, which the turn's own items have), `telegram.call` (states: ringing, accepted, declined, connected,
 degraded with the side and the hang-up delay, recovered, barge_in, ended with the reason and duration),
 `telegram.file` (a file kept: its attachment id, kind, name, type and size), `telegram.ignored` (a message or call
-from someone who is not an operator, in the `telegram` trace), and
+from someone who is not an operator, in the `telegram` trace), `gateway.inbox` (see [Over a restart](#over-a-restart)) and
 `telegram.problem`. Items about an operator go in the operator's live conversation. Speech items are in
 [voice.md](voice.md).
 

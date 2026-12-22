@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/aurimasniekis/go-x/audio"
 	"github.com/aurimasniekis/go-x/claude/headless"
 	"github.com/aurimasniekis/go-x/oggopus"
@@ -49,6 +50,8 @@ type Assistants interface {
 	// Greetings are the persona's lines for greeting a call.
 	Greetings(operator string) []string
 	Emit(it trace.Item)
+	// Waiting are the operator's received messages not taken in yet.
+	Waiting(ctx context.Context, operator string) ([]front.Waiting, error)
 }
 
 // Errors a delivery can fail with; the live assistants then use the
@@ -85,6 +88,9 @@ type GatewayConfig struct {
 	// Attachments keeps the files operators send; nil passes on only their
 	// captions.
 	Attachments *attachment.Store
+	// claims are the received messages this process has taken on; a
+	// gateway that replaces another shares them. Nil: its own.
+	claims *claims
 	// Outbox holds the voice notes being sent until TDLib has uploaded
 	// them; empty: a temporary directory.
 	Outbox string
@@ -121,6 +127,9 @@ func NewGateway(cfg GatewayConfig) *Gateway {
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
+	}
+	if cfg.claims == nil {
+		cfg.claims = &claims{}
 	}
 	return &Gateway{cfg: cfg, byUser: map[int64]persona.Operator{}, userOf: map[string]int64{}, allowed: map[int64]bool{},
 		inboxes: map[string]chan func(){}, calls: map[int32]*call{}, byOp: map[string]*call{}, sending: map[int64]queued{}}
@@ -162,6 +171,10 @@ func (g *Gateway) Resolve(ctx context.Context) error {
 	g.mu.Lock()
 	g.byUser, g.userOf, g.allowed = byUser, userOf, allowed
 	g.mu.Unlock()
+	// What a stop left waiting; on its own, as it asks TDLib.
+	for user, o := range byUser {
+		go g.recover(context.WithoutCancel(ctx), o, user)
+	}
 	return errors.Join(errs...)
 }
 
@@ -232,7 +245,7 @@ func (f sinkFunc) Emit(it trace.Item) { f(it) }
 func (g *Gateway) Handle(ctx context.Context, u td.Update) {
 	switch u.Type {
 	case "updateNewMessage":
-		g.message(ctx, u.Raw)
+		g.message(ctx, u.Raw, nil)
 	case "updateCall":
 		if c, ok := td.CallOf(u); ok {
 			g.callUpdate(ctx, c)
@@ -288,7 +301,9 @@ type incomingContent struct {
 	} `json:"voice_note"`
 }
 
-func (g *Gateway) message(ctx context.Context, raw json.RawMessage) {
+// message takes one received message; again is set when it was received
+// before and is read anew.
+func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front.Waiting) {
 	var in incoming
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return
@@ -312,30 +327,46 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage) {
 		return
 	}
 	id := "tg-" + strconv.FormatInt(int64(m.ID), 10)
+	if !g.cfg.claims.take(op.ID, id) {
+		return // already in hand
+	}
 	switch m.Content.Type {
 	case "messageText":
-		g.received(op, id, SourceChat, "text", m.Content.Text.Text)
-		g.inbox(op.ID, func() {
-			g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: m.Content.Text.Text, At: g.cfg.Now()})
+		if again == nil {
+			g.received(op, id, SourceChat, "text", m.Content.Text.Text)
+		}
+		g.take(op, user, id, SourceChat, "text", func() bool {
+			return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: m.Content.Text.Text, At: g.cfg.Now()})
 		})
 	case "messageVoiceNote":
-		g.emit(op.ID, "", SourceVoice, "telegram.message", map[string]any{"direction": "in", "kind": "voice", "message": int64(m.ID),
-			"duration_s": m.Content.VoiceNote.Duration})
+		if again == nil {
+			g.emit(op.ID, "", SourceVoice, "telegram.message", map[string]any{"direction": "in", "kind": "voice", "message": int64(m.ID),
+				"duration_s": m.Content.VoiceNote.Duration})
+		}
 		file := m.Content.VoiceNote.Voice
-		g.inbox(op.ID, func() { g.voiceNote(ctx, op, id, file) })
+		g.take(op, user, id, SourceVoice, "voice", func() bool { return g.voiceNote(ctx, op, id, file) })
 	default:
 		text := m.Content.Caption.Text
-		g.received(op, id, SourceChat, "file", text)
+		if again == nil {
+			g.received(op, id, SourceChat, "file", text)
+		}
 		kind, file, ok := m.Content.file()
 		if !ok || g.cfg.Attachments == nil {
 			if text != "" {
-				g.inbox(op.ID, func() { g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: text, At: g.cfg.Now()}) })
+				g.take(op, user, id, SourceChat, "file", func() bool {
+					return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: text, At: g.cfg.Now()})
+				})
 			}
 			return
 		}
-		g.inbox(op.ID, func() {
-			line := g.keep(ctx, op, id, kind, file)
-			g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: strings.TrimSpace(text + "\n" + line), At: g.cfg.Now()})
+		g.take(op, user, id, SourceChat, "file", func() bool {
+			line, ok := g.kept(op, again)
+			if !ok {
+				if line, ok = g.keep(ctx, op, id, kind, file); !ok {
+					return false
+				}
+			}
+			return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: strings.TrimSpace(text + "\n" + line), At: g.cfg.Now()})
 		})
 	}
 }
@@ -382,22 +413,26 @@ func (m mediaFile) ref(f td.File) fileRef {
 }
 
 // keep downloads a file into the attachments and returns the line naming
-// it in the message, or one saying why it isn't there.
-func (g *Gateway) keep(ctx context.Context, op persona.Operator, id, kind string, f fileRef) string {
+// it in the message, or one saying why it isn't there; false when a stop cut
+// the download.
+func (g *Gateway) keep(ctx context.Context, op persona.Operator, id, kind string, f fileRef) (string, bool) {
 	if f.size > attachment.MaxSize {
 		g.problem(op.ID, SourceChat, "file not kept", fmt.Errorf("%s: %w", attachment.HumanSize(f.size), attachment.ErrTooLarge))
-		return fmt.Sprintf("[%s: %s, too large to keep]", kind, attachment.HumanSize(f.size))
+		return fmt.Sprintf("[%s: %s, too large to keep]", kind, attachment.HumanSize(f.size)), true
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	a, err := g.download(ctx, op, id, kind, f)
 	if err != nil {
+		if g.stopping() {
+			return "", false
+		}
 		g.problem(op.ID, SourceChat, "file not kept", err)
-		return fmt.Sprintf("[%s: could not be downloaded]", kind)
+		return fmt.Sprintf("[%s: could not be downloaded]", kind), true
 	}
 	g.emit(op.ID, "", SourceChat, "telegram.file", map[string]any{"message": id, "attachment": a.ID, "kind": kind,
 		"name": a.Name, "mime": a.MIME, "size": a.Size})
-	return a.Line()
+	return a.Line(), true
 }
 
 func (g *Gateway) download(ctx context.Context, op persona.Operator, id, kind string, f fileRef) (attachment.Attachment, error) {
@@ -422,7 +457,9 @@ func (g *Gateway) received(op persona.Operator, id, source, kind, text string) {
 	g.emit(op.ID, "", source, "telegram.message", map[string]any{"direction": "in", "kind": kind, "message": id, "chars": len([]rune(text))})
 }
 
-func (g *Gateway) say(ctx context.Context, op persona.Operator, m front.Msg) {
+// say gives a message to the assistants; false when they refused it as they
+// are shut down, so it is still to be taken in.
+func (g *Gateway) say(ctx context.Context, op persona.Operator, m front.Msg) bool {
 	if _, err := g.cfg.Assistants.Message(ctx, op.ID, m); err != nil {
 		g.problem(op.ID, m.Source, "the assistant failed", err)
 		// Nothing answers until Claude Code is there: say so where the operator wrote.
@@ -431,7 +468,9 @@ func (g *Gateway) say(ctx context.Context, op persona.Operator, m front.Msg) {
 				g.problem(op.ID, m.Source, "the answer was not sent", err)
 			}
 		}
+		return !errors.Is(err, apperr.ErrUnavailable)
 	}
+	return true
 }
 
 func (g *Gateway) problem(operator, source, what string, err error) {
@@ -452,33 +491,43 @@ const (
 
 // voiceNote hears a voice note and passes its transcript on, on
 // telegram_voice. When it can't be heard the operator is told in the chat.
-func (g *Gateway) voiceNote(ctx context.Context, op persona.Operator, id string, file td.File) {
+// False: a stop cut it, so it is still to be taken in.
+func (g *Gateway) voiceNote(ctx context.Context, op persona.Operator, id string, file td.File) bool {
 	svc := g.cfg.Voice.Get()
 	if svc == nil || !svc.CanHear() {
 		text := "I can't listen to voice notes right now. Send me a text instead."
 		if svc != nil && svc.Status().STT.State != voice.StateOff {
 			text = svc.Settings().SystemLine(voice.LineSTTDown)
 		}
+		if g.stopping() {
+			return false
+		}
 		g.problem(op.ID, SourceVoice, "voice note not heard", errors.New("speech to text is off or down"))
 		g.tell(ctx, op, text)
-		return
+		return true
 	}
 	pcm, err := g.fetchVoice(ctx, file)
 	if err != nil {
+		if g.stopping() {
+			return false
+		}
 		g.problem(op.ID, SourceVoice, "voice note not heard", err)
 		g.tell(ctx, op, "I couldn't open that voice note. Could you send it again, or type it?")
-		return
+		return true
 	}
 	h, err := svc.Hear(ctx, voice.Target{Operator: op.ID, Source: SourceVoice, Sink: g.sink()}, pcm)
 	if err != nil {
+		if g.stopping() {
+			return false
+		}
 		g.tell(ctx, op, svc.Settings().SystemLine(voice.LineSTTDown))
-		return
+		return true
 	}
 	if strings.TrimSpace(h.Text) == "" {
 		g.tell(ctx, op, "I couldn't make out any words in that voice note.")
-		return
+		return true
 	}
-	g.say(ctx, op, front.Msg{ID: id, Source: SourceVoice, Text: h.Text, At: g.cfg.Now()})
+	return g.say(ctx, op, front.Msg{ID: id, Source: SourceVoice, Text: h.Text, At: g.cfg.Now()})
 }
 
 // tell sends the operator a line of the gateway's own in the chat.
