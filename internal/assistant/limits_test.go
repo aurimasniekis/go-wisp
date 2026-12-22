@@ -67,7 +67,7 @@ func TestContainerRunArgs(t *testing.T) {
 			}
 			d := setup.Data{Brain: brain.Settings{Image: "brain:test"}}
 			lookup := func(string) string { return "test" }
-			_, stop, err := startContainer(t.Context(), d, lookup, nil, tt.volume)
+			_, stop, err := startContainer(t.Context(), d, lookup, nil, tt.volume, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

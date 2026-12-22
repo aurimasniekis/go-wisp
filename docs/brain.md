@@ -65,10 +65,23 @@ A session is one headless Claude Code conversation (go-x `claude/headless`) with
   - `idle`: waits for wakes;
   - `waiting`: a question is open;
   - `done`;
-  - `failed`.
+  - `failed`: only sessions stored by earlier versions; a message on the thread reopens one.
 - **Holds:** a session holds subscriptions, watches, timers, workers and at most one open question. `finish`
   drops them all. A turn that ends with nothing held and no question open also ends the session, so a job
   can't be left open by mistake.
+
+**A start that fails** (Docker refuses, the process dies at once) is a failed turn: the session keeps what it
+holds. When the operator is waiting for an answer, it is rescued once, and then they are told the job stopped
+(below); otherwise nobody is told. The next wake starts it again, and gets the wakes no model saw (the last 20;
+not the operator's own messages once they were told the job stopped). A routine run that never ran a turn ends
+instead (`brain.problem`, `brain.end` with outcome `failed`), and its wake is dropped.
+
+**A lost container.** When a start fails and the brain's container is gone (removed, or stopped and still stopped
+2 s later, so a restarting one is kept), wisp starts a new one, once per lost container, and the start runs there.
+
+**A lost conversation** (no volume: `wisp chat`, the playground) is begun afresh: the turn says that the earlier
+one is gone and to check what was done before repeating it, carries the memory block again, and a
+`brain.problem` is recorded.
 
 ### Stored state
 
@@ -120,21 +133,24 @@ as its default. An empty value means the default; an invalid one stops the comma
 | Flag | Variable | Default | Value |
 |---|---|---|---|
 | `--brain-memory` | `WISP_BRAIN_MEMORY` | `2g` | At least `6m`: bytes, or a number with `b`, `k`, `m` or `g`. No swap is added. |
-| `--brain-cpus` | `WISP_BRAIN_CPUS` | `2` (1 on a one-CPU machine) | CPUs, such as `1.5`. |
+| `--brain-cpus` | `WISP_BRAIN_CPUS` | `2` (1 on a one-CPU machine) | CPUs, such as `1.5`. The default counts wisp's own CPUs, not a remote Docker daemon's. |
 | `--brain-pids` | `WISP_BRAIN_PIDS` | `512` | Processes and threads at once. |
 | `--brain-network` | `WISP_BRAIN_NETWORK` | Docker's default network | An existing Docker network. |
 
-The limits are per container, shared by the turns running in it.
+The limits are per container, shared by the turns running in it. A claude that ends with exit status 137 was
+killed, and the memory limit is a likely cause.
 
 **Network.** The default network usually reaches the local network and may reach services on the host. To keep
 brains off them, create a network, restrict it with the host's firewall and name it with `--brain-network`; wisp
-does not filter traffic itself. The network must still reach the model's API and the brain's MCP servers.
+does not filter traffic itself. A named network alone does not keep brains off the local network or the host: only
+the firewall rules do. The network must still reach the model's API and the brain's MCP servers.
 `host` and `container:…` are refused. A network that does not exist is reported when a brain starts.
 
 **Enforcement.** The Docker daemon enforces memory, CPU and process limits through cgroups. A daemon without them
 (rootless without cgroup v2 delegation, say) still accepts the options, and `docker inspect` shows them, but
 nothing is limited. Check with `docker info --format '{{.CgroupDriver}} {{.MemoryLimit}} {{.PidsLimit}}'`: a driver
-of `none` or a `false` means the limits are not applied. Capabilities and `no-new-privileges` don't need cgroups.
+of `none` or a `false` means the limits are not applied. `wisp serve` warns once at start when the daemon reports
+that it can't enforce the memory or process limit. Capabilities and `no-new-privileges` don't need cgroups.
 
 ### MCP servers
 
@@ -218,7 +234,8 @@ operator it couldn't, it calls `stuck(problem, tried)`:
 
 **Rescue.** A job the operator asked for doesn't end in silence either. When its turn fails (an API error, a
 timeout), or ends without telling the operator anything and with nothing left to wait for, the advisor reads
-its record, and the session is woken (origin `rescue`) with the advice, once (`MaxRescue`). If it still says
+its record, and the session is woken (origin `rescue`) with the advice, once (`MaxRescue`). A process that did
+not start counts as a failed turn. If it still says
 nothing, the runtime notes the Front that the job stopped without a result, and why. The Front handles its own
 turns the same way ([front.md](front.md#the-turn-loop)).
 

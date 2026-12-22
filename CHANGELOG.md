@@ -14,7 +14,8 @@ generated from Conventional Commits by the release workflow.
   `client_ip`.
 - Limits for the brain's containers: `--brain-memory`, `--brain-cpus`, `--brain-pids` and `--brain-network` on
   `wisp serve` and `wisp chat` (`WISP_BRAIN_*`). The host's network is refused. A daemon without cgroups does not
-  enforce the memory, CPU and process limits (docs/brain.md, "Sandbox").
+  enforce the memory, CPU and process limits (docs/brain.md, "Sandbox"); `wisp serve` warns at start when it can't
+  enforce the memory or process limit.
 
 ### Changed
 
@@ -23,6 +24,11 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- A brain session whose process failed to start was dead for good: nobody was told, and later messages on its thread
+  were dropped. When the operator is waiting for an answer, it is now rescued once, then they are told the job
+  stopped, and a later message starts it again. A routine run that can't start ends, so failed runs don't pile up.
+  A brain container that was removed or has stopped is replaced without restarting wisp, and a conversation lost
+  with it is begun afresh, which the session is told.
 - Checking an MCP server while the periodic check was finishing could crash wisp.
 - The processes wisp starts (the Front, dreams and the stock-line writer, stdio MCP servers, the Docker CLI, the
   workers' herdr core and terminals) no longer inherit `WISP_KEK_FILE` or `WISP_KEK`. A herdr core that an earlier

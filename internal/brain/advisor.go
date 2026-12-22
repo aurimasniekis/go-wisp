@@ -253,7 +253,8 @@ func (s *Supervisor) needsRescue(ss *session, why string) {
 		return
 	}
 	// Rescued already: the operator hears that it stopped, from the Front.
-	ss.owed = false
+	// A message of theirs that waits for its turn is still owed an answer.
+	ss.owed = slices.ContainsFunc(ss.queue, func(w Wake) bool { return w.Origin == OriginFront })
 	now := s.now()
 	n := front.Note{ID: trace.NewID(now), Thread: ss.thread, Kind: front.NoteTell, Urgency: UrgencyNormal, At: now,
 		Text: fmt.Sprintf("This job stopped without a result: its last turn %s. The job was: %s. Tell the operator it didn't get done and why, briefly; they can ask again.", why, clip(ss.purpose, 300))}
