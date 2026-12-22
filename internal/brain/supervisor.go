@@ -217,6 +217,11 @@ type session struct {
 	owed    bool
 	rescue  string
 	rescued int
+	// turnOwes is owed for the running turn's own words: a message that
+	// waits behind the turn doesn't set it.
+	turnOwes bool
+	// rescueID is the id of the wake that rescue becomes.
+	rescueID string
 	// history is the session's record for the advisor, under hmu (emit runs
 	// with and without s.mu).
 	hmu     sync.Mutex
@@ -303,6 +308,10 @@ func (s *Supervisor) restore() error {
 			state: v.State, subs: v.Subs, watches: v.Watches, timers: v.Timers, question: v.Question, claudeID: v.ClaudeID,
 			model: s.cfg.Model, summary: v.Summary, turns: v.Turns, notes: v.Notes, costUSD: v.CostUSD, lastErr: v.Error,
 			tries: v.Retries, owed: v.Owed, givenUp: v.GivenUp}
+		// A rescue that waits is the session's one, after a restart too.
+		if slices.ContainsFunc(v.Pending, func(w Wake) bool { return w.Origin == OriginRescue }) {
+			ss.rescued = MaxRescue
+		}
 		switch {
 		case ss.state == StateQueued && ss.question != nil:
 			ss.state = StateWaiting
@@ -527,8 +536,15 @@ func (s *Supervisor) Close() error {
 		}
 		s.mu.Lock()
 		for _, ss := range s.sessions {
-			if ss.running && ss.span != "" {
-				ss.interrupted = true // its turn outlived the wait
+			if ss.running && ss.span != "" { // its turn outlived the wait
+				if s.unfinished(ss) {
+					ss.interrupted = true
+				} else {
+					s.endSession(ss)
+					s.dropAsked(ss)
+					ss.span, ss.inflight = "", nil
+					ss.settle()
+				}
 			}
 			s.markDirty(ss)
 		}
@@ -910,14 +926,13 @@ func (s *Supervisor) enqueue(ss *session, w Wake, reason string) {
 		w.At = s.now()
 	}
 	w.Thread = ss.thread
-	if (ss.state == StateDone || ss.state == StateFailed) && (w.Origin == OriginFront || w.Origin == OriginAPI) {
+	if (ss.state == StateDone || ss.state == StateFailed) && isMessage(w) {
 		// A finished or failed thread stays addressable: the operator
 		// following up, or an outside system delivering what the session
 		// waited for, reopens it.
-		ss.state, ss.finished, ss.autoFinished = StateIdle, false, false
-		ss.summary, ss.outcome = "", ""
+		ss.reopen()
 	}
-	if reason == "thread" && (w.Origin == OriginFront || w.Origin == OriginAPI) {
+	if reason == "thread" && isMessage(w) {
 		// A message starts the session: its retries stop, and begin again
 		// if this start fails too.
 		ss.tries, ss.retryAt = 0, time.Time{}
@@ -943,6 +958,7 @@ func (s *Supervisor) launch(ss *session) {
 		return // what is queued is saved, for after the restart
 	}
 	if ss.state == StateFailed || ss.state == StateDone {
+		s.dropped(ss, ss.queue)
 		ss.queue = nil
 		return
 	}
@@ -1015,6 +1031,7 @@ func (s *Supervisor) run(ss *session) {
 				ss.told(w.Ref, p)
 			}
 		}
+		ss.turnOwes = ss.owed
 		text := s.envelope(ss, wakes)
 		s.mu.Unlock()
 		s.turn(ss, wakes, text)
@@ -1128,22 +1145,43 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	if len(res.MCP) > 0 && startDur > 0 { // reported once per process
 		s.emit(ss, "brain.problem", map[string]any{"error": "MCP servers did not connect", "mcp": res.MCP})
 	}
-	if err != nil {
-		s.mu.Lock()
-		ss.lastErr = err.Error()
+	s.mu.Lock()
+	if ss.span == "" { // Close ended the turn: it outlived the wait
 		ss.conv = nil
-		ss.interrupted = s.closed
 		s.mu.Unlock()
-		s.emit(ss, "brain.problem", map[string]any{"error": err.Error()})
+		s.flush(ss)
 		_ = conv.Close()
-		s.mu.Lock()
-		if !s.closed && s.ctx.Err() == nil {
-			s.needsRescue(ss, "failed: "+err.Error())
-		}
-		s.mu.Unlock()
 		return
 	}
-	s.mu.Lock()
+	if err != nil {
+		ss.lastErr = err.Error()
+		ss.conv = nil
+		// Decided before the close, as after a turn that ended well: a turn
+		// that fails as wisp stops is cut and given again, unless it finished
+		// and owes no answer; any other failed by itself and has its rescue
+		// saved.
+		ss.interrupted = s.closed && s.unfinished(ss)
+		s.emit(ss, "brain.problem", map[string]any{"error": err.Error()})
+		if !ss.interrupted {
+			if ss.finished { // it called finish before it failed
+				s.endSession(ss)
+				s.dropAsked(ss)
+			}
+			if !s.closed {
+				s.needsRescue(ss, "failed: "+err.Error())
+				if ss.rescue != "" && ss.finished {
+					ss.reopen() // a restart is to give the rescue
+				}
+			}
+			ss.span, ss.inflight = "", nil
+			ss.settle()
+		}
+		s.markDirty(ss)
+		s.mu.Unlock()
+		s.flush(ss)
+		_ = conv.Close()
+		return
+	}
 	ss.interrupted = false
 	// A session that ends a turn with nothing to wait for can only be woken
 	// by a message on its thread, which reopens it: so it is done, even if
@@ -1158,6 +1196,7 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	closeIt := ss.finished || !s.cfg.KeepWarm
 	if ss.finished {
 		s.endSession(ss)
+		s.dropAsked(ss)
 	}
 	if closeIt {
 		ss.conv = nil
@@ -1218,6 +1257,59 @@ func (s *Supervisor) drop(ss *session) {
 	}
 	ss.subs, ss.watches, ss.timers, ss.question = nil, nil, nil, nil
 	s.stopWorkers(ss)
+}
+
+// unfinished says the turn that wisp's stop cuts has to be given again: it did
+// not call finish, or the operator's words still have no answer, and then its
+// finish is undone. s.mu is held.
+func (s *Supervisor) unfinished(ss *session) bool {
+	if ss.finished && !ss.turnOwes {
+		return false
+	}
+	if ss.finished {
+		ss.reopen()
+	}
+	return true
+}
+
+// dropped records the queued wakes that get no turn. s.mu is held.
+func (s *Supervisor) dropped(ss *session, wakes []Wake) {
+	if len(wakes) == 0 {
+		return
+	}
+	ids := make([]string, len(wakes))
+	for i, w := range wakes {
+		ids[i] = w.ID
+	}
+	s.emit(ss, "brain.dropped", map[string]any{"wakes": ids, "why": "the session had ended"})
+}
+
+// dropAsked drops what waits for a session that finished in this turn and that
+// it asked for itself (a timer, an event, a worker's report). A message of the
+// Front or the API and a question's expiry, whose default the operator was
+// promised, are kept, and reopen the session. s.mu is held.
+func (s *Supervisor) dropAsked(ss *session) {
+	var gone []Wake
+	ss.queue = slices.DeleteFunc(ss.queue, func(w Wake) bool {
+		if isMessage(w) || w.Origin == OriginSchedule && w.Data["expired"] == true {
+			return false
+		}
+		gone = append(gone, w)
+		return true
+	})
+	s.dropped(ss, gone)
+	if len(ss.queue) > 0 {
+		ss.reopen()
+	}
+}
+
+// isMessage says w was sent to the session: by the Front or through the API.
+func isMessage(w Wake) bool { return w.Origin == OriginFront || w.Origin == OriginAPI }
+
+// reopen makes a finished or failed session an idle one.
+func (ss *session) reopen() {
+	ss.state, ss.finished, ss.autoFinished = StateIdle, false, false
+	ss.summary, ss.outcome = "", ""
 }
 
 // maxUnseen bounds the wakes kept from turns that failed to start.
@@ -1350,7 +1442,7 @@ func (s *Supervisor) view(ss *session) SessionView {
 	v.Pending = append(append(v.Pending, ss.unseen...), ss.queue...)
 	if ss.rescue != "" {
 		// Not queued yet: a restart is to rescue it all the same.
-		v.Pending = append(v.Pending, Wake{Origin: OriginRescue, Thread: ss.thread, Text: rescueText(ss.rescue) + "\n\n" + rescueAsk})
+		v.Pending = append(v.Pending, Wake{ID: ss.rescueID, Origin: OriginRescue, Thread: ss.thread, Text: rescueText(ss.rescue) + "\n\n" + rescueAsk})
 	}
 	if len(v.Workers) == 0 && len(ss.stopped) > 0 {
 		v.Workers = slices.Clone(ss.stopped)

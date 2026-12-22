@@ -245,11 +245,12 @@ const MaxRescue = 1
 // advice; after that the operator is told it stopped. A session the
 // operator is not waiting on needs nothing. s.mu is held.
 func (s *Supervisor) needsRescue(ss *session, why string) {
-	if !ss.owed {
+	if !ss.turnOwes {
 		return
 	}
 	if ss.rescued < MaxRescue {
-		ss.rescue = why
+		ss.rescue, ss.rescueID = why, trace.NewID(s.now())
+		ss.rescued++
 		return
 	}
 	// Rescued already: the operator hears that it stopped, from the Front.
@@ -273,9 +274,6 @@ func rescueText(why string) string {
 // rescueWake asks the advisor about a session that needs rescuing and
 // wakes it with the advice.
 func (s *Supervisor) rescueWake(ss *session, why string) {
-	s.mu.Lock()
-	ss.rescued++
-	s.mu.Unlock()
 	problem := "the session's last turn " + why + "; the operator asked for this and has heard nothing"
 	advice, cost, err := s.advise(s.ctx, ss, stuckIn{Problem: problem})
 	data := map[string]any{"problem": problem, "cost_usd": cost, "rescue": true}
@@ -292,5 +290,5 @@ func (s *Supervisor) rescueWake(ss *session, why string) {
 	ss.rescue = ""
 	s.emit(ss, "brain.advice", data)
 	// Once closed it starts no turn, but is saved and comes after the restart.
-	s.enqueue(ss, Wake{Origin: OriginRescue, Text: text}, "rescue")
+	s.enqueue(ss, Wake{ID: ss.rescueID, Origin: OriginRescue, Text: text}, "rescue")
 }
