@@ -247,7 +247,7 @@ describe('chat dock when the operator changes before a send goes out', () => {
     return () => onlineManager.setOnline(true)
   })
 
-  async function sendOffline(answer: () => unknown) {
+  async function sendOffline(answer: () => unknown, typed = 'for alice') {
     const calls = mockApi({
       'GET /config/operator': { items: [resource('operator', 'alice', { id: 'alice' }), resource('operator', 'bob', { id: 'bob' })] },
       'GET /feedback': { items: [] },
@@ -258,7 +258,7 @@ describe('chat dock when the operator changes before a send goes out', () => {
     const chat = await screen.findByRole('region', { name: 'Web chat' })
     const message = within(chat).getByLabelText('Message')
     act(() => onlineManager.setOnline(false))
-    fireEvent.change(message, { target: { value: 'for alice' } })
+    fireEvent.change(message, { target: { value: typed } })
     fireEvent.click(within(chat).getByRole('button', { name: 'Send' }))
     const pick = async (id: string) => {
       fireEvent.click(within(chat).getByRole('button', { name: 'Operator' }))
@@ -306,6 +306,22 @@ describe('chat dock when the operator changes before a send goes out', () => {
     goOnline()
     await waitFor(() => expect(message).toHaveValue('and more'))
     expect(within(chat).getByText('2 KB')).toBeInTheDocument()
+  })
+
+  it('clears a sent text that ended with white space', async () => {
+    const { message, pick, goOnline } = await sendOffline(() => ({ message: line(1, 'operator', 'buy milk') }), 'buy milk ')
+    await pick('alice')
+    fireEvent.change(message, { target: { value: 'buy milk and bread' } })
+    goOnline()
+    await waitFor(() => expect(message).toHaveValue('and bread'))
+  })
+
+  it('keeps a text for the other operator that starts with what was sent', async () => {
+    const { chat, message, goOnline } = await sendOffline(() => ({ message: line(1, 'operator', 'ok') }), 'ok')
+    fireEvent.change(message, { target: { value: 'ok if you come at six' } })
+    goOnline()
+    await waitFor(() => expect(within(chat).getByRole('button', { name: 'Send' })).toBeEnabled())
+    expect(message).toHaveValue('ok if you come at six')
   })
 
   it('shows a failed send only in its own chat', async () => {

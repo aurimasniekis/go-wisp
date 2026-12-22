@@ -49,7 +49,7 @@ export const SIGNED_OUT: Me = { ...ADMIN_ME, authenticated: false, user: null, r
 
 /**
  * Stubs fetch with handlers keyed by "METHOD /path" (the path after /api/v1, without the query). A handler is a JSON
- * body, or a function of the call that returns one or a Response; anything unhandled answers 404 as a problem. GET
+ * body, or a function of the call that returns (or resolves to) one or a Response; anything unhandled answers 404 as a problem. GET
  * /auth/me answers ADMIN_ME unless a handler says otherwise. Returns the calls made.
  */
 export function mockApi(handlers: Record<string, Handler>): Call[] {
@@ -63,7 +63,7 @@ export function mockApi(handlers: Record<string, Handler>): Call[] {
     calls.push(call)
     const h = handlers[`${req.method} ${path}`] ?? (req.method === 'GET' && path === '/auth/me' ? ADMIN_ME : undefined)
     if (!h) return Response.json({ status: 404, title: 'Not Found', detail: `no mock for ${req.method} ${path}` }, { status: 404, headers: { 'Content-Type': 'application/problem+json' } })
-    const out = typeof h === 'function' ? (h as (c: Call) => unknown)(call) : h
+    const out = await (typeof h === 'function' ? (h as (c: Call) => unknown)(call) : h)
     return out instanceof Response ? out : Response.json(out ?? {})
   }))
   return calls

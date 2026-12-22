@@ -155,8 +155,9 @@ export function ChatDock() {
     mutationFn: async (m: { operator: string; source: Source; text: string; typed: string; files: string[]; chips: string[] }) =>
       unwrap(await api.POST('/chat/{operator}/messages', { params: { path: { operator: m.operator } }, body: { text: m.text, source: m.source, files: m.files.length ? m.files : undefined } })),
     onSuccess: (_, m) => {
-      // Only what was sent goes: what was typed or attached meanwhile, for this chat or another, stays.
-      setText((t) => unsent(t, m.typed))
+      // Only what was sent goes: what was typed or attached meanwhile, for this chat or another, stays. In another chat
+      // the box holds that chat's text, so it is cleared only when it is exactly what was sent.
+      setText((t) => (isShown(m) ? unsent(t, m.typed) : t.trim() === m.text ? '' : t))
       m.chips.forEach(files.remove)
     },
   })

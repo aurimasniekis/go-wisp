@@ -5,5 +5,5 @@
 export function unsent(now: string, sent: string): string {
   if (!now.startsWith(sent)) return now
   const rest = now.slice(sent.length)
-  return rest === '' || /^\s/.test(rest) ? rest.trimStart() : now
+  return rest === '' || /\s$/.test(sent) || /^\s/.test(rest) ? rest.trimStart() : now
 }

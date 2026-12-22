@@ -234,19 +234,91 @@ it('writes stock lines of the category that was picked', async () => {
   await waitFor(() => expect(posts(calls)).toEqual([['POST', '/voice/lines/generate', { category: 'greeting', count: 5 }]]))
 })
 
-it('creates a settings resource under the id it was saved with', async () => {
-  const calls = mockApi({
-    'GET /config/persona': { items: [] },
-    'GET /feedback': { items: [] },
-    'PUT /config/persona/first': resource('persona', 'first', {}),
+// The editors replace their text with what was saved, so nothing may be typed while a save is under way.
+describe('a config editor while a save waits', () => {
+  async function start() {
+    const calls = mockApi({
+      'GET /config/persona': { items: [] },
+      'GET /feedback': { items: [] },
+      'PUT /config/persona/first': resource('persona', 'first', {}),
+    })
+    renderAt('/personas')
+    fireEvent.click(await screen.findByRole('button', { name: /^New / }))
+    const dialog = await screen.findByRole('dialog')
+    const id = within(dialog).getByLabelText(/^Id/)
+    fireEvent.change(id, { target: { value: 'first' } })
+    goOffline()
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Create/ }))
+    return { calls, dialog, id }
+  }
+
+  it('locks the fields, says why, and saves what was on screen', async () => {
+    const { calls, dialog, id } = await start()
+    await waitFor(() => expect(id).toBeDisabled())
+    for (const box of within(dialog).getAllByRole('textbox')) expect(box).toBeDisabled()
+    expect(within(dialog).getByText(/The fields are locked/)).toBeInTheDocument()
+    goOnline()
+    await waitFor(() => expect(posts(calls).map(([m, p]) => [m, p])).toEqual([['PUT', '/config/persona/first']]))
   })
-  renderAt('/personas')
-  fireEvent.click(await screen.findByRole('button', { name: /^New / }))
-  const dialog = await screen.findByRole('dialog')
-  fireEvent.change(within(dialog).getByLabelText(/^Id/), { target: { value: 'first' } })
-  goOffline()
-  fireEvent.click(within(dialog).getByRole('button', { name: /^(Create|Save)/ }))
-  fireEvent.change(within(dialog).getByLabelText(/^Id/), { target: { value: 'second' } })
-  goOnline()
-  await waitFor(() => expect(posts(calls).map(([m, p]) => [m, p])).toEqual([['PUT', '/config/persona/first']]))
+
+  it('lets the person stop waiting and keep editing, and then sends nothing', async () => {
+    const { calls, dialog, id } = await start()
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Stop waiting and keep editing' }))
+    await waitFor(() => expect(id).toBeEnabled())
+    expect(id).toHaveValue('first')
+    await act(async () => onlineManager.setOnline(true))
+    expect(posts(calls)).toEqual([])
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Create/ }))
+    await waitFor(() => expect(posts(calls)).toHaveLength(1))
+  })
+})
+
+describe('the note editor while a save waits', () => {
+  async function start(answer: () => unknown = () => ({})) {
+    const calls = mockApi({
+      'GET /config/operator': operators,
+      'GET /memory/alice': { operator: 'alice', enabled: true, revision: 'r1', dreaming: false, notes: [], problems: [] },
+      'GET /feedback': { items: [] },
+      'POST /memory/alice/note': answer,
+    })
+    renderAt('/memory?operator=alice')
+    fireEvent.click(await screen.findByRole('button', { name: /New note/ }))
+    type('Path', 'people/ona.md')
+    type(/^Note$/, 'first')
+    return calls
+  }
+  const note = () => screen.getByLabelText(/^Note$/)
+
+  it('locks the fields until the answer comes', async () => {
+    let answer = (_: unknown) => {}
+    await start(() => new Promise((resolve) => (answer = resolve)))
+    click('Save')
+    await waitFor(() => expect(note()).toBeDisabled())
+    expect(screen.getByLabelText('Path')).toBeDisabled()
+    expect(screen.getByText(/the fields are locked/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Stop waiting and keep editing' })).toBeNull()
+    await act(async () => answer({}))
+    await waitFor(() => expect(screen.queryByLabelText(/^Note$/)).toBeNull())
+  })
+
+  it('lets the person stop waiting and keep the text', async () => {
+    const calls = await start()
+    goOffline()
+    click('Save')
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop waiting and keep editing' }))
+    await waitFor(() => expect(note()).toBeEnabled())
+    expect(note()).toHaveValue('first')
+    await act(async () => onlineManager.setOnline(true))
+    expect(posts(calls)).toEqual([])
+  })
+
+  it('drops a waiting save on Cancel', async () => {
+    const calls = await start()
+    goOffline()
+    click('Save')
+    await screen.findByRole('button', { name: 'Stop waiting and keep editing' })
+    click('Cancel')
+    await act(async () => onlineManager.setOnline(true))
+    expect(posts(calls)).toEqual([])
+  })
 })

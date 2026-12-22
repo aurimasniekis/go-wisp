@@ -1,7 +1,7 @@
 import { Alert, Button, Group, SegmentedControl, Stack, Text, TextInput } from '@mantine/core'
 import { IconDeviceFloppy, IconRefresh, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { api, check, ifMatch, unwrap, type Resource } from '@/api/client'
 import { keys } from '@/api/keys'
 import { type FormField } from '@/lib/forms'
@@ -12,6 +12,7 @@ import { ConfirmModal } from './ConfirmModal'
 import { DocForm } from './DocForm'
 import { JsonEditor, parseDoc } from './JsonEditor'
 import { ProblemAlert } from './ProblemAlert'
+import { SaveLock } from './SaveLock'
 
 /**
  * Edits one configuration resource, as a form (when the kind has one) or as JSON; both change the same document. The revision it was opened at goes out as If-Match, so a change someone
@@ -49,7 +50,9 @@ export function DocEditor({ kind, base, latest, template, noun, onSaved, onDelet
     save.reset()
   }
 
+  const saveKey = [useId()]
   const save = useMutation({
+    mutationKey: saveKey,
     mutationFn: async ({ id, doc }: { id: string; doc: typeof parsed.doc }) => {
       const res = await api.PUT('/config/{kind}/{id}', {
         params: { path: { kind, id }, header: opened ? { 'If-Match': ifMatch(opened.revision) } : {} },
@@ -85,44 +88,46 @@ export function DocEditor({ kind, base, latest, template, noun, onSaved, onDelet
 
   return (
     <Stack gap="sm">
-      {isNew && (
-        <TextInput label="Id" required className="mono" value={id} error={idError} autoFocus
-          description="Stays the same for the resource's life; other resources refer to it."
-          onChange={(e) => {
-            const v = e.currentTarget.value
-            setId(v)
-            if (!touched && template) setText(pretty(template(v)))
-          }} />
-      )}
-      {stale && (
-        <Alert color="time" title="Changed since you opened it" icon={<IconRefresh size={16} />}>
-          <Group justify="space-between" gap="xs">
-            <Text size="sm">Revision {latest!.revision} was saved{latest!.updated_by ? ` by ${latest!.updated_by}` : ''}. Saving now would be refused.</Text>
-            <Button size="xs" variant="light" color="time" onClick={reload}>Load it</Button>
-          </Group>
-        </Alert>
-      )}
-      {form && (
-        <SegmentedControl size="xs" value={view} onChange={(v) => setView(v as 'form' | 'json')} style={{ alignSelf: 'flex-start' }}
-          data={[{ value: 'form', label: 'Form' }, { value: 'json', label: 'JSON' }]} />
-      )}
-      {view === 'form' && form && parsed.doc && (
-        <DocForm form={form} value={parsed.doc} onChange={(d) => { setText(pretty(d)); setTouched(true) }} />
-      )}
-      {view === 'form' && form && !parsed.doc && (
-        <Alert color="urgent" title="The JSON is not valid">Fix it on the JSON tab to use the form: {parsed.error}</Alert>
-      )}
-      {view === 'json' && (
-        <JsonEditor label="Document" value={text} onChange={(v) => { setText(v); setTouched(true) }} error={text.trim() && parsed.error ? parsed.error : undefined}
-          description={opened ? `Revision ${opened.revision}. Every save is checked against the whole setup.` : 'Checked against the whole setup when created.'} />
-      )}
-      {view === 'form' && <Text size="xs" c="dimmed">{opened ? `Revision ${opened.revision}. Every save is checked against the whole setup.` : 'Checked against the whole setup when created.'}</Text>}
+      <SaveLock save={save} mutationKey={saveKey}>
+        {isNew && (
+          <TextInput label="Id" required className="mono" value={id} error={idError} autoFocus
+            description="Stays the same for the resource's life; other resources refer to it."
+            onChange={(e) => {
+              const v = e.currentTarget.value
+              setId(v)
+              if (!touched && template) setText(pretty(template(v)))
+            }} />
+        )}
+        {stale && (
+          <Alert color="time" title="Changed since you opened it" icon={<IconRefresh size={16} />}>
+            <Group justify="space-between" gap="xs">
+              <Text size="sm">Revision {latest!.revision} was saved{latest!.updated_by ? ` by ${latest!.updated_by}` : ''}. Saving now would be refused.</Text>
+              <Button size="xs" variant="light" color="time" onClick={reload}>Load it</Button>
+            </Group>
+          </Alert>
+        )}
+        {form && (
+          <SegmentedControl size="xs" value={view} onChange={(v) => setView(v as 'form' | 'json')} style={{ alignSelf: 'flex-start' }}
+            data={[{ value: 'form', label: 'Form' }, { value: 'json', label: 'JSON' }]} />
+        )}
+        {view === 'form' && form && parsed.doc && (
+          <DocForm form={form} value={parsed.doc} onChange={(d) => { setText(pretty(d)); setTouched(true) }} />
+        )}
+        {view === 'form' && form && !parsed.doc && (
+          <Alert color="urgent" title="The JSON is not valid">Fix it on the JSON tab to use the form: {parsed.error}</Alert>
+        )}
+        {view === 'json' && (
+          <JsonEditor label="Document" value={text} onChange={(v) => { setText(v); setTouched(true) }} error={text.trim() && parsed.error ? parsed.error : undefined}
+            description={opened ? `Revision ${opened.revision}. Every save is checked against the whole setup.` : 'Checked against the whole setup when created.'} />
+        )}
+        {view === 'form' && <Text size="xs" c="dimmed">{opened ? `Revision ${opened.revision}. Every save is checked against the whole setup.` : 'Checked against the whole setup when created.'}</Text>}
+      </SaveLock>
       <ProblemAlert error={save.error ?? del.error} onReload={latest ? reload : undefined} />
       <Group justify="space-between">
         <Group gap="xs">
           <Button leftSection={<IconDeviceFloppy size={14} />} loading={save.isPending} disabled={!dirty || !!parsed.error || (isNew && (!id.trim() || !!idError))}
             onClick={() => save.mutate({ id: id.trim(), doc: parsed.doc })}>{isNew ? `Create ${noun}` : 'Save'}</Button>
-          {!isNew && dirty && <Button variant="default" onClick={() => { setText(pretty(opened.doc)); save.reset() }}>Undo changes</Button>}
+          {!isNew && dirty && <Button variant="default" disabled={save.isPending} onClick={() => { setText(pretty(opened.doc)); save.reset() }}>Undo changes</Button>}
         </Group>
         {allowDelete && !isNew && (
           <Button variant="subtle" color="urgent" leftSection={<IconTrash size={14} />} onClick={() => setConfirmDelete(true)}>Delete</Button>
