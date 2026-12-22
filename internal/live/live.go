@@ -5,6 +5,7 @@ package live
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -19,6 +20,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/assistant"
 	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/brainstate"
+	"github.com/aurimasniekis/go-wisp/internal/config"
 	"github.com/aurimasniekis/go-wisp/internal/conversation"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/memory"
@@ -66,6 +68,10 @@ type Config struct {
 	Log    *slog.Logger
 }
 
+// turnWait bounds how long a stop waits for the turns under way. Their
+// context has ended, so only one that is delivering should take any time.
+var turnWait = 20 * time.Second
+
 // Manager keeps every operator's live assistant.
 type Manager struct {
 	cfg Config
@@ -83,6 +89,13 @@ type Manager struct {
 	// pass is closed when the pass starting assistants ends; nil outside
 	// one.
 	pass chan struct{}
+	// turns counts the turns under way or waiting for one; idle, when
+	// somebody waits for none to be left, is closed then.
+	turns int
+	idle  chan struct{}
+	// drainBy is when a stop gives up waiting for them: set by the first
+	// Drain, so that a later one doesn't wait anew.
+	drainBy time.Time
 	// warned is when a failing start was last logged, by operator.
 	warned map[string]time.Time
 	// neverStarted are the operators whose assistant has yet to start after
@@ -97,6 +110,9 @@ type Manager struct {
 	// loaded, when a test sets it, runs once the first pass has its setup
 	// and before there is a tracker.
 	loaded func()
+	// found, when a test sets it, runs in handle once it has the assistant
+	// and before its turn.
+	found func()
 
 	// startMu makes Ensure start the assistants once; ctx is theirs, until
 	// Close.
@@ -124,6 +140,9 @@ type run struct {
 	feed     *pulsefeed.Feed
 	stopFeed context.CancelFunc
 	feedDone chan struct{}
+	// gone, under turn, says that a setup change replaced it: it is closed
+	// and takes no further turn.
+	gone bool
 }
 
 // close stops the feed (when it was run), then the assistant.
@@ -423,32 +442,121 @@ func (m *Manager) Live(operator string) bool {
 	return len(r.live) > 0
 }
 
+// beginTurn counts a turn until done is called.
+func (m *Manager) beginTurn() (done func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.turns++
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.turns--; m.turns == 0 && m.idle != nil {
+			close(m.idle)
+			m.idle = nil
+		}
+	}
+}
+
+// Drain ends the turns under way, as Interrupt does, and waits for them, for
+// turnWait at most, counted from the first call. A turn the Front had answered hands its tasks to the
+// brain and delivers; one it hadn't leaves no answer, and its messages and
+// notes are given again after the restart. A shutdown calls it while the
+// gateways still deliver.
+func (m *Manager) Drain() {
+	m.cancel()
+	m.mu.Lock()
+	if m.drainBy.IsZero() {
+		m.drainBy = time.Now().Add(turnWait)
+	}
+	timeout := time.After(time.Until(m.drainBy))
+	m.mu.Unlock()
+	for {
+		m.mu.Lock()
+		if m.turns == 0 {
+			m.mu.Unlock()
+			return
+		}
+		if m.idle == nil {
+			m.idle = make(chan struct{})
+		}
+		idle := m.idle
+		m.mu.Unlock()
+		select {
+		case <-idle:
+		case <-timeout:
+			m.cfg.Log.Warn("live: closing with a turn still under way")
+			return
+		}
+	}
+}
+
 func (m *Manager) handle(ctx context.Context, operator string, in front.Input) (front.Output, error) {
-	r, err := m.get(operator)
+	defer m.beginTurn()()
+	r, err := m.lockRun(operator)
 	if err != nil {
 		return front.Output{}, err
 	}
-	r.turn.Lock()
-	out, err := r.a.Handle(ctx, in)
+	// The turn ends with the manager's context; what it answered before
+	// that is still delivered.
+	tctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(m.ctx, cancel)
+	if m.ctx.Err() != nil {
+		cancel() // AfterFunc does it on its own goroutine
+	}
+	out, err := r.a.Handle(tctx, in)
+	stop()
+	cancel()
 	r.turn.Unlock()
+	// A stop doesn't cut the delivery of what was answered, though ctx is the
+	// manager's own for a resumed message; Drain bounds the wait.
+	ctx = context.WithoutCancel(ctx)
 	if err != nil {
 		if len(out.Deliveries) > 0 {
-			m.route(ctx, operator, out) // the fallback of a failed turn
+			m.send(ctx, r, out) // the fallback of a failed turn
 		}
 		return out, err
 	}
-	m.route(ctx, operator, out)
+	m.send(ctx, r, out)
 	return out, nil
 }
 
-// route sends each delivery through its channel's gateway, or the source's
-// text companion's when that one is missing or fails.
+// lockRun returns the operator's assistant with its turn locked. One that a
+// setup change replaced on the way here is looked up again, once the change
+// has started the new one.
+func (m *Manager) lockRun(operator string) (*run, error) {
+	for {
+		r, err := m.get(operator)
+		if err != nil {
+			return nil, err
+		}
+		if m.found != nil {
+			m.found()
+		}
+		r.turn.Lock()
+		if !r.gone {
+			return r, nil
+		}
+		// Unlocked first: the change takes turn under mu (onCall).
+		r.turn.Unlock()
+		m.build.Lock()
+		m.build.Unlock() //nolint:staticcheck // the wait is the point
+	}
+}
+
+// route sends what an operator's assistant says of its own accord.
 func (m *Manager) route(ctx context.Context, operator string, out front.Output) {
 	r, err := m.get(operator)
 	if err != nil {
 		m.cfg.Log.Warn("live: deliver", "operator", operator, "err", err)
 		return
 	}
+	m.send(ctx, r, out)
+}
+
+// send sends each delivery of r's assistant through its channel's gateway, or
+// the source's text companion's when that one is missing or fails. r may have
+// been replaced by a setup change since it answered (see mayGet).
+func (m *Manager) send(ctx context.Context, r *run, out front.Output) {
 	for _, d := range out.Deliveries {
 		err := m.deliver(ctx, r, d, out.Turn)
 		if err == nil {
@@ -494,7 +602,10 @@ func (m *Manager) hangup(ctx context.Context, r *run, source, turn string) error
 	return h.Hangup(ctx, r.a.Operator, source, turn)
 }
 
-var errNoGateway = errors.New("no gateway runs for this channel")
+var (
+	errNoGateway      = errors.New("no gateway runs for this channel")
+	errAccountChanged = errors.New("the operator's Telegram account has changed")
+)
 
 func (m *Manager) deliver(ctx context.Context, r *run, d front.Delivery, turn string) error {
 	src, ok := r.a.Catalog.Source(d.Target)
@@ -504,10 +615,54 @@ func (m *Manager) deliver(ctx context.Context, r *run, d front.Delivery, turn st
 	m.mu.Lock()
 	g := m.gateways[src.Channel]
 	m.mu.Unlock()
+	if err := m.mayGet(ctx, r, src.Channel); err != nil {
+		// The assistants are rebuilt with the new account only later (a call
+		// puts that off), and until then the gateway has the old one: a call
+		// that goes on is with it, what is written goes to the web chat, and
+		// no new call is made.
+		if !errors.Is(err, errAccountChanged) {
+			return err
+		}
+		if !src.Live {
+			// A refused call's text comes here too, for its companion.
+			f, ok := g.(*Fallback)
+			if !ok {
+				return err
+			}
+			f.redirect(r.a.Operator.ID, d, turn, d.Text, nil)
+			return nil
+		}
+		if d.Kind == front.KindCall {
+			return err
+		}
+	}
 	if g == nil {
 		return fmt.Errorf("%w (%s)", errNoGateway, src.Channel)
 	}
 	return g.Deliver(ctx, r.a.Operator, d, turn)
+}
+
+// mayGet says whether the operator r answered may still get it on channel, by
+// the stored setup: a change made meanwhile may have removed them, or given
+// them another account (errAccountChanged) while the gateway still knows the
+// old one. A setup that can't be read is no reason to lose the delivery.
+func (m *Manager) mayGet(ctx context.Context, r *run, channel string) error {
+	res, err := config.Get(ctx, m.cfg.DB.Read(), setup.KindOperator, r.a.Operator.ID)
+	if errors.Is(err, apperr.ErrNotFound) {
+		return fmt.Errorf("the operator's setup: %w", err)
+	}
+	var o persona.Operator
+	if err == nil {
+		err = json.Unmarshal(res.Doc, &o)
+	}
+	if err != nil {
+		m.cfg.Log.Warn("live: read the operator's setup; delivering", "operator", r.a.Operator.ID, "err", err)
+		return nil
+	}
+	if channel == "telegram" && o.Telegram != r.a.Operator.Telegram {
+		return errAccountChanged
+	}
+	return nil
 }
 
 func (m *Manager) problem(r *run, turn string, d front.Delivery, err error) {
@@ -537,7 +692,7 @@ func (m *Manager) Changed(ctx context.Context) {
 
 func (m *Manager) rebuildIfChanged(ctx context.Context) {
 	m.mu.Lock()
-	if !m.changed || m.closed || m.tracker.Load() == nil {
+	if !m.changed || m.closed || m.ctx.Err() != nil || m.tracker.Load() == nil {
 		m.mu.Unlock()
 		return
 	}
@@ -565,6 +720,9 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 	m.dropFeeds()
 	m.mu.Unlock()
 	for _, r := range old {
+		r.turn.Lock()
+		r.gone = true
+		r.turn.Unlock()
 		m.closeRun(r)
 	}
 	d, err := setup.Load(ctx, m.cfg.DB)
@@ -590,13 +748,14 @@ func (m *Manager) onCall() bool {
 }
 
 // Interrupt ends the starting of assistants, a pending retry and an attempt
-// under way, so that a shutdown doesn't wait for Docker. The assistants that
-// run keep running until Close.
+// under way, so that a shutdown doesn't wait for Docker, and the turns under
+// way, so that it doesn't wait for a model. The assistants that run keep
+// running until Close.
 func (m *Manager) Interrupt() { m.cancel() }
 
-// Close stops every assistant.
+// Close stops every assistant, after the turns under way (see Drain).
 func (m *Manager) Close() error {
-	m.cancel()
+	m.Drain()
 	m.mu.Lock()
 	m.closed = true
 	runs := m.runs

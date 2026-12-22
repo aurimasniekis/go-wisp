@@ -161,12 +161,21 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
   with the notice, under new ids (`data.again` names the first), so the task isn't lost and its reply still
   threads.
 - A task or wake that arrives while wisp is closing is saved with what waits and given after the restart. One
-  that arrives once the sessions are saved for the last time is refused, so its sender knows it was not taken.
+  that arrives once the sessions are saved for the last time is refused (`brain.ErrClosing`): the API answers it
+  as unavailable, to be sent again. A task of the Front's does not come that late, as below.
 - **The Front too:** an operator message or a brain note of the last 15 minutes that no Front block answers
   (wisp stopped during its turn) is handed to the Front again once its channel's gateway is back (up to 2
   minutes), so the operator isn't left waiting. Not a call's words (the call ended with the restart), not the
   playground's, not one the Front was given three times already, and not a note the brain withdrew before it
   reached the Front (it asked for advice: `brain.advice`'s `withdrawn`) (`internal/live/resume.go`).
+- **A Front turn under way when wisp is told to stop** is ended at once, whether or not its model would answer.
+  It leaves no block and hands no task over, and what it had, or what waited behind it, is given again as above.
+  A turn that had its answer by then is finished: the brain is still open for its tasks and the gateways for its
+  reply, so neither comes again. A stop waits up to 20 s in all for such turns (`internal/live`, `Drain`). A reply
+  that cannot be delivered even so counts as answered and is not sent again, like any failed delivery.
+- **The words of a call** are not given again: the call ends with the restart, so there is nothing to answer them
+  on. They stay in the conversation's items, but no task is made of them; say it again, in a chat or the next
+  call.
 - Done and failed sessions are kept for a week, so a follow-up on their thread still reaches them.
 
 The playground's brain and `wisp chat` stay in memory.

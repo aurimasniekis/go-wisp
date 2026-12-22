@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/aurimasniekis/go-x/clock"
 	"github.com/aurimasniekis/go-x/cron"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -99,8 +100,13 @@ type Store interface {
 var restartWait = 5 * time.Second // a variable for the tests
 
 // ErrClosing says a task or wake came after Close had saved the sessions
-// for the last time: it was not taken.
-var ErrClosing = errors.New("brain: shutting down, not taken")
+// for the last time: it was not taken. The API answers it as unavailable, to
+// be sent again.
+var ErrClosing = errors.New("after the last save")
+
+// errNotTaken is what Task and Wake refuse with. It wraps ErrClosing, which
+// is a value of its own: apperr errors match each other by their code.
+var errNotTaken = apperr.Wrap(apperr.CodeUnavailable, ErrClosing, "brain: shutting down, not taken")
 
 // Supervisor owns the brain sessions of one operator: it routes wakes,
 // runs turns and keeps what sessions hold. It is safe for concurrent use.
@@ -579,7 +585,7 @@ func (s *Supervisor) Task(t front.Task) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.sealed {
-		return ErrClosing
+		return errNotTaken
 	}
 	if t.New {
 		if t.Thread == "" {
@@ -615,7 +621,7 @@ func (s *Supervisor) Wake(w Wake) error {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if s.sealed {
-				return ErrClosing
+				return errNotTaken
 			}
 			s.unrouted(w, "no subscription or routine")
 			return errors.New("brain: nothing subscribed to " + w.Subject)
@@ -625,7 +631,7 @@ func (s *Supervisor) Wake(w Wake) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.sealed {
-		return ErrClosing
+		return errNotTaken
 	}
 	ss, ok := s.sessions[w.Thread]
 	if !ok {

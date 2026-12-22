@@ -11,6 +11,23 @@ import (
 	"github.com/aurimasniekis/go-wisp/migrations"
 )
 
+// What is emitted as wisp exits, after the sink is closed, is dropped.
+func TestEmitAfterClose(t *testing.T) {
+	t.Parallel()
+	db, err := store.Open(t.Context(), store.Options{Path: filepath.Join(t.TempDir(), "wisp.db"), Migrations: migrations.Main(), Extra: migrations.Go()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	sink := trace.NewDBSink(db, nil)
+	sink.Close()
+	sink.Emit(trace.Item{ID: trace.NewID(time.Now()), Trace: "op", Type: "x"})
+	items, err := trace.List(t.Context(), db, trace.Query{})
+	if err != nil || len(items) != 0 {
+		t.Errorf("items %v, err %v", items, err)
+	}
+}
+
 func TestDBSinkRoundTrip(t *testing.T) {
 	t.Parallel()
 	db, err := store.Open(t.Context(), store.Options{Path: filepath.Join(t.TempDir(), "wisp.db"), Migrations: migrations.Main(), Extra: migrations.Go()})

@@ -356,6 +356,7 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 		for {
 			select {
 			case <-ctx.Done():
+				lm.Drain() // while the gateway still delivers
 				svc.Close()
 				_ = lm.Close()
 				return

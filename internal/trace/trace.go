@@ -113,6 +113,9 @@ type DBSink struct {
 	log  *slog.Logger
 	ch   chan Item
 	done chan struct{}
+	// mu keeps Close from closing ch under an Emit.
+	mu     sync.RWMutex
+	closed bool
 }
 
 // NewDBSink starts a sink writing to db. Close flushes it.
@@ -125,13 +128,24 @@ func NewDBSink(db *store.DB, log *slog.Logger) *DBSink {
 	return s
 }
 
-// Emit queues it for writing.
-func (s *DBSink) Emit(it Item) { s.ch <- it }
+// Emit queues it for writing. After Close it is dropped: a delivery that
+// outlives a stop may still report.
+func (s *DBSink) Emit(it Item) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
+		s.log.Warn("trace.write: dropped, the sink is closed", "id", it.ID, "type", it.Type)
+		return
+	}
+	s.ch <- it
+}
 
-// Close writes the queued items and stops the sink. Emit must not be called
-// after Close.
+// Close writes the queued items and stops the sink.
 func (s *DBSink) Close() {
+	s.mu.Lock()
+	s.closed = true
 	close(s.ch)
+	s.mu.Unlock()
 	<-s.done
 }
 
