@@ -35,8 +35,8 @@ function PromptPage() {
       {q.isPending && <Skeleton h={300} />}
       {p && (
         <Stack gap="md">
-          <DraftCard key={p.draft?.id ?? 'none'} prompt={p} />
-          <Versions prompt={p} onCompare={(from, to) => setCompare({ from, to })} />
+          <DraftCard key={`${p.id}:${p.draft?.id ?? 'none'}`} prompt={p} />
+          <Versions key={p.id} prompt={p} onCompare={(from, to) => setCompare({ from, to })} />
           <DiffCard prompt={p} from={compare.from} to={compare.to} onChange={setCompare} />
         </Stack>
       )}

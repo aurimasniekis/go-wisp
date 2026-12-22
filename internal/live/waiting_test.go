@@ -1,190 +1,87 @@
 package live_test
 
 import (
-	"context"
-	"slices"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/live"
-	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
+	"github.com/aurimasniekis/go-wisp/migrations"
 )
 
-// telegramSetup switches Telegram on or off and gives the operators in
-// accounts one.
-func telegramSetup(t *testing.T, db *store.DB, enabled bool, accounts ...string) {
-	t.Helper()
-	d, err := setup.Load(t.Context(), db)
+// TestWaiting: a gateway's message waits until the gateway is done with it or
+// the Front has it.
+func TestWaiting(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "wisp.db"), Migrations: migrations.Main(), Extra: migrations.Go()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.Telegram.Enabled, d.Telegram.APIID, d.Telegram.APIHash = enabled, 1, "${TELEGRAM_API_HASH}"
-	for i, o := range d.Operators {
-		if slices.Contains(accounts, o.ID) {
-			d.Operators[i].Telegram = "@" + o.ID + "_example"
-		}
-	}
-	if err := setup.Save(t.Context(), setup.NewStores(db), d, "test"); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// cutNews leaves each operator with a piece of news whose telling a stop cut.
-func cutNews(t *testing.T, db *store.DB, p *post, operators ...string) {
-	t.Helper()
-	fronts := map[string]*teller{}
-	for _, op := range operators {
-		fronts[op] = newTeller(true)
-	}
-	w := startNews(t, db, p, fronts, nil)
-	for _, op := range operators {
-		w.ask(t, op)
-		got(t, "the turn for the news", fronts[op].telling)
-	}
-	w.stop(t)
-}
-
-func quickTellers() map[string]*teller {
-	return map[string]*teller{"me": newTeller(false), "you": newTeller(false)}
-}
-
-// TestNewsWaitsForGateway: news given again at a restart waits for Telegram,
-// which is still connecting, and doesn't go to the web chat instead.
-func TestNewsWaitsForGateway(t *testing.T) {
-	db := startDB(t, "me")
-	telegramSetup(t, db, true, "me")
-	p := &post{}
-	cutNews(t, db, p, "me")
-	p.connecting.Store(true)
-	ready := time.AfterFunc(1500*time.Millisecond, func() { p.connecting.Store(false) })
-	defer ready.Stop()
-	startNews(t, db, p, quickTellers(), nil)
-	waitFor(t, "the news", func() bool { return len(p.news())+len(p.shown()) > 0 })
-	if news, web := p.news(), p.shown(); !slices.Equal(news, []string{mine}) || len(web) != 0 {
-		t.Errorf("Telegram got %q, the web chat %q", news, web)
-	}
-}
-
-// TestNewsNotWaitingWithoutTelegram: an operator without Telegram, or with it
-// switched off, is told at once.
-func TestNewsNotWaitingWithoutTelegram(t *testing.T) {
-	for _, c := range []struct {
-		name     string
-		enabled  bool
-		accounts []string
-	}{
-		{name: "no account", enabled: true},
-		{name: "switched off", accounts: []string{"me"}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			db := startDB(t, "me")
-			telegramSetup(t, db, c.enabled, c.accounts...)
-			p := &post{}
-			cutNews(t, db, p, "me")
-			p.connecting.Store(true)
-			startNews(t, db, p, quickTellers(), nil)
-			waitFor(t, "the news", func() bool { return len(p.shown()) == 1 })
-		})
-	}
-}
-
-// TestStopEndsGatewayWait: a stop ends the wait for Telegram at once, and the
-// news is left for the next start.
-func TestStopEndsGatewayWait(t *testing.T) {
-	db := startDB(t, "me")
-	telegramSetup(t, db, true, "me")
-	p := &post{}
-	cutNews(t, db, p, "me")
-	p.connecting.Store(true)
-	w := startNews(t, db, p, quickTellers(), nil)
-	time.Sleep(300 * time.Millisecond) // it is waiting
-	w.Drain()
-	within(t, "the resume", w.Resumed)
-	if news, web := p.news(), p.shown(); len(news)+len(web) != 0 {
-		t.Fatalf("told while Telegram was connecting: %q, %q", news, web)
-	}
-	w.stop(t)
-	p.connecting.Store(false)
-	toldOnce(t, db, p, mine)
-}
-
-// TestSetupChangeEndsGatewayWait: a setup change ends the wait for Telegram at
-// once: here the new setup has it switched off, so the news is told then.
-func TestSetupChangeEndsGatewayWait(t *testing.T) {
-	db := startDB(t, "me")
-	telegramSetup(t, db, true, "me")
-	p := &post{}
-	cutNews(t, db, p, "me")
-	p.connecting.Store(true)
-	w := startNews(t, db, p, quickTellers(), nil)
-	time.Sleep(300 * time.Millisecond) // it is waiting
-	if web := p.shown(); len(web) != 0 {
-		t.Fatalf("told while Telegram was connecting: %q", web)
-	}
-	telegramSetup(t, db, false)
-	within(t, "the change", func() { w.Changed(t.Context()) })
-	waitFor(t, "the news", func() bool { return len(p.shown()) == 1 })
-}
-
-// TestSetupChangeKeepsWaitingMessage: a message that waits for Telegram at a
-// restart is still answered when a setup change ends that wait.
-func TestSetupChangeKeepsWaitingMessage(t *testing.T) {
-	db := startDB(t, "me")
-	telegramSetup(t, db, true, "me")
-	at := time.Now().Add(-time.Minute)
-	if err := trace.Insert(t.Context(), db, trace.Item{ID: trace.NewID(at), TS: at, Trace: "me", Type: "operator.message",
-		Source: "telegram_chat", Data: map[string]any{"id": "tg-7", "text": "are you there?"}}); err != nil {
-		t.Fatal(err)
-	}
-	p := &post{}
-	p.connecting.Store(true)
-	w := startNews(t, db, p, quickTellers(), nil)
-	time.Sleep(300 * time.Millisecond) // it is waiting
-	within(t, "the change", func() { w.Changed(t.Context()) })
-	p.connecting.Store(false)
-	waitFor(t, "the answer", func() bool {
-		var n int
-		w.items.Flush()
-		if err := db.Read().QueryRowContext(context.Background(),
-			`SELECT count(*) FROM items WHERE type = 'front.block' AND json_extract(data, '$.re') = 'tg-7' AND json_extract(data, '$.kind') = 'reply'`).Scan(&n); err != nil {
+	defer db.Close()
+	now := time.Now()
+	put := func(ago time.Duration, typ string, data map[string]any) {
+		t.Helper()
+		at := now.Add(-ago)
+		if err := trace.Insert(ctx, db, trace.Item{ID: trace.NewID(at), TS: at, Trace: "me", Type: typ, Data: data}); err != nil {
 			t.Fatal(err)
 		}
-		return n == 1
-	})
-}
-
-// TestOneGatewayWaitForAResume: the wait for a gateway that doesn't come is
-// one for all that is given again, not one for each.
-func TestOneGatewayWaitForAResume(t *testing.T) {
-	db := startDB(t, "me", "you")
-	telegramSetup(t, db, true, "me", "you")
-	p := &post{}
-	cutNews(t, db, p, "me", "you")
-	p.connecting.Store(true)
-	defer live.SetGatewayWait(2 * time.Second)()
-	start := time.Now()
-	startNews(t, db, p, quickTellers(), nil)
-	waitFor(t, "the news", func() bool { return len(p.shown()) == 2 })
-	if d := time.Since(start); d < 2*time.Second || d > 3500*time.Millisecond {
-		t.Errorf("told after %s, want one wait of 2s", d)
 	}
-}
+	inbox := func(ago time.Duration, id string) {
+		put(ago, "gateway.inbox", map[string]any{"message": id, "kind": "file", "user": int64(1001)})
+	}
+	inbox(8*24*time.Hour, "tg-ancient")
+	inbox(25*time.Hour, "tg-expired")
+	inbox(time.Hour, "tg-stale")
+	inbox(5*time.Minute, "tg-done")
+	put(4*time.Minute, "gateway.inbox", map[string]any{"message": "tg-done", "done": true})
+	inbox(3*time.Minute, "tg-taken")
+	put(2*time.Minute, "operator.message", map[string]any{"id": "tg-taken"})
+	for range 3 {
+		inbox(2*time.Minute, "tg-tried")
+	}
+	inbox(time.Minute, "tg-fresh")
+	put(time.Minute, "telegram.file", map[string]any{"message": "tg-fresh", "attachment": "f-1"})
 
-// TestInterruptDuringSetupChange: a stop that comes while a setup change waits
-// for a send that hangs starts the limit, so that the change ends.
-func TestInterruptDuringSetupChange(t *testing.T) {
-	defer live.SetTurnWait(500 * time.Millisecond)()
-	db := startDB(t, "me")
-	p := &post{stuck: true, sending: make(chan struct{}, 1)}
-	w := startNews(t, db, p, map[string]*teller{"me": newTeller(false)}, nil)
-	w.ask(t, "me")
-	got(t, "the send of the news", p.sending)
-	changed := make(chan struct{})
-	go func() { defer close(changed); w.Changed(context.Background()) }()
-	time.Sleep(200 * time.Millisecond) // it waits for the send
-	w.Interrupt()
-	w.Interrupt()
-	got(t, "the change", changed)
+	// One message id on two accounts of wisp's: what ends one leaves the other.
+	of := func(ago time.Duration, account int64, done bool) {
+		d := map[string]any{"message": "tg-both", "account": account}
+		if done {
+			d["done"] = true
+		} else {
+			d["kind"], d["user"] = "file", int64(1001)
+		}
+		put(ago, "gateway.inbox", d)
+	}
+	of(50*time.Second, 9001, false)
+	of(40*time.Second, 9002, false)
+	put(40*time.Second, "telegram.file", map[string]any{"message": "tg-both", "account": int64(9002), "attachment": "f-2"})
+	of(30*time.Second, 9002, true)
+	// Only items as new as the week are read at all: by their ids, which the
+	// index orders.
+	old := now.Add(-8 * 24 * time.Hour)
+	if err := trace.Insert(ctx, db, trace.Item{ID: trace.NewID(old), TS: now, Trace: "me", Type: "gateway.inbox",
+		Data: map[string]any{"message": "tg-old-id"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := live.New(live.Config{DB: db}).Waiting(ctx, "me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := func(id string, stale, expired bool, file string) front.Waiting {
+		return front.Waiting{Message: id, Kind: "file", User: 1001, Stale: stale, Expired: expired, Attachment: file}
+	}
+	want := []front.Waiting{w("tg-expired", true, true, ""), w("tg-stale", true, false, ""), w("tg-tried", true, false, ""),
+		w("tg-fresh", false, false, "f-1"), {Message: "tg-both", Kind: "file", User: 1001, Account: 9001}}
+	if len(got) != len(want) {
+		t.Fatalf("waiting %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("waiting[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
 }

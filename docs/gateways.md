@@ -226,13 +226,33 @@ they follow in the chat on their own (a `runtime.guard` item, `files go in writi
 JPEG, PNG or WebP up to 10 MB) as a photo and anything else as a document; one file takes the text as its
 caption (up to 1024 characters), several follow it. The web chat and the playground show them with the message.
 
+### Over a restart
+
+A message is handled one at a time per operator, and downloading a file or hearing a voice note takes a while. So
+that a stop need not lose it, nor what waits behind it, a message with something to take in gets a `gateway.inbox`
+item before anything is done with it (the Telegram message id, its kind, the sender's id and wisp's own account id,
+never its text or its file), and another once the gateway is done with it. What a stop cut short stays open. When
+the account is back, the open messages the Front has not had (no `operator.message`; those are answered as in
+[brain.md](brain.md#restarts)) are read again from Telegram and taken in as usual; a file saved before the stop is
+not saved again. After a change of the settings or a secret, the new gateway also takes what the old one gave up.
+
+- One older than 15 minutes, taken up three times already, that Telegram can't give, that now holds nothing to take
+  in, or that arrived before wisp knew its own account id: the operator is asked to send it again, in the chat.
+- One deleted in Telegram meanwhile, that reached another account of wisp's, written by an account that is no
+  longer the operator's, or older than a day is left, with a line in the log. After a week it is not looked at.
+
+This does not cover every loss. The gateway is also done with a message when handing it on or telling the operator
+failed for another reason than the stop: the assistants refused it with another error, or the gateway's own line
+(say, that a voice note held no words) could not be sent. Those are in `telegram.problem` or the log. An item is
+written a moment after it is made, so a process killed at once can lose it.
+
 ### Items
 
 `telegram.message` (in or out, the Telegram message id, kind: text, voice, file, and the length; never the
 text, which the turn's own items have), `telegram.call` (states: ringing, accepted, declined, connected,
 degraded with the side and the hang-up delay, recovered, barge_in, ended with the reason and duration),
 `telegram.file` (a file kept: its attachment id, kind, name, type and size), `telegram.ignored` (a message or call
-from someone who is not an operator, in the `telegram` trace), and
+from someone who is not an operator, in the `telegram` trace), `gateway.inbox` (see [Over a restart](#over-a-restart)) and
 `telegram.problem`. Items about an operator go in the operator's live conversation. Speech items are in
 [voice.md](voice.md).
 

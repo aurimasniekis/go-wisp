@@ -69,13 +69,15 @@ type Manager struct {
 	closed bool
 }
 
-// opLog is an operator's events, kept across restarts: the page follows one
-// stream whatever the run.
+// opLog is an operator's events, kept while wisp runs: the page follows one
+// stream whatever the run. Its numbers go on over a clear and a new run, and
+// start above those of the wisp before it.
 type opLog struct {
-	mu   sync.Mutex
-	evs  []Event
-	seq  int64
-	wake chan struct{}
+	mu    sync.Mutex
+	evs   []Event
+	start int64 // the numbers come after it: the log's beginning, in Unix milliseconds
+	seq   int64 // the last number given out
+	wake  chan struct{}
 }
 
 func (l *opLog) add(ev Event) Event {
@@ -105,6 +107,10 @@ func (l *opLog) reset() {
 func (l *opLog) after(after int64) ([]Event, <-chan struct{}) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// A number not given yet is from before a restart with the clock set back.
+	if after > l.seq {
+		after = 0
+	}
 	var out []Event
 	for _, ev := range l.evs {
 		if ev.Seq > after {
@@ -270,14 +276,28 @@ func Affects(c changefeed.Change, kinds []string) bool {
 func (m *Manager) logFor(operator string) *opLog {
 	l := m.logs[operator]
 	if l == nil {
-		l = &opLog{wake: make(chan struct{})}
+		// Unix milliseconds: exact as a JavaScript number.
+		now := time.Now().UnixMilli()
+		l = &opLog{start: now, seq: now, wake: make(chan struct{})}
 		m.logs[operator] = l
 	}
 	return l
 }
 
-// Events returns an operator's events after seq, and a channel closed when
-// there are more; a nil channel means the playground is shut down.
+// Since returns where an operator's event numbers start. It differs after a
+// restart of wisp, whose log is a new one; 0 once the playground is shut down.
+func (m *Manager) Since(operator string) int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return 0
+	}
+	return m.logFor(operator).start
+}
+
+// Events returns an operator's events after seq (all it keeps for a number
+// not given yet), and a channel closed when there are more; a nil channel
+// means the playground is shut down.
 func (m *Manager) Events(operator string, after int64) ([]Event, <-chan struct{}) {
 	m.mu.Lock()
 	if m.closed {

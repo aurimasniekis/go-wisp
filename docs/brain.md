@@ -178,7 +178,9 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
   or the operator has no account), up to 2 minutes for all of them together. A stop or a setup change ends that
   wait at once, and what is left goes to the next start or the new assistant. Not a call's words (the call ended with the restart), not the
   playground's, not one the Front was given three times already, and not a note the brain withdrew before it
-  reached the Front (it asked for advice: `brain.advice`'s `withdrawn`) (`internal/live/resume.go`).
+  reached the Front (it asked for advice: `brain.advice`'s `withdrawn`) (`internal/live/resume.go`). A Telegram
+  message the stop cut before it reached the Front is read again by the gateway
+  ([gateways.md](gateways.md#over-a-restart)).
 - **A setup change** rebuilds the assistants. It waits for the operator's own turns, but ends a turn about the
   brain's notes: the new assistant's Front gets the unanswered notes as above. What an ended assistant's Front
   had already said is still delivered.
