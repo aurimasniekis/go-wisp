@@ -6,6 +6,10 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+### Fixed
+
+- The "Confirm it's you" dialog opens above the dialog or drawer that asked for it, so its password field is no longer hidden.
+
 ## [0.1.0] - 2026-12-22
 
 The first release of Wisp, a self-hosted personal assistant: one persona that its operator talks to in the web console,
