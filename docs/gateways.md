@@ -45,7 +45,9 @@ not sent there again when the channel does, at the price of being read in the we
 - **Restarts:** it is kept as a `gateway.redirect` item and put back into the web chat when wisp starts, unlike
   the chat's other lines. Only those of the last 7 days come back, at most 500 per operator; older ones stay in the
   conversation history. It goes when its conversation is deleted (`keep`).
-- **What a restart cut** (a message with no answer) still waits up to 2 minutes for a channel that is connecting.
+- **What a restart cut** still waits for a channel that is connecting: a message with no answer for its own, the
+  brain's news for any (not for Telegram when it is off or the operator has no account). All that is given again
+  waits up to 2 minutes together.
 - **Not covered:** nothing is delivered while no assistant runs. With Telegram off, the assistants start at the
   first chat message, so after a restart a due reminder waits until someone writes in the web chat.
 
@@ -210,7 +212,10 @@ The web chat, the API channel and the playground's written sources take files to
 (`POST /api/v1/attachments/{operator}?source=`, area `attachments`, write; the operator must exist), then named
 in the message's `files`. An upload's type comes from its bytes for images, audio, video and PDFs (the name and
 the declared type are hints), so only a real JPEG, PNG, GIF or WebP is a `photo`, shown inline and to the model;
-anything else is a `document`. The console shows a message's files: images as thumbnails that open full size,
+anything else is a `document`. The server caps every other request's body at 1 MiB and keeps short read and write
+times; the upload has its own (21 MiB, ten minutes for the body), and downloading a file, a stored audio or a
+recording's asciicast has ten minutes too. A reverse proxy with a lower body limit of its own refuses the upload
+first. The console shows a message's files: images as thumbnails that open full size,
 other files as downloads, on the chat, the playground and the conversation pages.
 
  The Front can't open files: it hands

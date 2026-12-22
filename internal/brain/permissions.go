@@ -24,6 +24,9 @@ type permission struct {
 	// late says their last words may have answered a question given up
 	// before, so it is to be asked about once more.
 	late bool
+	// lost says late is because words of theirs may be lost to the session:
+	// with a turn that failed, or with its earlier conversation.
+	lost bool
 }
 
 // told notes that the session knows of a request. s.mu is held.
@@ -43,14 +46,28 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 	q := ss.question
 	// Not the operator's words, or words from before they saw the question,
 	// don't answer it.
-	answers := w.Said != "" && (q == nil || !q.Shown.IsZero() && w.At.After(q.Shown))
+	var shown time.Time
+	if q != nil {
+		shown = q.Shown
+		// Stored by an earlier version, which didn't say, or never passed on:
+		// they can't be told apart, so the words written after it was asked
+		// still answer a plain one. Shown stays zero until it is passed on.
+		if shown.IsZero() && q == ss.stored && len(q.Permissions) == 0 {
+			shown = q.Asked
+		}
+	}
+	answers := w.Said != "" && (q == nil || !shown.IsZero() && w.At.After(shown))
 	if q != nil {
 		if len(q.Permissions) > 0 && !answers {
 			return // it stays open
 		}
 		ss.question = nil
-		if !answers {
+		switch {
+		case !answers:
 			s.unanswered(ss, q) // their answer may still come
+		case q.Shown.IsZero():
+			// Closed before they saw it: their answer may follow its telling.
+			ss.unshown = append(ss.unshown, q.Note)
 		}
 		s.emit(ss, "brain.ask_end", map[string]any{"outcome": "answered", "question": q.Text, "note": q.Note, "answer": w.Text}, w.ID)
 	}
@@ -74,6 +91,35 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 		for k := range ss.perms {
 			named := slices.Contains(q.Permissions, k)
 			ss.perms[k] = permission{asked: named, answered: named}
+		}
+	}
+}
+
+// operators are the wakes among wakes that carry the operator's own words.
+func operators(wakes []Wake) []Wake {
+	var out []Wake
+	for _, w := range wakes {
+		if w.Origin == OriginFront && w.Said != "" {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// lose takes every yes back when words among wakes go to no turn again. s.mu
+// is held.
+func (ss *session) lose(wakes []Wake) {
+	if len(operators(wakes)) > 0 {
+		ss.takeBack()
+	}
+}
+
+// takeBack takes every yes back, as the session may no longer have all the
+// operator wrote: they may have said no, so it asks once more. s.mu is held.
+func (ss *session) takeBack() {
+	for k, p := range ss.perms {
+		if p.answered {
+			ss.perms[k] = permission{late: true, lost: true}
 		}
 	}
 }
@@ -130,6 +176,8 @@ func (ss *session) notAnswered(name string) string {
 		return "you asked, and they have not answered yet. Only their own words count, written after your question. It is still open, so don't ask again: end your turn, their answer wakes you"
 	case q != nil:
 		return fmt.Sprintf("your open question is not about this request. End your turn; once that question is closed, ask about this one (%s)", howToAsk(name))
+	case p.lost:
+		return fmt.Sprintf("something they wrote was lost to you (with a turn that failed, or with your earlier conversation), and may have taken their yes back. Ask about this request once more (%s); their next words count", howToAsk(name))
 	case p.late:
 		return fmt.Sprintf("their last words came after a question of yours was given up or closed without an answer, and may answer that one. Ask about this request once more (%s); their next words count", howToAsk(name))
 	case p.asked:

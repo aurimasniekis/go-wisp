@@ -189,8 +189,11 @@ type session struct {
 	// then their next words may answer that one.
 	givenUp time.Time
 	// unshown are the notes of such questions the Front had not passed on: it
-	// may still do so. Not stored: a restart loses the Front's notes.
+	// may still do so, after a restart too.
 	unshown []string
+	// stored is the open question as it was restored, when it says nothing of
+	// being shown (see hear).
+	stored *Question
 	// interrupted says shutting down cut its last turn.
 	interrupted bool
 	// inflight are the running turn's wakes, kept when the turn is cut so
@@ -275,13 +278,17 @@ func New(cfg Config) (*Supervisor, error) {
 		s.routines = append(s.routines, rt)
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
-	if cfg.Store != nil {
-		if err := s.restore(); err != nil {
-			return nil, err
-		}
-	}
+	// Listening first: restoring starts turns, and they may start workers.
 	if cfg.Workers != nil {
 		s.unlisten = cfg.Workers.Listen(cfg.Operator, s.onWorker)
+	}
+	if cfg.Store != nil {
+		if err := s.restore(); err != nil {
+			if s.unlisten != nil {
+				s.unlisten()
+			}
+			return nil, err
+		}
 	}
 	return s, nil
 }
@@ -308,7 +315,7 @@ func (s *Supervisor) restore() error {
 		ss := &session{thread: v.Thread, purpose: v.Purpose, origin: v.Origin, routine: v.Routine, started: v.Started,
 			state: v.State, subs: v.Subs, watches: v.Watches, timers: v.Timers, question: v.Question, claudeID: v.ClaudeID,
 			model: s.cfg.Model, summary: v.Summary, turns: v.Turns, notes: v.Notes, costUSD: v.CostUSD, lastErr: v.Error,
-			tries: v.Retries, owed: v.Owed, givenUp: v.GivenUp}
+			tries: v.Retries, owed: v.Owed, givenUp: v.GivenUp, unshown: v.Unshown}
 		// A rescue that waits is the session's one, after a restart too.
 		if slices.ContainsFunc(v.Pending, func(w Wake) bool { return w.Origin == OriginRescue }) {
 			ss.rescued = MaxRescue
@@ -326,9 +333,7 @@ func (s *Supervisor) restore() error {
 			ss.finished = true
 		}
 		if q := ss.question; q != nil && q.Shown.IsZero() {
-			// Stored by an earlier version, or never passed on, and then no
-			// answer to it can come.
-			q.Shown = q.Asked
+			ss.stored = q
 		}
 		s.sessions[ss.thread] = ss
 		s.order = append(s.order, ss.thread)
@@ -1084,7 +1089,7 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	var startDur time.Duration
 	if conv == nil {
 		spec := StartSpec{Thread: ss.thread, Model: s.cfg.Model, Prompt: s.prompt, Resume: resume, Skills: s.cfg.Skills,
-			Servers: map[string]*mcp.Server{"brain": s.server(ss)}}
+			Servers: map[string]*mcp.Server{"brain": s.server(ss)}, Compacting: func() { s.compacting(ss) }}
 		if s.cfg.Tools != nil {
 			for k, v := range s.cfg.Tools(ss.thread) {
 				if k != "brain" {
@@ -1110,6 +1115,12 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 		}
 		fresh := ss.claudeID == ""
 		lost := fresh && ss.turns > 0
+		if lost {
+			// This model never read the operator's words. The envelope is
+			// written again: it lists the requests to ask about.
+			ss.takeBack()
+			text = s.envelope(ss, wakes)
+		}
 		s.mu.Unlock()
 		if fresh {
 			ss.memRev = "" // a new conversation has not seen the memory block
@@ -1165,6 +1176,7 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 		cause, _ := claudefail.Of(err)
 		s.emit(ss, "brain.problem", map[string]any{"error": err.Error(), "cause": string(cause)})
 		if !ss.interrupted {
+			finished := ss.finished
 			if ss.finished { // it called finish before it failed
 				s.endSession(ss)
 				s.dropAsked(ss)
@@ -1174,6 +1186,16 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 				if ss.rescue != "" && ss.finished {
 					ss.reopen() // a restart is to give the rescue
 				}
+			}
+			// The operator's words go with the rescue, unless the job was
+			// finished: that must not be done twice.
+			if words := operators(wakes); ss.rescue != "" && !finished {
+				for i := range words {
+					words[i].heard = true
+				}
+				ss.unseen = append(words, ss.unseen...)
+			} else {
+				ss.lose(words)
 			}
 			ss.span, ss.inflight = "", nil
 			ss.settle()
@@ -1213,6 +1235,14 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	if closeIt {
 		_ = conv.Close()
 	}
+}
+
+// compacting takes every yes back before a session's conversation is
+// compacted: the words that could take one back may not survive it.
+func (s *Supervisor) compacting(ss *session) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ss.takeBack()
 }
 
 // lostConversation goes before the envelope of a session that ran before and
@@ -1335,7 +1365,10 @@ func (s *Supervisor) startFailed(ss *session, wakes []Wake, caused []string, err
 			ss.unseen = append(ss.unseen, w)
 		}
 	}
-	ss.unseen = ss.unseen[max(len(ss.unseen)-maxUnseen, 0):]
+	if more := len(ss.unseen) - maxUnseen; more > 0 {
+		ss.lose(ss.unseen[:more])
+		ss.unseen = ss.unseen[more:]
+	}
 	s.emit(ss, "brain.problem", map[string]any{"error": err.Error()}, caused...)
 	owed := ss.owed
 	s.needsRescue(ss, "failed: "+err.Error(), err)
@@ -1345,6 +1378,7 @@ func (s *Supervisor) startFailed(ss *session, wakes []Wake, caused []string, err
 	if owed {
 		// The operator was told it didn't get done: a restart must not run
 		// their words behind their back. They can ask again.
+		ss.lose(ss.unseen)
 		ss.unseen = slices.DeleteFunc(ss.unseen, func(w Wake) bool { return w.Origin == OriginFront })
 	}
 	s.retryLater(ss, err)
@@ -1393,6 +1427,9 @@ type SessionView struct {
 	// without an answer, while they wrote nothing after it: their next words
 	// may answer it, so they allow no permission.
 	GivenUp time.Time `json:"given_up_at,omitzero"`
+	// Unshown are the notes of such questions the Front had not passed on: it
+	// may still do so, and their next words may then answer one.
+	Unshown []string `json:"unshown,omitempty"`
 }
 
 // Sessions returns every session, oldest first.
@@ -1441,10 +1478,11 @@ func (s *Supervisor) view(ss *session) SessionView {
 		v.Pending = slices.Clone(ss.inflight)
 	}
 	v.Retries, v.RetryAt, v.Owed, v.GivenUp = ss.tries, ss.retryAt, ss.owed, ss.givenUp
+	v.Unshown = slices.Clone(ss.unshown)
 	v.Pending = append(append(v.Pending, ss.unseen...), ss.queue...)
 	if ss.rescue != "" {
 		// Not queued yet: a restart is to rescue it all the same.
-		v.Pending = append(v.Pending, Wake{ID: ss.rescueID, Origin: OriginRescue, Thread: ss.thread, Text: rescueText(ss.rescue) + "\n\n" + rescueAsk})
+		v.Pending = append(v.Pending, Wake{ID: ss.rescueID, Origin: OriginRescue, Thread: ss.thread, Text: rescueText(ss.rescue) + "\n\n" + rescueAsk + ss.givenAgain()})
 	}
 	if len(v.Workers) == 0 && len(ss.stopped) > 0 {
 		v.Workers = slices.Clone(ss.stopped)

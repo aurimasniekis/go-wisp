@@ -1,5 +1,23 @@
-import { describe, expect, it } from 'vitest'
-import { fileLines, humanSize } from './upload'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { setSession } from '@/api/session'
+import { fileLines, humanSize, uploadFile } from './upload'
+
+describe('uploadFile', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    setSession('')
+  })
+
+  it("sends the session's CSRF token, as it is when the upload starts", () => {
+    const header = vi.spyOn(XMLHttpRequest.prototype, 'setRequestHeader')
+    vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(() => {})
+    for (const token of ['csrf-1', 'csrf-2']) {
+      setSession(token)
+      uploadFile('me', new File(['x'], 'x.txt'), 'web_chat', () => {})
+      expect(header).toHaveBeenLastCalledWith('X-CSRF-Token', token)
+    }
+  })
+})
 
 describe('fileLines', () => {
   it('takes the file lines out of a message', () => {

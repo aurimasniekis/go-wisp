@@ -142,7 +142,8 @@ minutes and without waiting for it. It leaves the containers of the running wisp
 
 **A lost conversation** (no volume: `wisp chat`, the playground) is begun afresh: the turn says that the earlier
 one is gone and to check what was done before repeating it, carries the memory block again, and a
-`brain.problem` is recorded.
+`brain.problem` is recorded. An answer the operator gave to the old one allows no worker's request
+([Workers](#workers)).
 
 ### Stored state
 
@@ -173,16 +174,29 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
   that arrives once the sessions are saved for the last time is refused (`brain.ErrClosing`): the API answers it
   as unavailable, to be sent again. A task of the Front's does not come that late, as below.
 - **The Front too:** an operator message or a brain note of the last 15 minutes that no Front block answers
-  (wisp stopped during its turn) is handed to the Front again once its channel's gateway is back (up to 2
-  minutes), so the operator isn't left waiting. Not a call's words (the call ended with the restart), not the
+  (wisp stopped during its turn) is handed to the Front again, so the operator isn't left waiting. A message
+  waits for its channel's gateway, a note for every one that is still connecting (not for Telegram when it is off
+  or the operator has no account), up to 2 minutes for all of them together. A stop or a setup change ends that
+  wait at once, and what is left goes to the next start or the new assistant. Not a call's words (the call ended with the restart), not the
   playground's, not one the Front was given three times already, and not a note the brain withdrew before it
   reached the Front (it asked for advice: `brain.advice`'s `withdrawn`) (`internal/live/resume.go`). A Telegram
   message the stop cut before it reached the Front is read again by the gateway
   ([gateways.md](gateways.md#over-a-restart)).
+- **A setup change** rebuilds the assistants. It waits for the operator's own turns, but ends a turn about the
+  brain's notes: the new assistant's Front gets the unanswered notes as above. What an ended assistant's Front
+  had already said is still delivered.
+- **A question given again** to the Front (after a restart or a setup change) counts as shown to the operator
+  from when it is then passed on ([workers](#workers)). A plain question stored without that time can also be
+  answered by words written after it was asked, as one stored by an earlier version must be. Such a question, when
+  closed that way before it was passed on, counts as one the operator had not seen: their first answer after it is
+  told doesn't allow a permission request.
 - **A Front turn under way when wisp is told to stop** is ended at once, whether or not its model would answer.
   It leaves no block and hands no task over, and what it had, or what waited behind it, is given again as above.
   A turn that had its answer by then is finished: the brain is still open for its tasks and the gateways for its
-  reply, so neither comes again. A stop waits up to 20 s in all for such turns (`internal/live`, `Drain`). A reply
+  reply, so neither comes again. A turn about the brain's notes is one of these, and a
+  note whose turn would begin after the stop is left for the restart. A stop waits up to 20 s in all for such turns
+  (`internal/live`, `Drain`), counted from when it was told to, also while a setup change is under way, and then
+  cuts a send of the brain's news that is still under way. A reply
   that cannot be delivered even so counts as answered and is not sent again, like any failed delivery.
 - **The words of a call** are not given again: the call ends with the restart, so there is nothing to answer them
   on. They stay in the conversation's items, but no task is made of them; say it again, in a chat or the next
@@ -289,7 +303,7 @@ The `brain` MCP server is bound to the session that calls it.
 | Tool | |
 |---|---|
 | `note(kind, text, urgency, via, content, files)` | Tells the operator something through the Front. `kind` is `tell`, `call` (time-critical) or `hold` (for when they are free). `via` is a hint: `text`, `voice` or `call`. `content` is what the operator asked to get (a menu, a list, a draft), whole and in its original language, which the Front passes on as it is. `files` (up to 10 of the operator's file ids, not on `hold`) go with it ([Files](gateways.md#files)). |
-| `ask(question, urgency, default, wait_minutes, permissions)` | Asks one question (see [Questions](#questions)). `permissions` names the workers' requests it is about (see [Workers](#workers)). |
+| `ask(question, urgency, default, wait_minutes, permissions)` | Asks one question (see [Questions](#questions)); refused after `finish`, as nothing would wait for the answer. `permissions` names the workers' requests it is about (see [Workers](#workers)). |
 | `subscribe(subject, filter, note, repeat)` | Wakes the session on matching Pulse events, once by default. |
 | `watch_state(name, condition, note, repeat)` | Wakes the session when a state matches. |
 | `wake_at(at \| in_minutes \| cron, note)` | Wakes the session later. A timer wakes the session, not the operator; reminders for the operator are the reminders tool's job. |
@@ -321,7 +335,9 @@ operator it couldn't, it calls `stuck(problem, tried)`:
 
 **Rescue.** A job the operator asked for doesn't end in silence either. When its turn fails (an API error, a
 timeout), or ends without telling the operator anything and with nothing left to wait for, the advisor reads
-its record, and the session is woken (origin `rescue`) with the advice, once (`MaxRescue`). A process that did
+its record, and the session is woken (origin `rescue`) with the advice, once (`MaxRescue`). That turn also gets
+the operator's words of the failed one again, marked `again` (as are their words that a restart gives
+again), unless the job was already finished. A process that did
 not start counts as a failed turn. A message that only waits behind the turn doesn't count: it gets its own
 turn. If it still says
 nothing, the runtime notes the Front that the job stopped without a result, and why: in plain words, saying that
@@ -657,6 +673,13 @@ The brain's sessions stay headless; only workers are interactive.
       words after that count.
     - Nothing is allowed while a newer message of the operator waits for the session: it may take the yes back. The
       session reads it first, then decides.
+    - Words can go with a turn that fails or a process that does not start, and they may have said no. The turn that
+      follows gets them again where one follows: the rescue turn, unless the job was already finished, or a turn after
+      a failed start. Where their words get no other turn, every yes is taken back: `decide_permission` says something
+      they wrote was lost, and the session asks once more. A question asked by the failed turn stays open.
+    - Every yes is taken back the same way when the model may no longer have what the operator wrote: when the
+      session's conversation is lost and a new one begins, and before Claude Code compacts a conversation (its
+      `PreCompact` hook), also in the middle of a turn.
     - A question about a request that nobody answered is not listed to be asked again: the session is told to deny it.
   - With `always`, the yes becomes a Claude Code session rule for the rest of the job: the rule Claude Code
     suggested with the request, or the tool with the exact command.

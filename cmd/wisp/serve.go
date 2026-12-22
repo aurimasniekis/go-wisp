@@ -177,7 +177,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		log.Warn("web chat", "err", err)
 	}
 	tg, lm, stopTelegram := startTelegram(ctx, access, telegramParts{DB: conn, DataDir: dataDir, LibDir: *libDir,
-		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Files: d.Attachments, Items: metrics.Items(liveItems), ServiceTools: serviceTools(d.MCP), Bus: bus, Memory: d.Memory, Chats: d.Chats, Log: log})
+		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Files: d.Attachments, Items: metrics.Items(liveItems), Flush: liveItems.Flush, ServiceTools: serviceTools(d.MCP), Bus: bus, Memory: d.Memory, Chats: d.Chats, Log: log})
 	defer stopTelegram()
 	d.Telegram, d.Live = tg, lm
 	if err := hl.Checker.Add(telegramCheck(tg), assistantsCheck(lm), mcpCheck(d.MCP), ssoCheck(d.SignIn)); err != nil {
@@ -281,7 +281,8 @@ func consoleMiddleware(log *slog.Logger, trusted []netip.Prefix) func(http.Handl
 		httpmw.Recover(log, httpmw.Problem),
 		httpmw.SecurityHeaders(httpmw.SecurityConfig{CSP: csp}),
 		httpmw.NoStore(api.Prefix+"/"),
-		httpmw.LimitBody(1<<20, httpmw.Problem),
+		// Uploads have their own limit (internal/api/limits.go).
+		api.LimitBodies(1<<20),
 	)
 }
 

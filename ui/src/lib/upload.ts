@@ -1,4 +1,4 @@
-import { API_PREFIX } from '@/api/session'
+import { API_PREFIX, CSRF_HEADER, csrfToken } from '@/api/session'
 import type { Schemas } from '@/api/client'
 
 export type Attachment = Schemas['Attachment']
@@ -27,6 +27,9 @@ export function uploadFile(operator: string, file: File, source: string, onProgr
   const xhr = new XMLHttpRequest()
   const done = new Promise<Attachment>((resolve, reject) => {
     xhr.open('POST', `${API_PREFIX}/attachments/${encodeURIComponent(operator)}?source=${encodeURIComponent(source)}`)
+    // Outside the API client, so its CSRF header is set here: sign-in refuses an upload without it.
+    const csrf = csrfToken()
+    if (csrf) xhr.setRequestHeader(CSRF_HEADER, csrf)
     xhr.responseType = 'json'
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total)
     xhr.onload = () => {

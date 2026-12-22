@@ -278,6 +278,15 @@ func rescueText(why string) string {
 	return fmt.Sprintf("Your last turn %s. The operator asked for this and has heard nothing back.", why)
 }
 
+// givenAgain says the rescue turn has the words of the turn that failed. s.mu
+// is held.
+func (ss *session) givenAgain() string {
+	if !slices.ContainsFunc(ss.unseen, func(w Wake) bool { return w.heard }) {
+		return ""
+	}
+	return "\n\nWhat the operator wrote in that turn is given again here, in the wakes marked again. Check what was already done before you repeat it."
+}
+
 // rescueWake asks the advisor about a session that needs rescuing and
 // wakes it with the advice.
 func (s *Supervisor) rescueWake(ss *session, why string) {
@@ -294,6 +303,7 @@ func (s *Supervisor) rescueWake(ss *session, why string) {
 	text += "\n\n" + rescueAsk
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	text += ss.givenAgain()
 	ss.rescue = ""
 	s.emit(ss, "brain.advice", data)
 	// Once closed it starts no turn, but is saved and comes after the restart.
