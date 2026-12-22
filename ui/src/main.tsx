@@ -23,7 +23,7 @@ installChunkReload()
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <MantineProvider theme={theme} cssVariablesResolver={cssVariablesResolver} defaultColorScheme="dark">
-      <Notifications position="bottom-right" limit={4} />
+      <Notifications position="bottom-right" limit={4} allowDragDismiss={false} allowScrollDismiss={false} pauseResetOnHover="notification" />
       <QueryClientProvider client={queryClient}>
         <RouterProvider router={router} />
         <Suspense fallback={null}>

@@ -557,7 +557,7 @@ func SetContainerOwner(id string) {
 	owner.Unlock()
 	swept.Lock()
 	defer swept.Unlock()
-	swept.done = false
+	swept.done, swept.failed = false, time.Time{}
 }
 
 // unknownOwner labels the containers of a process that didn't name itself.
@@ -578,8 +578,8 @@ var staleTimeout = 30 * time.Second // a variable for the tests
 
 // RemoveStaleContainers removes the brain containers an earlier run of this
 // wisp (the same owner) left behind: a crash or a kill skips the removal on
-// shutdown. Call it at start, before any brain starts. It returns how many
-// it removed. It gives up after 30 s; the error then wraps
+// shutdown. This process's own are left alone. It returns how many it
+// removed. It gives up after 30 s; the error then wraps
 // context.DeadlineExceeded.
 func RemoveStaleContainers(ctx context.Context) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, staleTimeout)
@@ -593,11 +593,19 @@ func RemoveStaleContainers(ctx context.Context) (int, error) {
 		}
 		return out, err
 	}
-	out, err := docker("ps", "-aq", "--filter", "label="+ContainerLabel+"="+containerOwner())
+	out, err := docker("ps", "-a", "--filter", "label="+ContainerLabel+"="+containerOwner(),
+		"--format", `{{.ID}} {{.Label "`+startLabel+`"}}`)
 	if err != nil {
 		return 0, fmt.Errorf("list brain containers: %w", err)
 	}
-	ids := strings.Fields(string(out))
+	var ids []string
+	for line := range strings.Lines(string(out)) {
+		f := strings.Fields(line)
+		if len(f) == 0 || len(f) > 1 && strings.HasPrefix(f[1], processID+".") {
+			continue
+		}
+		ids = append(ids, f[0])
+	}
 	if len(ids) == 0 {
 		return 0, nil
 	}

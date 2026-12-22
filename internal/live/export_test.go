@@ -14,3 +14,7 @@ func (m *Manager) Gen() context.Context {
 	defer m.mu.Unlock()
 	return m.gen
 }
+
+// OnSetupLoaded runs f in Start once the setup is loaded and before there is
+// anything a change could rebuild.
+func (m *Manager) OnSetupLoaded(f func()) { m.loaded = f }

@@ -217,7 +217,7 @@ func telegramConfig(conn *store.DB, dataDir, libDir string, lookup assistant.Loo
 	}
 	return telegram.ServiceConfig{DataDir: dataDir, LibDir: libDir, Lookup: lookup, Assistants: a, Voice: vh, Version: version, Log: log,
 		Settings: func(ctx context.Context) (telegram.Settings, error) {
-			d, err := setup.Load(ctx, conn)
+			d, err := telegramLoad(ctx, conn)
 			return d.Telegram, err
 		},
 		Seal: func(b []byte) ([]byte, error) { return kr.Seal(secrets.PurposeTelegram, aad, b) },
@@ -239,6 +239,14 @@ func (noAssistants) SetLive(context.Context, string, string, bool) (front.Output
 func (noAssistants) Greeted(context.Context, string, string, string) error { return nil }
 func (noAssistants) Greetings(string) []string                             { return nil }
 func (noAssistants) Emit(trace.Item)                                       {}
+
+// telegramLoad and the delays between the tries to start the gateway
+// (variables for the tests).
+var (
+	telegramLoad       = setup.Load
+	telegramRetryFirst = 3 * time.Second
+	telegramRetryMax   = time.Minute
+)
 
 // telegramParts are what startTelegram needs.
 type telegramParts struct {
@@ -298,11 +306,10 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 	done := make(chan struct{})
 	// A shutdown must not wait for an assistant that is starting.
 	context.AfterFunc(ctx, lm.Interrupt)
-	start := func() {
-		d, err := setup.Load(ctx, conn)
+	start := func() error {
+		d, err := telegramLoad(ctx, conn)
 		if err != nil {
-			log.Warn("telegram: load the setup", "err", err)
-			return
+			return fmt.Errorf("load the setup: %w", err)
 		}
 		if d.Telegram.Enabled {
 			if err := lm.Ensure(); err != nil {
@@ -310,18 +317,42 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 			}
 		}
 		if err := svc.Reload(ctx); err != nil {
-			log.Warn("telegram: start", "err", err)
+			return err
 		}
 		loaded.Store(true)
 		st := svc.Status()
 		log.Info("telegram", "state", st.State, "calls", st.Calls)
+		return nil
 	}
 	go func() {
 		defer close(done)
 		sub := bus.Subscribe(64)
 		defer sub.Close()
-		start()
 		var restart, changed <-chan time.Time
+		// A start that fails is tried again after growing delays; a change
+		// of the settings brings the next try forward.
+		delay := telegramRetryFirst
+		var warned time.Time
+		attempt := func() {
+			err := start()
+			if ctx.Err() != nil {
+				return
+			}
+			svc.SetStartError(err)
+			if err == nil {
+				delay, warned = telegramRetryFirst, time.Time{}
+				return
+			}
+			if time.Since(warned) >= 10*time.Minute {
+				warned = time.Now()
+				log.Warn("telegram: start; trying again", "err", err)
+			} else {
+				log.Debug("telegram: start; trying again", "err", err)
+			}
+			restart = time.After(delay)
+			delay = min(2*delay, telegramRetryMax)
+		}
+		attempt()
 		for {
 			select {
 			case <-ctx.Done():
@@ -344,7 +375,7 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 				svc.Changed(ctx)
 			case <-restart:
 				restart = nil
-				start()
+				attempt()
 			case <-changed:
 				changed = nil
 				lm.Changed(ctx)
@@ -383,6 +414,9 @@ func fallbacks(svc *telegram.Service, loaded *atomic.Bool, web *webchat.Gateway,
 // telegramCheck is the gateway's health check.
 func telegramCheck(svc *telegram.Service) health.Check {
 	return health.Check{Name: "telegram", Func: func(context.Context) error {
+		if err := svc.StartError(); err != nil {
+			return health.Degrade("not_started", err)
+		}
 		if err := svc.Healthy(); err != nil {
 			return health.Degrade(svc.Status().State, err)
 		}
@@ -402,8 +436,11 @@ func assistantsCheck(lm *live.Manager) health.Check {
 		failed := false
 		for _, id := range slices.Sorted(maps.Keys(all)) {
 			for _, why := range all[id] {
-				lines = append(lines, "operator "+id+": "+why)
 				failed = failed || strings.HasPrefix(why, "the assistant didn't start")
+				if id != "" { // "" is a start that didn't get to the operators
+					why = "operator " + id + ": " + why
+				}
+				lines = append(lines, why)
 			}
 		}
 		code := "mcp_missing"

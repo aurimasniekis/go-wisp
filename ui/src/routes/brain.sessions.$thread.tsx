@@ -59,7 +59,7 @@ function SessionPage() {
       <ErrorAlert error={q.error} />
       {q.isPending && <Skeleton h={400} />}
       {d && s && (
-        <Grid gutter="md">
+        <Grid gap="md">
           <Grid.Col span={{ base: 12, lg: 8 }}>
             <Stack gap="sm">
               <Card>
