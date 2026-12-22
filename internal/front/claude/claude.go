@@ -19,6 +19,7 @@ import (
 	"github.com/aurimasniekis/go-x/claude/settings"
 
 	"github.com/aurimasniekis/go-wisp/internal/claudeauth"
+	"github.com/aurimasniekis/go-wisp/internal/claudefail"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 )
 
@@ -52,6 +53,7 @@ type Session struct {
 	now      func() time.Time
 	id       string
 	lastCost float64
+	watch    claudefail.Watch
 }
 
 // ErrSessionChanged reports that the CLI switched sessions mid-run.
@@ -71,7 +73,7 @@ func Start(ctx context.Context, cfg Config, model, prompt string) (*Session, err
 	if cfg.Auth != nil {
 		var err error
 		if auth, err = cfg.Auth(); err != nil {
-			return nil, fmt.Errorf("claude: credential: %w", err)
+			return nil, &claudefail.Error{Cause: claudefail.SignIn, Err: fmt.Errorf("claude: credential: %w", err)}
 		}
 	}
 	dir, err := os.MkdirTemp("", "wisp-front-")
@@ -113,7 +115,8 @@ func (s *Session) Turn(ctx context.Context, text string) (front.Answer, error) {
 	if _, err := s.s.SendText(ctx, text); err != nil {
 		return front.Answer{}, fmt.Errorf("claude: send: %w", err)
 	}
-	a, cum, err := read(s.s.Turn(ctx), t0, s.now, s.lastCost)
+	s.watch.Begin()
+	a, cum, err := read(s.s.Turn(ctx), &s.watch, t0, s.now, s.lastCost)
 	if cum > 0 {
 		s.lastCost = cum
 	}
@@ -141,7 +144,7 @@ var firstWords = regexp.MustCompile(`^\s*<[a-z]+[^>]*[^/]>\s*\S|^\s*<[a-z]+[^>]*
 // read reads one turn's messages up to the result. It returns the
 // session's cumulative cost too: total_cost_usd counts the whole session,
 // so a turn's cost is the difference.
-func read(msgs func(func(headless.Message, error) bool), t0 time.Time, now func() time.Time, lastCost float64) (front.Answer, float64, error) {
+func read(msgs func(func(headless.Message, error) bool), watch *claudefail.Watch, t0 time.Time, now func() time.Time, lastCost float64) (front.Answer, float64, error) {
 	var a front.Answer
 	var cum float64
 	var texts []string
@@ -149,8 +152,9 @@ func read(msgs func(func(headless.Message, error) bool), t0 time.Time, now func(
 	for m, err := range msgs {
 		if err != nil {
 			a.Total = now().Sub(t0)
-			return a, cum, fmt.Errorf("claude: turn: %w", err)
+			return a, cum, watch.Fail(fmt.Errorf("claude: turn: %w", err))
 		}
+		watch.See(m)
 		switch m := m.(type) {
 		case *headless.SystemInit:
 			a.Model = m.Model
@@ -200,7 +204,7 @@ func read(msgs func(func(headless.Message, error) bool), t0 time.Time, now func(
 				a.Raw = strings.Join(texts, "\n")
 			}
 			if m.IsError {
-				return a, cum, fmt.Errorf("claude: turn: %w", m.Err())
+				return a, cum, watch.Fail(fmt.Errorf("claude: turn: %w", m.Err()))
 			}
 		}
 	}
