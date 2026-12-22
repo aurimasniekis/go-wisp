@@ -54,9 +54,41 @@ var (
 // is cut off.
 const startLabel = "wisp.brain.start"
 
+// swept says that what an earlier run left has been removed, before this
+// process started a container: after that it may have containers of its own.
+var swept struct {
+	sync.Mutex
+	done bool
+}
+
+// sweepStale removes what an earlier run of this wisp left, before the first
+// container this one starts: a wisp that came up while Docker was down
+// couldn't at its own start. It holds back every other start meanwhile, so
+// there is none of this process's to remove.
+func sweepStale(ctx context.Context, log *slog.Logger) {
+	if containerOwner() == unknownOwner {
+		return // nobody's: another process's may be running
+	}
+	swept.Lock()
+	defer swept.Unlock()
+	if swept.done {
+		return
+	}
+	n, err := RemoveStaleContainers(ctx)
+	switch {
+	case ctx.Err() != nil:
+		return // cut off: the next start does it
+	case err != nil:
+		log.Warn("brain: containers an earlier run left may remain", "err", err)
+	case n > 0:
+		log.Info("brain: removed containers an earlier run left", "count", n)
+	}
+	swept.done = true
+}
+
 // runContainer starts a brain container, once the daemon answers. The error
 // carries Docker's own message.
-func runContainer(ctx context.Context, image string, opts []hostexec.StartOption) (*hostexec.Host, error) {
+func runContainer(ctx context.Context, image string, opts []hostexec.StartOption, log *slog.Logger) (*hostexec.Host, error) {
 	pctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	probe := exec.CommandContext(pctx, "docker", "version", "--format", "{{.Server.Version}}")
@@ -70,6 +102,7 @@ func runContainer(ctx context.Context, image string, opts []hostexec.StartOption
 		}
 		return nil, fmt.Errorf("docker version: %w", err)
 	}
+	sweepStale(ctx, log)
 	rctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
 	id := rand.Text()

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -527,7 +528,7 @@ func startContainer(ctx context.Context, d setup.Data, lookup Lookup, check Secr
 		opts = append(opts, hostexec.WithVolume(volume+":/work"))
 	}
 	eng, err := newContainerEngine(ctx, log, func(ctx context.Context) (*hostexec.Host, error) {
-		return runContainer(ctx, st.Image, opts)
+		return runContainer(ctx, st.Image, opts, log)
 	}, func(host *hostexec.Host) brain.Engine {
 		return brainclaude.New(brainclaude.Config{Host: host, WorkRoot: "/work", Auth: auth, Profile: servers, MaxTurns: st.MaxTurns, Log: log})
 	})
@@ -551,27 +552,58 @@ var owner struct {
 // database's path, say. Call it once at start, before any brain starts.
 func SetContainerOwner(id string) {
 	owner.Lock()
-	defer owner.Unlock()
 	owner.id = id
+	owner.Unlock()
+	swept.Lock()
+	defer swept.Unlock()
+	swept.done = false
 }
+
+// unknownOwner labels the containers of a process that didn't name itself.
+const unknownOwner = "unknown"
 
 func containerOwner() string {
 	owner.Lock()
 	defer owner.Unlock()
 	if owner.id == "" {
-		return "unknown"
+		return unknownOwner
 	}
 	return owner.id
 }
 
+// staleTimeout bounds RemoveStaleContainers, so a docker that hangs doesn't
+// hold up the start.
+var staleTimeout = 30 * time.Second // a variable for the tests
+
 // RemoveStaleContainers removes the brain containers an earlier run of this
 // wisp (the same owner) left behind: a crash or a kill skips the removal on
 // shutdown. Call it at start, before any brain starts. It returns how many
-// it removed.
+// it removed. It gives up after 30 s; the error then wraps
+// context.DeadlineExceeded.
 func RemoveStaleContainers(ctx context.Context) (int, error) {
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, staleTimeout)
 	defer cancel()
-	return removeContainers(ctx, ContainerLabel+"="+containerOwner())
+	docker := func(args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, "docker", args...) //nolint:gosec // fixed program; the owner and the ids are arguments, no shell
+		cmd.WaitDelay = time.Second                        // a child of docker may keep the pipe open
+		out, err := cmd.Output()
+		if err != nil && ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return out, err
+	}
+	out, err := docker("ps", "-aq", "--filter", "label="+ContainerLabel+"="+containerOwner())
+	if err != nil {
+		return 0, fmt.Errorf("list brain containers: %w", err)
+	}
+	ids := strings.Fields(string(out))
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	if _, err := docker(append([]string{"rm", "-f"}, ids...)...); err != nil {
+		return 0, fmt.Errorf("remove brain containers: %w", err)
+	}
+	return len(ids), nil
 }
 
 // usableMCP returns the named MCP servers that can be given to a launch,
