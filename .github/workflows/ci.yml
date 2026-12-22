@@ -38,6 +38,9 @@ jobs:
         run: make race
       - name: Vulnerabilities
         run: make vuln
+      # Fails on a module without a licence file, before a release does.
+      - name: Third-party licences (Go)
+        run: make go-licenses
       - name: Static build
         run: make build
 

@@ -3,7 +3,8 @@ version: 2
 project_name: wisp
 
 # The binaries embed the web UI (-tags embedui), so it is built into ui/dist first, with the licence texts of
-# what it embeds. Needs Node and pnpm. The build runs third-party code, so it gets no release token.
+# what it embeds and of the Go modules it links. Needs Node and pnpm. The build runs third-party code, so it gets
+# no release token.
 before:
   hooks:
     - env -u GITHUB_TOKEN -u GH_TOKEN make ui third-party-licenses
@@ -36,7 +37,7 @@ archives:
       - README.md
       - CHANGELOG.md
       - SECURITY.md
-      - third_party_licenses/*
+      - third_party_licenses
 
 checksum:
   name_template: checksums.txt
