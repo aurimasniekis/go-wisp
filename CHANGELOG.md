@@ -6,6 +6,12 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-22
+
+The first release of Wisp, a self-hosted personal assistant: one persona that its operator talks to in the web console,
+on Telegram (text, voice notes and calls) and through an API. A Front talks, and a brain does the work. The desktop
+companion is not part of it yet.
+
 ### Added
 
 - Version tags publish both images without Claude Code to Docker Hub, `aurimasniekis/wisp` and
@@ -34,7 +40,6 @@ generated from Conventional Commits by the release workflow.
   `wisp serve` and `wisp chat` (`WISP_BRAIN_*`). The host's network is refused. A daemon without cgroups does not
   enforce the memory, CPU and process limits (docs/brain.md, "Sandbox"); `wisp serve` warns at start when it can't
   enforce the memory or process limit.
-
 - Limits on what runs at once, for hosts with little memory: `--brain-parallel-turns` (`WISP_BRAIN_PARALLEL_TURNS`,
   4 brain turns per operator) and `wisp serve --max-workers` (`WISP_MAX_WORKERS`, 4 workers over all operators); 0 is no
   limit. Turns above the limit wait in line, as `queued` sessions, also across a restart. A worker above it is refused
@@ -43,100 +48,6 @@ generated from Conventional Commits by the release workflow.
 - A worker's permission request no longer runs out while its session waits for a turn or handles it: the 10 minutes start
   after that, up to an hour after the request. The operator's words allow a request only when they were asked after the
   session heard of it.
-
-### Changed
-
-- The brain's image pins its base image and Claude Code (version and SHA-256) instead of installing the latest one.
-- Brain containers now start with limits by default (2 GB of memory without extra swap, 2 CPUs, 512 processes), with
-  all capabilities dropped and `no-new-privileges`. The network is Docker's default, as before.
-
-### Fixed
-
-- With Telegram disabled, a setup or secret change made before the assistants had been started crashed wisp.
-- An assistant that failed to start, because wisp came up before Docker or Docker hung, stayed stopped until the
-  setup changed or wisp restarted: no chat, reminder or routine ran. It is now tried again with growing delays (3 s
-  up to 1 minute), the docker commands of a container's start and removal have time limits, so shutdown no longer
-  hangs on them, and the error carries Docker's own message. Containers that a killed wisp left are now removed
-  also when Docker was down as wisp started again.
-- Setup changes in quick succession could start an operator's assistant twice and leave one, with its brain
-  container, running.
-- A reminder, a finished worker's report, an expired question or a routine run was lost when the brain failed to
-  start and nobody was waiting for an answer. Such starts are now tried again after 1, 5 and 15 minutes, across
-  restarts; then one note says what was not done. Sessions that failed together, or that a restart wakes, start
-  5 s apart; after a restart the operator's own message doesn't wait behind them. A reopened session no longer keeps the failed outcome of its earlier run.
-- `wisp serve` never came up when Docker commands hung: removing an earlier run's brain containers now gives up
-  after 30 s with a warning.
-- A brain session whose process failed to start was dead for good: nobody was told, and later messages on its thread
-  were dropped. When the operator is waiting for an answer, it is now rescued once, then they are told the job
-  stopped, and a later message starts it again. A routine run that can't start ends, so failed runs don't pile up.
-  A brain container that was removed or has stopped is replaced without restarting wisp, and a conversation lost
-  with it is begun afresh, which the session is told.
-- Checking an MCP server while the periodic check was finishing could crash wisp.
-- The processes wisp starts (the Front, dreams and the stock-line writer, stdio MCP servers, the Docker CLI, the
-  workers' herdr core and terminals) no longer inherit `WISP_KEK_FILE` or `WISP_KEK`. A herdr core that an earlier
-  wisp left running (after a crash or a kill) still has them: stop it once after upgrading. A process running as
-  wisp's user can still read the key file.
-- A `${NAME}` reference no longer reads wisp's key-encryption key from the secrets folder: not by a name starting
-  `WISP_KEK`, nor, under any name, from the file `WISP_KEK_FILE` or the `--dev` key leads to, nor from a copy or a
-  renamed file (the key is recognised by its content, in environment variables too); the Secrets page does not list it
-  either. When the key file can't be read, every value that reads as a key is refused, with a warning. `wisp chat` without a key-encryption key now warns that stored secrets are not read.
-- The Front, the memory dreams and the voice page's stock-line writer use the configured
-  `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret (stored or a file), so it is enough for all of wisp, in a
-  container too. Developers who are logged in to Claude Code locally: a configured credential now takes effect for
-  these instead of that login, and an inherited `ANTHROPIC_AUTH_TOKEN` is removed from their environment.
-- A stored Claude Code credential that does not open is now an error where it is needed, instead of being replaced
-  by one from the environment or a local login. A stored `ANTHROPIC_API_KEY` that does not open no longer stops runs
-  that have a working `CLAUDE_CODE_OAUTH_TOKEN`, and a secret that could not be read (a database error) is no longer
-  reported as one that does not open.
-- A restart no longer sends a brain note that was withdrawn: when a session asks the advisor, the notes it wrote that turn are held back, but a restart counted them as unanswered and handed them to the Front (an old "I couldn't queue them" played after the remixes were queued).
-- Brain containers no longer pile up: wisp shuts down cleanly on SIGTERM too (it removed its containers only on Ctrl-C), and at start it removes the containers an earlier run of the same database left behind (a crash or a kill), found by their `wisp.brain.owner` label.
-- The brain sees the operator's own words with a task (`<said>` in the wake), not only the Front's rewording, which could lose a name: "check ilunch menu" became a task about lunch menus in general, not iLunch's.
-- Telegram: a text over Telegram's 4096-character limit is sent in pieces, cut at paragraph, line or word breaks, instead of being lost. A message TDLib accepted but then failed to send is logged and recorded as a `telegram.problem` ("not sent") instead of passing as sent.
-- A Pulse state that has ended (expired or cleared) is no longer active in the status rules when it keeps a value (`me.at_work` keeps `{"place": null}`, an iPhone driving state `{"driving": false}`): `state(name).active` is Pulse's own flag, not guessed from the value.
-- A live transcript's recorded time ran from when the call's recognizer opened (136 s by the end of a call), because ElevenLabs sends no speech-start event; it now runs from the first partial words, with the end-of-turn wait (`commit_ms`) recorded too.
-- The Pulse feed reads states with one plain consumer, left to expire, instead of an ordered one: every start used to try to delete consumers, which Pulse's credentials may not, and NATS logged a permission violation each time. NATS's asynchronous errors and the subscription's own trouble (missed heartbeats) now go to the log, labelled as such.
-- A brain tool call's output was cut at 4,000 characters when it was recorded, so a long result (a list of spaces) was no longer JSON and showed as one long line. Items now keep 64 KB of it, cut at a character's edge, and an output still cut short shows laid out as JSON with a note.
-- The brain session page and the conversation view were hard to read. A brain session on the conversation page now starts closed to its purpose, numbers and last word. A turn shows its envelope behind a toggle, each tool call on one line with its arguments, status and duration, and its result in a box. Events and turns are in time order, prose is no longer in mono, times are 24-hour, and the Steps table no longer wraps or cuts its columns (with gaps over a minute marked). Also fixed: a finished session showed as "running" when a turn recorded its end, the brain's own notes were blank, and every restart added a "restored" line to each finished session.
-- A brain session reopened by a later wake read as ended (and could be listed twice) on the Brain page: its end is now its latest one, unless a wake came after it.
-- The `data.disk` health check warned all the time on a big home disk: it now wants a flat 10 GB free instead of 5% of the disk.
-- "Send it as a voice note" was forgotten when the result came minutes later, and the voice note boiled a menu down to prices in 40 words. The Front now marks the task with the form (`<task as="voice">`); the job's notes come back marked and must go out in that form. Content the operator asked for is read whole on voice, by name, with the names (dishes, places) kept in their original language inside English sentences, and the default Telegram voice note allows 200 words.
-- Workers asked the operator about every tool call (a web search, each page fetched), and one started inside a project stopped at Claude Code's "Allow external CLAUDE.md file imports?" dialog. Workers now run in auto mode, where Claude Code's classifier allows what fits the job and only the rest is asked, and the CLAUDE.md files in the folders above a worker's are excluded.
-- A brain session that finished was saved as still running, so the next restart woke it again to redo its turn, at a full turn's cost. Its state is now saved when its run ends.
-- A restart no longer fills Conversations with empty brain conversations: restoring a saved session (and other brain bookkeeping) joins its thread's open conversation but starts none. A migration deletes the empty ones already made.
-- Pulse creds pasted into the Secrets page lost their line breaks, and the feed failed with "expected 3 chunks". Wisp now rebuilds the creds from their JWT and seed (line breaks lost or CRLF, or base64), and pasting text with line breaks into a secret's value keeps them.
-- A message or a brain note that wisp stopped before answering is answered after the restart, once its gateway is back, instead of being left unanswered.
-- A brain turn still running when wisp stopped could be saved as finished: the task was lost after the restart, with the operator told "I'll check" and nothing after. Such a turn now counts as cut, and its wakes, and the queued ones, come again after the restart.
-- The Brain page's sessions showed starting and ending times in 1970 ("58 years ago"): items keep milliseconds, and they were read as microseconds.
-- A `${WISP_KEK}` (or `${WISP_KEK_FILE}`) reference no longer reads wisp's key-encryption key from the environment.
-- The assistant knows the operator's services: brain turns name their MCP servers (`services`), and the Front gets
-  a `services` ability listing them, with an MCP server's new optional `summary`. Before, the Front said it couldn't
-  ask, and the brain searched the web for a service's name.
-- A setup change refused because something uses an MCP server that doesn't exist now says what uses it ("the brain
-  settings (mcp) use MCP server …: take it out there first"), once.
-- A brain MCP server that can't be set up (its secret not set, say) no longer stops the operator's whole live
-  assistant, and with it Telegram: the brain starts without that server, and a `brain.problem` item, the
-  Telegram page and the new `assistants` health check say why. Adding a missing secret now restarts the live
-  assistants.
-- Actions that ask for a recent sign-in outside the account pages (the Telegram login, managing accounts) sent
-  the browser to sign-in, which came straight back, instead of asking for the password: a step-up 401 was taken
-  for a lost session.
-- The conversations list could freeze the browser tab, on opening it or a conversation: tables queued a page
-  reset on every recomputed row model, which re-rendered them in a loop. Tables have no pages, so that's off.
-
-### Changed
-
-- The web chat is now a messenger on every page instead of a Chat page. A bubble at the bottom right counts new answers and opens a window there that resizes from its edges, fills the screen on a phone and remembers its size, operator and channel. An old `/chat` link opens it.
-- Workers always start in a fresh empty folder and clone or fetch what their job needs there. Repositories are gone: the brain settings' `workers.repos`, `start_worker`'s `repo` argument and a worker's `repo`. The brain had read `repo` as a GitHub repository, and the start was refused.
-- Worker terminals are 120×40 instead of 200×50. Older recordings keep their own size.
-- With workers, the brain coordinates: it calls the operator's services (MCP) itself and hands what they don't cover (web lookups, research, writing, code, files, commands) to a worker. Workers run on Opus 5.5 (`claude-opus-5-5`) unless the brain settings' `workers.model` names another.
-- Abilities are gone. The Front answers only what it knows from the conversation and hands the brain everything else in plain words: anything that needs a tool, a service, fresh information or an action, or that is hard or long. The brain decides how, with a worker for longer jobs, and every session gets every MCP server for the brain. The Front's prompt names those services. The Abilities page, the `ability` kind (and its Terralink type) and per-ability MCP narrowing are removed; a migration deletes stored abilities, and a setup file's `abilities` section is ignored. Before, the Front refused anything the abilities didn't list.
-- The Settings page shows one settings document per tab (the open one in the URL), and forms show their groups on tabs instead of one long column.
-- The Pulse feed follows Pulse over NATS with the operator's own Pulse client (`pulse: {url, creds, api, subject}`),
-  instead of polling its MCP server: events arrive live, state changes are verified with pulsed's signing keys, and
-  the feed starts from each state's latest change. The MCP server stays for lookups.
-
-### Added
-
 - Release binaries include the web UI, so `wisp serve` serves the console without `--ui-dir`. Release archives
   carry the licence texts of the UI's packages and fonts in `third_party_licenses/`.
 - Status expressions have `clock(t)`: a time in the operator's zone, for people ("09:23" today, "Thu 09:23" this week, the date before).
@@ -195,24 +106,25 @@ generated from Conventional Commits by the release workflow.
 - Files from Telegram ([docs/gateways.md](docs/gateways.md#files)): photos, documents, audio and video are kept
   as attachments and named in the message; the brain's `attachment` tool shows images and text files, and
   `start_worker` can give files to a worker. Served to the console, deleted with the conversations.
-- Live checks of every answer ([docs/front.md](docs/front.md)): the spike's style and leak checks, ported; style
+- Live checks of every answer ([docs/front.md](docs/front.md)): style and leak checks; style
   problems are recorded (`front.check`), leaks are sent back for another answer. `checks` in the front settings.
 - Front restarts ([docs/front.md](docs/front.md)): a turn whose session fails is retried once on a fresh session,
   and a session that compacts its context is replaced; the new one keeps the short ids and gets a recap of the
   conversation's last lines.
-- Web chat ([docs/gateways.md](docs/gateways.md#web-chat)): a Chat page that talks to an operator's live
-  assistant on `web_chat`, with answers and later notes streamed in; area `chat` for operators. The same
-  endpoints serve the `api` source for programs, with `wait` to get the answer in the response.
+- Web chat ([docs/gateways.md](docs/gateways.md#web-chat)): a messenger on every page that talks to an operator's live
+  assistant on `web_chat`, with answers and later notes streamed in; area `chat` for operators. A bubble at the bottom
+  right counts new answers and opens a window there that resizes from its edges, fills the screen on a phone and
+  remembers its size, operator and channel. An old `/chat` link opens it. The same endpoints serve the `api` source for
+  programs, with `wait` to get the answer in the response.
 - Worker takeover ([docs/brain.md](docs/brain.md#takeover)): an admin types into a live worker's terminal from its
   page; the brain stops typing and waking on its turns until it is handed back, then reads the screen and carries on.
 - Conversation retention ([docs/console.md](docs/console.md#conversations)): `keep` in the conversations settings
   deletes ended conversations (but not those with feedback) with their items every hour, and the finished
   workers of threads left empty, with their recordings and directories.
-- MCP servers per ability ([docs/brain.md](docs/brain.md#mcp-servers)): an ability's `mcp` list narrows the
-  brain's servers for sessions started for it; the others are denied on the launch.
-- The Pulse feed ([docs/brain.md](docs/brain.md#pulse)): an operator's `pulse` section names an MCP server of the
-  setup; each live assistant polls its `list_states` and `search_events` and feeds the computed status and the
-  brain's subscriptions and watches. The Brain page shows each feed.
+- The Pulse feed ([docs/brain.md](docs/brain.md#pulse)): follows Pulse over NATS with the operator's own Pulse client
+  (`pulse: {url, creds, api, subject}`): events arrive live, state changes are verified with pulsed's signing keys, and
+  the feed starts from each state's latest change. Each live assistant feeds the computed status and the brain's
+  subscriptions and watches from it. The MCP server stays for lookups. The Brain page shows each feed.
 - The brain's stored state ([docs/brain.md](docs/brain.md#stored-state)): a live assistant's sessions, holds,
   open questions and conversations survive a restart (`brain_sessions`, and a `/work` Docker volume per
   operator); a session cut short or whose workers stopped is woken to say so.
@@ -234,8 +146,8 @@ generated from Conventional Commits by the release workflow.
   voice, models, fallback), a voice-line store that reuses every line said before (matched by its words and
   audio tags, several takes, categories, plays), stored audio (content-addressed under `<data>/audio`, served at
   `/api/v1/audio/{id}`), per-side health with a minute's back-off, system lines for when a side is down, and the
-  items `speech.heard`, `speech.spoken` and `speech.problem` in the turn's conversation. Only what she says is
-  stored. Providers plug in as go-x releases them (ElevenLabs, Deepgram, OpenAI-compatible are requested).
+  items `speech.heard`, `speech.spoken` and `speech.problem` in the turn's conversation. Only what the persona says is
+  stored. ElevenLabs and Deepgram are built in; OpenAI-compatible speech is not yet.
 - Playground voice: on speech sources the typed text stands for speech to text, and replies to spoken sources go
   through text to speech, with the audio to play under each reply.
 - Console: the Voice page (both sides' state, system lines, a test line, every stored line with its audio) and
@@ -247,33 +159,29 @@ generated from Conventional Commits by the release workflow.
 - Telegram's native libraries: pinned, SHA-256-checked TDLib 1.8.61 and NTgCalls 3.0.7, and their bindings over
   purego (`internal/telegram/{libs,td,ntg}`), with an ABI test against a C stand-in.
 - The Telegram gateway ([docs/gateways.md](docs/gateways.md)): live assistants per operator in `wisp serve`
-  (`internal/live`), and her Telegram user account (`internal/telegram`): operators' chat messages in and replies
-  out; calls from operators answered with live speech to text, spoken replies and talking over her; outgoing
+  (`internal/live`), and the persona's Telegram user account (`internal/telegram`): operators' chat messages in and replies
+  out; calls from operators answered with live speech to text, spoken replies and talking over the reply; outgoing
   calls with a ring timeout that falls back to the chat; the speech-down line and hang-up in calls; everyone else
   ignored and recorded. The login (phone, code, two-step password) is on the console's Telegram page, the API
   (`/api/v1/telegram`, area `telegram`, with step-up) and `wisp telegram login`; `wisp telegram libs
-  install|status` fetches the libraries. A `telegram` health check follows the account. Voice notes are answered
-  in the chat until go-x has an Ogg Opus codec.
+  install|status` fetches the libraries. A `telegram` health check follows the account.
 - Brain workers ([docs/brain.md](docs/brain.md#workers)): sessions start interactive Claude Code in recorded
-  200×50 terminals of an isolated herdr core (`internal/worker`, go-x `claude/interactive`), each in a fresh
-  clone or copy of a repository the brain settings name (`workers.repos` and `workers.allow`, read at each
-  start; `wisp serve --workers=false` turns them off). The tools
+  120×40 terminals of an isolated herdr core (`internal/worker`, go-x `claude/interactive`), each in a fresh empty
+  folder where it clones or fetches what its job needs (`workers.allow` in the brain settings, read at each start;
+  `wisp serve --workers=false` turns them off). The tools
   `start_worker`, `worker_status`, `worker_read`, `worker_send`, `decide_permission` and `worker_stop`; turns,
   dialogs, permission requests (relayed by `wisp hook`, denied when unanswered) and exits wake the session and
   are `brain.worker` items. Every terminal is recorded whole (go-x `term/recording`, 256 MiB cap) and served at
   `/api/v1/workers` (area `workers`): records, a live SSE stream and an asciicast v3 download. The console's
   Workers pages and conversations show the terminal with ghostty-web, live or replayed.
-
-- SSO sign-in configuration: `sso_provider` resources (OpenID Connect, client secrets as `${NAME}` secrets; one
-  provider until go-x `auth/webapi` sends each its own redirect URI) and the `sign_in` settings (JIT account
-  rules, SSO second factor), in setup files, the console (Access → SSO providers, Settings → Sign-in) and
-  Terralink. A change rebuilds sign-in in place; an unusable configuration leaves SSO off, reported by the
-  `signin.sso` health check.
-- Sign-in: console accounts with passwords, TOTP and recovery codes, browser sessions with CSRF protection and
-  step-up, and `wisp_at_…` API tokens per account (go-x `auth/webapi` and `auth/sqlstore`). Every API request needs
-  a session or a token, `--dev` included; `wisp account add` makes the first account, `/api/v1/accounts` manages
-  them, and Terralink takes account tokens. `WISP_API_TOKEN` and `--dev`'s no-token access are gone; `wisp serve`
-  needs a key-encryption key and takes `--public-url`.
+- SSO sign-in configuration: `sso_provider` resources (OpenID Connect, client secrets as `${NAME}` secrets) and the
+  `sign_in` settings (JIT account rules, SSO second factor), in setup files, the console (Access → SSO providers,
+  Settings → Sign-in) and Terralink. A change rebuilds sign-in in place; an unusable configuration leaves SSO off,
+  reported by the `signin.sso` health check.
+- Sign-in: console accounts with passwords, TOTP and recovery codes, browser sessions with CSRF protection and step-up,
+  and `wisp_at_…` API tokens per account (go-x `auth/webapi` and `auth/sqlstore`). Every API request needs a session or
+  a token, `--dev` included; `wisp account add` makes the first account, `/api/v1/accounts` manages them, and Terralink
+  takes account tokens. `wisp serve` needs a key-encryption key and takes `--public-url`.
 - Console sign-in: the sign-in page (password, authenticator or recovery code, SSO buttons), a session gate that
   returns to the page after sign-in, step-up for sensitive actions, and the account (password, authenticator app
   with QR code, sessions), API tokens and accounts pages. Deleting an account revokes its tokens; an account
@@ -290,7 +198,7 @@ generated from Conventional Commits by the release workflow.
   back to the Front, a turn's notes together. `wisp chat` runs both when the setup's `brain` section names a
   container image (`make brain-image`), with `/event`, `/state`, `/wake` and `/sessions` to drive the brain by
   hand.
-- The stored setup is configuration resources: one row per operator, persona, source, status field, ability,
+- The stored setup is configuration resources: one row per operator, persona, source, status field,
   phrase list, MCP server, routine and settings document, each with a revision. Every write is checked against
   the whole setup in its transaction and recorded in a go-x `changefeed`. The Front's and the brain's prompts are
   versioned like go-spaceman's (a draft, immutable published versions, rollback, diff); `wisp seed` and imports
@@ -304,12 +212,11 @@ generated from Conventional Commits by the release workflow.
   name the prompt version they ran with.
 - `wisp serve`: the console's API (`/api/v1`: configuration resources, prompts with drafts, publishing, rollback
   and diff, write-only secrets, conversations with their items, feedback, and the change feed at `/api/v1/watch`),
-  described in `api/openapi.json`, and the web UI. Clients send `WISP_API_TOKEN`; `--dev` lets this machine in
-  without one until sign-in arrives. `wisp feedback list|show|resolve|ack` reads operators' feedback back, with
+  described in `api/openapi.json`, and the web UI. `wisp feedback list|show|resolve|ack` reads operators' feedback back, with
   the conversation it is about, to improve the prompts.
-- The playground's server side: `wisp serve` runs an operator's assistant on demand for the playground page,
-  with or without the brain, streams every turn's deliveries and tasks to the page, and flags its conversations
-  as playground ones. `wisp chat` and the playground take secrets from the secrets store, then the environment.
+- The playground's server side: `wisp serve` runs an assistant per operator for the playground page, with or without the
+  brain, streams every turn's deliveries and tasks to the page, and flags its conversations as playground ones. `wisp
+  chat` and the playground take secrets from the secrets store, then the environment.
 - The Front starts its session when the assistant starts, and replaces a session idle for `session_idle` (30
   minutes by default) with a fresh, warm one, so a message never waits for the CLI to start.
 - `wisp serve` keeps a playground running for every operator, with one Front session until **Clear playground**,
@@ -323,23 +230,22 @@ generated from Conventional Commits by the release workflow.
 - The conversation page shows what the models were sent: the system prompt of each Front and brain session behind
   a toggle (the conversation API returns the Front sessions as `sessions`), with envelopes, outputs, tool calls and
   raw records highlighted by `@tanstack/highlight`.
-- The playground starts with the first message or call, records every input in its run so a page that comes back
-  shows the whole run, and edits the status as a JSON object.
+- The playground records every input in its run, so a page that comes back shows the whole run, and edits the status as
+  a JSON object.
 - Terraform through Terralink: `wisp serve --terralink` publishes the `wisp` Link, with a resource type per
   configuration kind (`id`, a JSON `document`, `position`, `revision`), prompts and write-only secrets, checked by
   the Terralink conformance suite. A resource's document must carry the resource's own id.
 - `operator.zone`: the operator's time zone; the Front and the brain show times in it.
-- The database is opened with go-x `sqlitedb` and migrated with go-x `sqlmigrate`. Databases made before this
-  change must be made again (`wisp seed`).
-- The setup's `mcp` section: the operator's MCP servers, with secrets referred to as `${NAME}` and taken from
-  wisp's environment, and per-server deny lists. `brain.mcp` names the servers brain sessions get; each launch
-  receives them through a go-x `claude/settings` profile, which now configures the whole brain launch (prompt,
-  skills, credential) in a config directory of its own.
-- The setup: sources, status, abilities, settings, the base personality, personas and operators as data, seeded
+- The database is opened with go-x `sqlitedb` and migrated with go-x `sqlmigrate`.
+- The setup's `mcp` section: the operator's MCP servers, with secrets referred to as `${NAME}` and taken from the
+  secrets store, a secrets folder or wisp's environment, and per-server deny lists. Each launch receives them through a
+  go-x `claude/settings` profile, which now configures the whole brain launch (prompt, skills, credential) in a config
+  directory of its own.
+- The setup: sources, status, settings, the base personality, personas and operators as data, seeded
   once from a YAML file into SQLite (`wisp seed`, `wisp import`; `wisp.setup.example.yaml`).
 - Persona bundles with a neutral default persona ([docs/personas.md](docs/personas.md)).
 - The console's web UI scaffold in `ui/`: React, Vite, TanStack Router and Query, and Mantine themed from go-orbit's
-  design tokens, with every console page as a placeholder. `make ui` builds it, and `-tags embedui` embeds it
+  design tokens. `make ui` builds it, and `-tags embedui` embeds it
   ([ui/README.md](ui/README.md)).
 - The console's pages: an overview; conversations with filters and a timeline nested by span (Front turns with
   what came in and what was delivered, brain sessions by thread with collapsible tool calls, the raw record on
@@ -348,5 +254,86 @@ generated from Conventional Commits by the release workflow.
   drafts, publishing, version history, diffs and roll back; write-only secrets; and the playground with one chat and a
   source switcher (unread counts on the others), status, calls and brain controls. The change feed keeps open pages current and drives the live badge.
 - `wisp chat` to talk to the Front from the terminal, and `wisp items` to print what it did.
-- Repository bootstrap: toolchains, conventions, CI, Dependabot and the tag-gated release configuration. No
-  product code yet.
+- Repository bootstrap: toolchains, conventions, CI, Dependabot and the tag-gated release configuration.
+
+### Changed
+
+- The brain's image pins its base image and Claude Code (version and SHA-256) instead of installing the latest one.
+- Brain containers now start with limits by default (2 GB of memory without extra swap, 2 CPUs, 512 processes), with
+  all capabilities dropped and `no-new-privileges`. The network is Docker's default, as before.
+- With workers, the brain coordinates: it calls the operator's services (MCP) itself and hands what they don't cover (web lookups, research, writing, code, files, commands) to a worker. Workers run on Opus 5.5 (`claude-opus-5-5`) unless the brain settings' `workers.model` names another.
+- Abilities are gone. The Front answers only what it knows from the conversation and hands the brain everything else in plain words: anything that needs a tool, a service, fresh information or an action, or that is hard or long. The brain decides how, with a worker for longer jobs, and every session gets every MCP server for the brain. The Front's prompt names those services. The Abilities page, the `ability` kind (and its Terralink type) and per-ability MCP narrowing are removed; a migration deletes stored abilities, and a setup file's `abilities` section is ignored. Before, the Front refused anything the abilities didn't list.
+- The Settings page shows one settings document per tab (the open one in the URL), and forms show their groups on tabs instead of one long column.
+
+### Fixed
+
+- With Telegram disabled, a setup or secret change made before the assistants had been started crashed wisp.
+- An assistant that failed to start, because wisp came up before Docker or Docker hung, stayed stopped until the
+  setup changed or wisp restarted: no chat, reminder or routine ran. It is now tried again with growing delays (3 s
+  up to 1 minute), the docker commands of a container's start and removal have time limits, so shutdown no longer
+  hangs on them, and the error carries Docker's own message. Containers that a killed wisp left are now removed
+  also when Docker was down as wisp started again.
+- Setup changes in quick succession could start an operator's assistant twice and leave one, with its brain
+  container, running.
+- A reminder, a finished worker's report, an expired question or a routine run was lost when the brain failed to
+  start and nobody was waiting for an answer. Such starts are now tried again after 1, 5 and 15 minutes, across
+  restarts; then one note says what was not done. Sessions that failed together, or that a restart wakes, start
+  5 s apart; after a restart the operator's own message doesn't wait behind them. A reopened session no longer keeps the failed outcome of its earlier run.
+- `wisp serve` never came up when Docker commands hung: removing an earlier run's brain containers now gives up
+  after 30 s with a warning.
+- A brain session whose process failed to start was dead for good: nobody was told, and later messages on its thread
+  were dropped. When the operator is waiting for an answer, it is now rescued once, then they are told the job
+  stopped, and a later message starts it again. A routine run that can't start ends, so failed runs don't pile up.
+  A brain container that was removed or has stopped is replaced without restarting wisp, and a conversation lost
+  with it is begun afresh, which the session is told.
+- Checking an MCP server while the periodic check was finishing could crash wisp.
+- The processes wisp starts (the Front, dreams and the stock-line writer, stdio MCP servers, the Docker CLI, the
+  workers' herdr core and terminals) no longer inherit `WISP_KEK_FILE` or `WISP_KEK`. A herdr core that an earlier
+  wisp left running (after a crash or a kill) still has them: stop it once after upgrading. A process running as
+  wisp's user can still read the key file.
+- A `${NAME}` reference no longer reads wisp's key-encryption key from the secrets folder: not by a name starting
+  `WISP_KEK`, nor, under any name, from the file `WISP_KEK_FILE` or the `--dev` key leads to, nor from a copy or a
+  renamed file (the key is recognised by its content, in environment variables too); the Secrets page does not list it
+  either. When the key file can't be read, every value that reads as a key is refused, with a warning. `wisp chat` without a key-encryption key now warns that stored secrets are not read.
+- The Front, the memory dreams and the voice page's stock-line writer use the configured
+  `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret (stored or a file), so it is enough for all of wisp, in a
+  container too. Developers who are logged in to Claude Code locally: a configured credential now takes effect for
+  these instead of that login, and an inherited `ANTHROPIC_AUTH_TOKEN` is removed from their environment.
+- A stored Claude Code credential that does not open is now an error where it is needed, instead of being replaced
+  by one from the environment or a local login. A stored `ANTHROPIC_API_KEY` that does not open no longer stops runs
+  that have a working `CLAUDE_CODE_OAUTH_TOKEN`, and a secret that could not be read (a database error) is no longer
+  reported as one that does not open.
+- A restart no longer sends a brain note that was withdrawn: when a session asks the advisor, the notes it wrote that turn are held back, but a restart counted them as unanswered and handed them to the Front.
+- Brain containers no longer pile up: wisp shuts down cleanly on SIGTERM too (it removed its containers only on Ctrl-C), and at start it removes the containers an earlier run of the same database left behind (a crash or a kill), found by their `wisp.brain.owner` label.
+- The brain sees the operator's own words with a task (`<said>` in the wake), not only the Front's rewording, which could lose a name (a service's name read as an ordinary word).
+- Telegram: a text over Telegram's 4096-character limit is sent in pieces, cut at paragraph, line or word breaks, instead of being lost. A message TDLib accepted but then failed to send is logged and recorded as a `telegram.problem` ("not sent") instead of passing as sent.
+- A Pulse state that has ended (expired or cleared) is no longer active in the status rules when it keeps a value (`me.at_work` keeps `{"place": null}`, an iPhone driving state `{"driving": false}`): `state(name).active` is Pulse's own flag, not guessed from the value.
+- A live transcript's recorded time ran from when the call's recognizer opened (136 s by the end of a call), because ElevenLabs sends no speech-start event; it now runs from the first partial words, with the end-of-turn wait (`commit_ms`) recorded too.
+- The Pulse feed reads states with one plain consumer, left to expire, instead of an ordered one: every start used to try to delete consumers, which Pulse's credentials may not, and NATS logged a permission violation each time. NATS's asynchronous errors and the subscription's own trouble (missed heartbeats) now go to the log, labelled as such.
+- A brain tool call's output was cut at 4,000 characters when it was recorded, so a long result (a list of spaces) was no longer JSON and showed as one long line. Items now keep 64 KB of it, cut at a character's edge, and an output still cut short shows laid out as JSON with a note.
+- The brain session page and the conversation view were hard to read. A brain session on the conversation page now starts closed to its purpose, numbers and last word. A turn shows its envelope behind a toggle, each tool call on one line with its arguments, status and duration, and its result in a box. Events and turns are in time order, prose is no longer in mono, times are 24-hour, and the Steps table no longer wraps or cuts its columns (with gaps over a minute marked). Also fixed: a finished session showed as "running" when a turn recorded its end, the brain's own notes were blank, and every restart added a "restored" line to each finished session.
+- A brain session reopened by a later wake read as ended (and could be listed twice) on the Brain page: its end is now its latest one, unless a wake came after it.
+- The `data.disk` health check warned all the time on a big home disk: it now wants a flat 10 GB free instead of 5% of the disk.
+- "Send it as a voice note" was forgotten when the result came minutes later, and the voice note boiled a menu down to prices in 40 words. The Front now marks the task with the form (`<task as="voice">`); the job's notes come back marked and must go out in that form. Content the operator asked for is read whole on voice, by name, with the names (dishes, places) kept in their original language inside English sentences, and the default Telegram voice note allows 200 words.
+- Workers asked the operator about every tool call (a web search, each page fetched), and one started inside a project stopped at Claude Code's "Allow external CLAUDE.md file imports?" dialog. Workers now run in auto mode, where Claude Code's classifier allows what fits the job and only the rest is asked, and the CLAUDE.md files in the folders above a worker's are excluded.
+- A brain session that finished was saved as still running, so the next restart woke it again to redo its turn, at a full turn's cost. Its state is now saved when its run ends.
+- A restart no longer fills Conversations with empty brain conversations: restoring a saved session (and other brain bookkeeping) joins its thread's open conversation but starts none. A migration deletes the empty ones already made.
+- Pulse creds pasted into the Secrets page lost their line breaks, and the feed failed with "expected 3 chunks". Wisp now rebuilds the creds from their JWT and seed (line breaks lost or CRLF, or base64), and pasting text with line breaks into a secret's value keeps them.
+- A message or a brain note that wisp stopped before answering is answered after the restart, once its gateway is back, instead of being left unanswered.
+- A brain turn still running when wisp stopped could be saved as finished: the task was lost after the restart, with the operator told "I'll check" and nothing after. Such a turn now counts as cut, and its wakes, and the queued ones, come again after the restart.
+- The Brain page's sessions showed starting and ending times in 1970 ("58 years ago"): items keep milliseconds, and they were read as microseconds.
+- A `${WISP_KEK}` (or `${WISP_KEK_FILE}`) reference no longer reads wisp's key-encryption key from the environment.
+- The assistant knows the operator's services: brain turns name their MCP servers (`services`), and the Front's prompt
+  lists them, with an MCP server's new optional `summary`. Before, the Front said it couldn't
+  ask, and the brain searched the web for a service's name.
+- A setup change refused because something uses an MCP server that doesn't exist now says what uses it ("the brain
+  settings (mcp) use MCP server …: take it out there first"), once.
+- A brain MCP server that can't be set up (its secret not set, say) no longer stops the operator's whole live
+  assistant, and with it Telegram: the brain starts without that server, and a `brain.problem` item, the
+  Telegram page and the new `assistants` health check say why. Adding a missing secret now restarts the live
+  assistants.
+- Actions that ask for a recent sign-in outside the account pages (the Telegram login, managing accounts) sent
+  the browser to sign-in, which came straight back, instead of asking for the password: a step-up 401 was taken
+  for a lost session.
+- The conversations list could freeze the browser tab, on opening it or a conversation: tables queued a page
+  reset on every recomputed row model, which re-rendered them in a loop. Tables have no pages, so that's off.

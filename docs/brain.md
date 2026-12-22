@@ -350,7 +350,7 @@ The Front hands the brain a `front.Task`:
 - or an answer or a change for a job, with its `thread`.
 
 When the task answers the operator's message, it also carries `said`: the message word for word. The Front's text
-is its own words and can lose a name (lowercase "ilunch" read as lunch, not iLunch), so the wake shows both, the
+is its own words and can lose a name (a service's name read as an ordinary word), so the wake shows both, the
 operator's in `<said>`, and the prompt says names and details there win.
 
 ## Joining the Front

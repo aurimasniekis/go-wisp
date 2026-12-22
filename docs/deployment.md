@@ -187,11 +187,13 @@ After=wisp-firewall.service
 ```
 
 Run `systemctl daemon-reload && systemctl enable --now wisp-firewall`, and after a change to the file
-`systemctl reload wisp-firewall` (a restart or stop of the unit restarts or stops the daemon and wisp too).
+`systemctl reload wisp-firewall` (a restart or stop of the unit restarts or stops the daemon and wisp too). After a
+failed or stopped `wisp-firewall`, start it and then the daemon's user again with `systemctl start user@<uid>`.
 
 **A file that begins with `flush ruleset`**, as Debian's default `/etc/nftables.conf` does, deletes every table when
-`nftables.service` loads or reloads it: these, and the rules of the host's own Docker. Don't reload it on a running host;
-if you did, reload `wisp-firewall` and restart the host's Docker, if it has one.
+`nftables.service` loads or reloads it, and Debian's unit does the same when it is stopped: these, and the rules of the
+host's own Docker. Don't reload it on a running host; if you did, reload `wisp-firewall` and restart the host's Docker,
+if it has one.
 
 ## Images
 
@@ -514,10 +516,11 @@ From a Wisp that ran elsewhere. Read it to the end first.
 6. **Start with Telegram off.** Before the first start, do the same with `settings telegram`, setting `"enabled": false`.
    If memory is on, set `"enabled": false` in `settings memory` the same way: a dream can otherwise start by itself and
    call the model. Start wisp, sign in, and look at the conversations and the Health page. Signing in and opening the
-   console's pages, the chat page included, start no assistant. **Send no chat message** (web chat or API channel): the first one starts every
-   operator's assistant. Overdue reminders and timers then fire and cut jobs go on, against real services, and results
-   meant for Telegram don't reach you: they are only in the conversation's record and the log (`delivery failed`), and a
-   reminder that has fired isn't sent again. Leave the playground alone too: its brain uses your real MCP servers.
+   console's pages, the chat page included, start no assistant. **Send no chat message** (web chat or API channel): the
+   first one starts every operator's assistant. Overdue reminders and timers then fire and cut jobs go on, against real
+   services, and results meant for Telegram don't reach you: they are only in the conversation's record and the log
+   (`delivery failed`), and a reminder that has fired isn't sent again. Leave the playground alone too: its brain uses
+   your real MCP servers.
 7. **Then turn Telegram on**, in the console under Configuration > Settings > Telegram. If you turned memory off, turn
    it on first, on the same page's Memory tab. Turning Telegram on starts the assistants at once, with no message needed:
    what is overdue or cut runs now, and the Pulse feeds are read. A result that is ready before Telegram has connected can
