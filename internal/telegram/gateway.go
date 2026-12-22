@@ -163,6 +163,12 @@ func (g *Gateway) userID(operator string) (int64, bool) {
 	return id, ok
 }
 
+// Knows says the operator's account has been found, so they can be reached.
+func (g *Gateway) Knows(operator string) bool {
+	_, ok := g.userID(operator)
+	return ok
+}
+
 // inbox runs an operator's input in order, one at a time.
 func (g *Gateway) inbox(operator string, f func()) {
 	g.mu.Lock()

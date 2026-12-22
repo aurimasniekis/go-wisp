@@ -148,14 +148,16 @@ an item, which marks the session to save) and once more when wisp stops. Its con
 volume per operator (`wisp-brain-<operator>`), so the conversations survive as well. After a restart:
 
 - Sessions come back `idle`, `waiting` or `done` as they were; the next wake resumes the conversation.
-- Timers and question expiries that fell due while wisp was down fire at once; cron routines start from now
-  (missed runs are skipped).
+- Timers and question expiries that fell due while wisp was down fire at once when the assistant starts; cron
+  routines start from now (missed runs are skipped). With Telegram off, the assistants start at the first chat
+  message, so a due reminder waits until someone writes in the web chat.
 - Sessions with the operator's message to be given again start at once. The others with wakes to be given
   again start one at a time, 5 s apart, and a session that waits for a retry goes on waiting until its time.
 - A session whose turn was cut by the shutdown, or whose workers stopped with it, is woken (origin
   `restart`) to check what was done or start new workers. A turn counts as cut when it ended with an error
   after wisp began stopping, when it was still running after the 5 s wisp waits for it, or when the session
-  was saved active (wisp was killed). The cut turn's wakes and the ones still queued are saved and come again
+  was saved active (wisp was killed). A turn that ended well is over, even while its process is still closing, and
+  isn't given again. The cut turn's wakes and the ones still queued are saved and come again
   with the notice, under new ids (`data.again` names the first), so the task isn't lost and its reply still
   threads.
 - A task or wake that arrives while wisp is closing is saved with what waits and given after the restart. One

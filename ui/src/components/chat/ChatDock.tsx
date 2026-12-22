@@ -42,6 +42,8 @@ function useChat(operator: string | null, source: Source) {
   return { msgs, conn }
 }
 
+const channelName = (c: string) => c.charAt(0).toUpperCase() + c.slice(1)
+
 function Line({ m, operator, first }: { m: Message; operator: string; first: boolean }) {
   if (m.from === 'system') return <div className={classes.sys}>{m.text}</div>
   const mine = m.from === 'operator'
@@ -51,6 +53,7 @@ function Line({ m, operator, first }: { m: Message; operator: string; first: boo
         <div className={mine ? classes.me : classes.it}>
           <MessageFiles operator={operator} files={m.files} />
           {m.text && <Text size="sm" className={classes.text}>{m.text}</Text>}
+          {m.for && <Text size="xs" c="dimmed">Meant for {channelName(m.for)}</Text>}
         </div>
       </Tooltip>
     </div>

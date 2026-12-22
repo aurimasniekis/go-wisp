@@ -48,6 +48,9 @@ type Message struct {
 	Re string `json:"re,omitempty"`
 	// Source is the source a persona message was delivered on.
 	Source string `json:"source,omitempty"`
+	// For is the channel ("telegram") a message was meant for, when that had
+	// nothing to carry it and it came here instead.
+	For string `json:"for,omitempty"`
 	// Files are the files it carries (GET /attachments/{operator}/{id}).
 	Files []attachment.Attachment `json:"files,omitempty"`
 }
@@ -81,6 +84,12 @@ func (g *Gateway) Deliver(_ context.Context, op persona.Operator, d front.Delive
 	return nil
 }
 
+// Redirected adds a message meant for another channel, which was said at at.
+func (g *Gateway) Redirected(operator string, m Message, at time.Time) {
+	m.From, m.At = FromPersona, at.UTC()
+	g.add(operator, m)
+}
+
 // Said adds the operator's own message (written by the account by, with
 // the files it carries) and returns it; its ID is the Front message id.
 func (g *Gateway) Said(operator, by, text string, files []attachment.Attachment) Message {
@@ -97,7 +106,10 @@ func (g *Gateway) add(operator string, m Message) Message {
 	defer g.mu.Unlock()
 	l := g.log(operator)
 	l.seq++
-	m.Seq, m.At = l.seq, g.now().UTC()
+	m.Seq = l.seq
+	if m.At.IsZero() {
+		m.At = g.now().UTC()
+	}
 	if m.ID == "" {
 		m.ID = trace.NewID(m.At)
 	}

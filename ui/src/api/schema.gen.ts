@@ -2980,6 +2980,7 @@ export interface components {
             at: string;
             by?: string;
             files?: components["schemas"]["Attachment"][];
+            for?: string;
             from: string;
             id: string;
             kind?: string;
