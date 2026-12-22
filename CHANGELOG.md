@@ -8,6 +8,8 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- A message to a brain session while Wisp shut down could empty what the session had waiting, so the work was
+  lost over the restart.
 - The "Confirm it's you" dialog opens above the dialog or drawer that asked for it, so its password field is no longer hidden.
 
 ## [0.1.0] - 2026-12-22
