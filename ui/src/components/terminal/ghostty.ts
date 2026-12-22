@@ -67,7 +67,7 @@ const MIN_FONT = 6
 const MAX_FONT = 13
 
 /**
- * Scales the font so the terminal's 200 columns fit the box's width. Below MIN_FONT the box scrolls sideways instead.
+ * Scales the font so the terminal's columns fit the box's width. Below MIN_FONT the box scrolls sideways instead.
  */
 export function fitFont(term: Terminal, box: HTMLElement) {
   const canvas = term.element?.querySelector('canvas')
