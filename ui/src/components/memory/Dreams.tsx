@@ -1,11 +1,12 @@
 import { Badge, Button, Card, Code, Collapse, Grid, Group, Skeleton, Stack, Table, Text, Textarea, Title, UnstyledButton } from '@mantine/core'
 import { IconCheck, IconChevronDown, IconChevronRight, IconMessage, IconX } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { api, unwrap, type Schemas } from '@/api/client'
 import { AnchorLink } from '@/components/AnchorLink'
 import { CodeView } from '@/components/CodeView'
 import { ErrorAlert } from '@/components/ErrorAlert'
+import { SaveLock } from '@/components/SaveLock'
 import { fmtCost, fmtDateTime } from '@/lib/format'
 import { dreamKey, dreamsKey, memoryKey } from './keys'
 import classes from './Memory.module.css'
@@ -74,9 +75,11 @@ function DreamDetail({ operator, id }: { operator: string; id: string }) {
     queryKey: dreamKey(operator, id),
     queryFn: async ({ signal }) => unwrap(await api.GET('/memory/{operator}/dreams/{id}', { params: { path: { operator, id } }, signal })),
   })
+  const reviewKey = [useId()]
   const review = useMutation({
-    mutationFn: async (verdict: 'accept' | 'reject' | 'comment') =>
-      unwrap(await api.POST('/memory/{operator}/dreams/{id}/{verdict}', { params: { path: { operator, id, verdict } }, body: { text: text.trim() || undefined } })),
+    mutationKey: reviewKey,
+    mutationFn: async ({ verdict, text }: { verdict: 'accept' | 'reject' | 'comment'; text?: string }) =>
+      unwrap(await api.POST('/memory/{operator}/dreams/{id}/{verdict}', { params: { path: { operator, id, verdict } }, body: { text } })),
     onSuccess: () => setText(''),
     onSettled: () => qc.invalidateQueries({ queryKey: memoryKey(operator) }),
   })
@@ -84,6 +87,7 @@ function DreamDetail({ operator, id }: { operator: string; id: string }) {
   const d = dream.data
   if (!d) return <Skeleton h={240} />
   const evidence = new Map(d.learned.map((e) => [e.id, e]))
+  const send = (verdict: 'accept' | 'reject' | 'comment') => review.mutate({ verdict, text: text.trim() || undefined })
   return (
     <Stack gap="md">
       <Card withBorder padding="md">
@@ -105,15 +109,17 @@ function DreamDetail({ operator, id }: { operator: string; id: string }) {
                 ? 'Some changes were refused, so this dream waits for you: accept to merge the changes below, or reject it. What you write is read by later dreams.'
                 : 'This dream waits for review: accept to merge the changes below, or reject it. What you write is read by later dreams.'}
             </Text>
-            <Textarea placeholder="Optional: why, or what to do differently next time" value={text} onChange={(e) => setText(e.currentTarget.value)} autosize minRows={2} />
-            <Group gap="xs">
-              <Button size="xs" color="teal" leftSection={<IconCheck size={14} />} loading={review.isPending && review.variables === 'accept'}
-                disabled={d.accepted.length === 0} onClick={() => review.mutate('accept')}>Accept {d.accepted.length} change{d.accepted.length === 1 ? '' : 's'}</Button>
-              <Button size="xs" color="red" variant="light" leftSection={<IconX size={14} />} loading={review.isPending && review.variables === 'reject'}
-                onClick={() => review.mutate('reject')}>Reject</Button>
-              <Button size="xs" variant="default" leftSection={<IconMessage size={14} />} loading={review.isPending && review.variables === 'comment'}
-                disabled={!text.trim()} onClick={() => review.mutate('comment')}>Comment</Button>
-            </Group>
+            <SaveLock save={review} mutationKey={reviewKey} gap="xs">
+              <Textarea placeholder="Optional: why, or what to do differently next time" value={text} onChange={(e) => setText(e.currentTarget.value)} autosize minRows={2} />
+              <Group gap="xs">
+                <Button size="xs" color="teal" leftSection={<IconCheck size={14} />} loading={review.isPending && review.variables?.verdict === 'accept'}
+                  disabled={d.accepted.length === 0} onClick={() => send('accept')}>Accept {d.accepted.length} change{d.accepted.length === 1 ? '' : 's'}</Button>
+                <Button size="xs" color="red" variant="light" leftSection={<IconX size={14} />} loading={review.isPending && review.variables?.verdict === 'reject'}
+                  onClick={() => send('reject')}>Reject</Button>
+                <Button size="xs" variant="default" leftSection={<IconMessage size={14} />} loading={review.isPending && review.variables?.verdict === 'comment'}
+                  disabled={!text.trim()} onClick={() => send('comment')}>Comment</Button>
+              </Group>
+            </SaveLock>
             <ErrorAlert error={review.error} />
           </Stack>
         )}

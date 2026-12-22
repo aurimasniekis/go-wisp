@@ -2,7 +2,7 @@ import { ActionIcon, Alert, Badge, Button, CloseButton, FileButton, Group, Loade
 import { IconFileUpload, IconKey, IconLock, IconPencil, IconPlus, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { api, check, ifMatch, unwrap, type Secret } from '@/api/client'
 import { keys } from '@/api/keys'
 import { useSecrets, useSystem } from '@/api/queries'
@@ -11,6 +11,7 @@ import { DataTable, type ColumnDef } from '@/components/DataTable'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
 import { ProblemAlert } from '@/components/ProblemAlert'
+import { SaveLock, useDropWaiting } from '@/components/SaveLock'
 import { fmtAgo, fmtDateTime } from '@/lib/format'
 import { notifyOk } from '@/lib/notify'
 
@@ -117,7 +118,10 @@ function SecretDialog({ dialog, onClose }: { dialog: Exclude<Dialog, { mode: 'de
   const nameError = name && !SECRET_NAME.test(name) ? 'An environment variable name: letters, digits and _' : undefined
 
   // The form is passed with the submit: mutationFn is replaced only in an effect, after a file's value shows.
+  const saveKey = [useId()]
+  const dropWaiting = useDropWaiting(saveKey)
   const save = useMutation({
+    mutationKey: saveKey,
     // The variables hold the value, so the mutation cache drops them soon after the dialog is gone (the default is 5 minutes).
     gcTime: 1_000,
     mutationFn: async ({ name, description, value }: { name: string; description: string; value: string }) => {
@@ -132,10 +136,10 @@ function SecretDialog({ dialog, onClose }: { dialog: Exclude<Dialog, { mode: 'de
       setValue('')
       notifyOk(editing ? (value ? `Rotated ${s.name} to v${s.version}` : `Saved ${s.name}`) : `Created ${s.name}`)
       void qc.invalidateQueries({ queryKey: keys.secrets })
-      onClose()
     },
   })
   const close = () => {
+    dropWaiting()
     forget()
     onClose()
   }
@@ -143,56 +147,58 @@ function SecretDialog({ dialog, onClose }: { dialog: Exclude<Dialog, { mode: 'de
 
   return (
     <Modal opened={dialog !== null} onClose={close} title={editing ? <>Secret <Text span className="mono" fw={600}>{editing.name}</Text></> : 'New secret'}>
-      <form onSubmit={(e) => { e.preventDefault(); if (ok) save.mutate({ name, description, value }) }}>
+      <form onSubmit={(e) => { e.preventDefault(); if (ok) save.mutate({ name, description, value }, { onSuccess: onClose }) }}>
         <Stack gap="sm">
-          {!editing && (
-            <TextInput label="Name" required className="mono" value={name} error={nameError} autoFocus autoComplete="off"
-              description="Refer to it as ${NAME} in an MCP server's definition." onChange={(e) => setName(e.currentTarget.value)} />
-          )}
-          <TextInput label="Description" value={description} maxLength={500} onChange={(e) => setDescription(e.currentTarget.value)} />
-          {reading ? (
-            <Stack gap={2}>
-              <Text size="sm" fw={500}>{editing ? 'New value' : 'Value'}</Text>
-              <Group gap="xs" wrap="nowrap" role="status">
-                <Loader size={14} />
-                <Text size="sm">Reading {reading}…</Text>
-              </Group>
-            </Stack>
-          ) : file ? (
-            <Stack gap={2}>
-              <Text size="sm" fw={500}>{editing ? 'New value' : 'Value'}</Text>
-              <Group gap="xs" wrap="nowrap">
-                <IconFileUpload size={14} />
-                <Text size="sm" style={{ flex: 1 }}>From {file}: {value.length} characters, {value.split('\n').length} lines</Text>
-                <CloseButton size="sm" aria-label="Clear the value" onClick={forget} />
-              </Group>
-              <Text size="xs" c="dimmed">Kept exactly as the file has it. Sealed on the server and never shown again.</Text>
-            </Stack>
-          ) : (
-            <Stack gap={4}>
-              <PasswordInput label={editing ? 'New value' : 'Value'} required={!editing} value={value} leftSection={<IconKey size={14} />}
-                autoComplete="new-password" spellCheck={false} onChange={(e) => setValue(e.currentTarget.value)}
-                onPaste={(e) => {
-                  // A one-line field drops line breaks, which a .creds or a key needs: keep the text as pasted.
-                  const text = e.clipboardData.getData('text')
-                  if (text.includes('\n')) {
-                    e.preventDefault()
-                    setReadError(null)
-                    setValue(text)
-                    setFile('the clipboard')
-                  }
-                }} />
-              {readError && <Text size="xs" c="urgent.5" role="alert">{readError}</Text>}
-              <Group gap="xs" justify="space-between" align="flex-start" wrap="nowrap">
-                <Text size="xs" c="dimmed">
-                  {editing ? `Leave empty to keep version ${editing.version}; a new value rotates it.` : 'Sealed on the server and never shown again.'}
-                </Text>
-                <FileButton onChange={(f) => void load(f)}>
-                  {(props) => <Button {...props} variant="subtle" size="compact-xs" leftSection={<IconFileUpload size={12} />} style={{ flexShrink: 0 }}>Load from file</Button>}
-                </FileButton>
-              </Group>
-            </Stack>
-          )}
+          <SaveLock save={save} mutationKey={saveKey}>
+            {!editing && (
+              <TextInput label="Name" required className="mono" value={name} error={nameError} autoFocus autoComplete="off"
+                description="Refer to it as ${NAME} in an MCP server's definition." onChange={(e) => setName(e.currentTarget.value)} />
+            )}
+            <TextInput label="Description" value={description} maxLength={500} onChange={(e) => setDescription(e.currentTarget.value)} />
+            {reading ? (
+              <Stack gap={2}>
+                <Text size="sm" fw={500}>{editing ? 'New value' : 'Value'}</Text>
+                <Group gap="xs" wrap="nowrap" role="status">
+                  <Loader size={14} />
+                  <Text size="sm">Reading {reading}…</Text>
+                </Group>
+              </Stack>
+            ) : file ? (
+              <Stack gap={2}>
+                <Text size="sm" fw={500}>{editing ? 'New value' : 'Value'}</Text>
+                <Group gap="xs" wrap="nowrap">
+                  <IconFileUpload size={14} />
+                  <Text size="sm" style={{ flex: 1 }}>From {file}: {value.length} characters, {value.split('\n').length} lines</Text>
+                  <CloseButton size="sm" aria-label="Clear the value" onClick={forget} />
+                </Group>
+                <Text size="xs" c="dimmed">Kept exactly as the file has it. Sealed on the server and never shown again.</Text>
+              </Stack>
+            ) : (
+              <Stack gap={4}>
+                <PasswordInput label={editing ? 'New value' : 'Value'} required={!editing} value={value} leftSection={<IconKey size={14} />}
+                  autoComplete="new-password" spellCheck={false} onChange={(e) => setValue(e.currentTarget.value)}
+                  onPaste={(e) => {
+                    // A one-line field drops line breaks, which a .creds or a key needs: keep the text as pasted.
+                    const text = e.clipboardData.getData('text')
+                    if (text.includes('\n')) {
+                      e.preventDefault()
+                      setReadError(null)
+                      setValue(text)
+                      setFile('the clipboard')
+                    }
+                  }} />
+                {readError && <Text size="xs" c="urgent.5" role="alert">{readError}</Text>}
+                <Group gap="xs" justify="space-between" align="flex-start" wrap="nowrap">
+                  <Text size="xs" c="dimmed">
+                    {editing ? `Leave empty to keep version ${editing.version}; a new value rotates it.` : 'Sealed on the server and never shown again.'}
+                  </Text>
+                  <FileButton onChange={(f) => void load(f)}>
+                    {(props) => <Button {...props} variant="subtle" size="compact-xs" leftSection={<IconFileUpload size={12} />} style={{ flexShrink: 0 }}>Load from file</Button>}
+                  </FileButton>
+                </Group>
+              </Stack>
+            )}
+          </SaveLock>
           <ProblemAlert error={save.error} onReload={editing ? close : undefined} />
           <Group justify="flex-end" gap="xs">
             <Button variant="default" onClick={close}>Cancel</Button>
@@ -211,12 +217,11 @@ function DeleteSecret({ secret, onClose }: { secret: Secret; onClose: () => void
     onSuccess: () => {
       notifyOk(`Deleted ${secret.name}`)
       void qc.invalidateQueries({ queryKey: keys.secrets })
-      onClose()
     },
   })
   return (
     <ConfirmModal opened onClose={onClose} title={<>Delete <Text span className="mono" fw={600}>{secret.name}</Text>?</>} confirmLabel="Delete" color="urgent"
-      loading={del.isPending} onConfirm={() => del.mutate()}>
+      loading={del.isPending} onConfirm={() => del.mutate(undefined, { onSuccess: onClose })}>
       <Text size="sm">Anything that refers to ${'{'}{secret.name}{'}'} will look for it in the process environment instead, and stop if it is not there.</Text>
       <ProblemAlert error={del.error} />
     </ConfirmModal>

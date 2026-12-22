@@ -2,13 +2,14 @@ import { ActionIcon, Alert, Badge, Button, Card, Group, NumberInput, Select, Sim
 import { IconMicrophone, IconSparkles, IconTrash, IconVolume } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, Link } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { api, check, unwrap, type Schemas } from '@/api/client'
 import { AudioClip } from '@/components/AudioClip'
 import { ConfirmModal } from '@/components/ConfirmModal'
 import { DataTable, type ColumnDef } from '@/components/DataTable'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
+import { SaveLock } from '@/components/SaveLock'
 import { fmtAgo, fmtDateTime } from '@/lib/format'
 import { notifyOk } from '@/lib/notify'
 
@@ -65,11 +66,13 @@ function Voice() {
   const filtered = filter.q !== '' || filter.category !== '' || filter.voice !== '' || model !== ''
   const set = (patch: Partial<LineFilter>) => setFilter((f) => ({ ...f, ...patch }))
   const [text, setText] = useState('')
-  const [said, setSaid] = useState<{ audio: string; cached: boolean } | null>(null)
+  const [said, setSaid] = useState<{ audio: string; cached: boolean; text: string } | null>(null)
+  const speakKey = [useId()]
   const speak = useMutation({
-    mutationFn: async () => unwrap(await api.POST('/voice/speak', { body: { text } })),
-    onSuccess: (r) => {
-      setSaid({ audio: r.audio, cached: r.cached })
+    mutationKey: speakKey,
+    mutationFn: async (line: string) => unwrap(await api.POST('/voice/speak', { body: { text: line } })),
+    onSuccess: (r, line) => {
+      setSaid({ audio: r.audio, cached: r.cached, text: line })
       void qc.invalidateQueries({ queryKey: ['voice'] })
     },
   })
@@ -152,13 +155,15 @@ function Voice() {
           <StockLines all={all.data ?? []} categories={cats.data ?? []} onPick={(c) => set({ category: c })} />
           <Card p="sm">
             <Text fw={600} size="sm" mb="xs">Try a line</Text>
-            <Group align="flex-end">
-              <Textarea style={{ flex: 1 }} autosize minRows={1} maxRows={4} value={text} onChange={(e) => setText(e.currentTarget.value)}
-                placeholder="[laughs] The build is green." aria-label="Line to speak" />
-              <Button leftSection={<IconVolume size={14} />} disabled={!text.trim()} loading={speak.isPending} onClick={() => speak.mutate()}>Speak</Button>
-            </Group>
+            <SaveLock save={speak} mutationKey={speakKey}>
+              <Group align="flex-end">
+                <Textarea style={{ flex: 1 }} autosize minRows={1} maxRows={4} value={text} onChange={(e) => setText(e.currentTarget.value)}
+                  placeholder="[laughs] The build is green." aria-label="Line to speak" />
+                <Button leftSection={<IconVolume size={14} />} disabled={!text.trim()} loading={speak.isPending} onClick={() => speak.mutate(text)}>Speak</Button>
+              </Group>
+            </SaveLock>
             <ErrorAlert error={speak.error} />
-            {said && <Group gap="xs" mt="xs"><AudioClip id={said.audio} label={text} /><Badge variant="light">{said.cached ? 'stored line' : 'new'}</Badge></Group>}
+            {said && <Group gap="xs" mt="xs"><AudioClip id={said.audio} label={said.text} /><Badge variant="light">{said.cached ? 'stored line' : 'new'}</Badge></Group>}
           </Card>
         </Stack>
       )}

@@ -1,6 +1,7 @@
 import { QueryClient } from '@tanstack/react-query'
 import { createRouter } from '@tanstack/react-router'
 import { ApiError } from './api/client'
+import { watchOrphanedErrors } from './lib/orphaned'
 import { RouteError } from './components/RouteError'
 import { routeTree } from './routeTree.gen'
 
@@ -16,6 +17,7 @@ export const queryClient = new QueryClient({
     },
   },
 })
+watchOrphanedErrors(queryClient)
 
 export const routerOptions = { routeTree, defaultPreload: 'intent', defaultErrorComponent: RouteError } as const
 

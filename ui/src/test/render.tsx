@@ -4,12 +4,14 @@ import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/rea
 import { render } from '@testing-library/react'
 import { onTestFinished, vi } from 'vitest'
 import type { Me } from '@/api/auth'
+import { watchOrphanedErrors } from '@/lib/orphaned'
 import { routeTree } from '@/routeTree.gen'
 import { cssVariablesResolver, theme } from '@/theme/theme'
 
 /** Renders the app at `path` with a fresh cache. */
 export function renderAt(path: string) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  watchOrphanedErrors(queryClient)
   const router = createRouter({ routeTree, context: { queryClient }, history: createMemoryHistory({ initialEntries: [path] }) })
   render(
     <MantineProvider theme={theme} cssVariablesResolver={cssVariablesResolver} defaultColorScheme="dark">

@@ -1,10 +1,11 @@
 import { Badge, Button, Card, Code, Group, Stack, Text, TextInput, Title } from '@mantine/core'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { auth } from '@/api/auth'
 import { useMe } from '@/api/queries'
 import { ConfirmModal } from '@/components/ConfirmModal'
 import { ProblemAlert } from '@/components/ProblemAlert'
+import { SaveLock, useDropWaiting } from '@/components/SaveLock'
 import { notifyOk } from '@/lib/notify'
 import { withStepUp } from '@/lib/stepUp'
 import { QrCode } from './QrCode'
@@ -24,8 +25,11 @@ export function TwoFactorCard() {
   const refresh = () => qc.invalidateQueries({ queryKey: ['me'] })
 
   const enroll = useMutation({ mutationFn: () => withStepUp(() => auth.enroll()), onSuccess: (e) => { setEnrollment(e); setCode('') } })
+  const confirmKey = [useId()]
+  const dropWaiting = useDropWaiting(confirmKey)
   const confirm = useMutation({
-    mutationFn: () => withStepUp(() => auth.confirm(code.trim())),
+    mutationKey: confirmKey,
+    mutationFn: (entered: string) => withStepUp(() => auth.confirm(entered)),
     onSuccess: (c) => {
       setEnrollment(null)
       setCodes(c.recovery_codes)
@@ -61,17 +65,19 @@ export function TwoFactorCard() {
           <form
             onSubmit={(e) => {
               e.preventDefault()
-              confirm.mutate()
+              confirm.mutate(code.trim())
             }}
           >
             <Stack gap="sm">
               <Text size="sm">Scan this with your authenticator app, then enter the code it shows.</Text>
               <QrCode text={enrollment.otpauth_uri} label="QR code for the authenticator app" />
               <Text size="xs" c="dimmed">Or enter this key by hand: <Code>{enrollment.secret}</Code></Text>
-              <TextInput label="Code" autoComplete="one-time-code" inputMode="numeric" value={code} onChange={(e) => setCode(e.currentTarget.value)} maw={200} required />
+              <SaveLock save={confirm} mutationKey={confirmKey}>
+                <TextInput label="Code" autoComplete="one-time-code" inputMode="numeric" value={code} onChange={(e) => setCode(e.currentTarget.value)} maw={200} required />
+              </SaveLock>
               <Group gap="xs">
                 <Button type="submit" loading={confirm.isPending}>Turn on</Button>
-                <Button variant="default" onClick={() => setEnrollment(null)}>Cancel</Button>
+                <Button variant="default" onClick={() => { dropWaiting(); setEnrollment(null) }}>Cancel</Button>
               </Group>
             </Stack>
           </form>
