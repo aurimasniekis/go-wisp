@@ -1,5 +1,6 @@
 # Wisp's container image (docs/container.md), linux/amd64 only: the pinned TDLib and NTgCalls are checked there.
 #
+#   runtime      the Debian base of the two stages that run there
 #   web          the web UI (ui/dist) and the licences of what it embeds
 #   build        the wisp binary with the UI (-tags embedui), its modules' licences, and TDLib and NTgCalls
 #   third-party  herdr-core and the licences of everything in the image
@@ -11,13 +12,13 @@
 # build; Debian packages come at their current trixie versions. docs/dev/conventions.md ("Container images") says how
 # to update a pin. No secret belongs in a build argument: none is needed.
 
-ARG NODE_IMAGE=docker.io/library/node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6
-ARG GO_IMAGE=docker.io/library/golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50
+# Each image is named on a FROM line, not through ARG: Dependabot reads only those.
+
 # Debian 13: the pinned TDLib needs GLIBC_2.38.
-ARG RUNTIME_IMAGE=docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime
 
 # ---- Web UI ----
-FROM ${NODE_IMAGE} AS web
+FROM docker.io/library/node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS web
 ENV CI=true COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 WORKDIR /src/ui
 # pnpm's version is package.json's packageManager.
@@ -27,7 +28,7 @@ COPY ui/ ./
 RUN pnpm run build && node scripts/third-party-licences.mjs /out/npm.txt
 
 # ---- Binary and native libraries ----
-FROM ${GO_IMAGE} AS build
+FROM docker.io/library/golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS build
 ARG VERSION=dev
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
 WORKDIR /src
@@ -52,7 +53,7 @@ RUN set -eu; \
 RUN /out/wisp telegram libs install --lib-dir /out/lib && chmod 0755 /out/lib && chmod 0644 /out/lib/*
 
 # ---- herdr-core and notices ----
-FROM ${RUNTIME_IMAGE} AS third-party
+FROM runtime AS third-party
 ARG HERDR_CORE_VERSION=0.1.23
 ARG HERDR_CORE_SHA256=c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d
 # The archive wisp installs NTgCalls from, for the notices in it.
@@ -86,7 +87,7 @@ ADD --checksum=sha256:${CLAUDE_CODE_SHA256} \
   https://downloads.claude.ai/claude-code-releases/${CLAUDE_CODE_VERSION}/linux-x64/claude /claude
 
 # ---- Runtime without Claude Code ----
-FROM ${RUNTIME_IMAGE} AS wisp-base
+FROM runtime AS wisp-base
 ARG VERSION=dev
 # libc++, libunwind, OpenSSL and zlib: TDLib and NTgCalls. docker-cli: the brain's containers. git, curl: the workers;
 # curl: the health check. tini: PID 1, which reaps what the workers' herdr core leaves.
@@ -118,7 +119,7 @@ VOLUME ["/data"]
 EXPOSE 8740/tcp
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-  CMD ["curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8740/healthz"]
+  CMD ["curl", "--noproxy", "*", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8740/healthz"]
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/wisp"]
 CMD ["serve", "--addr", "0.0.0.0:8740"]
 

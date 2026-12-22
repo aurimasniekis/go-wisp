@@ -228,6 +228,9 @@ brain's sandbox (`make brain-image`). Both need BuildKit, Docker's default build
 
 - **Base images** are pinned by digest. `docker buildx imagetools inspect <image>:<tag>` prints the current one: take
   the index's `Digest:`.
+  Dependabot proposes new ones weekly, for `Dockerfile` and `docker/brain.Dockerfile`. It reads only an image written out
+  on a `FROM` line, so don't name one through `ARG`. Check that a new Node.js or Go version suits `.node-version` and
+  `go.mod`.
 - **Downloads** are pinned by version and SHA-256, and a mismatch fails the build. Change both together:
 
 | Download | Pinned in | SHA-256 from |
