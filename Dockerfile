@@ -24,12 +24,16 @@ ARG NTGCALLS_VERSION=3.0.7
 FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime
 
 # ---- Web UI ----
-FROM docker.io/library/node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS web
+FROM docker.io/library/node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS web
 ENV CI=true COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 WORKDIR /src/ui
-# pnpm's version is package.json's packageManager.
+# pnpm's version is package.json's packageManager. Node no longer ships corepack, which provides that pnpm.
+ARG COREPACK_VERSION=0.37.0
+ARG COREPACK_SHA256=6d6d915f2ff791d251248003ba839842735be525adec278f7058755c51f5ef60
+ADD --checksum=sha256:${COREPACK_SHA256} \
+  https://registry.npmjs.org/corepack/-/corepack-${COREPACK_VERSION}.tgz /tmp/corepack.tgz
 COPY ui/package.json ui/pnpm-lock.yaml ui/.npmrc ./
-RUN corepack enable && corepack install && pnpm install --frozen-lockfile
+RUN npm install -g /tmp/corepack.tgz && corepack enable && corepack install && pnpm install --frozen-lockfile
 COPY ui/ ./
 RUN pnpm run build && node scripts/third-party-licences.mjs /out/npm.txt
 

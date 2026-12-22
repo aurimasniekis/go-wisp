@@ -9,6 +9,7 @@ generated from Conventional Commits by the release workflow.
 ### Changed
 
 - The web UI is built on Mantine 9 and current dependencies; it looks and works as before.
+- The brain's image is on Alpine 3.25. Building the web UI needs Node 26.
 - An API error with status 413 has the problem code `too_large`; it was `request_entity_too_large`.
 
 ### Fixed

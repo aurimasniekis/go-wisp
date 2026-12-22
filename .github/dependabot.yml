@@ -18,6 +18,16 @@ updates:
       other:
         patterns: ["*"]
         exclude-patterns: ["golang.org/x/*", "github.com/aurimasniekis/go-x/*"]
+    ignore:
+      # These go-x modules store data: a new version changes the database schema, so it is updated together
+      # with a migration, by hand, not by Dependabot. auth/webapi is not in this list.
+      - dependency-name: "github.com/aurimasniekis/go-x/auditchain"
+      - dependency-name: "github.com/aurimasniekis/go-x/auth/sqlstore"
+      - dependency-name: "github.com/aurimasniekis/go-x/changefeed"
+      - dependency-name: "github.com/aurimasniekis/go-x/llm/dreamer"
+      - dependency-name: "github.com/aurimasniekis/go-x/llm/memory"
+      - dependency-name: "github.com/aurimasniekis/go-x/sqlkeystore"
+      - dependency-name: "github.com/aurimasniekis/go-x/sqlmigrate"
 
   - package-ecosystem: github-actions
     directory: "/"
@@ -70,3 +80,12 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+    ignore:
+      # TypeScript 7 does not export the JavaScript API that typescript-eslint and openapi-typescript use
+      # (typescript-eslint's peer range ends below 6.1.0): lint and API types would break. Drop this once both
+      # support it.
+      - dependency-name: typescript
+        versions: ["7.x"]
+      # The Node types follow the major that ui/.node-version pins: move them with it, by hand.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]

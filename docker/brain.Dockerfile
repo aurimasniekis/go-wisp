@@ -24,13 +24,13 @@ ADD --checksum=sha256:25faf184d030daada8f53e358b7d54f6b1f57a2e0937d8d7f1423c9213
 FROM claude-${TARGETARCH} AS claude
 
 # ---- The packages ----
-FROM docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS brain-packages
+FROM docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS brain-packages
 RUN apk add --no-cache bash ca-certificates curl git jq ripgrep libgcc libstdc++ \
  && adduser -D -s /bin/bash brain \
  && mkdir -p /work && chown brain:brain /work
 
 # ---- Their source and licence texts ----
-FROM docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS brain-fetch
+FROM docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS brain-fetch
 RUN apk add --no-cache abuild git libarchive-tools spdx-licenses-text
 COPY --from=brain-packages /lib/apk/db/installed /tmp/installed
 COPY --chmod=0755 sources/alpine.sh /usr/local/bin/alpine-sources
