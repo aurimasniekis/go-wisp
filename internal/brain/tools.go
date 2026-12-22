@@ -21,7 +21,7 @@ func (s *Supervisor) server(ss *session) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "brain", Version: "v0.1.0"}, nil)
 	t := &tools{s: s, ss: ss}
 	add(srv, "note", "Tell the operator something, through their assistant, who says it in their own words. kind: tell (news or a result), call (time-critical: ring them now), hold (keep it until they are free). Most event and state wakes need no note.", t.note)
-	add(srv, "ask", "Ask the operator one short question they can answer by voice. Only for a fact you cannot find or infer, never for permission. Give a default when there is a sensible one: if nobody answers in time you are woken to go with it. Then end your turn: the answer wakes you on this thread.", t.ask)
+	add(srv, "ask", "Ask the operator one short question they can answer by voice. Only for a fact you cannot find or infer, never for permission, except a worker's request: name it in permissions. Give a default when there is a sensible one: if nobody answers in time you are woken to go with it. Then end your turn: the answer wakes you on this thread.", t.ask)
 	add(srv, "subscribe", "Wake this session when a Pulse event matches subject (a NATS pattern such as evt.backup.*.failed or evt.home.>) and filter (data key=value pairs). repeat=false (the default) wakes once, then drops the subscription.", t.subscribe)
 	add(srv, "watch_state", "Wake this session when a Pulse state changes to match the condition. repeat=false (the default) wakes once.", t.watch)
 	add(srv, "wake_at", "Wake this session later: at a local time (2006-01-02 15:04), in_minutes, or on a cron schedule (5 fields, repeating). The note says what to do then. It wakes you, not the operator.", t.wakeAt)
@@ -149,6 +149,9 @@ type askIn struct {
 	Urgency     string `json:"urgency,omitempty" jsonschema:"low, normal (default) or high; it sets how long the question waits"`
 	Default     string `json:"default,omitempty" jsonschema:"what you will do if nobody answers in time; leave empty for anything irreversible"`
 	WaitMinutes int    `json:"wait_minutes,omitempty" jsonschema:"how long to wait, when the job has its own deadline; otherwise the urgency decides"`
+	// Permissions are the workers' requests the question is about, as
+	// "worker/request": the answer to it allows only these.
+	Permissions []string `json:"permissions,omitempty" jsonschema:"when you ask about a worker's permission request: the requests this question is about, as worker/request (w-.../p...). The answer allows only the ones named here"`
 }
 
 func (t *tools) ask(_ context.Context, in askIn) (any, error) {
@@ -169,20 +172,23 @@ func (t *tools) ask(_ context.Context, in askIn) (any, error) {
 		t.s.mu.Unlock()
 		return nil, t.refuse("ask", fmt.Errorf("already waiting for an answer to %q", q.Text))
 	}
-	t.ss.question = &Question{Text: n.Text, Urgency: n.Urgency, Default: n.Default, Asked: n.At, Expires: n.Expires, Note: n.ID}
-	for k, asked := range t.ss.perms {
-		if asked.IsZero() {
-			t.ss.perms[k] = n.At
-		}
+	if err := t.s.asks(t.ss, in.Permissions); err != nil {
+		t.s.mu.Unlock()
+		return nil, t.refuse("ask", err)
+	}
+	t.ss.question = &Question{Text: n.Text, Urgency: n.Urgency, Default: n.Default, Asked: n.At, Expires: n.Expires, Note: n.ID, Permissions: in.Permissions}
+	others := ""
+	if left := t.s.unasked(t.ss); len(left) > 0 {
+		others = fmt.Sprintf(" The answer allows no request this question does not name: ask about %s once it is closed.", names(left))
 	}
 	t.s.mu.Unlock()
 	t.send(n)
 	t.s.wakeRun()
 	by := n.Expires.In(t.s.cfg.Location).Format("Mon 15:04")
 	if n.Default != "" {
-		return fmt.Sprintf("Asked. End your turn now, with no other note: the answer wakes you on this thread. If nobody answers by %s, you are woken to go with your default (%s).", by, n.Default), nil
+		return fmt.Sprintf("Asked. End your turn now, with no other note: the answer wakes you on this thread. If nobody answers by %s, you are woken to go with your default (%s).%s", by, n.Default, others), nil
 	}
-	return fmt.Sprintf("Asked. End your turn now, with no other note: the answer wakes you on this thread. If nobody answers by %s, you are woken to drop what needed it.", by), nil
+	return fmt.Sprintf("Asked. End your turn now, with no other note: the answer wakes you on this thread. If nobody answers by %s, you are woken to drop what needed it.%s", by, others), nil
 }
 
 type subIn struct {

@@ -85,7 +85,7 @@ func (t *tools) startWorker(ctx context.Context, in startWorkerIn) (any, error) 
 		return nil, t.refuse("start_worker", err)
 	}
 	info, err := w.Start(ctx, worker.Spec{Operator: t.s.cfg.Operator, Thread: t.ss.thread, Goal: in.Goal, Files: files,
-		Busy: func() bool { return t.s.busy(t.ss) }})
+		Busy: func(worker, permission string) bool { return t.s.busy(t.ss, worker, permission) }})
 	if full := (*worker.FullError)(nil); errors.As(err, &full) {
 		return nil, t.refuse("start_worker", t.workersFull(full))
 	}
@@ -102,25 +102,20 @@ func (t *tools) startWorker(ctx context.Context, in startWorkerIn) (any, error) 
 		"next": "End your turn: you are woken when the worker ends a turn, waits on something or exits."}, nil
 }
 
-// busy reports whether ss has a turn that runs, waits in line or is to be
-// retried. A worker's permission request does not run out meanwhile: the
+// busy reports whether a worker's permission request is to wait: ss has a
+// turn that runs, waits in line or is to be retried, or a question open that
+// is not about the request. The request does not run out meanwhile: the
 // operator may not have been asked yet, or their answer waits for the turn.
-func (s *Supervisor) busy(ss *session) bool {
+func (s *Supervisor) busy(ss *session, id, permission string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !s.closed && !ss.finished && (ss.running || len(ss.queue) > 0 || len(ss.unseen) > 0)
-}
-
-// told notes that the session knows of a worker's permission request, so a
-// question it asks from now on may be about it. s.mu is held.
-func (ss *session) told(worker, permission string) {
-	if ss.perms == nil {
-		ss.perms = map[string]time.Time{}
+	if s.closed || ss.finished {
+		return false
 	}
-	k := worker + "/" + permission
-	if _, ok := ss.perms[k]; !ok {
-		ss.perms[k] = time.Time{}
+	if ss.running || len(ss.queue) > 0 || len(ss.unseen) > 0 {
+		return true
 	}
+	return ss.question != nil && !ss.perms[id+"/"+permission].asked
 }
 
 // workersFull says what a session can do when no worker may be added.
@@ -245,12 +240,10 @@ func (t *tools) decidePermission(_ context.Context, in decideIn) (any, error) {
 	}
 	if in.Allow {
 		t.s.mu.Lock()
-		answered, asked := t.ss.answered, t.ss.perms[in.Worker+"/"+in.Permission]
+		why := t.ss.notAnswered(in.Worker + "/" + in.Permission)
 		t.s.mu.Unlock()
-		// Words that came before the session asked about this request answer
-		// something else, however long either waited in line.
-		if asked.IsZero() || !answered.After(asked) {
-			return nil, t.refuse("decide_permission", errors.New("allow needs the operator's answer: ask them first (urgency high, no default), then decide when the answer wakes you"))
+		if why != "" {
+			return nil, t.refuse("decide_permission", errors.New("allow needs the operator's answer: "+why))
 		}
 	}
 	if err := w.Decide(in.Worker, in.Permission, in.Allow, in.Always); err != nil {
@@ -308,6 +301,9 @@ func (s *Supervisor) onWorker(ev worker.Event) {
 		data["permission"] = ev.Permission
 		if ev.Kind == worker.EventDecided {
 			data["allowed"] = ev.Allowed
+			if ev.Why != "" {
+				data["why"] = ev.Why
+			}
 		}
 	case worker.EventFinished:
 		data["reason"] = in.Reason
@@ -350,7 +346,19 @@ func (s *Supervisor) onWorker(ev worker.Event) {
 			text = fmt.Sprintf("Worker %s waits on a %s dialog. Read its screen (worker_read) and answer it with worker_send, or ask the operator.", in.ID, in.Blocked)
 		}
 	case worker.EventPermission:
-		text = fmt.Sprintf("Worker %s asks permission (request %s) for %s. Ask the operator in plain words what it wants to do and why (ask, urgency high, no default); when their answer wakes you, call decide_permission. No answer in time denies it.", in.ID, ev.Permission.ID, ev.Permission.Summary)
+		text = fmt.Sprintf("Worker %s asks permission (request %s) for %s. Ask the operator in plain words what it wants to do and why (%s); when their answer wakes you, call decide_permission. No answer in time denies it.", in.ID, ev.Permission.ID, ev.Permission.Summary, howToAsk(in.ID+"/"+ev.Permission.ID))
+	case worker.EventDecided:
+		// Only what nobody decided: the session hears why. A person at the
+		// terminal deals with a cut one, and the handback wakes the session.
+		if ev.Why == "" || ev.Cut && in.TakenBy != "" {
+			break
+		}
+		text = fmt.Sprintf("Worker %s's permission request %s (%s) was denied: %s. Nobody decided it, and an answer about it no longer counts.", in.ID, ev.Permission.ID, ev.Permission.Summary, ev.Why)
+		if ev.Cut {
+			text += " The worker may still be at its dialog, which can't be answered by typing, and hold its place: read its screen (worker_read), and if it waits there, stop it (worker_stop) and start another if the job is not done."
+		} else {
+			text += " The worker was told so and goes on without it: tell the operator if that matters to the job."
+		}
 	case worker.EventFinished:
 		text = fmt.Sprintf("Worker %s ended (%s). Check the result and tell the operator.", in.ID, in.Reason)
 	case worker.EventHandback:
@@ -376,6 +384,9 @@ func (s *Supervisor) onWorker(ev worker.Event) {
 			return // the session stopped it
 		}
 		delete(ss.workers, in.ID)
+	}
+	if ev.Kind == worker.EventDecided && !ss.workers[in.ID] {
+		return // the session is stopping it, which cuts its hook
 	}
 	if ev.Kind == worker.EventReport && text != "" {
 		if ss.reported == nil {

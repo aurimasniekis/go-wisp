@@ -210,13 +210,25 @@ func registerAccounts(a huma.API, d *Deps) {
 		Subject string `query:"subject" required:"true"`
 	}
 	huma.Register(a, sensitive(op("unlink-account-identity", http.MethodDelete, "/accounts/{id}/identities",
-		"Unlink an SSO identity from an account (not its only way to sign in); needs a recent sign-in", tag), false),
+		"Unlink an SSO identity from an account, not its only way to sign in (its sessions end); needs a recent sign-in", tag), false),
 		func(ctx context.Context, in *unlinkIn) (*struct{}, error) {
 			acc, err := d.account(ctx, in.ID)
 			if err != nil {
 				return nil, err
 			}
-			return nil, fail(d.SignIn.Accounts.Unlink(ctx, acc.ID, in.Issuer, in.Subject))
+			if err := d.SignIn.Accounts.Unlink(ctx, acc.ID, in.Issuer, in.Subject); err != nil {
+				return nil, fail(err)
+			}
+			// A retry finds no identity, so a client that gave up must not
+			// stop this, and the error says how else to end the sessions.
+			if err := d.endSessions(context.WithoutCancel(ctx), acc.ID); err != nil {
+				if d.Log != nil {
+					d.Log.Error("api: end sessions after an unlink", "account", acc.ID, "err", err)
+				}
+				return nil, fail(apperr.Wrap(apperr.CodeInternal, err, "the identity is unlinked, but the account's sessions were not ended: "+
+					"set a new password for the account to end them (for your own, sign out everywhere else on your account page)"))
+			}
+			return nil, nil
 		})
 }
 

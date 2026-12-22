@@ -43,6 +43,13 @@ func newServer(t *testing.T) *client { t.Helper(); return newServerWith(t, nil) 
 // newServerWith is newServer with mod changing the API's dependencies.
 func newServerWith(t *testing.T, mod func(*api.Deps)) *client {
 	t.Helper()
+	return newServerSignIn(t, nil, mod)
+}
+
+// newServerSignIn is newServerWith with cfg changing the sign-in service's
+// configuration.
+func newServerSignIn(t *testing.T, cfg func(*signin.Config), mod func(*api.Deps)) *client {
+	t.Helper()
 	ctx := t.Context()
 	dir := t.TempDir()
 	db, err := store.Open(ctx, store.Options{Path: filepath.Join(dir, "wisp.db"), Migrations: migrations.Main(), Extra: migrations.Go()})
@@ -63,7 +70,11 @@ func newServerWith(t *testing.T, mod func(*api.Deps)) *client {
 	}
 	bus := pubsub.New[changefeed.Change]()
 	feed := changefeed.NewRecorder(bus)
-	sign, err := signin.New(ctx, signin.Config{DB: db, Keyring: kr, PublicURL: "http://127.0.0.1", Prefix: api.Prefix + "/auth"})
+	signCfg := signin.Config{DB: db, Keyring: kr, PublicURL: "http://127.0.0.1", Prefix: api.Prefix + "/auth"}
+	if cfg != nil {
+		cfg(&signCfg)
+	}
+	sign, err := signin.New(ctx, signCfg)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,6 +16,10 @@ setup, the Front, the brain and the hub, with deliveries routed to the gateways 
   all goes to the web chat ([When a channel has no gateway](#when-a-channel-has-no-gateway)).
 - Input from all gateways goes through the operator's assistant one turn at a time, as the Front requires.
 - A setup change rebuilds the live assistants when they are idle (no call in progress), like the playground's.
+  A reply to a message that was being answered is still delivered, unless the change removed the operator.
+- A call puts the rebuild off. Until it is done, for an operator whose Telegram account was changed, a call that
+  is already going on is finished, everything else meant for Telegram goes to the web chat, and no new call is
+  made. The same goes for a reply under way as the change is made.
 - An assistant that fails to start (Docker isn't up yet, say) is tried again until it does
   ([brain.md](brain.md), "When the assistant can't start").
 - Conversations are tracked as for the playground (`internal/conversation`), without the playground flag.
@@ -50,7 +54,8 @@ not sent there again when the channel does, at the price of being read in the we
 The console's **chat** talks to an operator's live assistant on `web_chat` (channel `web`): the same assistant,
 brain and memory as Telegram, not the playground's. It is a messenger on every page: a bubble at the bottom right
 (counting the answers that came while it was closed, and what was
-[meant for another channel](#when-a-channel-has-no-gateway) until this browser has shown it) opens a window there. The window resizes from its top and left
+[meant for another channel](#when-a-channel-has-no-gateway) until this browser has shown it; it covers only the
+operator and channel the chat is set to) opens a window there. The window resizes from its top and left
 edges and its top-left corner, takes the whole screen on a phone, and minimizes with Esc. It keeps its size, its
 operator (a menu when there are several) and its channel (web chat, or API: what programs see) across pages and
 reloads. An old `/chat` link opens it.

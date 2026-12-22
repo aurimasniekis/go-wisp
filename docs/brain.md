@@ -161,12 +161,21 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
   with the notice, under new ids (`data.again` names the first), so the task isn't lost and its reply still
   threads.
 - A task or wake that arrives while wisp is closing is saved with what waits and given after the restart. One
-  that arrives once the sessions are saved for the last time is refused, so its sender knows it was not taken.
+  that arrives once the sessions are saved for the last time is refused (`brain.ErrClosing`): the API answers it
+  as unavailable, to be sent again. A task of the Front's does not come that late, as below.
 - **The Front too:** an operator message or a brain note of the last 15 minutes that no Front block answers
   (wisp stopped during its turn) is handed to the Front again once its channel's gateway is back (up to 2
   minutes), so the operator isn't left waiting. Not a call's words (the call ended with the restart), not the
   playground's, not one the Front was given three times already, and not a note the brain withdrew before it
   reached the Front (it asked for advice: `brain.advice`'s `withdrawn`) (`internal/live/resume.go`).
+- **A Front turn under way when wisp is told to stop** is ended at once, whether or not its model would answer.
+  It leaves no block and hands no task over, and what it had, or what waited behind it, is given again as above.
+  A turn that had its answer by then is finished: the brain is still open for its tasks and the gateways for its
+  reply, so neither comes again. A stop waits up to 20 s in all for such turns (`internal/live`, `Drain`). A reply
+  that cannot be delivered even so counts as answered and is not sent again, like any failed delivery.
+- **The words of a call** are not given again: the call ends with the restart, so there is nothing to answer them
+  on. They stay in the conversation's items, but no task is made of them; say it again, in a chat or the next
+  call.
 - Done and failed sessions are kept for a week, so a follow-up on their thread still reaches them.
 
 The playground's brain and `wisp chat` stay in memory.
@@ -269,7 +278,7 @@ The `brain` MCP server is bound to the session that calls it.
 | Tool | |
 |---|---|
 | `note(kind, text, urgency, via, content, files)` | Tells the operator something through the Front. `kind` is `tell`, `call` (time-critical) or `hold` (for when they are free). `via` is a hint: `text`, `voice` or `call`. `content` is what the operator asked to get (a menu, a list, a draft), whole and in its original language, which the Front passes on as it is. `files` (up to 10 of the operator's file ids, not on `hold`) go with it ([Files](gateways.md#files)). |
-| `ask(question, urgency, default, wait)` | Asks one question (see [Questions](#questions)). |
+| `ask(question, urgency, default, wait_minutes, permissions)` | Asks one question (see [Questions](#questions)). `permissions` names the workers' requests it is about (see [Workers](#workers)). |
 | `subscribe(subject, filter, note, repeat)` | Wakes the session on matching Pulse events, once by default. |
 | `watch_state(name, condition, note, repeat)` | Wakes the session when a state matches. |
 | `wake_at(at \| in_minutes \| cron, note)` | Wakes the session later. A timer wakes the session, not the operator; reminders for the operator are the reminders tool's job. |
@@ -309,7 +318,7 @@ turns the same way ([front.md](front.md#the-turn-loop)).
 ## Questions
 
 The brain asks only for a fact it cannot find or reasonably infer, such as which of two people with the same
-name. It never asks for permission or confirmation. A question is a note of kind `ask`. A session has at most
+name. It never asks for permission or confirmation, but for a worker's [permission request](#workers). A question is a note of kind `ask`. A session has at most
 one open question; asking ends the turn, and the answer comes back as a Front wake on the thread.
 
 **How long a question waits depends on its urgency.** The setup holds the defaults:
@@ -363,7 +372,16 @@ The Front hands the brain a `front.Task`:
 
 When the task answers the operator's message, it also carries `said`: the message word for word. The Front's text
 is its own words and can lose a name (a service's name read as an ordinary word), so the wake shows both, the
-operator's in `<said>`, and the prompt says names and details there win.
+operator's in `<said>`, and the prompt says names and details there win. With `said` comes when they wrote it (`at`), which
+is the wake's time too, however long the Front or a queue held it:
+
+| Way in | The time that counts |
+|---|---|
+| Telegram text or file | when it was sent, by Telegram's clock |
+| Telegram voice note | when they began to speak: when it was sent, less its length |
+| Call | when they began to say it |
+| Web chat, API channel, playground, `wisp chat` | when wisp received it, before it waits for a turn |
+| A message given again after a restart | when it was first written |
 
 ## Joining the Front
 
@@ -434,7 +452,7 @@ worker goal, no tool input or output.
 | `wake.unrouted` | a wake no session takes | origin, subject |
 | `note.created`, `ask.ended` | the brain tells or asks the operator | kind, urgency, via, files; outcome |
 | `tool.called` | a brain tool call | name, is_error |
-| `worker.<event>` | a worker starts, ends a turn, is blocked, asks permission, … | worker, phase, turn, blocked_on, reason, exit_code, permission, allowed |
+| `worker.<event>` | a worker starts, ends a turn, is blocked, asks permission, … | worker, phase, turn, blocked_on, reason, exit_code, permission, allowed, why |
 | `call.<state>` | a Telegram call rings, goes live, ends | call, direction, reason |
 | `file.received` | the operator sends a file | attachment, kind, mime, size |
 | `guard.applied`, `problem.reported` | a runtime rule acts; something fails | rule; area |
@@ -550,6 +568,7 @@ The brain's sessions stay headless; only workers are interactive.
   in a fresh empty directory, `<data>/work/<thread>/<worker>`: a worker clones or fetches what its job needs there
   (there are no configured repositories). The brain settings' `workers` section (rules and model) is read at each
   start, so a change in the console applies to the next worker. `wisp serve --workers=false` turns workers off.
+  A core that fails to start is tried once more a second later.
 - **How many.** At most `--max-workers` (`WISP_MAX_WORKERS`, default `4`; `0` is no limit) run at once, over all
   operators and the playground. Every worker that has not ended counts, also one that starts, is idle, waits for a person
   or is taken over: each holds its memory. At the limit `start_worker` starts nothing. Its error says how many run and
@@ -596,9 +615,33 @@ The brain's sessions stay headless; only workers are interactive.
   - The 10 minutes stand still while the session has a turn that runs, waits in line or is to be retried, and start
     again after it: the operator may not have been asked yet, or their answer is on its way to the worker. An hour
     after the request it is denied in any case.
-  - `decide_permission` allows only when the operator's words came after the session, told of the request, asked them
-    a question (`ask`). So words that answer an earlier request don't allow a later one, however long either waited in
-    line. Which of the requests it knew of a question was about, only the session can tell. It may deny on its own.
+  - A session has one question open at a time, so a request that comes while another is open waits its turn: its time
+    stands still too. When that question is answered or given up, the turn's envelope lists the request to be asked
+    about now (`<permission>` under `<mine>`).
+  - A request that wisp denies itself, because nobody decided it in time, wakes the session with the reason, which is
+    also logged and kept in the item (`why`). So does one whose hook was cut: the worker may then still be at Claude
+    Code's dialog, holding its place, and the session is told to look and to stop it. A worker the session is stopping
+    wakes nobody.
+  - **What allows a request.** Only words the operator wrote after they were asked about exactly that request, whatever
+    the session makes of them. The session may deny on its own. When `decide_permission` refuses to allow, it says why
+    and whether to wait, ask once more or deny.
+    - `ask` names the requests its question is about (`permissions`, as `worker/request`). Only those count as asked
+      and can be allowed by the answer. The others wait, and the answer to the next question takes back what an
+      earlier one allowed and the session has not used. Whether the question's words fit the requests it names, wisp
+      can't tell.
+    - They were asked when the Front put that question into words, which the hub tells the brain, not when the session
+      asked. A question the Front left out of its turn was not passed on. A question about a request stays open until the
+      operator's own words come, written after that. Words they wrote before, and a task the Front hands over without a
+      message of theirs, don't close it.
+    - After a question was closed without an answer, the operator's next words may be the late answer to it. That is one
+      that was given up, dropped with its session, or, when it was not about a request, closed by words written before
+      they were asked or by a task without words of theirs. So the first words written after they were asked it allow
+      nothing, also when there were several such questions, when the Front passes one on only after it was closed, or
+      when wisp restarted in between. If a question about a request was open, the session asks it once more, and the
+      words after that count.
+    - Nothing is allowed while a newer message of the operator waits for the session: it may take the yes back. The
+      session reads it first, then decides.
+    - A question about a request that nobody answered is not listed to be asked again: the session is told to deny it.
   - With `always`, the yes becomes a Claude Code session rule for the rest of the job: the rule Claude Code
     suggested with the request, or the tool with the exact command.
 - **Lifetime.** A live worker keeps its session open (a session ends by itself only with nothing to wait for).

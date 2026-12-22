@@ -69,7 +69,7 @@ export interface paths {
         get: operations["list-account-identities"];
         put?: never;
         post?: never;
-        /** Unlink an SSO identity from an account (not its only way to sign in); needs a recent sign-in */
+        /** Unlink an SSO identity from an account, not its only way to sign in (its sessions end); needs a recent sign-in */
         delete: operations["unlink-account-identity"];
         options?: never;
         head?: never;
@@ -1384,6 +1384,8 @@ export interface components {
             /** Format: date-time */
             expires: string;
             note: string;
+            /** Format: date-time */
+            shown?: string;
             text: string;
             urgency: string;
         };
@@ -1417,6 +1419,8 @@ export interface components {
             /** Format: double */
             cost_usd: number;
             error?: string;
+            /** Format: date-time */
+            given_up_at?: string;
             interrupted?: boolean;
             /** Format: int64 */
             notes: number;
