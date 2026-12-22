@@ -23,6 +23,10 @@ type StartSpec struct {
 	Servers map[string]*mcp.Server
 	// Resume is a previous conversation's id; empty starts fresh.
 	Resume string
+	// Compacting is called before the conversation is compacted: the model
+	// may not have all its earlier words after that. It returns before the
+	// turn goes on.
+	Compacting func()
 	// Skills are SKILL.md documents by skill name, for the session's
 	// working directory.
 	Skills map[string]string

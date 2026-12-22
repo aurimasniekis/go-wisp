@@ -1,14 +1,20 @@
 package brain
 
 import (
+	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/front"
 )
 
-const refusal = "no, never"
+const (
+	refusal = "no, never"
+	// givenAgainSaid is what a rescue says when it has the words again.
+	givenAgainSaid = "is given again here"
+)
 
 // lostRig is a job whose session asked about p1, and about p2 too when two,
 // and whose operator was shown the question. Each later turn tries to allow
@@ -99,6 +105,12 @@ func TestLostWordsAreGivenAgain(t *testing.T) {
 			l.answer(t, refusal)
 			if len(l.turns) != 1 || !strings.Contains(l.turns[0], refusal) || !strings.Contains(l.turns[0], `origin="rescue"`) {
 				t.Fatalf("turns = %q", l.turns)
+			}
+			// Only words a model had are marked: with a start that failed,
+			// none did.
+			if again := tc.name == "turn"; again != (strings.Count(l.turns[0], `again="true"`) == 1) ||
+				again != strings.Contains(l.turns[0], givenAgainSaid) {
+				t.Errorf("turn = %q", l.turns[0])
 			}
 			if s := l.session(t, "J1"); len(s.Pending) != 0 {
 				t.Errorf("pending = %+v", s.Pending)
@@ -195,9 +207,9 @@ func TestLostWordsAllowNothing(t *testing.T) {
 	}
 }
 
-// TestLostWordsLeaveANewQuestionOpen: a turn that asks and then fails has its
-// question still open when the words are given again.
-func TestLostWordsLeaveANewQuestionOpen(t *testing.T) {
+// TestAskThenFailKeepsTheQuestion: a turn that asks and then fails owes the
+// operator nothing, so no rescue follows, and its question stays open.
+func TestAskThenFailKeepsTheQuestion(t *testing.T) {
 	for _, requests := range [][]string{{"p1"}, nil} {
 		l := newLostRig(t, "p1")
 		first := true
@@ -213,7 +225,7 @@ func TestLostWordsLeaveANewQuestionOpen(t *testing.T) {
 			return false
 		}
 		l.answer(t, refusal)
-		if q := l.session(t, "J1").Question; q == nil || q.Text != "Sure?" {
+		if q := l.session(t, "J1").Question; len(l.turns) != 1 || q == nil || q.Text != "Sure?" {
 			t.Errorf("question = %+v, turns = %q", q, l.turns)
 		}
 	}
@@ -247,4 +259,152 @@ func TestDroppedQuestionIsUnanswered(t *testing.T) {
 	if !ss.givenUp.Equal(t0) {
 		t.Fatalf("givenUp = %v", ss.givenUp)
 	}
+}
+
+// TestOnlyTheWordsGivenAgainAreMarked: a newer message that waits for the
+// rescue turn too is not taken for one the failed turn had.
+func TestOnlyTheWordsGivenAgainAreMarked(t *testing.T) {
+	l := newLostRig(t, "p1")
+	first := true
+	l.say = func(string, callFunc) bool {
+		if first {
+			first = false
+			l.clock.Advance(time.Second)
+			if err := l.sup.Task(said(l.rig, "and the docs")); err != nil {
+				t.Error(err)
+			}
+			l.eng.mu.Lock()
+			l.eng.failAfter = true
+			l.eng.mu.Unlock()
+		}
+		return true
+	}
+	l.answer(t, refusal)
+	if len(l.turns) < 2 {
+		t.Fatalf("turns = %q", l.turns)
+	}
+	env := l.turns[1] // the rescue's
+	if strings.Count(env, `again="true"`) != 1 || !marked(env, refusal) || !strings.Contains(env, ">and the docs</wake>") {
+		t.Errorf("turns = %q", l.turns)
+	}
+}
+
+// marked says the wake with these words says they are given again.
+func marked(envelope, words string) bool {
+	before, _, ok := strings.Cut(envelope, ">"+words+"</wake>")
+	return ok && strings.Contains(before[strings.LastIndex(before, "<wake"):], `again="true"`)
+}
+
+// TestWordsOfAFinishedJobAreNotGivenAgain: the job must not be done twice.
+func TestWordsOfAFinishedJobAreNotGivenAgain(t *testing.T) {
+	l := newLostRig(t, "p1")
+	first := true
+	l.say = func(_ string, call callFunc) bool {
+		if first {
+			first = false
+			call("brain", "finish", map[string]any{"summary": "done"})
+			l.eng.mu.Lock()
+			l.eng.failAfter = true
+			l.eng.mu.Unlock()
+		}
+		return true
+	}
+	l.answer(t, refusal)
+	if len(l.turns) != 2 || !strings.Contains(l.turns[1], `origin="rescue"`) ||
+		strings.Contains(l.turns[1], refusal) || strings.Contains(l.turns[1], givenAgainSaid) {
+		t.Errorf("turns = %q", l.turns)
+	}
+}
+
+// TestSavedRescueHasTheWords: a restart before the rescue was queued gives
+// the words with it, and says so.
+func TestSavedRescueHasTheWords(t *testing.T) {
+	st := &memStore{m: map[string]SessionView{}}
+	r := newRig(t, Config{Store: st})
+	r.eng.errs = 1
+	begun, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	r.eng.onClose = func(string) {
+		once.Do(func() {
+			close(begun)
+			<-release
+		})
+	}
+	r.give(t, front.Task{New: true, Thread: "th-1", Text: "pay the bill", Said: "pay the bill", At: r.clock.Now()})
+	<-begun
+	waitSaved(t, st, "th-1", func(v SessionView) bool {
+		return len(v.Pending) == 2 && v.Pending[1].Origin == OriginRescue && strings.Contains(v.Pending[1].Text, givenAgainSaid)
+	})
+	closed := make(chan error)
+	go func() { closed <- r.sup.Close() }()
+	<-r.sup.ctx.Done()
+	close(release)
+	if err := <-closed; err != nil {
+		t.Fatal(err)
+	}
+	// As a database keeps it: what is not stored is gone.
+	js, err := json.Marshal(st.get("th-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v SessionView
+	if err := json.Unmarshal(js, &v); err != nil {
+		t.Fatal(err)
+	}
+	st = &memStore{m: map[string]SessionView{"th-1": v}}
+
+	r2 := newRig(t, Config{Store: st})
+	r2.quiet(t)
+	turns := r2.envelopes("th-1")
+	if len(turns) == 0 || !marked(turns[0], "pay the bill") || !strings.Contains(turns[0], givenAgainSaid) {
+		t.Fatalf("after the restart: %q", turns)
+	}
+}
+
+// TestLostConversationTakesTheYesBack: a model that never read the operator's
+// words may not go by the answer they gave.
+func TestLostConversationTakesTheYesBack(t *testing.T) {
+	for _, words := range [][]string{{refusal}, {"yes", refusal}} {
+		t.Run(strings.Join(words, ", then "), func(t *testing.T) {
+			l := newLostRig(t, "p1")
+			say := l.say
+			l.say = func(string, callFunc) bool { return true }
+			for _, w := range words {
+				l.answer(t, w)
+			}
+			l.sup.cfg.Engine = afreshEngine{l.eng}
+			l.say, l.turns, l.got = say, nil, nil
+			l.outside(t)
+			l.refused(t)
+			if len(l.turns) != 1 || !strings.Contains(l.turns[0], `request="p1"`) || !strings.Contains(l.turns[0], "was lost") {
+				t.Errorf("turns = %q", l.turns)
+			}
+		})
+	}
+}
+
+// TestCompactionTakesTheYesBack: a compacted conversation may not have the
+// operator's words any more, also when it is compacted within a turn.
+func TestCompactionTakesTheYesBack(t *testing.T) {
+	compact := func(l *lostRig) {
+		l.eng.mu.Lock()
+		l.eng.compact = true
+		l.eng.mu.Unlock()
+	}
+	t.Run("a later turn", func(t *testing.T) {
+		l := newLostRig(t, "p1")
+		say := l.say
+		l.say = func(string, callFunc) bool { return true }
+		l.answer(t, refusal)
+		l.say, l.got = say, nil
+		compact(l)
+		l.outside(t)
+		l.refused(t)
+	})
+	t.Run("the turn with the answer", func(t *testing.T) {
+		l := newLostRig(t, "p1")
+		compact(l)
+		l.answer(t, "yes")
+		l.refused(t)
+	})
 }

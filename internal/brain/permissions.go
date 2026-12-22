@@ -24,8 +24,8 @@ type permission struct {
 	// late says their last words may have answered a question given up
 	// before, so it is to be asked about once more.
 	late bool
-	// lost says late is because a message of theirs went with a turn that
-	// failed.
+	// lost says late is because words of theirs may be lost to the session:
+	// with a turn that failed, or with its earlier conversation.
 	lost bool
 }
 
@@ -92,12 +92,17 @@ func operators(wakes []Wake) []Wake {
 	return out
 }
 
-// lose takes back every yes when words among wakes go to no turn again: they
-// may have said no, so the session asks once more. s.mu is held.
+// lose takes every yes back when words among wakes go to no turn again. s.mu
+// is held.
 func (ss *session) lose(wakes []Wake) {
-	if len(operators(wakes)) == 0 {
-		return
+	if len(operators(wakes)) > 0 {
+		ss.takeBack()
 	}
+}
+
+// takeBack takes every yes back, as the session may no longer have all the
+// operator wrote: they may have said no, so it asks once more. s.mu is held.
+func (ss *session) takeBack() {
 	for k, p := range ss.perms {
 		if p.answered {
 			ss.perms[k] = permission{late: true, lost: true}
@@ -158,7 +163,7 @@ func (ss *session) notAnswered(name string) string {
 	case q != nil:
 		return fmt.Sprintf("your open question is not about this request. End your turn; once that question is closed, ask about this one (%s)", howToAsk(name))
 	case p.lost:
-		return fmt.Sprintf("a message of theirs was lost with a turn that failed, and may have taken their yes back. Ask about this request once more (%s); their next words count", howToAsk(name))
+		return fmt.Sprintf("something they wrote was lost to you (with a turn that failed, or with your earlier conversation), and may have taken their yes back. Ask about this request once more (%s); their next words count", howToAsk(name))
 	case p.late:
 		return fmt.Sprintf("their last words came after a question of yours was given up or closed without an answer, and may answer that one. Ask about this request once more (%s); their next words count", howToAsk(name))
 	case p.asked:

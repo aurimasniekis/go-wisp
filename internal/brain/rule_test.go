@@ -21,7 +21,8 @@ import (
 // own record of what the operator was shown, what they wrote and what a turn
 // got of it, and judges every allow by that alone (ruleWorld.judge).
 func TestPermissionRule(t *testing.T) {
-	const runs, steps = 150, 50
+	// The slowest find seen, with a part of the rule taken out, was run 31.
+	const runs, steps = 55, 50
 	allowed, refused := 0, 0
 	for run := range runs {
 		w := &ruleWorld{t: t, rng: rand.New(rand.NewPCG(36, uint64(run))), clock: clock.NewFake(t0), store: &memStore{m: map[string]SessionView{}}, //nolint:gosec // a fixed seed is the point

@@ -43,7 +43,7 @@ func (s *Supervisor) permissions(b *strings.Builder, ss *session, wakes []Wake) 
 			attr(b, "waits", "true")
 			what = "Your open question is not about it. It waits until that is answered or given up, and its time stands still meanwhile; ask about it then."
 		case lost:
-			what = "A message of the operator was lost with a turn that failed and may have taken their yes back, so their earlier words don't allow this. " + what
+			what = "Something the operator wrote was lost to you (with a turn that failed, or with your earlier conversation) and may have taken their yes back, so their earlier words don't allow this. " + what
 		case late:
 			what = "The operator's last words came after a question of yours was given up or closed without an answer, and may answer that one, so they don't allow this. " + what
 		}
@@ -65,6 +65,11 @@ func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
 		b.WriteString("<wake")
 		attr(&b, "origin", w.Origin)
 		attr(&b, "at", s.stamp(w.At))
+		// The operator's words a turn had before: a failed one's, or one a
+		// restart cut.
+		if w.Origin == OriginFront && (w.heard || w.Data["again"] != nil) {
+			attr(&b, "again", "true")
+		}
 		attr(&b, "subject", w.Subject)
 		if w.Origin != OriginRoutine {
 			attr(&b, "by", w.Ref)

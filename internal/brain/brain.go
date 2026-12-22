@@ -43,8 +43,8 @@ type Wake struct {
 	Ref string `json:"ref,omitempty"`
 	// Note is the note that subscription, watch or timer carried.
 	Note string `json:"note,omitempty"`
-	// heard says a turn that failed had these words and they are given again:
-	// what they mean for the questions is already taken. Not stored.
+	// heard says a turn that failed had these words and they are given again.
+	// Not stored: a restart marks what it gives again itself.
 	heard bool
 }
 

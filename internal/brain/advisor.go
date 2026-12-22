@@ -277,7 +277,7 @@ func (ss *session) givenAgain() string {
 	if !slices.ContainsFunc(ss.unseen, func(w Wake) bool { return w.heard }) {
 		return ""
 	}
-	return "\n\nWhat the operator wrote in that turn is given again here. Check what was already done before you repeat it."
+	return "\n\nWhat the operator wrote in that turn is given again here, in the wakes marked again. Check what was already done before you repeat it."
 }
 
 // rescueWake asks the advisor about a session that needs rescuing and

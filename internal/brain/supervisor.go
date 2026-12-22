@@ -274,13 +274,17 @@ func New(cfg Config) (*Supervisor, error) {
 		s.routines = append(s.routines, rt)
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
-	if cfg.Store != nil {
-		if err := s.restore(); err != nil {
-			return nil, err
-		}
-	}
+	// Listening first: restoring starts turns, and they may start workers.
 	if cfg.Workers != nil {
 		s.unlisten = cfg.Workers.Listen(cfg.Operator, s.onWorker)
+	}
+	if cfg.Store != nil {
+		if err := s.restore(); err != nil {
+			if s.unlisten != nil {
+				s.unlisten()
+			}
+			return nil, err
+		}
 	}
 	return s, nil
 }
@@ -1025,9 +1029,7 @@ func (s *Supervisor) run(ss *session) {
 				// Owed again: a note of the turn before may have cleared
 				// it while this message waited.
 				ss.owed = true
-				if !w.heard {
-					s.hear(ss, w)
-				}
+				s.hear(ss, w)
 			}
 			if p, ok := w.Data["permission"].(string); ok && w.Origin == OriginWorker {
 				ss.told(w.Ref, p)
@@ -1085,7 +1087,7 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	var startDur time.Duration
 	if conv == nil {
 		spec := StartSpec{Thread: ss.thread, Model: s.cfg.Model, Prompt: s.prompt, Resume: resume, Skills: s.cfg.Skills,
-			Servers: map[string]*mcp.Server{"brain": s.server(ss)}}
+			Servers: map[string]*mcp.Server{"brain": s.server(ss)}, Compacting: func() { s.compacting(ss) }}
 		if s.cfg.Tools != nil {
 			for k, v := range s.cfg.Tools(ss.thread) {
 				if k != "brain" {
@@ -1111,6 +1113,12 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 		}
 		fresh := ss.claudeID == ""
 		lost := fresh && ss.turns > 0
+		if lost {
+			// This model never read the operator's words. The envelope is
+			// written again: it lists the requests to ask about.
+			ss.takeBack()
+			text = s.envelope(ss, wakes)
+		}
 		s.mu.Unlock()
 		if fresh {
 			ss.memRev = "" // a new conversation has not seen the memory block
@@ -1224,6 +1232,14 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	if closeIt {
 		_ = conv.Close()
 	}
+}
+
+// compacting takes every yes back before a session's conversation is
+// compacted: the words that could take one back may not survive it.
+func (s *Supervisor) compacting(ss *session) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ss.takeBack()
 }
 
 // lostConversation goes before the envelope of a session that ran before and
