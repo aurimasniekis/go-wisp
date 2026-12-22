@@ -11,9 +11,9 @@ generated from Conventional Commits by the release workflow.
 - The web UI is built on Mantine 9 and current dependencies; it looks and works as before.
 ### Fixed
 
-- A start of the assistants and Telegram that can't load the setup is tried again, and `/readyz` shows it as degraded.
 - A message to a brain session while Wisp shut down could empty what the session had waiting, so the work was
   lost over the restart.
+- A start of the assistants and Telegram that can't load the setup is tried again, and `/readyz` shows it as degraded.
 - A call that starts as a setup change is applied is no longer cut off from its assistant.
 - A failed removal of containers left by an earlier run is tried again later, without slowing container starts.
 - The "Confirm it's you" dialog opens above the dialog or drawer that asked for it, so its password field is no longer hidden.
