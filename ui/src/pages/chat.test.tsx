@@ -1,11 +1,14 @@
 import { onlineManager } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOCK_KEY } from '@/components/chat/dock'
 import { atFirstSight, FakeEventSource, mockApi, renderAt } from '@/test/render'
 
 const resource = (kind: string, id: string, doc: object) => ({ kind, id, doc, position: 0, revision: 1, created_at: '', updated_at: '' })
 const line = (seq: number, from: string, text: string, extra: object = {}) => ({ seq, id: `m${seq}`, from, text, at: '2026-12-15T10:00:00Z', ...extra })
+
+// Vitest keeps a spy until it is restored, into the tests that follow.
+afterEach(() => vi.restoreAllMocks())
 
 /** Stands in for XMLHttpRequest (used for upload progress); an upload is answered when the test says. */
 function holdUploads() {
@@ -226,6 +229,10 @@ describe('chat dock over restarts and reloads', () => {
     await openChat()
     minimize()
     expect(await bubble('Open the chat')).toBeInTheDocument()
+  })
+
+  it('has a browser that keeps things again after the test that keeps nothing', () => {
+    expect(vi.isMockFunction(Storage.prototype.setItem)).toBe(false)
   })
 })
 
@@ -466,8 +473,6 @@ describe('chat dock when the browser gives up on the stream', () => {
 
 describe('chat badge', () => {
   beforeEach(() => {
-    // An earlier test's storage that keeps nothing would hide what these show.
-    vi.restoreAllMocks()
     FakeEventSource.instances = []
     vi.stubGlobal('EventSource', FakeEventSource)
     localStorage.clear()
