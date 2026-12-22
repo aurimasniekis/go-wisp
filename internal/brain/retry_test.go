@@ -450,3 +450,140 @@ func TestRetryKilledMidTurn(t *testing.T) {
 		t.Fatalf("saved during the turn: %+v", saved)
 	}
 }
+
+// TestRetryTickAfterFailedStart: a tick between a failed start and the end
+// of the session's run doesn't cancel the retry that is due.
+func TestRetryTickAfterFailedStart(t *testing.T) {
+	r := newRig(t, Config{})
+	r.on("remind me", remind("call the dentist"))
+	r.task(t, front.Task{Thread: "J1", New: true, Text: "remind me"})
+	r.failStarts(1)
+	// A note in the outbox of the failing turn calls OnNote in that window.
+	r.eng.onStart = func(int) {
+		r.eng.onStart = nil
+		r.sup.mu.Lock()
+		defer r.sup.mu.Unlock()
+		ss := r.sup.sessions["J1"]
+		ss.outbox = append(ss.outbox, front.Note{Thread: "J1", Text: "window"})
+	}
+	onNote := r.sup.cfg.OnNote
+	r.sup.cfg.OnNote = func(ns ...front.Note) {
+		if ns[0].Text == "window" {
+			r.clock.Advance(retryDelays[0]) // past the retry's time, however late the tick is
+			r.sup.Tick()
+			return
+		}
+		onNote(ns...)
+	}
+	r.advance(t, 5*time.Minute)
+	if env := r.envelopes("J1"); r.brainStarts() != 3 || len(env) != 2 || !strings.Contains(env[1], "call the dentist") {
+		t.Fatalf("starts = %d, envelopes = %q, session = %+v", r.brainStarts(), env, r.session(t, "J1"))
+	}
+}
+
+// TestRetryAPIMessage: a message from the API stops the retries, and they
+// begin again when its start fails too.
+func TestRetryAPIMessage(t *testing.T) {
+	r := reminder(t, Config{})
+	r.advance(t, time.Minute) // retry 1 fails
+	if err := r.sup.Wake(Wake{Origin: OriginAPI, Thread: "J1", Text: "are you there?"}); err != nil {
+		t.Fatal(err)
+	}
+	r.quiet(t)
+	before := r.brainStarts()
+	giveUp(t, r)
+	if n := r.brainStarts() - before; n != 3 {
+		t.Fatalf("%d retries after the message, want 3", n)
+	}
+}
+
+// waitingFor is a stored session that waits for a retry.
+func waitingFor(at time.Time) SessionView {
+	return SessionView{Thread: "J1", Purpose: "job", Origin: OriginFront, State: StateIdle, Started: t0, Retries: 1, RetryAt: at,
+		Pending: []Wake{{ID: "w1", Origin: OriginSchedule, Thread: "J1", Note: "call the dentist"}}}
+}
+
+// TestRetryRestoreCapped: a saved retry time further ahead than the longest
+// delay (the clock was set back) is brought down to it.
+func TestRetryRestoreCapped(t *testing.T) {
+	r := newRig(t, Config{Store: &memStore{m: map[string]SessionView{"J1": waitingFor(t0.Add(24 * time.Hour))}}})
+	r.quiet(t)
+	r.advance(t, 15*time.Minute-time.Second)
+	if n := r.brainStarts(); n != 0 {
+		t.Fatalf("%d starts before the capped time", n)
+	}
+	r.advance(t, time.Second)
+	if env := r.envelopes("J1"); len(env) != 1 || !strings.Contains(env[0], "call the dentist") {
+		t.Fatalf("envelopes = %q", env)
+	}
+}
+
+// TestRetryRestoreCutTurn: a session saved during a turn that ran while a
+// retry waited is cut short: it starts at once and hears of it.
+func TestRetryRestoreCutTurn(t *testing.T) {
+	v := waitingFor(t0.Add(10 * time.Minute))
+	v.State = StateActive
+	r := newRig(t, Config{Store: &memStore{m: map[string]SessionView{"J1": v}}})
+	r.quiet(t)
+	env := r.envelopes("J1")
+	if len(env) != 1 || !strings.Contains(env[0], "cut short") || !strings.Contains(env[0], "call the dentist") {
+		t.Fatalf("envelopes = %q", env)
+	}
+}
+
+// TestRetryRestoreWorkers: a session that waits for a retry and lost workers
+// with the restart hears of both at the retry's time.
+func TestRetryRestoreWorkers(t *testing.T) {
+	v := waitingFor(t0.Add(10 * time.Minute))
+	v.Workers = []string{"w-9"}
+	r := newRig(t, Config{Store: &memStore{m: map[string]SessionView{"J1": v}}})
+	r.quiet(t)
+	r.advance(t, 10*time.Minute-time.Second)
+	if n := r.brainStarts(); n != 0 {
+		t.Fatalf("%d starts before the retry is due", n)
+	}
+	r.advance(t, time.Second)
+	env := r.envelopes("J1")
+	if len(env) != 1 || strings.Count(env[0], "call the dentist") != 1 || !strings.Contains(env[0], "stopped your workers (w-9)") {
+		t.Fatalf("envelopes = %q", env)
+	}
+}
+
+// TestRestoreOperatorFirst: after a restart the operator's message doesn't
+// wait behind the other sessions.
+func TestRestoreOperatorFirst(t *testing.T) {
+	st := &memStore{m: map[string]SessionView{}}
+	const n = 12
+	for i := range n {
+		th := fmt.Sprint("J", i)
+		w := Wake{ID: "w" + th, Origin: OriginSchedule, Thread: th, Note: "note " + th}
+		if i == n-1 {
+			w.Origin, w.Note, w.Text = OriginFront, "", "are you there?"
+		}
+		st.m[th] = SessionView{Thread: th, Purpose: "job " + th, Origin: OriginFront, State: StateActive,
+			Started: t0.Add(time.Duration(i)), Pending: []Wake{w}}
+	}
+	// KeepWarm: the message's rescue turn runs without another start.
+	r := newRig(t, Config{Store: st, KeepWarm: true})
+	r.quiet(t)
+	if env := r.envelopes("J11"); len(env) == 0 || !strings.Contains(env[0], "are you there?") || r.brainStarts() != 2 {
+		t.Fatalf("starts = %d, envelopes = %q", r.brainStarts(), env)
+	}
+	for i := 3; i <= n; i++ {
+		r.advance(t, retrySpacing)
+		if got := r.brainStarts(); got != i {
+			t.Fatalf("%d starts, want %d", got, i)
+		}
+	}
+}
+
+// TestRetryEndedSession: a session that ends keeps no retry.
+func TestRetryEndedSession(t *testing.T) {
+	r := reminder(t, Config{})
+	r.sup.mu.Lock()
+	r.sup.endSession(r.sup.sessions["J1"])
+	r.sup.mu.Unlock()
+	if s := r.session(t, "J1"); s.Retries != 0 || !s.RetryAt.IsZero() {
+		t.Fatalf("session = %+v", s)
+	}
+}

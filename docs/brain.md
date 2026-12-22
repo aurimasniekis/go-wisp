@@ -88,7 +88,8 @@ wake gets its own retries.
   does not count, and the next retry stays when it was. A wake that joins late shares the retries that are left.
 - Retries of different sessions start at least 5 s apart, so sessions that failed together don't start all at
   once.
-- The count and the time of the next retry are saved with the session, so they go on after a restart.
+- The count and the time of the next retry are saved with the session, so they go on after a restart. A saved
+  time more than 15 minutes ahead (the clock was set back) is brought down to 15 minutes from the start.
 
 **Reopened.** A finished or failed session that a message reopens loses its old summary and outcome.
 
@@ -109,8 +110,8 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
 - Sessions come back `idle`, `waiting` or `done` as they were; the next wake resumes the conversation.
 - Timers and question expiries that fell due while wisp was down fire at once; cron routines start from now
   (missed runs are skipped).
-- Sessions with wakes to be given again start one at a time, 5 s apart, and a session that waits for a retry
-  goes on waiting until its time.
+- Sessions with the operator's message to be given again start at once. The others with wakes to be given
+  again start one at a time, 5 s apart, and a session that waits for a retry goes on waiting until its time.
 - A session whose turn was cut by the shutdown, or whose workers stopped with it, is woken (origin
   `restart`) to check what was done or start new workers. A turn counts as cut when it ended with an error
   after wisp began stopping, when it was still running after the 5 s wisp waits for it, or when the session
@@ -485,6 +486,7 @@ Each live assistant (and each playground run with a brain) starts one container,
 shuts down (Ctrl-C or SIGTERM). Containers carry the label `wisp.brain.owner=<database path>`; a wisp starting
 removes the ones its database's earlier run left behind (a crash, a kill -9). Containers of another database's wisp
 are left alone. `wisp serve` gives that removal 30 s: when Docker does not answer, it logs a warning and starts.
+
 ## Workers
 
 With workers, a session **coordinates**: it calls the operator's services (MCP) itself and hands what they don't

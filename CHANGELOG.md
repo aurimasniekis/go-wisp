@@ -27,7 +27,7 @@ generated from Conventional Commits by the release workflow.
 - A reminder, a finished worker's report, an expired question or a routine run was lost when the brain failed to
   start and nobody was waiting for an answer. Such starts are now tried again after 1, 5 and 15 minutes, across
   restarts; then one note says what was not done. Sessions that failed together, or that a restart wakes, start
-  5 s apart. A reopened session no longer keeps the failed outcome of its earlier run.
+  5 s apart; after a restart the operator's own message doesn't wait behind them. A reopened session no longer keeps the failed outcome of its earlier run.
 - `wisp serve` never came up when Docker commands hung: removing an earlier run's brain containers now gives up
   after 30 s with a warning.
 - A brain session whose process failed to start was dead for good: nobody was told, and later messages on its thread

@@ -300,7 +300,11 @@ func (s *Supervisor) restore() error {
 		waiting := !v.RetryAt.IsZero() && !v.Interrupted && !ss.finished
 		if waiting {
 			ss.unseen = v.Pending
+			// A clock set back must not put the retry off for long.
 			ss.retryAt = v.RetryAt
+			if latest := s.now().Add(retryDelays[len(retryDelays)-1]); ss.retryAt.After(latest) {
+				ss.retryAt = latest
+			}
 		} else if len(v.Pending) > 0 {
 			why = append(why, "What woke you and was not done follows again.")
 		}
@@ -325,14 +329,15 @@ func (s *Supervisor) restore() error {
 			}
 		}
 	}
-	// One session starts now; the others are retries due now, which Tick
-	// spaces out.
+	// Sessions with the operator's words start now, and one of the others;
+	// the rest are retries due now, which Tick spaces out.
 	now := s.now()
-	for i, ss := range woken {
+	for _, ss := range woken {
 		switch {
 		case !ss.retryAt.IsZero():
 			ss.unseen, ss.queue = append(ss.unseen, ss.queue...), nil
-		case i == 0:
+		case slices.ContainsFunc(ss.queue, func(w Wake) bool { return w.Origin == OriginFront }):
+		case s.lastRetry.IsZero():
 			s.lastRetry = now
 		default:
 			ss.unseen, ss.queue, ss.retryAt = append(ss.unseen, ss.queue...), nil, now

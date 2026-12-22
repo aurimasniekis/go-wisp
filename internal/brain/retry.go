@@ -41,7 +41,7 @@ func (s *Supervisor) retryLater(ss *session, err error) {
 func (s *Supervisor) retryDue(ss *session, now time.Time) {
 	switch {
 	case s.closed || ss.retryAt.IsZero() || ss.retryAt.After(now): // closing: it stays saved
-	case ss.running: // the turn that runs is the try
+	case ss.starting: // the start in flight is the try
 		ss.retryAt = time.Time{}
 	default:
 		if free := s.lastRetry.Add(retrySpacing); len(ss.queue) == 0 && free.After(now) {
