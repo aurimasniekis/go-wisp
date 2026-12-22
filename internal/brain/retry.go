@@ -99,10 +99,10 @@ func describeLost(w Wake) string {
 	if what == "" {
 		what = w.Subject
 	}
-	switch {
-	case w.Origin == OriginRestart:
+	switch w.Origin {
+	case OriginRestart:
 		return ""
-	case w.Origin == OriginWorker:
+	case OriginWorker:
 		return "handling a worker's report: " + clip(what, 200)
 	}
 	return clip(what, 200)
