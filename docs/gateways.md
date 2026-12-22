@@ -44,7 +44,8 @@ being turned off, and it is never shown twice, at the price of being read in the
 
 The console's **chat** talks to an operator's live assistant on `web_chat` (channel `web`): the same assistant,
 brain and memory as Telegram, not the playground's. It is a messenger on every page: a bubble at the bottom right
-(counting the answers that came while it was closed) opens a window there. The window resizes from its top and left
+(counting the answers that came while it was closed, and what was
+[meant for another channel](#when-a-channel-has-no-gateway) until this browser has shown it) opens a window there. The window resizes from its top and left
 edges and its top-left corner, takes the whole screen on a phone, and minimizes with Esc. It keeps its size, its
 operator (a menu when there are several) and its channel (web chat, or API: what programs see) across pages and
 reloads. An old `/chat` link opens it.
@@ -53,6 +54,9 @@ reloads. An old `/chat` link opens it.
   so a slow turn doesn't hold the request. Its answers, and anything the persona sends on `web_chat` later (a
   brain note, say), arrive on `GET /chat/{operator}/stream` (SSE `message` events, ids their sequence numbers;
   `after` or `Last-Event-ID` to resume). `GET /chat/{operator}/messages` lists them.
+- **Sequence numbers** rise, over restarts too: they start at the time wisp started the log, in Unix milliseconds.
+  A number higher than any it has given (the clock was set back) gets everything it keeps. So a client may be sent
+  a line again, under a new number: its `id` tells.
 - **Files:** the page's paperclip, a drop on the chat or a paste (a screenshot, or files copied in the file
   manager) uploads each file at once (`POST /api/v1/attachments/{operator}`, multipart `file`, up to 20 MiB) and
   shows it as a chip with its progress; the message carries their ids (`files`, up to 10), and may be files alone.

@@ -75,9 +75,10 @@ func TestChat(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	_, _, out = c.do(http.MethodGet, "/chat/me/messages?after=1", nil)
+	first, _ := msg["seq"].(float64)
+	_, _, out = c.do(http.MethodGet, fmt.Sprintf("/chat/me/messages?after=%.0f", first), nil)
 	if items, _ := out["items"].([]any); len(items) != 1 {
-		t.Fatalf("after 1: %v", out)
+		t.Fatalf("after %.0f: %v", first, out)
 	}
 
 	// The API channel, answering after the turn.
