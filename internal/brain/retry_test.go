@@ -65,7 +65,7 @@ func TestRetryKeepsFailing(t *testing.T) {
 		t.Fatalf("%d starts, want 5 (the task, the reminder, 3 retries)", n)
 	}
 	notes := r.Notes()
-	if len(notes) != 2 || !strings.Contains(notes[1].Text, "call the dentist") || !strings.Contains(notes[1].Text, "no such container") || notes[1].Thread != "J1" {
+	if len(notes) != 2 || !strings.Contains(notes[1].Text, "call the dentist") || !strings.Contains(notes[1].Text, "because something went wrong") || notes[1].Thread != "J1" {
 		t.Fatalf("notes = %+v", notes)
 	}
 	s := r.session(t, "J1")

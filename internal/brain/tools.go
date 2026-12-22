@@ -16,9 +16,13 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
 
+// schemas keeps the tools' input schemas: every session's server is built
+// anew, and reflecting on them is most of that.
+var schemas = mcp.NewSchemaCache()
+
 // server returns the "brain" MCP server bound to one session.
 func (s *Supervisor) server(ss *session) *mcp.Server {
-	srv := mcp.NewServer(&mcp.Implementation{Name: "brain", Version: "v0.1.0"}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "brain", Version: "v0.1.0"}, &mcp.ServerOptions{SchemaCache: schemas})
 	t := &tools{s: s, ss: ss}
 	add(srv, "note", "Tell the operator something, through their assistant, who says it in their own words. kind: tell (news or a result), call (time-critical: ring them now), hold (keep it until they are free). Most event and state wakes need no note.", t.note)
 	add(srv, "ask", "Ask the operator one short question they can answer by voice. Only for a fact you cannot find or infer, never for permission, except a worker's request: name it in permissions. Give a default when there is a sensible one: if nobody answers in time you are woken to go with it. Then end your turn: the answer wakes you on this thread.", t.ask)
@@ -168,6 +172,10 @@ func (t *tools) ask(_ context.Context, in askIn) (any, error) {
 	}
 	n.Default, n.Expires = strings.TrimSpace(in.Default), n.At.Add(wait)
 	t.s.mu.Lock()
+	if t.ss.finished {
+		t.s.mu.Unlock()
+		return nil, t.refuse("ask", errors.New("you finished this job, so nothing would wait for the answer: end your turn"))
+	}
 	if q := t.ss.question; q != nil {
 		t.s.mu.Unlock()
 		return nil, t.refuse("ask", fmt.Errorf("already waiting for an answer to %q", q.Text))

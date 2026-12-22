@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aurimasniekis/go-wisp/internal/claudefail"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
@@ -75,8 +76,8 @@ func (s *Supervisor) giveUp(ss *session, err error) {
 	ss.unseen, ss.tries = nil, 0
 	now := s.now()
 	n := front.Note{ID: trace.NewID(now), Thread: ss.thread, Kind: front.NoteTell, Urgency: UrgencyNormal, At: now,
-		Text: fmt.Sprintf("Something was not done: the brain did not start, and %d retries failed too (%s). Not done: %s. The job was: %s. Tell the operator what was not done and why, briefly; they can ask again.",
-			tries, clip(err.Error(), 300), strings.Join(lost, "; "), clip(ss.purpose, 300))}
+		Text: fmt.Sprintf("Something was not done: the brain did not start, and %d retries failed too, because %s. Not done: %s. The job was: %s. It can be asked for again.",
+			tries, claudefail.Reason(err, now, s.cfg.Location), strings.Join(lost, "; "), clip(ss.purpose, 300))}
 	ss.notes++
 	s.emit(ss, "brain.note", n)
 	ss.outbox = append(ss.outbox, n)

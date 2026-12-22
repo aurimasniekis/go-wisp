@@ -248,7 +248,7 @@ func TestFallback(t *testing.T) {
 	if err == nil {
 		t.Fatal("a session that fails twice is an error")
 	}
-	if len(out.Deliveries) != 1 || out.Deliveries[0].Text != front.FallbackReply || out.Deliveries[0].Target != "telegram_chat" {
+	if len(out.Deliveries) != 1 || out.Deliveries[0].Text != "I didn't do that: something went wrong. Please ask me again." || out.Deliveries[0].Target != "telegram_chat" {
 		t.Errorf("deliveries %+v", out.Deliveries)
 	}
 }

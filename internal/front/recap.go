@@ -28,7 +28,7 @@ func (f *Front) remember(t *turn, out Output) {
 			f.recent = append(f.recent, recapLine{at: m.At, by: "operator", source: m.Source, text: m.Text})
 		} else if n, ok := t.notes[id]; ok {
 			thread := ""
-			if n.Thread != "" {
+			if n.Thread != "" && f.threadShort != nil { // nil: no session ever started
 				thread = f.shortThread(n.Thread)
 			}
 			f.recent = append(f.recent, recapLine{at: n.At, by: "brain", kind: n.Kind, thread: thread, text: n.Text})

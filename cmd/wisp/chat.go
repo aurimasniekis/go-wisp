@@ -245,6 +245,8 @@ func statusLine(st front.Status) string {
 func (ch *chat) turn(ctx context.Context, in front.Input) error {
 	out, err := ch.h.Handle(ctx, in)
 	if err != nil {
+		// A failed turn still says why it couldn't answer.
+		ch.print(front.Output{Deliveries: out.Deliveries})
 		return err
 	}
 	ch.print(out)

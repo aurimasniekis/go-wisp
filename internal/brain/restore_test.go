@@ -13,7 +13,10 @@ import (
 
 	"github.com/aurimasniekis/go-x/apperr"
 
+	"github.com/aurimasniekis/go-x/clock"
+
 	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/worker"
 )
 
 // memStore is a Store in memory.
@@ -399,5 +402,36 @@ func TestEventAfterLastSave(t *testing.T) {
 	// Only the refusal is ErrClosing, not whatever else is unavailable.
 	if errors.Is(apperr.New(apperr.CodeUnavailable, "something else"), ErrClosing) {
 		t.Error("another unavailable error matches ErrClosing")
+	}
+}
+
+// slowListen registers a listener late, as a busy node does.
+type slowListen struct{ *fakeWorkers }
+
+func (s slowListen) Listen(operator string, fn func(worker.Event)) func() {
+	time.Sleep(50 * time.Millisecond)
+	return s.fakeWorkers.Listen(operator, fn)
+}
+
+// TestRestoreListensFirst: a turn that restoring starts has its workers' events
+// heard.
+func TestRestoreListensFirst(t *testing.T) {
+	st := &memStore{m: map[string]SessionView{"J1": {Thread: "J1", Purpose: "deploy the site", State: StateActive}}}
+	r := &rig{eng: &fakeEngine{t: t, scripts: map[string]script{}, turns: map[string][]string{}}}
+	r.on("deploy the site", func(_ *testing.T, _ int, _ string, call callFunc) {
+		call("brain", "start_worker", map[string]any{"goal": "Deploy the site."})
+		call("brain", "note", map[string]any{"kind": "tell", "text": "On it."})
+	})
+	sup, err := New(Config{Operator: "op1", Clock: clock.NewFake(t0), Engine: r.eng, Store: st, Workers: slowListen{newFakeWorkers()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.sup = sup
+	r.quiet(t)
+	if s := r.session(t, "J1"); len(s.Workers) != 1 {
+		t.Errorf("session = %+v", s)
+	}
+	if err := sup.Close(); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -68,9 +68,8 @@ func registerAttachments(a huma.API, d *Deps) {
 			File huma.FormFile `form:"file" required:"true" doc:"The file"`
 		}]
 	}
-	o := op("upload-attachment", http.MethodPost, "/attachments/{operator}",
-		"Keep a file to send in a chat or playground message (up to 20 MiB); name it in the message's files", tag)
-	o.MaxBodyBytes = attachment.MaxSize + 1<<20
+	o := limited(op("upload-attachment", http.MethodPost, "/attachments/{operator}",
+		"Keep a file to send in a chat or playground message (up to 20 MiB); name it in the message's files", tag))
 	o.DefaultStatus = http.StatusCreated
 	huma.Register(a, o, func(ctx context.Context, in *uploadIn) (*body[Attachment], error) {
 		if d.Attachments == nil {
