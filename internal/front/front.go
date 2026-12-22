@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
+	"github.com/aurimasniekis/go-wisp/internal/claudefail"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
@@ -330,8 +331,9 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 	if err := f.ensureSession(ctx); err != nil {
 		if ctx.Err() != nil {
 			f.keep(in) // the turn was ended before it began
+			return Output{}, err
 		}
-		return Output{}, err
+		return f.failed(ctx, f.keep(in), nil, err)
 	}
 	f.lastTurn = f.cfg.Now()
 	recap := f.takeRecap()
@@ -391,11 +393,12 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 
 	ans, err := f.session.Turn(ctx, text)
 	f.emitAnswer(t, ans)
-	if err != nil && ctx.Err() == nil {
-		// Once more on a fresh session, with a recap: the operator still gets an answer.
+	if cause, _ := claudefail.Of(err); err != nil && ctx.Err() == nil && cause != claudefail.UsageLimit {
+		// Once more on a fresh session, with a recap: the operator still gets
+		// an answer. A usage limit would only be met again.
 		_ = f.fail(t, err)
 		if serr := f.ensureSession(ctx); serr != nil {
-			return Output{Turn: t.span}, serr
+			return f.failed(ctx, t, nil, serr)
 		}
 		if len(f.status) > 0 {
 			env.status, f.shown = f.status, maps.Clone(f.status)
@@ -443,7 +446,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 			blocks, problems = f.review(t, ans.Raw)
 		}
 		// Whatever is still unanswered gets a plain fallback.
-		blocks = f.withFallback(t, blocks)
+		blocks = f.withFallback(t, blocks, nil)
 	}
 
 	// A turn that was ended leaves no block, whatever it got to: its messages
@@ -473,23 +476,34 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 }
 
 // keep records the messages and notes of a turn that did not begin, so that
-// they are known to be unanswered.
-func (f *Front) keep(in Input) {
+// they are known to be unanswered, and returns them as a turn: a session that
+// did not start still owes its fallbacks. No session saw them, so their short
+// ids are only that turn's.
+func (f *Front) keep(in Input) *turn {
 	now := f.cfg.Now()
-	for _, m := range in.Msgs {
+	t := &turn{span: f.newID(), msgs: map[string]Msg{}, notes: map[string]Note{}, cause: map[string]string{}, filed: map[string]bool{}}
+	for i, m := range in.Msgs {
 		if m.At.IsZero() {
 			m.At = now
 		}
-		f.emit(trace.Item{Actor: trace.Actor{Kind: trace.ActorOperator, ID: f.cfg.Operator.ID},
+		id := "m" + strconv.Itoa(i+1)
+		t.msgs[id], t.order = m, append(t.order, id)
+		if src, _ := f.cfg.Catalog.Source(m.Source); src.Live && !f.live[m.Source] {
+			f.setLive(m.Source, true, t.span) // a message from a call means the call is on
+		}
+		t.cause[id] = f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorOperator, ID: f.cfg.Operator.ID},
 			Type: "operator.message", Source: m.Source,
 			Data: map[string]any{"id": m.ID, "text": m.Text, "stt_conf": m.STTConf, "at": m.At.In(f.loc)}})
 	}
-	for _, n := range in.Notes {
+	for i, n := range in.Notes {
 		if n.At.IsZero() {
 			n.At = now
 		}
-		f.emit(trace.Item{Actor: trace.Actor{Kind: trace.ActorBrain}, Type: "brain.note", Thread: n.Thread, Data: noteData(n, "")})
+		id := "n" + strconv.Itoa(i+1)
+		t.notes[id], t.order = n, append(t.order, id)
+		t.cause[id] = f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorBrain}, Type: "brain.note", Thread: n.Thread, Data: noteData(n, "")})
 	}
+	return t
 }
 
 // check rejects input the caller got wrong.
@@ -633,7 +647,7 @@ func (f *Front) ensureSession(ctx context.Context) error {
 func (f *Front) failed(ctx context.Context, t *turn, blocks []Block, err error) (Output, error) {
 	out := Output{Turn: t.span}
 	if ctx.Err() == nil {
-		for _, b := range f.withFallback(t, blocks) {
+		for _, b := range f.withFallback(t, blocks, err) {
 			f.apply(t, b, &out)
 		}
 		f.remember(t, out)
@@ -643,7 +657,7 @@ func (f *Front) failed(ctx context.Context, t *turn, blocks []Block, err error) 
 
 func (f *Front) fail(t *turn, err error) error {
 	f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.problem",
-		Data: map[string]any{"problem": "session: " + err.Error()}})
+		Data: causeData(map[string]any{"problem": "session: " + err.Error()}, err)})
 	f.endSession(t.span, "failed")
 	return fmt.Errorf("front: turn: %w", err)
 }

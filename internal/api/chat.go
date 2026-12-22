@@ -108,9 +108,15 @@ func registerChat(a huma.API, d *Deps) {
 			go func() {
 				defer close(done)
 				// The turn outlives the request; the answer arrives as a delivery.
-				_, err := d.Live.Message(context.WithoutCancel(ctx), in.Operator, front.Msg{ID: msg.ID, Source: source, Text: text, At: msg.At})
-				if err != nil {
-					g.Problem(in.Operator, msg.ID, "That did not reach the assistant: "+err.Error())
+				turn, err := d.Live.Message(context.WithoutCancel(ctx), in.Operator, front.Msg{ID: msg.ID, Source: source, Text: text, At: msg.At})
+				if err == nil {
+					return
+				}
+				// The error is for the log: a failed turn's delivery says it
+				// to the operator.
+				d.Log.Warn("chat: the message's turn failed", "operator", in.Operator, "source", source, "err", err)
+				if !slices.ContainsFunc(turn.Deliveries, func(a front.Delivery) bool { return a.Re == msg.ID }) {
+					g.Problem(in.Operator, msg.ID, "That did not reach the assistant.")
 				}
 			}()
 			out := ChatSent{Message: msg}

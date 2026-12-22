@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -22,7 +23,6 @@ import (
 
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/audiostore"
-	"github.com/aurimasniekis/go-wisp/internal/claudeauth"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/store"
@@ -293,11 +293,8 @@ func (a *assistants) Message(ctx context.Context, op string, m front.Msg) (front
 	a.msgs = append(a.msgs, m)
 	a.items = append(a.items, trace.Item{Trace: op, Type: "operator.message", Source: m.Source, Data: map[string]any{"id": m.ID}})
 	a.mu.Unlock()
-	if fail != nil {
-		return front.Output{}, fail
-	}
 	if reply == nil {
-		return front.Output{}, nil
+		return front.Output{}, fail
 	}
 	d := front.Delivery{Kind: front.KindReply, Target: m.Source, Text: reply(m)}
 	if err := a.g.Deliver(ctx, a.Operators()[0], d, "turn-x"); err != nil {
@@ -305,7 +302,9 @@ func (a *assistants) Message(ctx context.Context, op string, m front.Msg) (front
 		d.Target = SourceChat
 		return front.Output{}, a.g.Deliver(ctx, a.Operators()[0], d, "turn-x")
 	}
-	return front.Output{Turn: "turn-x", Deliveries: []front.Delivery{d}}, nil
+	// A failed turn comes back with its delivery and the error, as the
+	// Front's does.
+	return front.Output{Turn: "turn-x", Deliveries: []front.Delivery{d}}, fail
 }
 
 func (a *assistants) SetLive(_ context.Context, _, _ string, active bool) (front.Output, error) {
@@ -525,13 +524,17 @@ func TestChat(t *testing.T) {
 	}
 }
 
-// Without Claude Code nothing answers: the chat says what to do.
+// Without Claude Code the Front's line is the one answer: the gateway adds
+// none.
 func TestChatWithoutClaudeCode(t *testing.T) {
 	f := newGateway(t, voiceFor(t, ttsOnly(), &speechtest.Synthesizer{}, nil))
 	f.a.fail = fmt.Errorf("front: start session: %w", headless.ErrNotFound)
+	f.a.reply = func(front.Msg) string { return "I didn't do that." }
 	f.g.Handle(t.Context(), textMessage(11, samUser, "hello"))
-	eventually(t, "the answer", func() bool { return len(f.client.snapshot().sent) == 1 })
-	if s := f.client.snapshot().sent[0]; s != claudeauth.MissingHost {
+	eventually(t, "the message to be taken in", func() bool {
+		return slices.ContainsFunc(f.a.itemsOf("gateway.inbox"), func(it trace.Item) bool { return data(it)["done"] == true })
+	})
+	if s := f.client.snapshot().sent; len(s) != 1 || s[0] != "I didn't do that." {
 		t.Fatalf("sent %q", s)
 	}
 }

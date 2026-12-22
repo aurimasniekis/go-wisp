@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/aurimasniekis/go-wisp/internal/claudefail"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
 
@@ -14,10 +16,44 @@ import (
 // and why each was refused, and says what to write; the session gets one
 // more try with that advice. What is still unanswered then gets a plain
 // fallback: a note's text is passed on as it is, a message is answered with
-// a request to say it again.
+// a request to say it again. A turn whose session failed gets the same, but
+// its messages hear why, and that nothing was done (failureReply).
 
-// FallbackReply answers an operator's message the Front could not answer.
+// FallbackReply answers an operator's message when the answers to it were all
+// refused.
 const FallbackReply = "Sorry, I got stuck on that one. Could you say it again?"
+
+// failureReply answers an operator's message when the session failed with err.
+// It is read aloud on a call too.
+func (f *Front) failureReply(err error) string {
+	now := f.cfg.Now()
+	line := "I didn't do that: " + claudefail.Reason(err, now, f.loc) + ". "
+	switch cause, resets := claudefail.Of(err); {
+	case cause == claudefail.UsageLimit && resets.After(now):
+		return line + "Please ask me again after that."
+	case cause == claudefail.UsageLimit:
+		return line + "Please ask me again later."
+	case cause == claudefail.SignIn:
+		return line + "It has to be set up again before I can help."
+	case cause == claudefail.Service:
+		return line + "Please ask me again in a few minutes."
+	case cause == claudefail.NotInstalled:
+		return line + "It has to be set up before I can help."
+	}
+	return line + "Please ask me again."
+}
+
+// causeData adds why the session failed with err to an item's data.
+func causeData(data map[string]any, err error) map[string]any {
+	if err != nil {
+		cause, resets := claudefail.Of(err)
+		data["cause"] = string(cause)
+		if !resets.IsZero() {
+			data["resets_at"] = resets.UTC().Format(time.RFC3339)
+		}
+	}
+	return data
+}
 
 // attempt is one of a turn's answers and why it was refused.
 type attempt struct {
@@ -64,14 +100,19 @@ func (f *Front) advise(ctx context.Context, t *turn, envelope string, attempts [
 	return advice
 }
 
-// fallback returns plain blocks for what blocks leave unanswered.
-func (f *Front) fallback(t *turn, blocks []Block) []Block {
+// fallback returns plain blocks for what blocks leave unanswered. err is why
+// the session failed; nil when its answers were refused.
+func (f *Front) fallback(t *turn, blocks []Block, err error) []Block {
 	c := f.cfg.Catalog
 	var out []Block
 	for _, id := range unanswered(t, blocks) {
 		var b Block
 		if m, ok := t.msgs[id]; ok {
-			b = Block{Kind: KindReply, Re: id, Target: m.Source, Text: FallbackReply}
+			text := FallbackReply
+			if err != nil {
+				text = f.failureReply(err)
+			}
+			b = Block{Kind: KindReply, Re: id, Target: m.Source, Text: text}
 		} else if n := t.notes[id]; n.Kind == NoteHold {
 			b = Block{Kind: KindNone, Re: id, Why: "fallback: held"}
 		} else {
@@ -84,7 +125,7 @@ func (f *Front) fallback(t *turn, blocks []Block) []Block {
 		// Blocks already given for it were not enough: the fallback replaces
 		// them, so it isn't answered twice.
 		f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.fallback",
-			Data: map[string]any{"re": id, "kind": b.Kind, "target": b.Target, "text": b.Text}})
+			Data: causeData(map[string]any{"re": id, "kind": b.Kind, "target": b.Target, "text": b.Text}, err)})
 		out = append(out, b)
 	}
 	return out
@@ -92,8 +133,8 @@ func (f *Front) fallback(t *turn, blocks []Block) []Block {
 
 // withFallback drops the blocks of what is unanswered and adds its
 // fallback.
-func (f *Front) withFallback(t *turn, blocks []Block) []Block {
-	fb := f.fallback(t, blocks)
+func (f *Front) withFallback(t *turn, blocks []Block, err error) []Block {
+	fb := f.fallback(t, blocks, err)
 	if len(fb) == 0 {
 		return blocks
 	}
