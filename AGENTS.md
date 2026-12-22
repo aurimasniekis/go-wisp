@@ -37,7 +37,7 @@ The persona itself is data (a persona bundle), not code.
 ## Layout
 
 - `cmd/wisp/`: the single Go binary: `serve`, `seed`, `import`, `chat`, `items`, `account`, `feedback`,
-  `telegram`, `openapi`, `hook`.
+  `telegram`, `config`, `openapi`, `hook`.
 - `internal/`: the Go packages. The assistant: `front`, `brain`, `hub`, `live`, `worker`, `assistant`,
   `tools`, `persona`, `status`. Voice and gateways: `voice`, `audiostore`, `telegram`. The console: `api`,
   `signin`, `accounts`, `secrets`, `config`, `prompts`, `setup`, `conversation`, `feedback`, `playground`,
@@ -102,9 +102,9 @@ are uncommitted.
 
 ## Git
 
-- Until the first release, commit straight to `main`; there is no remote yet. After it, work on a branch
-  named `<type>/<topic>` (for example `feat/gateway-telegram`) and open a pull request against `main`. Push
-  only when the operator allows it.
+- Never commit straight to `main`, before the first release or after it. Work on a branch named
+  `<type>/<topic>` (for example `feat/gateway-telegram`), push the branch to the repository's GitHub remote and open
+  a pull request against `main`. Push only when the operator allows it. Dependabot opens its dependency updates as pull requests the same way.
 - Commits and pull request titles are Conventional Commits (`feat(gateway): …`, `fix(store): …`; repo-wide
   changes use `build`, `ci`, `docs`, `test` or `chore`). Pull requests are squash-merged.
 - Sign off every commit (`git commit -s`, DCO).
