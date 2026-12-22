@@ -19,9 +19,11 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/voice"
 )
 
+// wrote is when the waiting messages were written.
+var wrote = time.Now().Add(-time.Minute).Truncate(time.Second)
+
 func message(id int64, content map[string]any) td.Update {
-	return update("updateNewMessage", map[string]any{"message": map[string]any{"id": id, "chat_id": samUser,
-		"sender_id": map[string]any{"@type": "messageSenderUser", "user_id": samUser}, "content": content}})
+	return sentAt(id, wrote, content)
 }
 
 // restart is a new gateway over the same account and the same items, as
@@ -51,7 +53,7 @@ func waitingFile(t *testing.T) (*fixture, *voice.Holder, *attachment.Store, chan
 	f.client.held = map[int32]chan struct{}{5: held}
 	doc := message(31, map[string]any{"@type": "messageDocument", "caption": map[string]any{"text": "the invoice"},
 		"document": map[string]any{"file_name": "invoice.pdf", "document": map[string]any{"id": 5, "size": 4}}})
-	text := textMessage(32, samUser, "and pay it")
+	text := message(32, map[string]any{"@type": "messageText", "text": map[string]any{"text": "and pay it"}})
 	f.client.history = map[int64]td.Update{31: doc, 32: text}
 	f.g.Handle(t.Context(), doc)
 	f.g.Handle(t.Context(), text)
@@ -89,6 +91,10 @@ func TestWaitingFileOverARestart(t *testing.T) {
 	if m[0].ID != "tg-31" || !strings.HasPrefix(m[0].Text, "the invoice\n[document f-") || m[1].ID != "tg-32" || m[1].Text != "and pay it" {
 		t.Fatalf("messages %+v", m)
 	}
+	// They count from when they were written, not from this reading.
+	if !m[0].At.Equal(wrote) || !m[1].At.Equal(wrote) {
+		t.Errorf("at %v and %v, want %v", m[0].At, m[1].At, wrote)
+	}
 	// Taken in now: another start gives nothing.
 	f.restart(t, vs, files)
 	time.Sleep(100 * time.Millisecond)
@@ -123,7 +129,7 @@ func TestWaitingVoiceNoteOverARestart(t *testing.T) {
 	}
 	f.restart(t, vs, nil)
 	eventually(t, "the note", func() bool { return len(f.a.messages()) == 1 })
-	if m := f.a.messages()[0]; m.ID != "tg-41" || m.Source != SourceVoice || m.Text != "buy oat milk" {
+	if m := f.a.messages()[0]; m.ID != "tg-41" || m.Source != SourceVoice || m.Text != "buy oat milk" || !m.At.Equal(wrote.Add(-time.Second)) {
 		t.Fatalf("message %+v", m)
 	}
 	if s := f.client.snapshot().sent; len(s) != 0 {

@@ -100,11 +100,12 @@ type Spec struct {
 	Goal string
 	// Files are copied into the directory's attachments/ folder.
 	Files []File
-	// Busy, when set, reports whether the brain session has a turn that runs
-	// or waits to run: a permission request's time stands still meanwhile, as
-	// the session may have to ask the operator, or hold their answer. It is
-	// called without the manager's lock.
-	Busy func() bool
+	// Busy, when set, reports whether a permission request of one of the
+	// session's workers is to wait: the session has a turn that runs or waits
+	// to run, or another question open. The request's time stands still
+	// meanwhile, as the session may have to ask the operator, or hold their
+	// answer. It is called without the manager's lock.
+	Busy func(worker, permission string) bool
 }
 
 // File is a file to give a worker: Path's contents as attachments/Name.
@@ -160,6 +161,11 @@ type Event struct {
 	Permission *Permission
 	// Allowed is the decision, for EventDecided.
 	Allowed bool
+	// Why says why a request was denied without anyone deciding it, for
+	// EventDecided; Cut says that the hook which asked went away, so the
+	// worker may still be at its dialog.
+	Why string
+	Cut bool
 	// Report is what the worker reported, for EventReport.
 	Report *Report
 }
@@ -240,7 +246,7 @@ type job struct {
 	info    Info
 	sess    *interactive.Session
 	cancel  context.CancelFunc
-	busy    func() bool // Spec.Busy
+	busy    func(worker, permission string) bool // Spec.Busy
 	pending map[string]*request
 	seq     int
 	// stopping is set by Stop, so the end is reported as stopped.
@@ -262,6 +268,9 @@ type request struct {
 type decision struct {
 	allow, always bool
 	why           string
+	// unanswered says the request was denied without anyone deciding it, and
+	// cut that the hook which asked went away.
+	unanswered, cut bool
 }
 
 var ids ulid.Generator

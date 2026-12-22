@@ -159,7 +159,7 @@ func (ch *chat) line(ctx context.Context, line string) (bool, error) {
 		return false, nil
 	}
 	if !strings.HasPrefix(line, "/") {
-		return false, ch.turn(ctx, front.Input{Msgs: []front.Msg{{ID: ch.nextID("chat-"), Source: ch.source, Text: line}}})
+		return false, ch.turn(ctx, front.Input{Msgs: []front.Msg{{ID: ch.nextID("chat-"), Source: ch.source, Text: line, At: time.Now()}}})
 	}
 	cmd, rest, _ := strings.Cut(line, " ")
 	words := strings.Fields(rest)

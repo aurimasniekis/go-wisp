@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -267,7 +269,8 @@ func TestPermissionBusy(t *testing.T) {
 		t.Fatalf("the hook waits %s", got)
 	}
 	var busy atomic.Bool
-	in, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "go", Busy: busy.Load})
+	in, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "go",
+		Busy: func(string, string) bool { return busy.Load() }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -493,6 +496,120 @@ func TestHookRelay(t *testing.T) {
 	if !strings.Contains(out.String(), `"deny"`) || !strings.Contains(out.String(), "operator said no") {
 		t.Fatalf("answer = %s", out.String())
 	}
+}
+
+// TestPermissionDeniedSaysWhy: a request wisp denies itself says why, in the
+// event and the log: its time ran out, it reached the limit, or the hook that
+// asked was cut. One that was decided says nothing.
+func TestPermissionDeniedSaysWhy(t *testing.T) {
+	var logs lockedBuffer
+	r := newRig(t, func(c *Config) {
+		c.PermissionTimeout = 200 * time.Millisecond
+		c.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	})
+	in, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The hook asks over the socket, as `wisp hook` does.
+	r.m.hooks.Unregister(in.ID)
+	launch, _, err := r.m.launch(in.ID, in.Dir, nil, settings.Profile{}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := hooks.EnvFromLookup(func(k string) (string, bool) { v, ok := launch.SecretEnv[k]; return v, ok })
+	if err != nil {
+		t.Fatal(err)
+	}
+	decided := func(n int) Event {
+		t.Helper()
+		var evs []Event
+		eventually(t, "the decision", func() bool {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			evs = evs[:0]
+			for _, ev := range r.evs {
+				if ev.Kind == EventDecided {
+					evs = append(evs, ev)
+				}
+			}
+			return len(evs) >= n
+		})
+		return evs[n-1]
+	}
+	ask := func(ctx context.Context) {
+		go func() {
+			req := `{"hook_event_name":"PermissionRequest","session_id":"s","cwd":"/x","tool_name":"Bash","tool_input":{"command":"make"}}`
+			_ = hooks.RunHook(ctx, env, strings.NewReader(req), io.Discard)
+		}()
+	}
+	pending := func() string {
+		t.Helper()
+		var id string
+		eventually(t, "the request", func() bool {
+			got, _ := r.m.Get(in.ID)
+			if len(got.Pending) == 1 {
+				id = got.Pending[0].ID
+			}
+			return id != ""
+		})
+		return id
+	}
+
+	ask(t.Context())
+	if err := r.m.Decide(in.ID, pending(), false, false); err != nil {
+		t.Fatal(err)
+	}
+	if ev := decided(1); ev.Why != "" || ev.Cut {
+		t.Errorf("decided: why = %q, cut = %v", ev.Why, ev.Cut)
+	}
+
+	ask(t.Context())
+	if ev := decided(2); ev.Why != "nobody answered in time" || ev.Cut {
+		t.Errorf("out of time: why = %q, cut = %v", ev.Why, ev.Cut)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	ask(ctx)
+	pending()
+	cancel()
+	if ev := decided(3); !strings.Contains(ev.Why, "hook was cut") || !ev.Cut || ev.Allowed {
+		t.Errorf("cut: why = %q, cut = %v", ev.Why, ev.Cut)
+	}
+
+	ctx, cancel = context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	// As the hooks server ends it at Config.PermissionLimit.
+	if _, err := r.m.permission(ctx, in.ID, hooks.HookInput{ToolName: "Bash"}); err != nil {
+		t.Fatal(err)
+	}
+	if ev := decided(4); !strings.Contains(ev.Why, "the longest a request waits") || ev.Cut {
+		t.Errorf("at the limit: why = %q, cut = %v", ev.Why, ev.Cut)
+	}
+
+	for _, want := range []string{"nobody answered in time", "hook was cut", "the longest a request waits"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("the log lacks %q:\n%s", want, logs.String())
+		}
+	}
+}
+
+// lockedBuffer is a log's writer.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
 
 // TestForget deletes a finished worker of a pruned thread, with its files,

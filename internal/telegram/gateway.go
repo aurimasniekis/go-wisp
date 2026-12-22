@@ -268,6 +268,7 @@ type incoming struct {
 	Message struct {
 		ID       td.Int64 `json:"id"`
 		ChatID   td.Int64 `json:"chat_id"`
+		Date     int64    `json:"date"` // when it was sent, in Unix seconds
 		Outgoing bool     `json:"is_outgoing"`
 		Sender   struct {
 			Type   string   `json:"@type"`
@@ -327,6 +328,7 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 		return
 	}
 	id := "tg-" + strconv.FormatInt(int64(m.ID), 10)
+	at := g.written(m.Date)
 	if !g.cfg.claims.take(op.ID, id) {
 		return // already in hand
 	}
@@ -336,7 +338,7 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 			g.received(op, id, SourceChat, "text", m.Content.Text.Text)
 		}
 		g.take(op, user, id, SourceChat, "text", func() bool {
-			return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: m.Content.Text.Text, At: g.cfg.Now()})
+			return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: m.Content.Text.Text, At: at})
 		})
 	case "messageVoiceNote":
 		if again == nil {
@@ -344,7 +346,8 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 				"duration_s": m.Content.VoiceNote.Duration})
 		}
 		file := m.Content.VoiceNote.Voice
-		g.take(op, user, id, SourceVoice, "voice", func() bool { return g.voiceNote(ctx, op, id, file) })
+		at = at.Add(-time.Duration(m.Content.VoiceNote.Duration) * time.Second) // when they began to speak
+		g.take(op, user, id, SourceVoice, "voice", func() bool { return g.voiceNote(ctx, op, id, at, file) })
 	default:
 		text := m.Content.Caption.Text
 		if again == nil {
@@ -354,7 +357,7 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 		if !ok || g.cfg.Attachments == nil {
 			if text != "" {
 				g.take(op, user, id, SourceChat, "file", func() bool {
-					return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: text, At: g.cfg.Now()})
+					return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: text, At: at})
 				})
 			}
 			return
@@ -366,9 +369,19 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 					return false
 				}
 			}
-			return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: strings.TrimSpace(text + "\n" + line), At: g.cfg.Now()})
+			return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: strings.TrimSpace(text + "\n" + line), At: at})
 		})
 	}
+}
+
+// written is when a message was sent: by Telegram's clock, or now when that
+// is missing or ahead of ours. The gateway may get it much later.
+func (g *Gateway) written(date int64) time.Time {
+	now := g.cfg.Now()
+	if at := time.Unix(date, 0); date > 0 && at.Before(now) {
+		return at
+	}
+	return now
 }
 
 // mediaFile is a document, an audio, a video or an animation.
@@ -489,10 +502,10 @@ const (
 	outboxKeep = time.Hour
 )
 
-// voiceNote hears a voice note and passes its transcript on, on
-// telegram_voice. When it can't be heard the operator is told in the chat.
+// voiceNote hears a voice note, spoken from at on, and passes its transcript
+// on, on telegram_voice. When it can't be heard the operator is told in the chat.
 // False: a stop cut it, so it is still to be taken in.
-func (g *Gateway) voiceNote(ctx context.Context, op persona.Operator, id string, file td.File) bool {
+func (g *Gateway) voiceNote(ctx context.Context, op persona.Operator, id string, at time.Time, file td.File) bool {
 	svc := g.cfg.Voice.Get()
 	if svc == nil || !svc.CanHear() {
 		text := "I can't listen to voice notes right now. Send me a text instead."
@@ -527,7 +540,7 @@ func (g *Gateway) voiceNote(ctx context.Context, op persona.Operator, id string,
 		g.tell(ctx, op, "I couldn't make out any words in that voice note.")
 		return true
 	}
-	return g.say(ctx, op, front.Msg{ID: id, Source: SourceVoice, Text: h.Text, At: g.cfg.Now()})
+	return g.say(ctx, op, front.Msg{ID: id, Source: SourceVoice, Text: h.Text, At: at})
 }
 
 // tell sends the operator a line of the gateway's own in the chat.
