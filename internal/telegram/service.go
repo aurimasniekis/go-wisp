@@ -185,7 +185,10 @@ func (s *Service) resolve(ctx context.Context) {
 		all := p.Problems()
 		for _, id := range slices.Sorted(maps.Keys(all)) {
 			for _, why := range all[id] {
-				problems = append(problems, fmt.Sprintf("operator %s: %s", id, why))
+				if id != "" { // "" is a start that didn't get to the operators
+					why = fmt.Sprintf("operator %s: %s", id, why)
+				}
+				problems = append(problems, why)
 			}
 		}
 	}

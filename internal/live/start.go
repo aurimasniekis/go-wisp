@@ -110,6 +110,55 @@ func (m *Manager) startOne(gen context.Context, d setup.Data, operator string) (
 	return late, nil, nil
 }
 
+// retryFailed resumes the retries that a change ended and then left to a
+// later one. The caller holds mu and build, and has ended gen.
+func (m *Manager) retryFailed() {
+	if m.closed {
+		return
+	}
+	m.gen, m.genStop = context.WithCancel(m.ctx)
+	for id := range m.failed {
+		m.retries.Add(1)
+		go m.retry(m.gen, id)
+	}
+}
+
+// retryFirstStart tries the first start again until the assistants are
+// started, here or by Ensure, or the manager ends.
+func (m *Manager) retryFirstStart() {
+	defer m.retries.Done()
+	warned := m.cfg.Now() // Ensure's caller logs the first failure
+	for delay := retryFirst; ; delay = min(2*delay, retryMax) {
+		select {
+		case <-m.ctx.Done():
+			return
+		case <-m.cfg.After(delay):
+		}
+		m.startMu.Lock()
+		done := m.started
+		var err error
+		if !done {
+			err = m.ensure()
+			done = m.started
+		}
+		m.startMu.Unlock()
+		switch {
+		case done:
+			if err != nil {
+				m.cfg.Log.Warn("live: start", "err", err)
+			}
+			return
+		case m.ctx.Err() != nil:
+			return
+		case m.cfg.Now().Sub(warned) >= warnEvery:
+			warned = m.cfg.Now()
+			m.cfg.Log.Warn("live: the assistants still don't start; trying again", "err", err)
+		default:
+			m.cfg.Log.Debug("live: the assistants didn't start; trying again", "err", err)
+		}
+	}
+}
+
 // retry tries an operator's assistant again until it starts or gen ends.
 func (m *Manager) retry(gen context.Context, operator string) {
 	defer m.retries.Done()

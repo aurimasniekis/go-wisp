@@ -6,6 +6,12 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+### Fixed
+
+- A first start of the assistants that can't load the setup is tried again, and `/readyz` shows it as degraded.
+- A call that starts as a setup change is applied is no longer cut off from its assistant.
+- A failed removal of containers left by an earlier run is tried again at the next container start.
+
 ## [0.1.0] - 2026-12-22
 
 The first release of Wisp, a self-hosted personal assistant: one persona that its operator talks to in the web console,

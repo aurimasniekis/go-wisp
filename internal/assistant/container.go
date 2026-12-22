@@ -51,11 +51,13 @@ var (
 )
 
 // startLabel marks the container of one docker run, to find it when the run
-// is cut off.
+// is cut off. Its value begins with processID, which tells this process's
+// containers from those an earlier run left.
 const startLabel = "wisp.brain.start"
 
-// swept says that what an earlier run left has been removed, before this
-// process started a container: after that it may have containers of its own.
+var processID = rand.Text()
+
+// swept says that what an earlier run left has been removed.
 var swept struct {
 	sync.Mutex
 	done bool
@@ -63,8 +65,8 @@ var swept struct {
 
 // sweepStale removes what an earlier run of this wisp left, before the first
 // container this one starts: a wisp that came up while Docker was down
-// couldn't at its own start. It holds back every other start meanwhile, so
-// there is none of this process's to remove.
+// couldn't at its own start. One that fails is done again at the next start.
+// It holds back every other start meanwhile.
 func sweepStale(ctx context.Context, log *slog.Logger) {
 	if containerOwner() == unknownOwner {
 		return // nobody's: another process's may be running
@@ -80,6 +82,7 @@ func sweepStale(ctx context.Context, log *slog.Logger) {
 		return // cut off: the next start does it
 	case err != nil:
 		log.Warn("brain: containers an earlier run left may remain", "err", err)
+		return
 	case n > 0:
 		log.Info("brain: removed containers an earlier run left", "count", n)
 	}
@@ -105,7 +108,7 @@ func runContainer(ctx context.Context, image string, opts []hostexec.StartOption
 	sweepStale(ctx, log)
 	rctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
-	id := rand.Text()
+	id := processID + "." + rand.Text()
 	host, err := hostexec.StartContainer(rctx, hostexec.EngineDocker, image,
 		append(slices.Clip(opts), hostexec.WithRunArgs("--label", startLabel+"="+id))...)
 	if err == nil {

@@ -366,8 +366,11 @@ func assistantsCheck(lm *live.Manager) health.Check {
 		failed := false
 		for _, id := range slices.Sorted(maps.Keys(all)) {
 			for _, why := range all[id] {
-				lines = append(lines, "operator "+id+": "+why)
 				failed = failed || strings.HasPrefix(why, "the assistant didn't start")
+				if id != "" { // "" is a start that didn't get to the operators
+					why = "operator " + id + ": " + why
+				}
+				lines = append(lines, why)
 			}
 		}
 		code := "mcp_missing"

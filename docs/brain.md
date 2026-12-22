@@ -119,14 +119,18 @@ try and starts the assistants anew, and shutdown stops it. Other operators' assi
 `assistants` health check is degraded (`not_started`) meanwhile and recovers by itself; the Health page has the
 reason, with Docker's own message. The log has the first failure as a warning, then one warning in 10 minutes
 (the tries between are at debug level). Once it starts, its stored sessions come back ([Stored state](#stored-state)),
-its Telegram account is looked up, and what a restart cut is answered.
+its Telegram account is looked up, and what a restart cut is answered. A start that fails before it gets to the
+operators (the setup doesn't load) is tried again with the same delays, and at the next use; the health check is
+degraded meanwhile. A change to the setup waits while a call is going, also one that started while the change waited
+its turn.
 
 Every docker command of the start is bounded: the daemon has 30 s to answer (`docker version`), `docker run` has
 10 minutes, a first pull of the image included, and removing the container at shutdown has 30 s. A first pull that
 takes over 10 minutes is cut and tried again, so pull a large image beforehand. When a `docker run` is cut (by the
 limit, a setup change or shutdown), wisp removes its container, looking again 2 s later for one the daemon made
 after all. A container still left behind is removed when wisp starts again; when Docker is down at that start,
-before the first brain container.
+before the first brain container. A removal that fails is tried again at the next container start, which leaves the
+containers of the running wisp alone.
 
 **A lost conversation** (no volume: `wisp chat`, the playground) is begun afresh: the turn says that the earlier
 one is gone and to check what was done before repeating it, carries the memory block again, and a

@@ -62,3 +62,56 @@ func TestStaleContainersRemovedBeforeFirstStart(t *testing.T) {
 		}
 	}
 }
+
+// A cleanup that fails is done again at the next start, and leaves alone what
+// this process has started meanwhile.
+func TestFailedCleanupRepeated(t *testing.T) {
+	d := setup.Default()
+	d.Brain.Image = "brain:test"
+	d.Brain.MCP = nil
+	key := func(name string) string {
+		if name == "ANTHROPIC_API_KEY" {
+			return "test"
+		}
+		return ""
+	}
+	for name, fails := range map[string]string{"list": "ps", "remove": "rm"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			// ps lists one left container and each one run has made, with its
+			// start label.
+			scriptDocker(t, "cd '"+dir+"'\n"+
+				"[ -f \"fail-$1\" ] && exit 1\n"+
+				"case $1 in\n"+
+				"run) for a; do case $a in wisp.brain.start=*) echo \"own ${a#*=}\" >>made ;; esac; done; echo 0123456789abcdef ;;\n"+
+				"ps) echo 'fedcba9876543210 ' ; cat made 2>/dev/null ;;\n"+
+				"rm) echo \"$*\" >>removed ;;\n"+
+				"esac\n")
+			SetContainerOwner("sweep-test")
+			t.Cleanup(func() { SetContainerOwner("") })
+			start := func() {
+				t.Helper()
+				if _, _, err := startContainer(t.Context(), d, key, nil, "", nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			removed := func() string {
+				b, _ := os.ReadFile(filepath.Join(dir, "removed"))
+				return strings.TrimSpace(string(b))
+			}
+			failing := filepath.Join(dir, "fail-"+fails)
+			if err := os.WriteFile(failing, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			start()
+			if err := os.Remove(failing); err != nil {
+				t.Fatal(err)
+			}
+			start()
+			start()
+			if got := removed(); got != "rm -f fedcba9876543210" {
+				t.Errorf("removed %q, want the left container, once", got)
+			}
+		})
+	}
+}
