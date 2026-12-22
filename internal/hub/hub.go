@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 
 	"github.com/aurimasniekis/go-wisp/internal/brain"
@@ -162,7 +163,7 @@ func (h *Hub) Run(ctx context.Context) {
 			h.log.Error("hub: front turn for notes", "notes", len(notes), "err", err)
 			out.Problems = append(out.Problems, fmt.Sprintf("front turn for %d notes: %v", len(notes), err))
 		}
-		h.shown(notes, out)
+		h.shown(out)
 		h.tasks(&out)
 		h.deliver(out)
 		h.mu.Lock()
@@ -172,18 +173,20 @@ func (h *Hub) Run(ctx context.Context) {
 	}
 }
 
-// shown tells the brain that the notes of a turn were passed on, unless the
-// Front said nothing. It is told before they are delivered: an answer can't
-// come sooner, and a call's delivery lasts until it has been spoken.
-func (h *Hub) shown(notes []front.Note, out front.Output) {
-	if len(out.Deliveries) == 0 {
-		return
+// shown tells the brain which notes the Front passed on in words: not one it
+// left out, or of which only the files go out. It is told before they are
+// delivered: an answer can't come sooner, and a call's delivery lasts until it
+// has been spoken.
+func (h *Hub) shown(out front.Output) {
+	var ids []string
+	for _, d := range out.Deliveries {
+		if d.Note && strings.TrimSpace(d.Text) != "" {
+			ids = append(ids, d.Re)
+		}
 	}
-	ids := make([]string, len(notes))
-	for i, n := range notes {
-		ids[i] = n.ID
+	if len(ids) > 0 {
+		h.brain.Shown(ids...)
 	}
-	h.brain.Shown(ids...)
 }
 
 // Quiet waits until the brain has no turn running or queued and no note

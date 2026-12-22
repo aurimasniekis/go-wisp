@@ -221,16 +221,31 @@ func TestLateAnswer(t *testing.T) {
 }
 
 // TestLateAnswerAfterRestart: a restart does not forget that a question was
-// given up.
+// given up, nor when the operator was shown the one that is open.
 func TestLateAnswerAfterRestart(t *testing.T) {
+	t.Run("given up", func(t *testing.T) { lateAnswerAfterRestart(t, false) })
+	t.Run("open", func(t *testing.T) { lateAnswerAfterRestart(t, true) })
+}
+
+func lateAnswerAfterRestart(t *testing.T, open bool) {
+	t.Helper()
 	st := &memStore{m: map[string]SessionView{}}
 	r, _ := deployRig(t, Config{Store: st}, func(text string, call callFunc) {
 		if strings.Contains(text, "ask him") {
 			askOperator(call, "Shall I tell Tom?", "high")
 		}
 	})
+	r.mu.Lock()
+	r.unshown = open
+	r.mu.Unlock()
 	r.answer(t, "ask him")
-	r.advance(t, 11*time.Minute)
+	r.clock.Advance(time.Second)
+	early := said(r, "make it blue") // after it was asked, before they were shown it
+	if r.clock.Advance(time.Second); open {
+		r.sup.Shown(r.session(t, "J1").Question.Note)
+	} else {
+		r.advance(t, 11*time.Minute)
+	}
 	if err := r.sup.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -263,6 +278,9 @@ func TestLateAnswerAfterRestart(t *testing.T) {
 		}
 	})
 	r2.quiet(t)
+	if open {
+		r2.task(t, early) // closes it, and doesn't answer it
+	}
 	if err := r2.sup.Wake(Wake{Thread: "J1", Text: "a new worker"}); err != nil {
 		t.Fatal(err)
 	}
@@ -467,5 +485,105 @@ func TestCutWhileStopping(t *testing.T) {
 	}
 	if it := r.of("brain.worker"); data(t, it[len(it)-2])["why"] != "the permission hook was cut" {
 		t.Errorf("the cut is not in the record: %+v", it)
+	}
+}
+
+// TestClosedWithoutAnswer: a plain question closed by something that can't
+// answer it counts as given up: the operator's next words may be its answer.
+func TestClosedWithoutAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		by   func(before time.Time) front.Task
+	}{
+		{"by words written before it", func(before time.Time) front.Task {
+			return front.Task{Thread: "J1", Text: "make it blue", Said: "make it blue", At: before}
+		}},
+		{"by the Front's own task", func(time.Time) front.Task {
+			return front.Task{Thread: "J1", Text: "make it blue"}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var allow []string
+			r, fw := deployRig(t, Config{}, func(text string, call callFunc) {
+				switch {
+				case strings.Contains(text, "request p1"):
+					askOperator(call, "Shall I tell Tom?", "high")
+				case strings.Contains(text, ">make it blue<"):
+					askAbout(call, "It wants to deploy. Go ahead?", "p1")
+				case strings.Contains(text, ">yes<"):
+					allow = append(allow, allowPerm(call, "p1"))
+					if len(allow) == 1 {
+						askAbout(call, "It wants to deploy. Go ahead?", "p1")
+					}
+				}
+			})
+			before := r.clock.Now()
+			r.clock.Advance(time.Second)
+			fw.ask("w-1", perm(r, "p1"))
+			r.quiet(t)
+			r.clock.Advance(time.Second)
+			r.task(t, tc.by(before))
+			r.answer(t, "yes")
+			r.answer(t, "yes")
+			if len(allow) != 2 || !strings.Contains(allow[0], needsAnswer) || allow[1] != allowedOnce {
+				t.Fatalf("allow = %q", allow)
+			}
+		})
+	}
+}
+
+// TestWordsFromBeforeTheGivenUpQuestion: words written before a question that
+// was given up, but brought after, are not its late answer: that may still
+// come.
+func TestWordsFromBeforeTheGivenUpQuestion(t *testing.T) {
+	var allow []string
+	r, fw := deployRig(t, Config{}, func(text string, call callFunc) {
+		switch {
+		case strings.Contains(text, ">ask him<"):
+			askOperator(call, "Shall I tell Tom?", "high")
+		case strings.Contains(text, "request p1"):
+			askAbout(call, "It wants to deploy. Go ahead?", "p1")
+		case strings.Contains(text, ">yes<"):
+			allow = append(allow, allowPerm(call, "p1"))
+			if len(allow) == 1 {
+				askAbout(call, "It wants to deploy. Go ahead?", "p1")
+			}
+		}
+	})
+	early := said(r, "make it blue")
+	r.answer(t, "ask him")
+	r.advance(t, 11*time.Minute)
+	r.task(t, early)
+	fw.ask("w-1", perm(r, "p1"))
+	r.quiet(t)
+	r.answer(t, "yes")
+	r.answer(t, "yes")
+	if len(allow) != 2 || !strings.Contains(allow[0], needsAnswer) || allow[1] != allowedOnce {
+		t.Fatalf("allow = %q", allow)
+	}
+}
+
+// TestNoAllowWhileTheirWordsWait: a message that came during the turn may
+// take the yes back, so nothing is allowed before the session has read it.
+func TestNoAllowWhileTheirWordsWait(t *testing.T) {
+	var r *rig
+	var allow []string
+	r, fw := deployRig(t, Config{}, func(text string, call callFunc) {
+		switch {
+		case strings.Contains(text, "request p1"):
+			askAbout(call, "It wants to deploy. Go ahead?", "p1")
+		case strings.Contains(text, ">yes<"):
+			r.clock.Advance(time.Second)
+			r.give(t, said(r, "no wait, stop"))
+			allow = append(allow, allowPerm(call, "p1"))
+		default:
+			allow = append(allow, allowPerm(call, "p1")) // read by now: the session decides
+		}
+	})
+	fw.ask("w-1", perm(r, "p1"))
+	r.quiet(t)
+	r.answer(t, "yes")
+	if len(allow) != 2 || !strings.Contains(allow[0], needsAnswer) || !strings.Contains(allow[0], "newer message") || allow[1] != allowedOnce {
+		t.Fatalf("allow = %q, decided = %v", allow, fw.decided)
 	}
 }

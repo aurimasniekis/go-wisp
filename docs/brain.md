@@ -620,13 +620,18 @@ The brain's sessions stay headless; only workers are interactive.
       and can be allowed by the answer. The others wait, and the answer to the next question takes back what an
       earlier one allowed and the session has not used. Whether the question's words fit the requests it names, wisp
       can't tell.
-    - They were asked when the Front passed the question on, which the hub tells the brain, not when the session asked. A
-      question about a request stays open until the operator's own words come, written after that. Words they wrote
-      before, and a task the Front hands over without a message of theirs, don't close it.
-    - After a question was given up, or dropped with its session, the operator's next words may be the late answer to it.
-      So the first words that come after that allow nothing, also when several questions were given up or wisp
-      restarted in between. If a question about a request was open, the session asks it once more, and the words after
-      that count.
+    - They were asked when the Front put that question into words, which the hub tells the brain, not when the session
+      asked. A question the Front left out of its turn was not passed on. A question about a request stays open until the
+      operator's own words come, written after that. Words they wrote before, and a task the Front hands over without a
+      message of theirs, don't close it.
+    - After a question was closed without an answer, the operator's next words may be the late answer to it. That is one
+      that was given up, dropped with its session, or, when it was not about a request, closed by words written before
+      they were asked or by a task without words of theirs. So the first words written after they were asked it allow
+      nothing, also when there were several such questions, when the Front passes one on only after it was closed, or
+      when wisp restarted in between. If a question about a request was open, the session asks it once more, and the
+      words after that count.
+    - Nothing is allowed while a newer message of the operator waits for the session: it may take the yes back. The
+      session reads it first, then decides.
     - A question about a request that nobody answered is not listed to be asked again: the session is told to deny it.
   - With `always`, the yes becomes a Claude Code session rule for the rest of the job: the rule Claude Code
     suggested with the request, or the tool with the exact command.

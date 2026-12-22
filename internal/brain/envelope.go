@@ -43,7 +43,7 @@ func (s *Supervisor) permissions(b *strings.Builder, ss *session, wakes []Wake) 
 			attr(b, "waits", "true")
 			what = "Your open question is not about it. It waits until that is answered or given up, and its time stands still meanwhile; ask about it then."
 		case late:
-			what = "The operator's last words came after a question of yours was given up, and may answer that one, so they don't allow this. " + what
+			what = "The operator's last words came after a question of yours was given up or closed without an answer, and may answer that one, so they don't allow this. " + what
 		}
 		fmt.Fprintf(b, ">%s. %s</permission>\n", escBody.Replace(w.p.Summary), what)
 	}

@@ -124,7 +124,7 @@ type Question struct {
 	Permissions []string `json:"-"`
 	// Shown is when the Front passed it on (Supervisor.Shown); zero until
 	// then. The operator can't answer it before.
-	Shown time.Time `json:"-"`
+	Shown time.Time `json:"shown,omitzero"`
 }
 
 // Event is a Pulse event.

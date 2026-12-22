@@ -1384,6 +1384,8 @@ export interface components {
             /** Format: date-time */
             expires: string;
             note: string;
+            /** Format: date-time */
+            shown?: string;
             text: string;
             urgency: string;
         };
@@ -1417,7 +1419,8 @@ export interface components {
             /** Format: double */
             cost_usd: number;
             error?: string;
-            given_up?: boolean;
+            /** Format: date-time */
+            given_up_at?: string;
             interrupted?: boolean;
             /** Format: int64 */
             notes: number;

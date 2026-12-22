@@ -271,6 +271,24 @@ func TestQuestionShown(t *testing.T) {
 	}
 }
 
+// TestQuestionShownBesideAnother: of the notes of one turn, only those the
+// Front puts into words were passed on.
+func TestQuestionShownBesideAnother(t *testing.T) {
+	for answer, want := range map[string]bool{
+		`<send to="web_chat" re="n1">The backup is done.</send><none re="n2" why="later"/>`:                        false,
+		`<send to="web_chat" re="n1">The backup is done.</send><send to="web_chat" re="n2">Lidl or Maxima?</send>`: true,
+	} {
+		r := newRig(t, func(_ int, _ string, call func(string, map[string]any) string) {
+			call("note", map[string]any{"kind": "tell", "text": "The backup is done."})
+			call("ask", map[string]any{"question": "Lidl or Maxima?"})
+		}, `<reply to="web_chat" re="m1">Sure.</reply><task re="m1">buy milk</task>`, answer)
+		r.say(t, "buy milk")
+		if q := r.h.Brain().Sessions()[0].Question; q == nil || !q.Shown.IsZero() != want {
+			t.Errorf("%s: question %+v, want shown %v", answer, q, want)
+		}
+	}
+}
+
 func TestNotesInOneTurn(t *testing.T) {
 	r := newRig(t, func(n int, text string, call func(string, map[string]any) string) {
 		call("note", map[string]any{"kind": "tell", "text": "First."})

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/worker"
 )
@@ -40,22 +41,32 @@ func (ss *session) told(worker, request string) {
 // requests. s.mu is held.
 func (s *Supervisor) hear(ss *session, w Wake) {
 	q := ss.question
-	after := q == nil || !q.Shown.IsZero() && w.At.After(q.Shown)
+	// Not the operator's words, or words from before they saw the question,
+	// don't answer it.
+	answers := w.Said != "" && (q == nil || !q.Shown.IsZero() && w.At.After(q.Shown))
 	if q != nil {
-		if len(q.Permissions) > 0 && (w.Said == "" || !after) {
-			return // not the operator's words, or from before they saw the question: it stays open
+		if len(q.Permissions) > 0 && !answers {
+			return // it stays open
 		}
 		ss.question = nil
+		if !answers {
+			s.unanswered(ss, q) // their answer may still come
+		}
 		s.emit(ss, "brain.ask_end", map[string]any{"outcome": "answered", "question": q.Text, "note": q.Note, "answer": w.Text}, w.ID)
 	}
-	if w.Said == "" || !after {
+	if !answers {
 		return
 	}
 	switch {
-	case ss.givenUp:
+	case !ss.givenUp.IsZero():
 		// They may answer the question that was given up, whatever was asked
-		// since.
-		ss.givenUp = false
+		// since. Words from before it was shown don't: its answer may still
+		// come.
+		if w.At.After(ss.givenUp) {
+			ss.givenUp = time.Time{}
+		} else if q == nil {
+			return
+		}
 		for k, p := range ss.perms {
 			ss.perms[k] = permission{late: p.asked}
 		}
@@ -67,15 +78,37 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 	}
 }
 
+// unanswered notes that q was closed without an answer: the operator's next
+// words may be the late one. s.mu is held.
+func (s *Supervisor) unanswered(ss *session, q *Question) {
+	at := q.Shown
+	if at.IsZero() {
+		at = s.now()
+		ss.unshown = append(ss.unshown, q.Note)
+	}
+	if at.After(ss.givenUp) {
+		ss.givenUp = at
+	}
+}
+
 // Shown tells the brain that the Front has passed these notes on to the
-// operator: a question among them can be answered from now on.
+// operator: a question among them can be answered from now on, also one that
+// was closed meanwhile.
 func (s *Supervisor) Shown(notes ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := s.now()
 	for _, ss := range s.sessions {
 		if q := ss.question; q != nil && q.Shown.IsZero() && slices.Contains(notes, q.Note) {
-			q.Shown = s.now()
+			q.Shown = now
+			s.markDirty(ss)
 		}
+		left := slices.DeleteFunc(ss.unshown, func(n string) bool { return slices.Contains(notes, n) })
+		if len(left) < len(ss.unshown) {
+			ss.givenUp = now
+			s.markDirty(ss)
+		}
+		ss.unshown = left
 	}
 }
 
@@ -89,6 +122,8 @@ func howToAsk(name string) string {
 func (ss *session) notAnswered(name string) string {
 	p, q := ss.perms[name], ss.question
 	switch {
+	case p.answered && slices.ContainsFunc(ss.queue, func(w Wake) bool { return w.Origin == OriginFront && w.Said != "" }):
+		return "a newer message of theirs waits for you and may change it. End your turn: that message wakes you, decide then"
 	case p.answered:
 		return ""
 	case q != nil && slices.Contains(q.Permissions, name):
@@ -96,7 +131,7 @@ func (ss *session) notAnswered(name string) string {
 	case q != nil:
 		return fmt.Sprintf("your open question is not about this request. End your turn; once that question is closed, ask about this one (%s)", howToAsk(name))
 	case p.late:
-		return fmt.Sprintf("their last words came after a question of yours was given up, and may answer that one. Ask about this request once more (%s); their next words count", howToAsk(name))
+		return fmt.Sprintf("their last words came after a question of yours was given up or closed without an answer, and may answer that one. Ask about this request once more (%s); their next words count", howToAsk(name))
 	case p.asked:
 		return fmt.Sprintf("nobody answered your question about this request in time: deny it, or ask once more if the operator is back (%s)", howToAsk(name))
 	}

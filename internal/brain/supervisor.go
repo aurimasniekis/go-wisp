@@ -177,9 +177,13 @@ type session struct {
 	// perms are the workers' permission requests a turn was told of, by
 	// "worker/request".
 	perms map[string]permission
-	// givenUp says that a question was given up and the operator wrote
-	// nothing since: their next words may answer that one.
-	givenUp bool
+	// givenUp is when the operator was shown the last question that was
+	// closed without an answer; zero once they wrote something after it. Until
+	// then their next words may answer that one.
+	givenUp time.Time
+	// unshown are the notes of such questions the Front had not passed on: it
+	// may still do so. Not stored: a restart loses the Front's notes.
+	unshown []string
 	// interrupted says shutting down cut its last turn.
 	interrupted bool
 	// inflight are the running turn's wakes, kept when the turn is cut so
@@ -304,6 +308,11 @@ func (s *Supervisor) restore() error {
 			ss.state = StateIdle
 		case ss.state == StateDone:
 			ss.finished = true
+		}
+		if q := ss.question; q != nil && q.Shown.IsZero() {
+			// Stored by an earlier version, or never passed on, and then no
+			// answer to it can come.
+			q.Shown = q.Asked
 		}
 		s.sessions[ss.thread] = ss
 		s.order = append(s.order, ss.thread)
@@ -753,7 +762,8 @@ func (s *Supervisor) Tick() {
 // expire closes an unanswered question and wakes its session to go with
 // the default or drop what needed the answer. s.mu is held.
 func (s *Supervisor) expire(ss *session, q *Question) {
-	ss.question, ss.givenUp = nil, true
+	ss.question = nil
+	s.unanswered(ss, q)
 	s.emit(ss, "brain.ask_end", map[string]any{"outcome": "expired", "question": q.Text, "default": q.Default, "note": q.Note})
 	by := q.Expires.In(s.cfg.Location).Format("15:04")
 	text := fmt.Sprintf("No answer by %s to your question %q.", by, q.Text)
@@ -1197,7 +1207,7 @@ func (s *Supervisor) drop(ss *session) {
 	}
 	ss.tries, ss.retryAt = 0, time.Time{}
 	if q := ss.question; q != nil {
-		ss.givenUp = true
+		s.unanswered(ss, q)
 		s.emit(ss, "brain.ask_end", map[string]any{"outcome": "dropped", "question": q.Text, "note": q.Note})
 	}
 	ss.subs, ss.watches, ss.timers, ss.question = nil, nil, nil, nil
@@ -1279,9 +1289,10 @@ type SessionView struct {
 	// Owed says the operator waits for an answer no note gave yet: a job that
 	// ends without one is rescued, or they are told, after a restart too.
 	Owed bool `json:"owed,omitempty"`
-	// GivenUp says a question was given up and the operator wrote nothing
-	// since: their next words may answer it, so they allow no permission.
-	GivenUp bool `json:"given_up,omitempty"`
+	// GivenUp is when the operator was shown the last question that was closed
+	// without an answer, while they wrote nothing after it: their next words
+	// may answer it, so they allow no permission.
+	GivenUp time.Time `json:"given_up_at,omitzero"`
 }
 
 // Sessions returns every session, oldest first.
