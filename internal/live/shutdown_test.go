@@ -128,6 +128,10 @@ func (w *wisp) stop(t *testing.T) {
 			}
 		})
 		w.items.Close()
+		// A restart takes far more than a millisecond, the grain of the items'
+		// times; without this the next run can start within the one in which a
+		// message was saved, and takes it for its own to answer.
+		time.Sleep(5 * time.Millisecond)
 	})
 }
 
