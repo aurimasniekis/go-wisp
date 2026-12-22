@@ -91,8 +91,8 @@ Audio is stored outside the database, content-addressed (go-x `objstore` `CAS` o
 (`wav`: voice notes are encoded from it when sent, not stored as Opus), sample rate, duration, size and when it
 was made. `GET /api/v1/audio/{id}` serves it with ranges (area `audio`), so the console plays it.
 
-Only text to speech is stored: what she said. What the operator says (voice notes, call audio) is transcribed and
-not kept; its item has the text only. Audio is kept for voice lines while they exist, and for conversation items
+Only text to speech is stored: what the persona said. What the operator says (voice notes, call audio) is
+transcribed and not kept; its item has the text only. Audio is kept for voice lines while they exist, and for conversation items
 for the conversation retention.
 Unreferenced audio is collected by the CAS garbage collector.
 

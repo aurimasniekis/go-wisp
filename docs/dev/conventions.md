@@ -60,7 +60,7 @@ Legend: **SM** go-spaceman, **HP** go-hallpass, **OR** go-orbit, **PH** go-playh
 | Modules | root + `tools/` (vet analyzers) | root + `tools/` | single | single | one per library, generated `go.work` (uncommitted) | single |
 | Layout | `cmd/`, `internal/`, `api/`, `web/`, `docs/`, `site/`, `deploy/`, `scripts/`, `tools/`, `test/` | same as SM | `cmd/`, `internal/`, `api/`, `web/`, `migrations/`, `docs/`, `site/`, `deploy/` | same as OR | one directory per module, `scripts/` | see [Layout](#layout) |
 | `pkg/` | no | no | no | no | n/a | no |
-| Dependency on go-x | no | no | no | no | n/a | not yet |
+| Dependency on go-x | no | no | no | no | n/a | yes |
 | Version injection | `-X …/internal/buildinfo.Version` | same | `-X main.version` | `-X main.version` | n/a | `-X main.version` |
 
 ### Task runner
@@ -290,6 +290,8 @@ and gives `DOCKERHUB_TOKEN`; a repository secret of that name works too.
 5. Never delete or move a tag to recover.
 6. Afterwards, compare the digests in the run's summary with Docker Hub, check that each image has its `-source` tag, and
    deploy by digest.
+7. Edit the draft GitHub release: for a first release, replace the generated commit list with the changelog's
+   introduction and a link to CHANGELOG.md at the tag. Check the archives and checksums, then publish it.
 
 ## Leak check
 
@@ -315,7 +317,7 @@ The hashes are a guard against accidents, not a secret. A short or common name c
 |---|---|---|---|
 | Contributor terms | No CLA or DCO | DCO sign-off | Required by the bootstrap task. |
 | Layout | `web/`, `api/` | `ui/`, `companion/` | Wisp has a Rust client; the UI folder is named `ui/`. |
-| Rust and TypeScript jobs | UI job always runs | Separate workflows with path filters and a guard step | `companion/` and `ui/` are empty for now. The guard keeps the jobs green until a project lands. |
+| Rust and TypeScript jobs | UI job always runs | Separate workflows with path filters and a guard step | `companion/` has no Rust project yet. The guard keeps its job green until one lands. |
 | Lint tools | `golangci-lint` from `PATH` or `go run …@version` in each place | One pin per tool in the `Makefile`; `make tools` installs into `.bin/`, and CI caches it | One source of versions, and CI runs the same targets as `make check`. |
 | golangci-lint in CI | `golangci-lint-action` | `make lint` | Same reason. |
 | Workflow lint | Only go-x runs actionlint | `make lint-actions` is part of `check` | Workflows are most of this repository today. |

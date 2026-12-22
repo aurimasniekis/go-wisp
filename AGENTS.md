@@ -7,7 +7,8 @@ scratch. **Built today:** the Front and the brain ([`docs/front.md`](docs/front.
 recordings; voice (speech to text, text to speech, the voice-line store; [`docs/voice.md`](docs/voice.md));
 the Telegram gateway with chat, voice notes and calls
 ([`docs/gateways.md`](docs/gateways.md)); and `wisp serve`, the console: its API, web UI, accounts and roles, SSO,
-secrets, playground, health and metrics ([`docs/console.md`](docs/console.md)). Not built: the desktop companion.
+secrets, playground, health and metrics ([`docs/console.md`](docs/console.md)). Not built: the desktop companion, the avatar's video in calls, and
+OpenAI-compatible speech (waiting on go-x).
 
 **Read first:** [`docs/dev/conventions.md`](docs/dev/conventions.md) has the house style, where each choice
 comes from, the open questions and every deliberate deviation from the sibling projects.
