@@ -45,7 +45,8 @@ being turned off, and it is never shown twice, at the price of being read in the
 The console's **chat** talks to an operator's live assistant on `web_chat` (channel `web`): the same assistant,
 brain and memory as Telegram, not the playground's. It is a messenger on every page: a bubble at the bottom right
 (counting the answers that came while it was closed, and what was
-[meant for another channel](#when-a-channel-has-no-gateway) until this browser has shown it) opens a window there. The window resizes from its top and left
+[meant for another channel](#when-a-channel-has-no-gateway) until this browser has shown it; it covers only the
+operator and channel the chat is set to) opens a window there. The window resizes from its top and left
 edges and its top-left corner, takes the whole screen on a phone, and minimizes with Esc. It keeps its size, its
 operator (a menu when there are several) and its channel (web chat, or API: what programs see) across pages and
 reloads. An old `/chat` link opens it.

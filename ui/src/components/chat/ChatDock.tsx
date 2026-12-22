@@ -10,6 +10,7 @@ import { ErrorAlert } from '@/components/ErrorAlert'
 import { AttachButton, filesClasses, MessageFiles, PendingChips, useDrop } from '@/components/files/Files'
 import { pastedFiles, useAttachments } from '@/components/files/useAttachments'
 import { fmtTime } from '@/lib/format'
+import { followStream } from '@/lib/stream'
 import { useTabVisible } from '@/lib/useTabVisible'
 import classes from './ChatDock.module.css'
 import { DEFAULT, MIN_H, MIN_W, useDock, type DockState, type Source } from './dock'
@@ -31,19 +32,29 @@ function useChat(operator: string | null, source: Source) {
   }, [operator, source])
   useEffect(() => {
     if (!operator || !visible || typeof EventSource === 'undefined') return
-    const es = new EventSource(`${API_PREFIX}/chat/${encodeURIComponent(operator)}/stream?source=${source}&after=${last.current}`)
-    es.onopen = () => setConn('live')
-    es.onerror = () => setConn(es.readyState === EventSource.CLOSED ? 'down' : 'connecting')
-    es.addEventListener('message', (ev) => {
-      const m = JSON.parse((ev as MessageEvent<string>).data) as Message
-      // Where to resume. The numbers only say that: after a restart of wisp a line it had can come again under a new
-      // one, and with its clock set back new lines can have lower ones.
-      last.current = m.seq
-      if (ids.current.has(m.id)) return
-      ids.current.add(m.id)
-      setMsgs((all) => [...all, m])
+    const chat = `${API_PREFIX}/chat/${encodeURIComponent(operator)}`
+    return followStream({
+      url: () => `${chat}/stream?source=${source}&after=${last.current}`,
+      onOpen: () => setConn('live'),
+      onError: (closed) => setConn(closed ? 'down' : 'connecting'),
+      // Signed out (the API client goes to sign-in) or no longer allowed: asking again changes nothing. Anything else
+      // may pass.
+      mayRetry: () =>
+        api.GET('/chat/{operator}/messages', { params: { path: { operator }, query: { source, after: last.current } } }).then(
+          ({ response }) => response.status !== 401 && response.status !== 403,
+          () => true,
+        ),
+      listen: (es) =>
+        es.addEventListener('message', (ev) => {
+          const m = JSON.parse((ev as MessageEvent<string>).data) as Message
+          // Where to resume. The numbers only say that: after a restart of wisp a line it had can come again under a
+          // new one, and with its clock set back new lines can have lower ones.
+          last.current = m.seq
+          if (ids.current.has(m.id)) return
+          ids.current.add(m.id)
+          setMsgs((all) => [...all, m])
+        }),
     })
-    return () => es.close()
   }, [operator, source, visible])
   return { msgs, conn }
 }
@@ -119,7 +130,7 @@ export function ChatDock() {
     mark(msgs.filter((m) => m.for).map((m) => m.id))
     // mark is new on every render; what it marks changes only with these.
   }, [state.open, msgs]) // eslint-disable-line react-hooks/exhaustive-deps
-  const unread = state.open ? 0 : msgs.filter((m, i) => (m.for && seen ? !seen.includes(m.id) : i >= read && m.from !== 'operator')).length
+  const unread = state.open ? 0 : msgs.filter((m, i) => (m.for && seen ? !seen(m.id) : i >= read && m.from !== 'operator')).length
 
   const [text, setText] = useState('')
   const end = useRef<HTMLDivElement>(null)
