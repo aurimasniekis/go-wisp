@@ -93,7 +93,8 @@ Every docker command of the start is bounded: the daemon has 30 s to answer (`do
 10 minutes, a first pull of the image included, and removing the container at shutdown has 30 s. A first pull that
 takes over 10 minutes is cut and tried again, so pull a large image beforehand. When a `docker run` is cut (by the
 limit, a setup change or shutdown), wisp removes its container, looking again 2 s later for one the daemon made
-after all. A container still left behind is removed when wisp starts again.
+after all. A container still left behind is removed when wisp starts again; when Docker is down at that start,
+before the first brain container.
 
 **A lost conversation** (no volume: `wisp chat`, the playground) is begun afresh: the turn says that the earlier
 one is gone and to check what was done before repeating it, carries the memory block again, and a
@@ -481,8 +482,8 @@ Code, git, curl, jq and ripgrep, running as an unprivileged user in `/work`.
 
 Each live assistant (and each playground run with a brain) starts one container, removed when it stops or wisp
 shuts down (Ctrl-C or SIGTERM). Containers carry the label `wisp.brain.owner=<database path>`; a wisp starting
-removes the ones its database's earlier run left behind (a crash, a kill -9). When Docker was not up then, they are
-removed before the first brain container starts. Containers of another database's wisp are left alone.
+removes the ones its database's earlier run left behind (a crash, a kill -9). Containers of another database's wisp
+are left alone.
 
 ## Workers
 
