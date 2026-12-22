@@ -264,8 +264,13 @@ func (s *Supervisor) needsRescue(ss *session, why string, err error) {
 	if err != nil {
 		said = "failed, because " + claudefail.Reason(err, now, s.cfg.Location)
 	}
+	// A session that never had a turn did nothing; one that had may have done part.
+	done := "It isn't finished, and part of it may already be done: check before asking for it again."
+	if ss.turns == 0 {
+		done = "It was not done."
+	}
 	n := front.Note{ID: trace.NewID(now), Thread: ss.thread, Kind: front.NoteTell, Urgency: UrgencyNormal, At: now,
-		Text: fmt.Sprintf("This job stopped without a result: its last turn %s. The job was: %s. It isn't finished, and part of it may already be done: check before asking for it again.", said, clip(ss.purpose, 300))}
+		Text: fmt.Sprintf("This job stopped without a result: its last turn %s. The job was: %s. %s", said, clip(ss.purpose, 300), done)}
 	ss.notes++
 	s.emit(ss, "brain.note", n)
 	ss.outbox = append(ss.outbox, n)

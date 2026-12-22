@@ -116,11 +116,11 @@ func (h *Hub) Front() *front.Front { return h.front }
 func (h *Hub) Handle(ctx context.Context, in front.Input) (front.Output, error) {
 	out, err := h.front.Handle(ctx, in)
 	h.shown(out) // notes given again come this way
-	if err != nil {
-		return out, err
-	}
+	// The tasks of what was answered go to the brain even when the turn then
+	// failed: the output carries their "On it." with the error. A turn that
+	// was ended or never got a session answered nothing, so it has none.
 	h.tasks(&out)
-	return out, nil
+	return out, err
 }
 
 func (h *Hub) tasks(out *front.Output) {

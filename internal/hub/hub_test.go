@@ -338,3 +338,92 @@ func TestBadBrainConfig(t *testing.T) {
 		t.Fatal("a brain without an engine accepted")
 	}
 }
+
+// TestAnsweredTasksKeptWhenRetryFails: the first answer says "On it." and
+// gives a task; its retry fails and the turn fails with it. The operator has
+// read "On it.", so the task goes to the brain with the error.
+func TestAnsweredTasksKeptWhenRetryFails(t *testing.T) {
+	r := newRig(t, func(n int, _ string, call func(string, map[string]any) string) {
+		if n == 1 {
+			call("note", map[string]any{"kind": "tell", "text": "Reminder set."})
+			call("finish", map[string]any{"summary": "set"})
+		}
+	},
+		`<reply to="web_chat" re="m1">On it.</reply><task re="m1">remind Sam at 18:00 to buy milk</task><reply to="web_chat" re="m9">Not a message.</reply>`,
+	)
+	out, err := r.h.Handle(t.Context(), front.Input{Msgs: []front.Msg{{ID: "m1", Source: "web_chat", Text: "remind me to buy milk at six"}}})
+	if err == nil {
+		t.Fatal("the retry failed, but Handle returned no error")
+	}
+	if len(out.Deliveries) != 1 || !strings.Contains(out.Deliveries[0].Text, "On it.") {
+		t.Fatalf("deliveries = %+v", out.Deliveries)
+	}
+	if len(out.Tasks) != 1 {
+		t.Fatalf("tasks = %+v", out.Tasks)
+	}
+	r.quiet(t)
+	s := r.h.Brain().Sessions()
+	if len(s) != 1 || s[0].Thread != out.Tasks[0].Thread {
+		t.Fatalf("sessions = %+v, want the task's job", s)
+	}
+	if s[0].Turns != 1 {
+		t.Fatalf("the job had %d turns, want 1", s[0].Turns)
+	}
+}
+
+// TestAnsweredTaskHandedOverOnce: the task of a failed turn reaches the brain
+// once, and a later turn adds no second hand-over of it.
+func TestAnsweredTaskHandedOverOnce(t *testing.T) {
+	var mu sync.Mutex
+	var seen []string
+	r := newRig(t, func(n int, text string, call func(string, map[string]any) string) {
+		mu.Lock()
+		seen = append(seen, text)
+		mu.Unlock()
+		if n == 1 {
+			call("note", map[string]any{"kind": "tell", "text": "Reminder set."})
+			call("finish", map[string]any{"summary": "set"})
+		}
+	},
+		`<reply to="web_chat" re="m1">On it.</reply><task re="m1">remind Sam at 18:00 to buy milk</task><reply to="web_chat" re="m9">Not a message.</reply>`,
+	)
+	if _, err := r.h.Handle(t.Context(), front.Input{Msgs: []front.Msg{{ID: "m1", Source: "web_chat", Text: "remind me to buy milk at six"}}}); err == nil {
+		t.Fatal("the retry failed, but Handle returned no error")
+	}
+	r.quiet(t)
+	r.front.mu.Lock()
+	r.front.answers = append(r.front.answers, `<reply to="web_chat" re="m2">Got it.</reply>`)
+	r.front.mu.Unlock()
+	if _, err := r.h.Handle(t.Context(), front.Input{Msgs: []front.Msg{{ID: "m2", Source: "web_chat", Text: "thanks"}}}); err != nil {
+		t.Fatal(err)
+	}
+	r.quiet(t)
+	mu.Lock()
+	defer mu.Unlock()
+	n := 0
+	for _, s := range seen {
+		if strings.Contains(s, `<wake origin="front"`) {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("the brain got the task in %d turns, want 1: %q", n, seen)
+	}
+}
+
+// TestNoTaskWhenNothingAnswered: a turn whose first answer never came out
+// hands over nothing: "On it." was never said.
+func TestNoTaskWhenNothingAnswered(t *testing.T) {
+	r := newRig(t, func(int, string, func(string, map[string]any) string) {})
+	out, err := r.h.Handle(t.Context(), front.Input{Msgs: []front.Msg{{ID: "m1", Source: "web_chat", Text: "remind me to buy milk at six"}}})
+	if err == nil {
+		t.Fatal("the Front has no answer, but Handle returned no error")
+	}
+	if len(out.Tasks) != 0 {
+		t.Fatalf("tasks = %+v", out.Tasks)
+	}
+	r.quiet(t)
+	if s := r.h.Brain().Sessions(); len(s) != 0 {
+		t.Fatalf("sessions = %+v, want none", s)
+	}
+}

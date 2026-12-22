@@ -44,6 +44,8 @@ type fakeEngine struct {
 	failAfter bool
 	// startErrs fails the next starts, every one when negative.
 	startErrs int
+	// startErr is what a failing start returns; a plain error when nil.
+	startErr error
 	// failStart, when set, says which other starts fail.
 	failStart func() bool
 	// onStart runs during the n-th start.
@@ -66,6 +68,9 @@ func (f *fakeEngine) Start(ctx context.Context, spec StartSpec) (Conversation, e
 		hook(n)
 	}
 	if fail {
+		if f.startErr != nil {
+			return nil, f.startErr
+		}
 		return nil, errors.New("no such container")
 	}
 	clients := map[string]*mcp.ClientSession{}

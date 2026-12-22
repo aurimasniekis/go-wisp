@@ -67,3 +67,41 @@ func TestStoppedJobMayBePartDone(t *testing.T) {
 		t.Errorf("note %q", n[0].Text)
 	}
 }
+
+// TestStartFailureKeepsCause: a session that did not start records the cause
+// of the failure, as a turn that failed does.
+func TestStartFailureKeepsCause(t *testing.T) {
+	r := newRig(t, Config{})
+	r.on("water the plants", tellAndFinish)
+	r.eng.mu.Lock()
+	r.eng.startErrs = 1
+	r.eng.startErr = &claudefail.Error{Cause: claudefail.NotInstalled, Err: errors.New("claude: not found")}
+	r.eng.mu.Unlock()
+	r.task(t, front.Task{Thread: "J1", New: true, Text: "water the plants"})
+	problems := r.of("brain.problem")
+	if len(problems) == 0 {
+		t.Fatal("no brain.problem")
+	}
+	if d := problems[0].Data.(map[string]any); d["cause"] != string(claudefail.NotInstalled) {
+		t.Errorf("problem %+v, want cause %q", d, claudefail.NotInstalled)
+	}
+}
+
+// TestNeverStartedSaysNotDone: a job whose session never had a turn did
+// nothing, so its note doesn't say that part of it may be done.
+func TestNeverStartedSaysNotDone(t *testing.T) {
+	r := newRig(t, Config{})
+	r.on("water the plants", tellAndFinish)
+	r.failStarts(-1)
+	r.task(t, front.Task{Thread: "J1", New: true, Text: "water the plants"})
+	for i := 0; i < 10 && len(r.Notes()) == 0; i++ {
+		r.advance(t, time.Hour) // the rescue's start fails too, after its retry
+	}
+	n := r.Notes()
+	if len(n) != 1 {
+		t.Fatalf("notes %+v", n)
+	}
+	if !strings.Contains(n[0].Text, "It was not done.") || strings.Contains(n[0].Text, "may already be done") {
+		t.Errorf("note %q", n[0].Text)
+	}
+}

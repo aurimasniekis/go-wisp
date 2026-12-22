@@ -1369,7 +1369,8 @@ func (s *Supervisor) startFailed(ss *session, wakes []Wake, caused []string, err
 		ss.lose(ss.unseen[:more])
 		ss.unseen = ss.unseen[more:]
 	}
-	s.emit(ss, "brain.problem", map[string]any{"error": err.Error()}, caused...)
+	cause, _ := claudefail.Of(err)
+	s.emit(ss, "brain.problem", map[string]any{"error": err.Error(), "cause": string(cause)}, caused...)
 	owed := ss.owed
 	s.needsRescue(ss, "failed: "+err.Error(), err)
 	if ss.rescue != "" {

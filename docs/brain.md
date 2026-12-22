@@ -418,7 +418,8 @@ is the wake's time too, however long the Front or a queue held it:
 
 The hub (`internal/hub`) holds one operator's Front and brain:
 - What the operator says goes to the Front. The tasks a Front turn hands over go to the brain; a task the brain
-  refuses (an unknown thread) becomes a problem in that turn's output.
+  refuses (an unknown thread) becomes a problem in that turn's output. A turn that fails after it answered some
+  messages still hands over the tasks of those answers, with its error.
 - The brain's notes queue in the hub. When the Front is free, the queued notes go to it together in one turn,
   and that turn's deliveries and tasks are handled like any other.
 - Both write to one item list under the operator's trace, and both show times in the operator's zone
