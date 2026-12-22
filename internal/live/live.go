@@ -94,6 +94,9 @@ type Manager struct {
 
 	// build is held while assistants are started or replaced.
 	build sync.Mutex
+	// loaded, when a test sets it, runs once the first pass has its setup
+	// and before there is a tracker.
+	loaded func()
 
 	// startMu makes Ensure start the assistants once; ctx is theirs, until
 	// Close.
@@ -106,6 +109,11 @@ type Manager struct {
 	started bool
 	ctx     context.Context
 	cancel  context.CancelFunc
+
+	// firstErr is why the first start failed before it got to the
+	// assistants, and retrying says that it is being tried again; under mu.
+	firstErr string
+	retrying bool
 }
 
 type run struct {
@@ -161,15 +169,40 @@ func (m *Manager) AddGateway(g Gateway) {
 // Ensure starts the assistants unless they run: a gateway calls it when
 // it is enabled or first used. They run until Close. An operator whose
 // assistant fails to start is tried again after growing delays, and at the
-// next setup change.
+// next setup change. A start that fails before it gets to the operators (the
+// setup doesn't load) is tried again the same way, and by the next Ensure.
 func (m *Manager) Ensure() error {
 	m.startMu.Lock()
 	defer m.startMu.Unlock()
+	return m.ensure()
+}
+
+// ensure is Ensure; the caller holds startMu.
+func (m *Manager) ensure() error {
 	if m.started {
 		return nil
 	}
+	err := m.Start(m.ctx)
+	m.mu.Lock()
+	// Without a tracker the first pass didn't run.
+	if m.tracker.Load() == nil {
+		m.firstErr = err.Error()
+		if !m.retrying && !m.closed && m.ctx.Err() == nil {
+			m.retrying = true
+			m.retries.Add(1)
+			go m.retryFirstStart()
+		}
+		m.mu.Unlock()
+		return err
+	}
 	m.started = true
-	return m.Start(m.ctx)
+	recovered := m.firstErr != ""
+	m.firstErr = ""
+	m.mu.Unlock()
+	if recovered && m.cfg.Started != nil {
+		m.cfg.Started()
+	}
+	return err
 }
 
 // Running reports whether the assistants have been started.
@@ -217,6 +250,9 @@ func (m *Manager) startFirst(ctx context.Context) (setup.Data, map[string]error,
 	if err != nil {
 		return d, nil, err
 	}
+	if m.loaded != nil {
+		m.loaded()
+	}
 	tr, err := conversation.New(ctx, conversation.Config{DB: m.cfg.DB, Next: publishing{m}, Settings: d.Conversations, Log: m.cfg.Log,
 		Changed: func(c conversation.Change) { m.publish(c.Operator, pulsefeed.FromConversation(c)) }})
 	if err != nil {
@@ -231,11 +267,15 @@ func (m *Manager) startFirst(ctx context.Context) (setup.Data, map[string]error,
 
 // Problems are what keeps the operators' assistants from working fully: an
 // assistant that didn't start, and MCP servers its brain was started
-// without; by operator.
+// without; by operator. A first start that didn't get to the operators is
+// under "".
 func (m *Manager) Problems() map[string][]string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := map[string][]string{}
+	if m.firstErr != "" && m.tracker.Load() == nil {
+		out[""] = []string{"the assistant didn't start: " + m.firstErr}
+	}
 	for id, why := range m.failed {
 		out[id] = append(out[id], "the assistant didn't start: "+why)
 	}
@@ -501,15 +541,7 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 		m.mu.Unlock()
 		return
 	}
-	busy := false
-	for _, r := range m.runs {
-		r.turn.Lock()
-		if len(r.live) > 0 {
-			busy = true
-		}
-		r.turn.Unlock()
-	}
-	if busy {
+	if m.onCall() {
 		m.mu.Unlock()
 		return
 	}
@@ -521,7 +553,13 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 	// The runs are taken only now: whoever is starting assistants replaces
 	// those that are there, so none is started beside one still to be closed.
 	m.mu.Lock()
-	m.genStop() // the retries of a pass that ran meanwhile
+	m.genStop()     // the retries of a pass that ran meanwhile
+	if m.onCall() { // one that started while we waited
+		m.changed = true
+		m.retryFailed()
+		m.mu.Unlock()
+		return
+	}
 	old := m.runs
 	m.runs, m.failed = map[string]*run{}, map[string]string{}
 	m.dropFeeds()
@@ -537,6 +575,18 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 	for id, err := range m.buildAll(d) {
 		m.cfg.Log.Warn("live: start", "operator", id, "err", err)
 	}
+}
+
+// onCall says whether any operator has a live source going; the caller holds
+// mu.
+func (m *Manager) onCall() bool {
+	busy := false
+	for _, r := range m.runs {
+		r.turn.Lock()
+		busy = busy || len(r.live) > 0
+		r.turn.Unlock()
+	}
+	return busy
 }
 
 // Interrupt ends the starting of assistants, a pending retry and an attempt

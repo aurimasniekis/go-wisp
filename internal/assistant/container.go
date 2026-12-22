@@ -51,35 +51,59 @@ var (
 )
 
 // startLabel marks the container of one docker run, to find it when the run
-// is cut off.
+// is cut off. Its value begins with processID, which tells this process's
+// containers from those an earlier run left.
 const startLabel = "wisp.brain.start"
 
-// swept says that what an earlier run left has been removed, before this
-// process started a container: after that it may have containers of its own.
+var processID = rand.Text()
+
+// swept is how far the removal of what an earlier run left has got.
 var swept struct {
 	sync.Mutex
-	done bool
+	done, running bool
+	failed        time.Time // when the last try did; zero before one has
 }
+
+// sweepEvery is the least time between two tries after a failed one (a
+// variable for the tests).
+var sweepEvery = 10 * time.Minute
 
 // sweepStale removes what an earlier run of this wisp left, before the first
 // container this one starts: a wisp that came up while Docker was down
-// couldn't at its own start. It holds back every other start meanwhile, so
-// there is none of this process's to remove.
+// couldn't at its own start. Starts at the same time don't wait for it. One
+// that fails is repeated by a later start, beside it, once in sweepEvery.
 func sweepStale(ctx context.Context, log *slog.Logger) {
 	if containerOwner() == unknownOwner {
 		return // nobody's: another process's may be running
 	}
 	swept.Lock()
-	defer swept.Unlock()
-	if swept.done {
+	again := !swept.failed.IsZero()
+	if swept.done || swept.running || again && time.Since(swept.failed) < sweepEvery {
+		swept.Unlock()
 		return
 	}
+	swept.running = true
+	swept.Unlock()
+	if again {
+		go sweep(context.WithoutCancel(ctx), log)
+		return
+	}
+	sweep(ctx, log)
+}
+
+// sweep is one try; the caller has set swept.running.
+func sweep(ctx context.Context, log *slog.Logger) {
 	n, err := RemoveStaleContainers(ctx)
+	swept.Lock()
+	defer swept.Unlock()
+	swept.running = false
 	switch {
 	case ctx.Err() != nil:
 		return // cut off: the next start does it
 	case err != nil:
+		swept.failed = time.Now()
 		log.Warn("brain: containers an earlier run left may remain", "err", err)
+		return
 	case n > 0:
 		log.Info("brain: removed containers an earlier run left", "count", n)
 	}
@@ -105,7 +129,7 @@ func runContainer(ctx context.Context, image string, opts []hostexec.StartOption
 	sweepStale(ctx, log)
 	rctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
-	id := rand.Text()
+	id := processID + "." + rand.Text()
 	host, err := hostexec.StartContainer(rctx, hostexec.EngineDocker, image,
 		append(slices.Clip(opts), hostexec.WithRunArgs("--label", startLabel+"="+id))...)
 	if err == nil {
