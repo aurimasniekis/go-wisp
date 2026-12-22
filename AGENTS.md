@@ -47,6 +47,7 @@ The persona itself is data (a persona bundle), not code.
 - `companion/`: Rust desktop companion (Cargo workspace, later). `rust-toolchain.toml` pins the toolchain.
 - `ui/`: TypeScript web UI (React, Mantine, TanStack Router and Query; the API client is generated from
   `api/openapi.json`). `package.json` pins pnpm; `.node-version` pins Node.
+- `deploy/`: the Compose example and the Dockerfiles that add Claude Code ([`docs/deployment.md`](docs/deployment.md)).
 - `scripts/`: repository automation (`leak-check.py`).
 - `docs/`: design docs; `docs/dev/` for contributor docs.
 

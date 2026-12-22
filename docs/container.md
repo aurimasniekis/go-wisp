@@ -1,7 +1,7 @@
 # Container image
 
 `make image` builds `wisp:latest` from `Dockerfile`: `wisp` with the web UI, and everything `wisp serve` runs. It is
-linux/amd64 only.
+linux/amd64 only. [deployment.md](deployment.md) shows how to run it on a server with Docker Compose.
 
 | In the image | For |
 |---|---|
@@ -173,7 +173,9 @@ socket is enough.
 Whoever can use a Docker daemon controls it: the host's own daemon would give wisp root on the host. Use a **rootless
 daemon that serves only wisp**, run by an unprivileged user of the host:
 
-With one daemon and one wisp container, on a host whose `wisp-docker` group only they use:
+[deployment.md](deployment.md) runs wisp's own container on that daemon too, which needs no extra group. The steps below
+are for a wisp container on another daemon, such as the host's, with one daemon and one wisp container, on a host whose
+`wisp-docker` group only they use. **They have not been tried on a real systemd host.**
 
 1. As root, make the group, add the daemon's user to it, and make a directory for the socket that the group can enter.
    `/run` is emptied at boot, so have the host make the directory again then (systemd-tmpfiles, say), before the daemon
