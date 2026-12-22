@@ -79,6 +79,7 @@ type Service struct {
 	ntg      *NTgCalls
 	problems []string
 	resolved []string
+	startErr error
 }
 
 // NewService returns a Service; Start starts it.
@@ -228,6 +229,21 @@ func (s *Service) Status() Status {
 		st.Problems, st.Operators = s.problems, s.resolved
 	}
 	return st
+}
+
+// SetStartError keeps why the caller's last start of the service failed; nil
+// once one works.
+func (s *Service) SetStartError(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.startErr = err
+}
+
+// StartError is what SetStartError kept.
+func (s *Service) StartError() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.startErr
 }
 
 // Healthy reports the gateway's health: nil when it is off or ready.

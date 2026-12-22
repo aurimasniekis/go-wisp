@@ -557,7 +557,7 @@ func SetContainerOwner(id string) {
 	owner.Unlock()
 	swept.Lock()
 	defer swept.Unlock()
-	swept.done = false
+	swept.done, swept.failed = false, time.Time{}
 }
 
 // unknownOwner labels the containers of a process that didn't name itself.

@@ -605,7 +605,7 @@ The UI uses go-spaceman's stack with go-orbit's colours.
 | `db` | yes | the database answers |
 | `data.writable`, `data.disk` | yes | the data directory is writable, with 10 GB free |
 | `voice.tts`, `voice.stt` | no | the provider's health from `speech.Resilient` (healthy, on the fallback, down), and `off` when voice is not configured |
-| `telegram` | no | the account's state: degraded unless off or logged in ([gateways.md](gateways.md)) |
+| `telegram` | no | the account's state: degraded unless off or logged in, and `not_started` while its start is tried again ([gateways.md](gateways.md)) |
 | `signin.sso` | no | the stored SSO configuration is in use (degraded when it can't be, with the reason) |
 | `assistants` | no | the live assistants started, each with all its brain's MCP servers (`not_started`, `mcp_missing`); a failed start is tried again ([brain.md](brain.md)) |
 | `mcp` | no | every MCP server checked (below) connects and lists its tools (`unreachable` names those that don't) |

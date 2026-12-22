@@ -8,9 +8,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
-- A first start of the assistants that can't load the setup is tried again, and `/readyz` shows it as degraded.
+- A start of the assistants and Telegram that can't load the setup is tried again, and `/readyz` shows it as degraded.
 - A call that starts as a setup change is applied is no longer cut off from its assistant.
-- A failed removal of containers left by an earlier run is tried again at the next container start.
+- A failed removal of containers left by an earlier run is tried again later, without slowing container starts.
 
 ## [0.1.0] - 2026-12-22
 
