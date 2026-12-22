@@ -393,6 +393,7 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 func fallbacks(svc *telegram.Service, loaded *atomic.Bool, web *webchat.Gateway, record func(trace.Item)) []*live.Fallback {
 	return []*live.Fallback{
 		{Of: "telegram", Web: web, Record: record, Calls: []string{telegram.SourceCall, telegram.SourceVideoCall},
+			NotSent: telegram.NotSent,
 			Account: func(operator string) (live.Gateway, bool) {
 				g := svc.Gateway()
 				if g == nil || svc.Status().State != telegram.StateReady || !g.Knows(operator) {

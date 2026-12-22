@@ -26,18 +26,23 @@ setup, the Front, the brain and the hub, with deliveries routed to the gateways 
 
 The result of a reminder or a job must not be lost because its channel is away. A delivery for a channel that
 can't reach the operator goes to the **web chat at once**: it is not held for the channel to come back, and it is
-not sent there again when the channel does. So it is never lost, except a send that fails in the moment Telegram is
-being turned off, and it is never shown twice, at the price of being read in the web chat although Telegram was meant.
+not sent there again when the channel does, at the price of being read in the web chat although Telegram was meant.
 
 - **When:** Telegram is off, not set up, not logged in (or still connecting), or the operator's account has not
   been found; and always for the desktop channel, which has no gateway yet. A send that fails for another reason
   is a problem, as before.
+- **A send that fails as Telegram goes away** (it is turned off, say, while the message is being sent) goes to
+  the web chat too. Unless it is certain that nothing was sent, the line ends with "(This may also have arrived on
+  Telegram.)". The one case where it may be read twice.
+- **Still lost:** a send that fails while Telegram still counts as able to reach the operator is only the problem
+  item (and the companion's try), even if the account goes a moment later.
 - **Calls** are not redirected: a call that can't be made leaves its text to the companion (`telegram_chat`),
   and that text goes to the web chat.
 - **Marked:** the message carries `for`, the channel it was meant for, and the chat shows "Meant for Telegram".
   Its files go with it.
 - **Restarts:** it is kept as a `gateway.redirect` item and put back into the web chat when wisp starts, unlike
-  the chat's other lines. It goes when its conversation is deleted (`keep`).
+  the chat's other lines. Only those of the last 7 days come back, at most 500 per operator; older ones stay in the
+  conversation history. It goes when its conversation is deleted (`keep`).
 - **What a restart cut** (a message with no answer) still waits up to 2 minutes for a channel that is connecting.
 - **Not covered:** nothing is delivered while no assistant runs. With Telegram off, the assistants start at the
   first chat message, so after a restart a due reminder waits until someone writes in the web chat.
