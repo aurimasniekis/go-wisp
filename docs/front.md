@@ -101,8 +101,24 @@ into the next one. Each turn runs these steps:
    prompt, the envelope, each refused answer and why it was refused, and says what to write; the session gets one
    more try with it in `<advice>` (`front.advice`). What is still unanswered then gets a fallback
    (`front.fallback`): a note's text (and content) goes out as it is to the note's target, a message gets
-   "Sorry, I got stuck on that one. Could you say it again?" on its source. A turn whose session fails gets the
-   same fallback.
+   "Sorry, I got stuck on that one. Could you say it again?" on its source.
+
+   **A session that fails.** A turn whose session fails, or does not start, gets the same fallback, except that
+   a message hears why, and that nothing was done. The line is read aloud on a call. The cause comes from what
+   claude reports (its rate limit events, the kind of the error, the API status), never from the error's text,
+   which the operator is not given:
+
+   | Cause | When | The message hears |
+   | --- | --- | --- |
+   | `usage_limit` | A rejected rate limit that names the limit or when it resets. | "I didn't do that: Claude's usage limit is reached and resets at 14:30. Please ask me again after that." Without a reset time: "… is reached. Please ask me again later." |
+   | `sign_in` | The credential can't be read, or Claude has none or refuses it. | "I didn't do that: the Claude sign-in is missing or has expired. It has to be set up again before I can help." |
+   | `service` | Claude's service is overloaded, fails, turns requests away for a moment or can't be reached. | "I didn't do that: Claude's service is overloaded or can't be reached. Please ask me again in a few minutes." |
+   | `other` | Anything else. | "I didn't do that: something went wrong. Please ask me again." |
+
+   The reset time is in the operator's time zone, with the day when it is not today. A turn that fails is first
+   tried once more on a fresh session, except at a usage limit, which would only be met again. The message
+   counts as answered: it is not given again after a restart. The cause (`cause`, `resets_at`) is in the
+   `front.problem` and `front.fallback` items.
 
    **Checks.** Every reply, send and call also goes through the spike's checks, now live (`checks` in the front
    settings, each `off`, `report` or `retry`):
@@ -312,7 +328,7 @@ The Front hands each item to a sink as it happens and does not wait on it. The S
 | `front.check` | A live check's findings on a block: the check, its mode, the block and the problems. |
 | `front.problem` | Something left unhandled after the retries. |
 | `front.advice` | The advisor's advice for a turn still unanswered after the retries, or why there is none, with its cost. |
-| `front.fallback` | A plain answer for what the Front still could not answer: the id, kind, target and text. |
+| `front.fallback` | A plain answer for what the Front still could not answer: the id, kind, target and text, and the cause when the session failed. |
 | `front.restart` | The session failed or compacted; the next turn starts a fresh one with a recap. |
 
 The brain, tools, speech and delivery add their own types to the same list when they exist.

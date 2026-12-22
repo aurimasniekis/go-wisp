@@ -16,6 +16,7 @@ import (
 	"github.com/aurimasniekis/go-x/cron"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/aurimasniekis/go-wisp/internal/claudefail"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
@@ -1161,14 +1162,15 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 		// and owes no answer; any other failed by itself and has its rescue
 		// saved.
 		ss.interrupted = s.closed && s.unfinished(ss)
-		s.emit(ss, "brain.problem", map[string]any{"error": err.Error()})
+		cause, _ := claudefail.Of(err)
+		s.emit(ss, "brain.problem", map[string]any{"error": err.Error(), "cause": string(cause)})
 		if !ss.interrupted {
 			if ss.finished { // it called finish before it failed
 				s.endSession(ss)
 				s.dropAsked(ss)
 			}
 			if !s.closed {
-				s.needsRescue(ss, "failed: "+err.Error())
+				s.needsRescue(ss, "failed: "+err.Error(), err)
 				if ss.rescue != "" && ss.finished {
 					ss.reopen() // a restart is to give the rescue
 				}
@@ -1188,7 +1190,7 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	// it did not call finish.
 	if !ss.finished && len(ss.queue) == 0 && ss.question == nil && len(ss.subs) == 0 && len(ss.watches) == 0 && len(ss.timers) == 0 && len(ss.workers) == 0 {
 		// The operator asked and heard nothing: rescued, not done yet.
-		s.needsRescue(ss, "ended without telling the operator anything, with nothing left to wait for")
+		s.needsRescue(ss, "ended without telling the operator anything, with nothing left to wait for", nil)
 		if ss.rescue == "" {
 			ss.finished, ss.autoFinished = true, true
 		}
@@ -1336,7 +1338,7 @@ func (s *Supervisor) startFailed(ss *session, wakes []Wake, caused []string, err
 	ss.unseen = ss.unseen[max(len(ss.unseen)-maxUnseen, 0):]
 	s.emit(ss, "brain.problem", map[string]any{"error": err.Error()}, caused...)
 	owed := ss.owed
-	s.needsRescue(ss, "failed: "+err.Error())
+	s.needsRescue(ss, "failed: "+err.Error(), err)
 	if ss.rescue != "" {
 		return
 	}

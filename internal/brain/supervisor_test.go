@@ -36,8 +36,10 @@ type fakeEngine struct {
 	onClose func(thread string)
 	// answers are a turn's text by envelope substring (the advisor's).
 	answers map[string]string
-	// errs fails the next brain turns, with no tools called.
-	errs int
+	// errs fails the next brain turns, with no tools called; turnErr is
+	// their error when set.
+	errs    int
+	turnErr error
 	// failAfter fails the running turn once its script has run.
 	failAfter bool
 	// startErrs fails the next starts, every one when negative.
@@ -112,9 +114,13 @@ func (c *fakeConv) Turn(ctx context.Context, text string) (TurnResult, error) {
 		if fail {
 			c.f.errs--
 		}
+		err := c.f.turnErr
 		c.f.mu.Unlock()
 		if fail {
-			return res, errors.New("API overloaded")
+			if err == nil {
+				err = errors.New("API overloaded")
+			}
+			return res, err
 		}
 	}
 	if c.clients["brain"] == nil {

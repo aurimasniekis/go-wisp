@@ -32,6 +32,7 @@ import (
 
 	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/claudeauth"
+	"github.com/aurimasniekis/go-wisp/internal/claudefail"
 )
 
 // Config configures the engine.
@@ -227,6 +228,7 @@ type Conv struct {
 	s       *headless.Session
 	bridges []*mcpbridge.Bridge
 	afresh  bool
+	watch   claudefail.Watch
 }
 
 // Afresh implements brain.Afresher.
@@ -241,11 +243,13 @@ func (c *Conv) Turn(ctx context.Context, text string) (brain.TurnResult, error) 
 	}
 	calls := map[string]int{}
 	var texts []string
+	c.watch.Begin()
 	for m, err := range c.s.Turn(ctx) {
 		if err != nil {
 			res.Duration = time.Since(t0)
-			return res, fmt.Errorf("claude: turn: %w", killed(err))
+			return res, c.watch.Fail(fmt.Errorf("claude: turn: %w", killed(err)))
 		}
+		c.watch.See(m)
 		switch m := m.(type) {
 		case *headless.SystemInit:
 			res.Model = m.Model
@@ -281,7 +285,7 @@ func (c *Conv) Turn(ctx context.Context, text string) (brain.TurnResult, error) 
 			res.Text = strings.Join(texts, "\n")
 			res.SessionID = c.s.SessionID()
 			if m.IsError {
-				return res, fmt.Errorf("claude: turn: %w", m.Err())
+				return res, c.watch.Fail(fmt.Errorf("claude: turn: %w", m.Err()))
 			}
 		}
 	}
