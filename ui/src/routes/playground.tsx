@@ -2,7 +2,7 @@ import { Alert, Badge, Button, Card, Grid, Group, Select, Skeleton, Stack, Switc
 import { IconEraser } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, unwrap } from '@/api/client'
 import { useResources } from '@/api/queries'
 import { AnchorLink } from '@/components/AnchorLink'
@@ -30,20 +30,32 @@ function Playground() {
   // The stream is the operator's: it outlives restarts (a configuration change rebuilds the run).
   const { state, dispatch, stream } = usePlaygroundRun(operator)
 
+  // A pane's answer can come after another operator was picked: it is not for the record on screen.
+  const shownOperator = useRef(operator)
+  useEffect(() => {
+    shownOperator.current = operator
+  }, [operator])
+  const record: typeof dispatch = (a) => {
+    if (shownOperator.current === operator) dispatch(a)
+  }
+
   // wisp serve keeps a playground running per operator; asking for the brain on or off restarts it with or without.
   const start = useMutation({
-    mutationFn: async (brain: boolean) => unwrap(await api.POST('/playground/{operator}/start', { params: { path: { operator: operator! } }, body: { brain } })),
+    mutationFn: async (v: { operator: string; brain: boolean }) => unwrap(await api.POST('/playground/{operator}/start', { params: { path: { operator: v.operator } }, body: { brain: v.brain } })),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['playground'] }),
   })
   // Only when it is not running (it failed to start, or was stopped through the API).
   const ensure = async () => {
-    if (!info) await start.mutateAsync(false)
+    if (!info) await start.mutateAsync({ operator: operator!, brain: false })
   }
   // One Front session until cleared: clearing saves the conversations and starts afresh from the stored setup.
   const clear = useMutation({
-    mutationFn: async () => unwrap(await api.POST('/playground/{operator}/clear', { params: { path: { operator: operator! } } })),
+    mutationFn: async (op: string) => unwrap(await api.POST('/playground/{operator}/clear', { params: { path: { operator: op } } })),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['playground'] }),
   })
+  // Another operator's start or clear does not load or fail here.
+  const starting = start.variables?.operator === operator ? start : null
+  const clearing = clear.variables === operator ? clear : null
   const docs = new Map((sources.data ?? []).map((s) => [s.id, (s.doc ?? {}) as Record<string, unknown>]))
   // One chat at a time: the picked source's, with unread counts on the others (a brain note may land anywhere).
   const [chosen, setChosen] = useState<string | null>(null)
@@ -66,9 +78,9 @@ function Playground() {
         <Group justify="space-between" align="flex-end">
           <Group gap="sm" align="flex-end">
             <Select label="Operator" w={180} data={(operators.data ?? []).map((o) => o.id)} value={operator} allowDeselect={false}
-              onChange={(v) => { setPicked(v); start.reset() }} />
-            <Switch label="Brain" checked={!!info?.brain} disabled={start.isPending || clear.isPending || busy}
-              onChange={(e) => start.mutate(e.currentTarget.checked)}
+              onChange={setPicked} />
+            <Switch label="Brain" checked={!!info?.brain} disabled={starting?.isPending || clearing?.isPending || busy}
+              onChange={(e) => start.mutate({ operator: operator!, brain: e.currentTarget.checked })}
               description={`${info?.brain ? `Runs tasks with the real MCP servers${info.mcp?.length ? ` (${info.mcp.join(', ')})` : ''}` : 'Shows tasks only'}; switching clears the playground`} />
           </Group>
           <Group gap="xs">
@@ -76,8 +88,8 @@ function Playground() {
             <Badge color={stream === 'live' ? 'location' : stream === 'ended' ? 'gray' : 'time'} variant="light">stream {stream}</Badge>
             {operator && <AnchorLink to="/conversations" search={{ operator, playground: 'true' }} size="xs">Saved conversations</AnchorLink>}
             <Tooltip label="Save the conversation and start a new session from the stored setup">
-              <Button variant="default" leftSection={<IconEraser size={14} />} loading={clear.isPending || start.isPending} disabled={busy || !operator}
-                onClick={() => (info ? clear.mutate() : start.mutate(false))}>Clear playground</Button>
+              <Button variant="default" leftSection={<IconEraser size={14} />} loading={clearing?.isPending || starting?.isPending} disabled={busy || !operator}
+                onClick={() => (info ? clear.mutate(operator!) : start.mutate({ operator: operator!, brain: false }))}>Clear playground</Button>
             </Tooltip>
           </Group>
         </Group>
@@ -94,7 +106,7 @@ function Playground() {
             ))}.</> : 'There was no conversation to save.'}
           </Text>
         )}
-        <ProblemAlert error={start.error ?? clear.error} />
+        <ProblemAlert error={starting?.error ?? clearing?.error} />
         <ErrorAlert error={runs.error ?? operators.error} />
       </Card>
 
@@ -119,8 +131,8 @@ function Playground() {
               </Tabs.List>
             </Tabs>
             {source && (
-              <SourcePane key={source} operator={operator} source={source} summary={docs.get(source)?.summary as string | undefined} style={paneStyle(docs.get(source))}
-                lines={chatLines(state, source)} live={live.includes(source)} busy={busy || start.isPending} setBusy={setBusy} dispatch={dispatch} ensure={ensure} />
+              <SourcePane key={`${operator}/${source}`} operator={operator} source={source} summary={docs.get(source)?.summary as string | undefined} style={paneStyle(docs.get(source))}
+                lines={chatLines(state, source)} live={live.includes(source)} busy={busy || !!starting?.isPending} setBusy={setBusy} dispatch={record} ensure={ensure} />
             )}
             {Object.keys(state.panes).filter((s) => !srcs.includes(s)).map((s) => (
               <Text key={s} size="xs" c="dimmed" mt="xs">Delivered to {s}, which has no pane: {state.panes[s].length} line(s).</Text>
@@ -130,9 +142,9 @@ function Playground() {
           <Grid.Col span={{ base: 12, xl: 4 }}>
             <Stack gap="sm">
               <PromptsCard operator={operator} startedAt={info.started_at} />
-              <StatusControls key={`${info.started_at}`} info={info} busy={busy} setBusy={setBusy} dispatch={dispatch} />
-              <WorldControls info={info} />
-              <BrainControls info={info} />
+              <StatusControls key={`${info.operator}/${info.started_at}`} info={info} busy={busy} setBusy={setBusy} dispatch={record} />
+              <WorldControls key={info.operator} info={info} />
+              <BrainControls key={info.operator} info={info} />
               <EventLog events={state.events} />
             </Stack>
           </Grid.Col>

@@ -23,7 +23,7 @@ function WorkerPage() {
             <AnchorLink to="/workers" size="xs">All workers</AnchorLink>
           </Group>
         )}
-        <WorkerCard id={workerId} maxHeight="75vh" link={false} />
+        <WorkerCard key={workerId} id={workerId} maxHeight="75vh" link={false} />
       </Stack>
     </>
   )
