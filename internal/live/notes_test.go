@@ -73,7 +73,11 @@ func (s *teller) Turn(ctx context.Context, env string) (front.Answer, error) {
 func (s *teller) Close() error { return nil }
 
 // newsBrain is a brain whose job for a task has one piece of news.
-type newsBrain struct{ operator string }
+type newsBrain struct {
+	operator string
+	// asks says that the news is a question.
+	asks bool
+}
 
 func (b newsBrain) Start(ctx context.Context, spec brain.StartSpec) (brain.Conversation, error) {
 	if spec.Servers["brain"] == nil {
@@ -96,8 +100,11 @@ type newsJob struct {
 }
 
 func (j newsJob) Turn(ctx context.Context, _ string) (brain.TurnResult, error) {
-	args := map[string]any{"kind": "tell", "text": "News for " + j.b.operator + "."}
-	if _, err := j.cs.CallTool(ctx, &mcp.CallToolParams{Name: "note", Arguments: args}); err != nil {
+	tool, args := "note", map[string]any{"kind": "tell", "text": "News for " + j.b.operator + "."}
+	if j.b.asks {
+		tool, args = "ask", map[string]any{"question": "News for " + j.b.operator + "?"}
+	}
+	if _, err := j.cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args}); err != nil {
 		return brain.TurnResult{}, err
 	}
 	return brain.TurnResult{SessionID: "b1", Model: "test"}, nil
@@ -145,6 +152,8 @@ type newsroom struct {
 	once  sync.Once
 	// closing, when set, runs as an assistant's brain closes.
 	closing func()
+	// asks makes the brain's news a question.
+	asks bool
 }
 
 // startNews starts the assistants of db, with the operators' Front models in
@@ -156,7 +165,7 @@ func startNews(t *testing.T, db *store.DB, p *post, fronts map[string]*teller, t
 		Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {
 			o.FrontStart = func(ctx context.Context, _, _ string) (front.Session, error) { return fronts[o.Operator], ctx.Err() }
 			o.StartBrain = func(context.Context, setup.Data, assistant.Lookup) (brain.Engine, func() error, error) {
-				return newsBrain{o.Operator}, func() error {
+				return newsBrain{o.Operator, w.asks}, func() error {
 					if w.closing != nil {
 						w.closing()
 					}
@@ -339,4 +348,37 @@ func TestNewsCutTwice(t *testing.T) {
 	got(t, "the news given again", f.telling)
 	w.stop(t)
 	toldOnce(t, db, p, mine)
+}
+
+// TestQuestionToldAgain: a question whose telling was cut counts as shown to
+// the operator from when it is really told, not from when it was asked: what
+// they wrote before that does not answer it.
+func TestQuestionToldAgain(t *testing.T) {
+	db := startDB(t, "me")
+	p := &post{}
+	f := newTeller(true)
+	fronts := map[string]*teller{"me": f}
+	w := startNews(t, db, p, fronts, nil)
+	w.asks = true
+	w.Changed(t.Context()) // the assistant again, with a brain that asks
+	w.ask(t, "me")
+	got(t, "the turn for the question", f.telling)
+	cut := time.Now()
+	fronts["me"] = newTeller(false)
+	within(t, "the change", func() { w.Changed(t.Context()) })
+	shown := func() time.Time {
+		for _, b := range w.Brains() {
+			for _, s := range b.Sessions {
+				if s.Question != nil {
+					return s.Question.Shown
+				}
+			}
+		}
+		return time.Time{}
+	}
+	waitFor(t, "the question", func() bool { return len(p.news()) == 1 })
+	waitFor(t, "it to count as shown", func() bool { return !shown().IsZero() })
+	if at := shown(); at.Before(cut) {
+		t.Errorf("shown at %s, before it was told (%s)", at, cut)
+	}
 }

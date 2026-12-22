@@ -431,8 +431,8 @@ func (c *call) listen() {
 			}
 			switch ev.Kind {
 			case speech.SpeechStarted:
-				if start.IsZero() {
-					start = time.Now()
+				if start.IsZero() || lastPartial.IsZero() {
+					start = time.Now() // again without words since: the last one was a noise
 				}
 				c.bargeIn()
 			case speech.Partial:
@@ -447,6 +447,10 @@ func (c *call) listen() {
 					continue
 				}
 				now := time.Now()
+				began := now
+				if !start.IsZero() {
+					began = start
+				}
 				var tm voice.LiveTiming
 				if !start.IsZero() {
 					tm.Speech = now.Sub(start)
@@ -456,7 +460,7 @@ func (c *call) listen() {
 				}
 				start, lastPartial = time.Time{}, time.Time{}
 				svc.HeardLive(c.target(""), text, ev.Language, tm)
-				c.heard(text)
+				c.heard(text, began)
 			}
 		}
 	}()
@@ -496,7 +500,8 @@ var seq struct {
 	n int64
 }
 
-func (c *call) heard(text string) {
+// heard passes on what the operator said, from at on.
+func (c *call) heard(text string, at time.Time) {
 	c.mu.Lock()
 	c.spoke = true
 	c.mu.Unlock()
@@ -506,7 +511,7 @@ func (c *call) heard(text string) {
 	id := "tgc-" + strconv.Itoa(int(c.id)) + "-" + strconv.FormatInt(seq.n, 10)
 	seq.Unlock()
 	c.g.inbox(c.op.ID, func() {
-		c.g.say(context.Background(), c.op, front.Msg{ID: id, Source: SourceCall, Text: text, At: c.g.cfg.Now()})
+		c.g.say(context.Background(), c.op, front.Msg{ID: id, Source: SourceCall, Text: text, At: at})
 	})
 }
 

@@ -108,7 +108,7 @@ func registerChat(a huma.API, d *Deps) {
 			go func() {
 				defer close(done)
 				// The turn outlives the request; the answer arrives as a delivery.
-				_, err := d.Live.Message(context.WithoutCancel(ctx), in.Operator, front.Msg{ID: msg.ID, Source: source, Text: text})
+				_, err := d.Live.Message(context.WithoutCancel(ctx), in.Operator, front.Msg{ID: msg.ID, Source: source, Text: text, At: msg.At})
 				if err != nil {
 					g.Problem(in.Operator, msg.ID, "That did not reach the assistant: "+err.Error())
 				}

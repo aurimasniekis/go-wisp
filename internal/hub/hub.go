@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 
 	"github.com/aurimasniekis/go-wisp/internal/brain"
@@ -114,6 +115,7 @@ func (h *Hub) Front() *front.Front { return h.front }
 // the brain. A task the brain refuses is added to the output's problems.
 func (h *Hub) Handle(ctx context.Context, in front.Input) (front.Output, error) {
 	out, err := h.front.Handle(ctx, in)
+	h.shown(out) // notes given again come this way
 	if err != nil {
 		return out, err
 	}
@@ -190,8 +192,25 @@ func (h *Hub) tell(ctx context.Context, notes []front.Note) {
 		h.log.Error("hub: front turn for notes", "notes", len(notes), "err", err)
 		out.Problems = append(out.Problems, fmt.Sprintf("front turn for %d notes: %v", len(notes), err))
 	}
+	h.shown(out)
 	h.tasks(&out)
 	h.deliver(out)
+}
+
+// shown tells the brain which notes the Front passed on in words: not one it
+// left out, or of which only the files go out. It is told before they are
+// delivered: an answer can't come sooner, and a call's delivery lasts until it
+// has been spoken.
+func (h *Hub) shown(out front.Output) {
+	var ids []string
+	for _, d := range out.Deliveries {
+		if d.Note && strings.TrimSpace(d.Text) != "" {
+			ids = append(ids, d.Re)
+		}
+	}
+	if len(ids) > 0 {
+		h.brain.Shown(ids...)
+	}
 }
 
 // Quiet waits until the brain has no turn running or queued and no note
