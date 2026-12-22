@@ -1,7 +1,7 @@
 # ui
 
 The console's web UI (docs/console.md, "Web UI"). It is built with React 19, Vite 8 and TypeScript, TanStack Router
-(file routes), Query, Form and Table, and Mantine 8 themed from go-orbit's design tokens. It follows go-spaceman's web
+(file routes), Query, Form and Table, and Mantine 9 themed from go-orbit's design tokens. It follows go-spaceman's web
 UI in layout and code.
 
 Node 24 (`.node-version`) and pnpm (`packageManager` in `package.json`) are pinned; `corepack enable` provides that pnpm.
