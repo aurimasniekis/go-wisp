@@ -43,14 +43,28 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 	q := ss.question
 	// Not the operator's words, or words from before they saw the question,
 	// don't answer it.
-	answers := w.Said != "" && (q == nil || !q.Shown.IsZero() && w.At.After(q.Shown))
+	var shown time.Time
+	if q != nil {
+		shown = q.Shown
+		// Stored by an earlier version, which didn't say, or never passed on:
+		// they can't be told apart, so the words written after it was asked
+		// still answer a plain one. Shown stays zero until it is passed on.
+		if shown.IsZero() && q == ss.stored && len(q.Permissions) == 0 {
+			shown = q.Asked
+		}
+	}
+	answers := w.Said != "" && (q == nil || !shown.IsZero() && w.At.After(shown))
 	if q != nil {
 		if len(q.Permissions) > 0 && !answers {
 			return // it stays open
 		}
 		ss.question = nil
-		if !answers {
+		switch {
+		case !answers:
 			s.unanswered(ss, q) // their answer may still come
+		case q.Shown.IsZero():
+			// Closed before they saw it: their answer may follow its telling.
+			ss.unshown = append(ss.unshown, q.Note)
 		}
 		s.emit(ss, "brain.ask_end", map[string]any{"outcome": "answered", "question": q.Text, "note": q.Note, "answer": w.Text}, w.ID)
 	}
