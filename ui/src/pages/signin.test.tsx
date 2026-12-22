@@ -87,7 +87,34 @@ describe('step-up', () => {
     // The retry carries the CSRF token the reauthentication returned.
     expect(calls.filter((c) => c.path === '/accounts' && c.method === 'POST')[1].headers.get('X-CSRF-Token')).toBe('csrf-2')
   })
+
+  it('opens above the dialog that asked for it', async () => {
+    mockApi({
+      'GET /accounts': { items: [] },
+      'GET /feedback': { items: [] },
+      'POST /accounts': () => problem(401, 'reauth_required'),
+    })
+    renderAt('/accounts')
+    fireEvent.click(await screen.findByRole('button', { name: 'New account' }))
+    fireEvent.change(await screen.findByLabelText(/User name/), { target: { value: 'kim' } })
+    fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: 'another long password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add account' }))
+    const stepUp = await screen.findByRole('dialog', { name: "Confirm it's you" })
+    // Both dialogs are portals on the body: the one that opened last must be the upper layer, or the password field sits under the form.
+    expect(layerOf(stepUp)).toBeGreaterThan(layerOf(screen.getByRole('dialog', { name: 'New account' })))
+  })
 })
+
+/** The stacking layer Mantine gives the root of the dialog or drawer around el: its inline z-index custom property. */
+function layerOf(el: HTMLElement): number {
+  for (let n: HTMLElement | null = el; n; n = n.parentElement) {
+    for (let i = 0; i < n.style.length; i++) {
+      const name = n.style.item(i)
+      if (name.includes('z-index')) return Number(n.style.getPropertyValue(name))
+    }
+  }
+  return NaN
+}
 
 describe('tokens', () => {
   it('shows a new token once, scoped to the chosen areas', async () => {
