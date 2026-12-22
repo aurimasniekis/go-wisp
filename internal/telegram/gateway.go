@@ -202,10 +202,16 @@ func (g *Gateway) inbox(operator string, f func()) {
 			}
 		}()
 	}
-	g.mu.Unlock()
+	// Close closes the inboxes under g.mu, so the send happens under it too.
+	// It doesn't block: a full inbox drops the input.
+	sent := true
 	select {
 	case ch <- f:
 	default:
+		sent = false
+	}
+	g.mu.Unlock()
+	if !sent {
 		g.cfg.Log.Warn("telegram: inbox full; input dropped", "operator", operator)
 	}
 }
