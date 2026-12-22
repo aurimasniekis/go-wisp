@@ -165,14 +165,17 @@ reason). Operators that could not be found are listed on the console page.
 ### Before the accounts are found
 
 Telegram can bring messages, written while wisp was down, before the operators' accounts are found, when nobody can
-tell an operator from a stranger. Until the first look for the accounts has finished, messages and calls are held, in
-memory only, and then taken in the order they came. A stranger's is ignored like any other.
+tell an operator from a stranger. Until the first look for the accounts has finished, messages and calls are held,
+in memory only, and then taken in the order they came. A stranger's is ignored like any other. Messages of groups
+and channels, and wisp's own, are never taken and so not held.
 
-At most 1000 are held, for at most two minutes from the first. What is over either limit, or still held when the
-gateway closes, is let go: a `telegram.ignored` item keeps who sent it, its id and kind, never its content, and it is
-not read again. Once that sender turns out to be an operator, they are asked once to send it again. The senders are
-remembered in memory, so after a restart of wisp only the items are left. The same request is made after an
-operator's account could not be found at a look and is found at a later one.
+At most 1000 are held, and 50 of one sender, for at most two minutes from the first. What is over a limit, or still
+held when the gateway closes, is let go: a `telegram.ignored` item keeps who sent it, its id and kind, never its
+content, and it is not read again. Once that sender turns out to be an operator, they are asked once to send it
+again. The senders are remembered in memory, until every operator's account is found and the operators among them
+were told; after a restart of wisp only the items are left. The item has the message's id only while an operator's
+account is not found. The same request is made after an operator's account could not be found at a look and is found
+at a later one.
 
 An operator whose assistant failed to start is an operator all the same: their messages are answered as below
 ([Over a restart](#over-a-restart)), and their calls declined.
@@ -266,11 +269,13 @@ not saved again. After a change of the settings or a secret, the new gateway als
   longer the operator's, or older than a day is left, with a line in the log. After a week it is not looked at.
 
 **A message nobody took.** When no assistant takes a message (it failed to start, say), the operator reads "I can't
-answer right now. Please send it again later.", one line for all that comes within a minute, and the gateway is done
-with those. When that line, or another of the gateway's own (say, that a voice note held no words), could certainly
-not be sent, the message stays open and is taken up again at the next look for waiting messages (a restart, a setup
-change, an assistant that starts late), as above. A turn that fails is answered by the Front's own line
-([front.md](front.md#the-turn-loop)).
+answer right now. Please send it again later.", and the gateway is done with it. One line covers what was sent
+before it went out and in the 5 seconds after, for a minute; what is sent later gets a line of its own. When that
+line, or another of the gateway's own (say, that a voice note held no words), could certainly not be sent, the
+message stays open and is taken up again at the next look for waiting messages (a restart, a setup change, an
+assistant that starts late), as above. The line asking for what a stop left ("I restarted before I could take in
+some of what you sent") is tried again only after a restart of wisp. A turn that fails is answered by the Front's
+own line ([front.md](front.md#the-turn-loop)).
 
 This does not cover every loss. A line of which it isn't certain that nothing was sent counts as sent. A reply that
 could not be delivered is not sent again. An item is written a moment after it is made, so a process killed at once

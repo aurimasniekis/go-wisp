@@ -92,6 +92,13 @@ func (c *claims) missedBy(user int64) bool {
 	return ok
 }
 
+// forget drops the senders remembered.
+func (c *claims) forget() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.missed = nil
+}
+
 // watch makes g the gateway in use.
 func (c *claims) watch(g *Gateway, look func()) {
 	c.mu.Lock()

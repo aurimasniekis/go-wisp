@@ -129,6 +129,7 @@ type Gateway struct {
 	// holding: no Resolve has finished, and the limit has not passed.
 	holding    bool
 	held       []td.Update
+	heldBy     map[int64]int // how many of held are each sender's
 	expiry     *time.Timer
 	overflowed bool
 }
@@ -351,6 +352,13 @@ type incomingContent struct {
 	} `json:"voice_note"`
 }
 
+// private says the message is of a private chat (chat id = the user's id) and
+// not wisp's own: the only ones taken.
+func (in *incoming) private() bool {
+	m := in.Message
+	return !m.Outgoing && m.Sender.Type == "messageSenderUser" && m.ChatID == m.Sender.UserID
+}
+
 // message takes one received message; again is set when it was received
 // before and is read anew. True: it was read anew, is claimed and holds
 // nothing to take.
@@ -360,8 +368,7 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 		return false
 	}
 	m := in.Message
-	// Only private chats (chat id = the user's id), and not our own.
-	if m.Outgoing || m.Sender.Type != "messageSenderUser" || m.ChatID != m.Sender.UserID {
+	if !in.private() {
 		return false
 	}
 	user := int64(m.Sender.UserID)
@@ -371,7 +378,8 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 		return false
 	}
 	id := "tg-" + strconv.FormatInt(int64(m.ID), 10)
-	at := g.written(m.Date)
+	sent := g.written(m.Date)
+	at := sent
 	k := claim{operator: op.ID, message: id}
 	if again != nil {
 		k.account = again.Account
@@ -387,7 +395,7 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 			g.received(op, id, SourceChat, "text", m.Content.Text.Text)
 		}
 		g.take(k, user, SourceChat, "text", func() bool {
-			return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: m.Content.Text.Text, At: at})
+			return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: m.Content.Text.Text, At: at}, sent)
 		})
 	case "messageVoiceNote":
 		if again == nil {
@@ -396,7 +404,7 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 		}
 		file := m.Content.VoiceNote.Voice
 		at = at.Add(-time.Duration(m.Content.VoiceNote.Duration) * time.Second) // when they began to speak
-		g.take(k, user, SourceVoice, "voice", func() bool { return g.voiceNote(ctx, op, id, at, file) })
+		g.take(k, user, SourceVoice, "voice", func() bool { return g.voiceNote(ctx, op, id, at, sent, file) })
 	default:
 		text := m.Content.Caption.Text
 		if again == nil {
@@ -408,7 +416,7 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 				return again != nil
 			}
 			g.take(k, user, SourceChat, "file", func() bool {
-				return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: text, At: at})
+				return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: text, At: at}, sent)
 			})
 			return false
 		}
@@ -419,7 +427,7 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 					return false
 				}
 			}
-			return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: strings.TrimSpace(text + "\n" + line), At: at})
+			return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: strings.TrimSpace(text + "\n" + line), At: at}, sent)
 		})
 	}
 	return false
@@ -522,8 +530,9 @@ func (g *Gateway) received(op persona.Operator, id, source, kind, text string) {
 }
 
 // say gives a message to the assistants; false when nobody took it and the
-// operator was not told, so it is still to be taken in.
-func (g *Gateway) say(ctx context.Context, op persona.Operator, m front.Msg) bool {
+// operator was not told, so it is still to be taken in. The message was sent at
+// sent.
+func (g *Gateway) say(ctx context.Context, op persona.Operator, m front.Msg, sent time.Time) bool {
 	out, err := g.cfg.Assistants.Message(ctx, op.ID, m)
 	if err == nil {
 		g.mu.Lock()
@@ -544,23 +553,25 @@ func (g *Gateway) say(ctx context.Context, op persona.Operator, m front.Msg) boo
 		// after the restart.
 		return true
 	}
-	return g.excuse(ctx, op)
+	return g.excuse(ctx, op, sent)
 }
 
-// What the operator is told when nobody took their message, once for all that
-// comes within excuseEvery.
+// What the operator is told when nobody took their message. One line covers
+// what was sent before it went out, and excuseSlack after, for excuseEvery: one
+// who sends again, as it asks, is answered again.
 const (
 	excuseLine  = "I can't answer right now. Please send it again later."
 	excuseEvery = time.Minute
+	excuseSlack = 5 * time.Second
 )
 
-// excuse tells the operator their message can't be answered; false when the
-// line could not be sent.
-func (g *Gateway) excuse(ctx context.Context, op persona.Operator) bool {
+// excuse tells the operator their message, sent at sent, can't be answered;
+// false when the line could not be sent.
+func (g *Gateway) excuse(ctx context.Context, op persona.Operator, sent time.Time) bool {
 	g.mu.Lock()
 	at, ok := g.told[op.ID]
 	g.mu.Unlock()
-	if ok && g.cfg.Now().Sub(at) < excuseEvery {
+	if ok && g.cfg.Now().Sub(at) < excuseEvery && !sent.After(at.Add(excuseSlack)) {
 		return true
 	}
 	if !g.tell(ctx, op, excuseLine) {
@@ -588,11 +599,11 @@ const (
 	outboxKeep = time.Hour
 )
 
-// voiceNote hears a voice note, spoken from at on, and passes its transcript
+// voiceNote hears a voice note, spoken from at on and sent at sent, and passes its transcript
 // on, on telegram_voice. When it can't be heard the operator is told in the chat.
 // False: a stop cut it, or the line could not be sent, so it is still to be
 // taken in.
-func (g *Gateway) voiceNote(ctx context.Context, op persona.Operator, id string, at time.Time, file td.File) bool {
+func (g *Gateway) voiceNote(ctx context.Context, op persona.Operator, id string, at, sent time.Time, file td.File) bool {
 	svc := g.cfg.Voice.Get()
 	if svc == nil || !svc.CanHear() {
 		text := "I can't listen to voice notes right now. Send me a text instead."
@@ -623,7 +634,7 @@ func (g *Gateway) voiceNote(ctx context.Context, op persona.Operator, id string,
 	if strings.TrimSpace(h.Text) == "" {
 		return g.tell(ctx, op, "I couldn't make out any words in that voice note.")
 	}
-	return g.say(ctx, op, front.Msg{ID: id, Source: SourceVoice, Text: h.Text, At: at})
+	return g.say(ctx, op, front.Msg{ID: id, Source: SourceVoice, Text: h.Text, At: at}, sent)
 }
 
 // tell sends the operator a line of the gateway's own in the chat; false when

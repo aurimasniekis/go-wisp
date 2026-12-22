@@ -2,12 +2,18 @@ package telegram
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/aurimasniekis/go-x/apperr"
+	"github.com/aurimasniekis/go-x/audio"
+	"github.com/aurimasniekis/go-x/oggopus"
+	"github.com/aurimasniekis/go-x/speech/speechtest"
 
 	"github.com/aurimasniekis/go-wisp/internal/telegram/td"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
@@ -134,6 +140,113 @@ func TestNoAssistant(t *testing.T) {
 	eventually(t, "all done", func() bool { return len(f.done()) == 3 })
 	if s := f.client.snapshot().sent; !slices.Equal(s, []string{excuseLine}) {
 		t.Errorf("sent %q", s)
+	}
+}
+
+// The line covers what was written before it went out: one who sends again,
+// as it asks, is answered again.
+func TestExcuseSentAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		again map[string]any // the second message, sent 40 s after the line
+	}{
+		{"a text", map[string]any{"@type": "messageText", "text": map[string]any{"text": "hello again"}}},
+		// Spoken since before the line, sent after it.
+		{"a voice note", map[string]any{"@type": "messageVoiceNote", "voice_note": map[string]any{"duration": 60, "voice": map[string]any{"id": 9}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := unresolved(t)
+			var later atomic.Int64
+			start := time.Now().Truncate(time.Second)
+			f.g.cfg.Now = func() time.Time { return start.Add(time.Duration(later.Load())) }
+			f.g.cfg.Voice = voiceFor(t, both(), &speechtest.Synthesizer{}, nil)
+			tone, err := oggopus.Encode(audio.PCM{Rate: 48000, Samples: make([]int16, 4800)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "voice.oga")
+			if err := os.WriteFile(path, tone, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			f.client.files = map[int32]string{9: path}
+			providers.mu.Lock()
+			providers.heard = "hello again"
+			providers.mu.Unlock()
+			f.resolve(t)
+			f.a.mu.Lock()
+			f.a.fail = apperr.New(apperr.CodeNotFound, "no live assistant")
+			f.a.mu.Unlock()
+			f.g.Handle(t.Context(), sentAt(11, start, map[string]any{"@type": "messageText", "text": map[string]any{"text": "hello"}}))
+			eventually(t, "the first", func() bool { return len(f.done()) == 1 })
+			later.Store(int64(40 * time.Second))
+			f.g.Handle(t.Context(), sentAt(12, start.Add(40*time.Second), tc.again))
+			eventually(t, "the second", func() bool { return len(f.done()) == 2 })
+			if s := f.client.snapshot().sent; !slices.Equal(s, []string{excuseLine, excuseLine}) {
+				t.Errorf("sent %q", s)
+			}
+		})
+	}
+}
+
+// What is never taken, of a group or wisp's own, is not held: it can't use up
+// what is held for an operator.
+func TestOnlyPrivateHeld(t *testing.T) {
+	f := unresolved(t)
+	group := func(id int64, chat, from int64, outgoing bool) td.Update {
+		return update("updateNewMessage", map[string]any{"message": map[string]any{"id": id, "chat_id": chat, "is_outgoing": outgoing,
+			"sender_id": map[string]any{"@type": "messageSenderUser", "user_id": from},
+			"content":   map[string]any{"@type": "messageText", "text": map[string]any{"text": "noise"}}}})
+	}
+	for i := range int64(maxHeld) {
+		if i%2 == 0 {
+			f.g.Handle(t.Context(), group(100+i, -100, stranger, false))
+		} else {
+			f.g.Handle(t.Context(), group(100+i, samUser, wispUser, true))
+		}
+	}
+	f.g.Handle(t.Context(), textMessage(11, samUser, "are you there?"))
+	f.resolve(t)
+	eventually(t, "the message", func() bool { return len(f.a.messages()) == 1 })
+	if items := f.a.itemsOf("telegram.ignored"); len(items) != 0 {
+		t.Errorf("ignored %d", len(items))
+	}
+}
+
+// One stranger can't push out what an operator wrote, and what is held for one
+// operator is all taken.
+func TestHeldPerSender(t *testing.T) {
+	f := unresolved(t)
+	for i := range int64(maxHeld + 1) {
+		f.g.Handle(t.Context(), textMessage(100+i, stranger, "buy now"))
+	}
+	for i := range int64(maxHeldSender + 1) {
+		f.g.Handle(t.Context(), textMessage(5000+i, samUser, "hello"))
+	}
+	f.resolve(t)
+	eventually(t, "the operator's", func() bool { return len(f.a.messages()) == maxHeldSender })
+	eventually(t, "the line", func() bool { return slices.Equal(f.client.snapshot().sent, []string{missedLine}) })
+}
+
+// Once every account is found, the strangers whose messages were let go are
+// forgotten, and their messages' ids are not recorded.
+func TestMissedForgotten(t *testing.T) {
+	held := maxHeld
+	maxHeld = 1
+	t.Cleanup(func() { maxHeld = held })
+	f := unresolved(t)
+	f.g.Handle(t.Context(), textMessage(11, samUser, "hello"))
+	f.g.Handle(t.Context(), textMessage(12, stranger, "buy now"))
+	f.resolve(t)
+	if f.g.cfg.claims.missedBy(stranger) {
+		t.Error("a stranger is still remembered")
+	}
+	f.g.Handle(t.Context(), textMessage(13, stranger, "buy now"))
+	ig := f.a.itemsOf("telegram.ignored")
+	if len(ig) != 2 || data(ig[0])["message"] != int64(12) {
+		t.Fatalf("ignored %+v", ig)
+	}
+	if id, ok := data(ig[1])["message"]; ok {
+		t.Errorf("a stranger's message id %v", id)
 	}
 }
 

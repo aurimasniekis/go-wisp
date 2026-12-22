@@ -513,8 +513,9 @@ func (c *call) heard(text string, at time.Time) {
 	seq.n++
 	id := "tgc-" + strconv.Itoa(int(c.id)) + "-" + strconv.FormatInt(seq.n, 10)
 	seq.Unlock()
+	sent := c.g.cfg.Now() // once it was all said
 	c.g.inbox(c.op.ID, func() {
-		c.g.say(context.Background(), c.op, front.Msg{ID: id, Source: SourceCall, Text: text, At: at})
+		c.g.say(context.Background(), c.op, front.Msg{ID: id, Source: SourceCall, Text: text, At: at}, sent)
 	})
 }
 
