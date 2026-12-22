@@ -325,6 +325,9 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		return Output{}, nil
 	}
 	if err := f.ensureSession(ctx); err != nil {
+		if ctx.Err() != nil {
+			f.keep(in) // the turn was ended before it began
+		}
 		return Output{}, err
 	}
 	f.lastTurn = f.cfg.Now()
@@ -440,6 +443,12 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		blocks = f.withFallback(t, blocks)
 	}
 
+	// A turn that was ended leaves no block, whatever it got to: its messages
+	// and notes are still unanswered, and are given again after a restart.
+	if err := ctx.Err(); err != nil {
+		return f.failed(ctx, t, nil, err)
+	}
+
 	out := Output{Turn: t.span, Problems: problems}
 	for _, c := range t.reports {
 		f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.check", Data: c})
@@ -458,6 +467,26 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		f.endSession(t.span, "compacted")
 	}
 	return out, nil
+}
+
+// keep records the messages and notes of a turn that did not begin, so that
+// they are known to be unanswered.
+func (f *Front) keep(in Input) {
+	now := f.cfg.Now()
+	for _, m := range in.Msgs {
+		if m.At.IsZero() {
+			m.At = now
+		}
+		f.emit(trace.Item{Actor: trace.Actor{Kind: trace.ActorOperator, ID: f.cfg.Operator.ID},
+			Type: "operator.message", Source: m.Source,
+			Data: map[string]any{"id": m.ID, "text": m.Text, "stt_conf": m.STTConf, "at": m.At.In(f.loc)}})
+	}
+	for _, n := range in.Notes {
+		if n.At.IsZero() {
+			n.At = now
+		}
+		f.emit(trace.Item{Actor: trace.Actor{Kind: trace.ActorBrain}, Type: "brain.note", Thread: n.Thread, Data: noteData(n, "")})
+	}
 }
 
 // check rejects input the caller got wrong.

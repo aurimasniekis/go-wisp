@@ -66,6 +66,10 @@ type Config struct {
 	Log    *slog.Logger
 }
 
+// turnWait bounds how long closing waits for the turns under way. Their
+// context has ended, so only one that is delivering should take any time.
+var turnWait = 20 * time.Second
+
 // Manager keeps every operator's live assistant.
 type Manager struct {
 	cfg Config
@@ -83,6 +87,10 @@ type Manager struct {
 	// pass is closed when the pass starting assistants ends; nil outside
 	// one.
 	pass chan struct{}
+	// turns counts the turns under way or waiting for one; idle, when
+	// somebody waits for none to be left, is closed then.
+	turns int
+	idle  chan struct{}
 	// warned is when a failing start was last logged, by operator.
 	warned map[string]time.Time
 	// neverStarted are the operators whose assistant has yet to start after
@@ -423,13 +431,66 @@ func (m *Manager) Live(operator string) bool {
 	return len(r.live) > 0
 }
 
+// beginTurn counts a turn until done is called.
+func (m *Manager) beginTurn() (done func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.turns++
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.turns--; m.turns == 0 && m.idle != nil {
+			close(m.idle)
+			m.idle = nil
+		}
+	}
+}
+
+// Drain ends the turns under way, as Interrupt does, and waits for them, for
+// turnWait at most. A turn the Front had answered hands its tasks to the
+// brain and delivers; one it hadn't leaves no answer, and its messages and
+// notes are given again after the restart. A shutdown calls it while the
+// gateways still deliver.
+func (m *Manager) Drain() {
+	m.cancel()
+	timeout := time.After(turnWait)
+	for {
+		m.mu.Lock()
+		if m.turns == 0 {
+			m.mu.Unlock()
+			return
+		}
+		if m.idle == nil {
+			m.idle = make(chan struct{})
+		}
+		idle := m.idle
+		m.mu.Unlock()
+		select {
+		case <-idle:
+		case <-timeout:
+			m.cfg.Log.Warn("live: closing with a turn still under way")
+			return
+		}
+	}
+}
+
 func (m *Manager) handle(ctx context.Context, operator string, in front.Input) (front.Output, error) {
+	defer m.beginTurn()()
 	r, err := m.get(operator)
 	if err != nil {
 		return front.Output{}, err
 	}
 	r.turn.Lock()
-	out, err := r.a.Handle(ctx, in)
+	// The turn ends with the manager's context; what it answered before
+	// that is still delivered.
+	tctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(m.ctx, cancel)
+	if m.ctx.Err() != nil {
+		cancel() // AfterFunc does it on its own goroutine
+	}
+	out, err := r.a.Handle(tctx, in)
+	stop()
+	cancel()
 	r.turn.Unlock()
 	if err != nil {
 		if len(out.Deliveries) > 0 {
@@ -537,7 +598,7 @@ func (m *Manager) Changed(ctx context.Context) {
 
 func (m *Manager) rebuildIfChanged(ctx context.Context) {
 	m.mu.Lock()
-	if !m.changed || m.closed || m.tracker.Load() == nil {
+	if !m.changed || m.closed || m.ctx.Err() != nil || m.tracker.Load() == nil {
 		m.mu.Unlock()
 		return
 	}
@@ -590,13 +651,14 @@ func (m *Manager) onCall() bool {
 }
 
 // Interrupt ends the starting of assistants, a pending retry and an attempt
-// under way, so that a shutdown doesn't wait for Docker. The assistants that
-// run keep running until Close.
+// under way, so that a shutdown doesn't wait for Docker, and the turns under
+// way, so that it doesn't wait for a model. The assistants that run keep
+// running until Close.
 func (m *Manager) Interrupt() { m.cancel() }
 
-// Close stops every assistant.
+// Close stops every assistant, after the turns under way (see Drain).
 func (m *Manager) Close() error {
-	m.cancel()
+	m.Drain()
 	m.mu.Lock()
 	m.closed = true
 	runs := m.runs

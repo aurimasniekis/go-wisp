@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/aurimasniekis/go-x/clock"
 	"github.com/aurimasniekis/go-x/cron"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -99,8 +100,9 @@ type Store interface {
 var restartWait = 5 * time.Second // a variable for the tests
 
 // ErrClosing says a task or wake came after Close had saved the sessions
-// for the last time: it was not taken.
-var ErrClosing = errors.New("brain: shutting down, not taken")
+// for the last time: it was not taken. The API answers it as unavailable, to
+// be sent again. errors.Is matches any apperr error of that code against it.
+var ErrClosing error = apperr.New(apperr.CodeUnavailable, "brain: shutting down, not taken")
 
 // Supervisor owns the brain sessions of one operator: it routes wakes,
 // runs turns and keeps what sessions hold. It is safe for concurrent use.
