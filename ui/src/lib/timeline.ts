@@ -57,7 +57,7 @@ export interface Loose {
 
 export type Entry = FrontTurn | BrainThread | Loose
 
-const NOTICES = new Set(['front.rejected', 'front.problem', 'runtime.guard', 'speech.problem', 'telegram.problem', 'gateway.problem'])
+const NOTICES = new Set(['front.rejected', 'front.problem', 'runtime.guard', 'speech.problem', 'telegram.problem', 'gateway.problem', 'gateway.redirect'])
 
 /**
  * `sessions` are the Front sessions the turns ran in (they belong to no one conversation, so they are not among the

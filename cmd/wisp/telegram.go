@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/aurimasniekis/go-x/changefeed"
@@ -37,6 +38,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/telegram/td"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/internal/voice"
+	"github.com/aurimasniekis/go-wisp/internal/webchat"
 )
 
 const telegramUsage = `wisp telegram: the Telegram gateway (docs/gateways.md).
@@ -215,7 +217,7 @@ func telegramConfig(conn *store.DB, dataDir, libDir string, lookup assistant.Loo
 	}
 	return telegram.ServiceConfig{DataDir: dataDir, LibDir: libDir, Lookup: lookup, Assistants: a, Voice: vh, Version: version, Log: log,
 		Settings: func(ctx context.Context) (telegram.Settings, error) {
-			d, err := setup.Load(ctx, conn)
+			d, err := telegramLoad(ctx, conn)
 			return d.Telegram, err
 		},
 		Seal: func(b []byte) ([]byte, error) { return kr.Seal(secrets.PurposeTelegram, aad, b) },
@@ -238,6 +240,14 @@ func (noAssistants) Greeted(context.Context, string, string, string) error { ret
 func (noAssistants) Greetings(string) []string                             { return nil }
 func (noAssistants) Emit(trace.Item)                                       {}
 
+// telegramLoad and the delays between the tries to start the gateway
+// (variables for the tests).
+var (
+	telegramLoad       = setup.Load
+	telegramRetryFirst = 3 * time.Second
+	telegramRetryMax   = time.Minute
+)
+
 // telegramParts are what startTelegram needs.
 type telegramParts struct {
 	DB      *store.DB
@@ -257,7 +267,9 @@ type telegramParts struct {
 	ServiceTools func() map[string][]string
 	Bus          *pubsub.Bus[changefeed.Change]
 	Memory       *memory.Service
-	Log          *slog.Logger
+	// Chats are the web chat's and the API channel's gateways, by source.
+	Chats map[string]*webchat.Gateway
+	Log   *slog.Logger
 }
 
 // startTelegram starts the live assistants and the gateway when Telegram is
@@ -281,15 +293,23 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 	cfg := telegramConfig(conn, p.DataDir, p.LibDir, p.Lookup, p.Keyring, lm, p.Voice, log)
 	cfg.Attachments = p.Files
 	svc = telegram.NewService(cfg)
+	// Every gateway is there before an assistant starts, so that nothing
+	// finds its channel without one.
+	for _, g := range p.Chats {
+		lm.AddGateway(g)
+	}
+	var loaded atomic.Bool // the account has been started, or found off
+	for _, g := range fallbacks(svc, &loaded, p.Chats[webchat.Source], lm.Emit) {
+		lm.AddGateway(g)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	// A shutdown must not wait for an assistant that is starting.
 	context.AfterFunc(ctx, lm.Interrupt)
-	start := func() {
-		d, err := setup.Load(ctx, conn)
+	start := func() error {
+		d, err := telegramLoad(ctx, conn)
 		if err != nil {
-			log.Warn("telegram: load the setup", "err", err)
-			return
+			return fmt.Errorf("load the setup: %w", err)
 		}
 		if d.Telegram.Enabled {
 			if err := lm.Ensure(); err != nil {
@@ -297,20 +317,42 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 			}
 		}
 		if err := svc.Reload(ctx); err != nil {
-			log.Warn("telegram: start", "err", err)
+			return err
 		}
-		if g := svc.Gateway(); g != nil {
-			lm.AddGateway(g)
-		}
+		loaded.Store(true)
 		st := svc.Status()
 		log.Info("telegram", "state", st.State, "calls", st.Calls)
+		return nil
 	}
 	go func() {
 		defer close(done)
 		sub := bus.Subscribe(64)
 		defer sub.Close()
-		start()
 		var restart, changed <-chan time.Time
+		// A start that fails is tried again after growing delays; a change
+		// of the settings brings the next try forward.
+		delay := telegramRetryFirst
+		var warned time.Time
+		attempt := func() {
+			err := start()
+			if ctx.Err() != nil {
+				return
+			}
+			svc.SetStartError(err)
+			if err == nil {
+				delay, warned = telegramRetryFirst, time.Time{}
+				return
+			}
+			if time.Since(warned) >= 10*time.Minute {
+				warned = time.Now()
+				log.Warn("telegram: start; trying again", "err", err)
+			} else {
+				log.Debug("telegram: start; trying again", "err", err)
+			}
+			restart = time.After(delay)
+			delay = min(2*delay, telegramRetryMax)
+		}
+		attempt()
 		for {
 			select {
 			case <-ctx.Done():
@@ -333,7 +375,7 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 				svc.Changed(ctx)
 			case <-restart:
 				restart = nil
-				start()
+				attempt()
 			case <-changed:
 				changed = nil
 				lm.Changed(ctx)
@@ -344,9 +386,37 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 	return svc, lm, func() { cancel(); <-done }
 }
 
+// fallbacks are the gateways of the channels that may have nothing to carry a
+// delivery: Telegram without its account, and the desktop, which has no
+// gateway yet. What they can't carry goes to the web chat.
+func fallbacks(svc *telegram.Service, loaded *atomic.Bool, web *webchat.Gateway, record func(trace.Item)) []*live.Fallback {
+	return []*live.Fallback{
+		{Of: "telegram", Web: web, Record: record, Calls: []string{telegram.SourceCall, telegram.SourceVideoCall},
+			Account: func(operator string) (live.Gateway, bool) {
+				g := svc.Gateway()
+				if g == nil || svc.Status().State != telegram.StateReady || !g.Knows(operator) {
+					return nil, false
+				}
+				return g, true
+			},
+			Pending: func() bool {
+				if !loaded.Load() {
+					return true
+				}
+				st := svc.Status()
+				// Ready without operators: their accounts are being found.
+				return st.State == "starting" || st.State == telegram.StateReady && st.Operators == nil
+			}},
+		{Of: "desktop", Web: web, Record: record},
+	}
+}
+
 // telegramCheck is the gateway's health check.
 func telegramCheck(svc *telegram.Service) health.Check {
 	return health.Check{Name: "telegram", Func: func(context.Context) error {
+		if err := svc.StartError(); err != nil {
+			return health.Degrade("not_started", err)
+		}
 		if err := svc.Healthy(); err != nil {
 			return health.Degrade(svc.Status().State, err)
 		}
@@ -366,8 +436,11 @@ func assistantsCheck(lm *live.Manager) health.Check {
 		failed := false
 		for _, id := range slices.Sorted(maps.Keys(all)) {
 			for _, why := range all[id] {
-				lines = append(lines, "operator "+id+": "+why)
 				failed = failed || strings.HasPrefix(why, "the assistant didn't start")
+				if id != "" { // "" is a start that didn't get to the operators
+					why = "operator " + id + ": " + why
+				}
+				lines = append(lines, why)
 			}
 		}
 		code := "mcp_missing"

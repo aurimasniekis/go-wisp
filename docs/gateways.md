@@ -12,13 +12,33 @@ gateways are Telegram, with text, voice notes and voice calls, and the console's
 setup, the Front, the brain and the hub, with deliveries routed to the gateways instead of a page.
 
 - Each delivery goes to the gateway that owns its target source's channel (`telegram_*` → Telegram). A delivery
-  whose gateway is not running is recorded as a problem item and goes to the source's text companion if that
-  one has a gateway.
+  that fails is recorded as a problem item and goes to the source's text companion. What a channel can't carry at
+  all goes to the web chat ([When a channel has no gateway](#when-a-channel-has-no-gateway)).
 - Input from all gateways goes through the operator's assistant one turn at a time, as the Front requires.
 - A setup change rebuilds the live assistants when they are idle (no call in progress), like the playground's.
 - An assistant that fails to start (Docker isn't up yet, say) is tried again until it does
   ([brain.md](brain.md), "When the assistant can't start").
 - Conversations are tracked as for the playground (`internal/conversation`), without the playground flag.
+
+## When a channel has no gateway
+
+The result of a reminder or a job must not be lost because its channel is away. A delivery for a channel that
+can't reach the operator goes to the **web chat at once**: it is not held for the channel to come back, and it is
+not sent there again when the channel does. So it is never lost, except a send that fails in the moment Telegram is
+being turned off, and it is never shown twice, at the price of being read in the web chat although Telegram was meant.
+
+- **When:** Telegram is off, not set up, not logged in (or still connecting), or the operator's account has not
+  been found; and always for the desktop channel, which has no gateway yet. A send that fails for another reason
+  is a problem, as before.
+- **Calls** are not redirected: a call that can't be made leaves its text to the companion (`telegram_chat`),
+  and that text goes to the web chat.
+- **Marked:** the message carries `for`, the channel it was meant for, and the chat shows "Meant for Telegram".
+  Its files go with it.
+- **Restarts:** it is kept as a `gateway.redirect` item and put back into the web chat when wisp starts, unlike
+  the chat's other lines. It goes when its conversation is deleted (`keep`).
+- **What a restart cut** (a message with no answer) still waits up to 2 minutes for a channel that is connecting.
+- **Not covered:** nothing is delivered while no assistant runs. With Telegram off, the assistants start at the
+  first chat message, so after a restart a due reminder waits until someone writes in the web chat.
 
 ## Web chat
 
@@ -38,6 +58,7 @@ reloads. An old `/chat` link opens it.
   shows it as a chip with its progress; the message carries their ids (`files`, up to 10), and may be files alone.
   They reach the assistant as Telegram's do ([Files](#files)).
 - Wisp keeps the last 500 lines per operator in memory; the conversations keep everything, as for any source.
+  Lines meant for another channel also [come back after a restart](#when-a-channel-has-no-gateway).
 - A turn that fails adds a system line saying so.
 - Area `chat`: operators read and write the chats of the operators they see; the first message starts the live
   assistants if Telegram hasn't.
@@ -102,7 +123,10 @@ The gateway's state (`GET /telegram`, the console page, and the `telegram` healt
 (`starting`, `phone`, `code`, `password`, `ready`, …) or why there is no account: `off` (not enabled),
 `not_configured` (no api_id or api_hash), `no_libraries` (run `wisp telegram libs install`) or `failed`. The
 health check is degraded in every state but `off` and `ready`. A change to the telegram settings or a secret
-restarts the account; a change to the operators rebuilds the live assistants and resolves their accounts again.
+restarts the account; a change to the operators rebuilds the live assistants and resolves their accounts again. A
+start of the account that can't load the setup is tried again, and the check is degraded (`not_started`) meanwhile
+([brain.md](brain.md), "When the assistant can't start").
+When the setup can't be loaded, a restart keeps the old account running with the old settings until a later try succeeds.
 
 ### Who the persona talks to
 

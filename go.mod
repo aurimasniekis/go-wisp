@@ -4,19 +4,20 @@ go 1.27.5
 
 require (
 	github.com/aurimasniekis/go-pulse v0.2.2
-	github.com/aurimasniekis/go-x/apperr v0.2.0
+	github.com/aurimasniekis/go-x/apperr v0.3.0
 	github.com/aurimasniekis/go-x/audio v0.1.0
 	github.com/aurimasniekis/go-x/audit v0.3.0
 	github.com/aurimasniekis/go-x/auditchain v0.1.0
 	github.com/aurimasniekis/go-x/auth/oidc v0.2.0
+	github.com/aurimasniekis/go-x/auth/otp v0.2.0
 	github.com/aurimasniekis/go-x/auth/password v0.1.1
 	github.com/aurimasniekis/go-x/auth/rbac v0.1.0
-	github.com/aurimasniekis/go-x/auth/session v0.3.0
+	github.com/aurimasniekis/go-x/auth/session v0.6.0
 	github.com/aurimasniekis/go-x/auth/sqlstore v0.1.0
-	github.com/aurimasniekis/go-x/auth/token v0.3.0
-	github.com/aurimasniekis/go-x/auth/webapi v0.2.1
+	github.com/aurimasniekis/go-x/auth/token v0.8.0
+	github.com/aurimasniekis/go-x/auth/webapi v0.2.2
 	github.com/aurimasniekis/go-x/changefeed v0.1.0
-	github.com/aurimasniekis/go-x/claude/headless v0.4.0
+	github.com/aurimasniekis/go-x/claude/headless v0.5.1
 	github.com/aurimasniekis/go-x/claude/hooks v0.3.0
 	github.com/aurimasniekis/go-x/claude/interactive v0.2.0
 	github.com/aurimasniekis/go-x/claude/settings v0.4.0
@@ -29,7 +30,7 @@ require (
 	github.com/aurimasniekis/go-x/hostexec v0.3.0
 	github.com/aurimasniekis/go-x/httpmw v0.2.0
 	github.com/aurimasniekis/go-x/httpserver v0.2.0
-	github.com/aurimasniekis/go-x/humakit v0.1.0
+	github.com/aurimasniekis/go-x/humakit v0.3.0
 	github.com/aurimasniekis/go-x/keyring v0.2.0
 	github.com/aurimasniekis/go-x/llm/core v0.1.0
 	github.com/aurimasniekis/go-x/llm/dreamer v0.1.0
@@ -41,9 +42,9 @@ require (
 	github.com/aurimasniekis/go-x/oggopus v0.1.0
 	github.com/aurimasniekis/go-x/pubsub v0.1.0
 	github.com/aurimasniekis/go-x/ratelimit v0.3.0
-	github.com/aurimasniekis/go-x/spa v0.2.0
+	github.com/aurimasniekis/go-x/spa v0.2.1
 	github.com/aurimasniekis/go-x/speech v0.1.0
-	github.com/aurimasniekis/go-x/sqlitedb v0.2.0
+	github.com/aurimasniekis/go-x/sqlitedb v0.3.0
 	github.com/aurimasniekis/go-x/sqlkeystore v0.1.0
 	github.com/aurimasniekis/go-x/sqlmigrate v0.2.0
 	github.com/aurimasniekis/go-x/sse v0.1.0
@@ -53,6 +54,7 @@ require (
 	github.com/danielgtaylor/huma/v2 v2.41.0
 	github.com/ebitengine/purego v0.11.3
 	github.com/expr-lang/expr v1.18.2
+	github.com/google/uuid v1.6.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/nats-io/jwt/v2 v2.9.1
 	github.com/nats-io/nats-server/v2 v2.15.4
@@ -67,7 +69,6 @@ require (
 
 require (
 	github.com/antithesishq/antithesis-sdk-go v0.9.0-default-no-op // indirect
-	github.com/aurimasniekis/go-x/auth/otp v0.2.0 // indirect
 	github.com/aurimasniekis/go-x/backoff v0.1.0 // indirect
 	github.com/aurimasniekis/go-x/claude/dialog v0.1.0 // indirect
 	github.com/aurimasniekis/go-x/claude/transcript v0.2.0 // indirect
@@ -84,7 +85,6 @@ require (
 	github.com/go-jose/go-jose/v4 v4.1.9 // indirect
 	github.com/google/go-tpm v0.9.8 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
-	github.com/google/uuid v1.6.0 // indirect
 	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/minio/highwayhash v1.0.4 // indirect
@@ -99,7 +99,7 @@ require (
 	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/thesyncim/gopus v0.2.11 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
-	golang.org/x/crypto v0.61.0 // indirect
+	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
