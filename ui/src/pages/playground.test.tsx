@@ -1,6 +1,6 @@
 import { fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { FakeEventSource, mockApi, renderAt, type Call } from '@/test/render'
+import { atFirstSight, FakeEventSource, mockApi, renderAt, type Call } from '@/test/render'
 
 const resource = (kind: string, id: string, doc: object) => ({ kind, id, doc, position: 0, revision: 1, created_at: '', updated_at: '' })
 
@@ -87,6 +87,31 @@ describe('playground', () => {
     const call = await screen.findByRole('region', { name: 'Source phone_call' })
     expect(within(call).getByRole('button', { name: 'Start call' })).toBeInTheDocument()
     expect(within(call).getByLabelText('Message on phone_call')).toBeDisabled()
+  })
+
+  it('sends the file on screen with the message, even at the instant its upload ends', async () => {
+    let finishUpload = () => {}
+    vi.stubGlobal('XMLHttpRequest', class {
+      upload = {}
+      status = 201
+      response = { id: 'f-1', operator: 'me', kind: 'document', name: 'a.txt', mime: 'text/plain', size: 2048, at: '' }
+      onload: (() => void) | null = null
+      open() {}
+      send() { finishUpload = () => this.onload?.() }
+    })
+    renderAt('/playground')
+    const chat = await screen.findByRole('region', { name: 'Source web_chat' })
+    fireEvent.paste(within(chat).getByLabelText('Message on web_chat'), { clipboardData: { files: [new File(['a'], 'a.txt')] } })
+    expect(await within(chat).findByRole('progressbar', { name: 'Uploading a.txt' })).toBeInTheDocument()
+    expect(within(chat).getByRole('button', { name: 'Send on web_chat' })).toBeDisabled()
+    const clicked = atFirstSight(() => {
+      if (!within(chat).queryByText('2 KB')) return false
+      fireEvent.click(within(chat).getByRole('button', { name: 'Send on web_chat' }))
+      return true
+    })
+    finishUpload()
+    await clicked
+    await vi.waitFor(() => expect(calls.find((c) => c.path === '/playground/me/send')?.body).toEqual({ source: 'web_chat', text: '', files: ['f-1'] }))
   })
 
   it('shows the whole run again when the page comes back, from the stream', async () => {

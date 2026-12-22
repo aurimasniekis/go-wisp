@@ -945,3 +945,26 @@ func TestSplitText(t *testing.T) {
 		t.Fatalf("emoji %q", got)
 	}
 }
+
+// TestInboxClosing: input that arrives while the gateway closes is dropped,
+// never a send on a closed channel.
+func TestInboxClosing(t *testing.T) {
+	for range 200 {
+		g := NewGateway(GatewayConfig{Assistants: &assistants{}})
+		ready := make(chan struct{})
+		var once sync.Once
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for range 500 {
+					g.inbox("op", func() { once.Do(func() { close(ready) }) })
+				}
+			}()
+		}
+		<-ready
+		g.Close()
+		wg.Wait()
+	}
+}
