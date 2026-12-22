@@ -213,11 +213,18 @@ type rig struct {
 
 func newRig(t *testing.T, cfg Config) *rig {
 	t.Helper()
+	return newRigWith(t, cfg, &fakeEngine{t: t, scripts: map[string]script{}, turns: map[string][]string{}})
+}
+
+// newRigWith is newRig with an engine that is set up before the supervisor
+// restores, and so before it starts anything.
+func newRigWith(t *testing.T, cfg Config, eng *fakeEngine) *rig {
+	t.Helper()
 	loc, err := time.LoadLocation("Europe/Vilnius")
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &rig{eng: &fakeEngine{t: t, scripts: map[string]script{}, turns: map[string][]string{}}, clock: clock.NewFake(t0), items: &trace.Mem{}}
+	r := &rig{eng: eng, clock: clock.NewFake(t0), items: &trace.Mem{}}
 	cfg.Clock, cfg.Location, cfg.Engine, cfg.Sink, cfg.Operator = r.clock, loc, r.eng, r.items, "op1"
 	ready := make(chan struct{})
 	cfg.OnNote = func(ns ...front.Note) {
