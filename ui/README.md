@@ -4,7 +4,8 @@ The console's web UI (docs/console.md, "Web UI"). It is built with React 19, Vit
 (file routes), Query, Form and Table, and Mantine 9 themed from go-orbit's design tokens. It follows go-spaceman's web
 UI in layout and code.
 
-Node 24 (`.node-version`) and pnpm (`packageManager` in `package.json`) are pinned; `corepack enable` provides that pnpm.
+Node 26 (`.node-version`) and pnpm (`packageManager` in `package.json`) are pinned. Corepack provides that pnpm, and
+Node no longer ships it: run `npm install -g corepack && corepack enable`.
 
 ## Develop
 

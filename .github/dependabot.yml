@@ -70,3 +70,12 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+    ignore:
+      # TypeScript 7 does not export the JavaScript API that typescript-eslint and openapi-typescript use
+      # (typescript-eslint's peer range ends below 6.1.0): lint and API types would break. Drop this once both
+      # support it.
+      - dependency-name: typescript
+        versions: ["7.x"]
+      # The Node types follow the major that ui/.node-version pins: move them with it, by hand.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]

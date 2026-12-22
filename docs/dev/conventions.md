@@ -182,7 +182,7 @@ All five use **Make**. There is no Taskfile, `just`, mage or mise.
 | Devcontainer | no | no | no | no | no | no |
 | Tool versions | `go.mod`, `packageManager` in `web/package.json` | same | same | same | `go.mod`, tool modules | `go.mod`, `companion/rust-toolchain.toml`, `ui/package.json` + `ui/.node-version` |
 | mise / asdf / `.tool-versions` | no | no | no | no | no | no |
-| Node / pnpm | Node ≥ 24, pnpm 10.11.0 | same | Node 24, pnpm 11.23.0 | same | n/a | Node 24, pnpm 11.23.0 |
+| Node / pnpm | Node ≥ 24, pnpm 10.11.0 | same | Node 24, pnpm 11.23.0 | same | n/a | Node 26, pnpm 11.23.0 |
 
 ### AI instructions
 
@@ -239,6 +239,7 @@ brain's sandbox (`make brain-image`). Both need BuildKit, Docker's default build
 | TDLib, NTgCalls | `internal/telegram/libs`; NTgCalls also in `Dockerfile`, for its notices (the build fails when they differ) | the release archive |
 | NTgCalls, FFmpeg and GLib source | `Dockerfile` (`ntgcalls-downloads`) and `docker/sources/ntgcalls.txt`: with a new NTgCalls, take the versions from its `version.properties` (the build fails when an archive is missing) and the commits of its build scripts | the archives |
 | Claude Code | `Dockerfile` (`linux-x64`) and `docker/brain.Dockerfile` (`linux-x64-musl`, `linux-arm64-musl`): keep the versions equal. `deploy/*.Dockerfile` repeat the pins (a test compares them) | `https://downloads.claude.ai/claude-code-releases/<version>/manifest.json` |
+| corepack | `Dockerfile` (`web`): Node no longer ships it | the npm registry's tarball |
 | herdr-core | `Dockerfile`; go-x `herdr/core` names the version it was checked against (`SchemaVersion`) | `https://releases.herdr.dev/core/<version>/manifest.json` |
 
 - **Debian and Alpine packages** are not pinned: a build takes the current ones, with their security fixes.
