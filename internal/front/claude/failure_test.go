@@ -182,6 +182,12 @@ func TestSessionThatDoesNotStart(t *testing.T) {
 	t.Run("no claude", func(t *testing.T) {
 		t.Parallel()
 		f, _, mem := failingFront(t, claude.Config{Options: []headless.Option{headless.WithBinary("/nonexistent/claude")}}, nil)
-		answeredWith(t, f, mem, "telegram_call", "I didn't do that: something went wrong. Please ask me again.")
+		answeredWith(t, f, mem, "telegram_call",
+			"I didn't do that: Claude Code is not installed or can't run on the server. It has to be set up before I can help.")
+		for _, typ := range []string{"front.problem", "front.fallback"} {
+			if cause, _ := causeOf(mem, typ); cause != "not_installed" {
+				t.Errorf("%s: cause %v", typ, cause)
+			}
+		}
 	})
 }

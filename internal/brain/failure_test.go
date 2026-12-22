@@ -44,3 +44,26 @@ func TestStoppedJobSaysWhy(t *testing.T) {
 		})
 	}
 }
+
+// TestStoppedJobMayBePartDone: a turn that acted before it failed is not
+// called undone, or the operator has it done twice.
+func TestStoppedJobMayBePartDone(t *testing.T) {
+	r := newRig(t, Config{})
+	sent := 0
+	r.eng.failAfter = true // the task's turn, once it has sent the mail
+	r.eng.scripts["email Anna"] = func(*testing.T, int, string, func(string, string, map[string]any) string) {
+		sent++
+		r.eng.mu.Lock()
+		r.eng.errs = 1 // and the rescue
+		r.eng.mu.Unlock()
+	}
+	r.task(t, front.Task{Thread: "J1", New: true, Text: "email Anna that I'm late"})
+	n := r.Notes()
+	if sent != 1 || len(n) != 1 {
+		t.Fatalf("sent %d, notes %+v", sent, n)
+	}
+	const want = "It isn't finished, and part of it may already be done: check before asking for it again."
+	if !strings.Contains(n[0].Text, want) || strings.Contains(n[0].Text, "was not done") {
+		t.Errorf("note %q", n[0].Text)
+	}
+}

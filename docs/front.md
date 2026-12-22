@@ -113,6 +113,7 @@ into the next one. Each turn runs these steps:
    | `usage_limit` | A rejected rate limit that names the limit or when it resets. | "I didn't do that: Claude's usage limit is reached and resets at 14:30. Please ask me again after that." Without a reset time: "… is reached. Please ask me again later." |
    | `sign_in` | The credential can't be read, or Claude has none or refuses it. | "I didn't do that: the Claude sign-in is missing or has expired. It has to be set up again before I can help." |
    | `service` | Claude's service is overloaded, fails, turns requests away for a moment or can't be reached. | "I didn't do that: Claude's service is overloaded or can't be reached. Please ask me again in a few minutes." |
+   | `not_installed` | Claude Code is not there, or can't run. | "I didn't do that: Claude Code is not installed or can't run on the server. It has to be set up before I can help." |
    | `other` | Anything else. | "I didn't do that: something went wrong. Please ask me again." |
 
    The reset time is in the operator's time zone, with the day when it is not today. A turn that fails is first

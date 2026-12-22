@@ -265,7 +265,7 @@ func (s *Supervisor) needsRescue(ss *session, why string, err error) {
 		said = "failed, because " + claudefail.Reason(err, now, s.cfg.Location)
 	}
 	n := front.Note{ID: trace.NewID(now), Thread: ss.thread, Kind: front.NoteTell, Urgency: UrgencyNormal, At: now,
-		Text: fmt.Sprintf("This job stopped without a result: its last turn %s. The job was: %s. It was not done, so it has to be asked for again.", said, clip(ss.purpose, 300))}
+		Text: fmt.Sprintf("This job stopped without a result: its last turn %s. The job was: %s. It isn't finished, and part of it may already be done: check before asking for it again.", said, clip(ss.purpose, 300))}
 	ss.notes++
 	s.emit(ss, "brain.note", n)
 	ss.outbox = append(ss.outbox, n)

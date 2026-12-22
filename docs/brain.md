@@ -324,7 +324,8 @@ timeout), or ends without telling the operator anything and with nothing left to
 its record, and the session is woken (origin `rescue`) with the advice, once (`MaxRescue`). A process that did
 not start counts as a failed turn. A message that only waits behind the turn doesn't count: it gets its own
 turn. If it still says
-nothing, the runtime notes the Front that the job stopped without a result, and why: in plain words and without
+nothing, the runtime notes the Front that the job stopped without a result, and why: in plain words, saying that
+part of it may already be done, and without
 the error's text, which stays in the `brain.problem` item with its `cause`
 ([A session that fails](front.md#the-turn-loop): at a usage limit the note says when it resets). The Front handles its own
 turns the same way ([front.md](front.md#the-turn-loop)).

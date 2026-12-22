@@ -18,7 +18,9 @@ const (
 	UsageLimit Cause = "usage_limit" // the account's usage limit is reached
 	SignIn     Cause = "sign_in"     // no credential, or one Claude refuses
 	Service    Cause = "service"     // Claude's service is overloaded, limiting requests or unreachable
-	Other      Cause = "other"
+	// NotInstalled: there is no Claude Code to run, or it can't run.
+	NotInstalled Cause = "not_installed"
+	Other        Cause = "other"
 )
 
 // Error is a failure with a known cause. It reads as the error it wraps.
@@ -38,6 +40,9 @@ func (e *Error) Unwrap() error { return e.Err }
 func Of(err error) (Cause, time.Time) {
 	if e, ok := errors.AsType[*Error](err); ok {
 		return e.Cause, e.ResetsAt
+	}
+	if errors.Is(err, headless.ErrNotFound) {
+		return NotInstalled, time.Time{}
 	}
 	return Other, time.Time{}
 }
@@ -108,6 +113,8 @@ func Reason(err error, now time.Time, loc *time.Location) string {
 		return "the Claude sign-in is missing or has expired"
 	case Service:
 		return "Claude's service is overloaded or can't be reached"
+	case NotInstalled:
+		return "Claude Code is not installed or can't run on the server"
 	}
 	return "something went wrong"
 }

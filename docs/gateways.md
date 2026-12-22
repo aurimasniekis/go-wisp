@@ -73,7 +73,9 @@ reloads. An old `/chat` link opens it.
   They reach the assistant as Telegram's do ([Files](#files)).
 - Wisp keeps the last 500 lines per operator in memory; the conversations keep everything, as for any source.
   Lines meant for another channel also [come back after a restart](#when-a-channel-has-no-gateway).
-- A turn that fails adds a system line saying so.
+- A turn that fails is answered like any other, with the persona's line saying why
+  ([front.md](front.md#the-turn-loop)). A system line, "That did not reach the assistant.", comes only when there is
+  no such answer; neither carries the error's text, which goes to the log.
 - Area `chat`: operators read and write the chats of the operators they see; the first message starts the live
   assistants if Telegram hasn't.
 
