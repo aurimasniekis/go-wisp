@@ -24,8 +24,8 @@ setup, the Front, the brain and the hub, with deliveries routed to the gateways 
 
 The result of a reminder or a job must not be lost because its channel is away. A delivery for a channel that
 can't reach the operator goes to the **web chat at once**: it is not held for the channel to come back, and it is
-not sent there again when the channel does. So it is never lost and never shown twice, at the price of being read
-in the web chat although Telegram was meant.
+not sent there again when the channel does. So it is never lost, except a send that fails in the moment Telegram is
+being turned off, and it is never shown twice, at the price of being read in the web chat although Telegram was meant.
 
 - **When:** Telegram is off, not set up, not logged in (or still connecting), or the operator's account has not
   been found; and always for the desktop channel, which has no gateway yet. A send that fails for another reason
