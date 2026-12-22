@@ -2,6 +2,7 @@ package live_test
 
 import (
 	"context"
+	"log/slog"
 	"regexp"
 	"strings"
 	"sync"
@@ -90,7 +91,7 @@ func telegramOff(t *testing.T, db *store.DB, eng brain.Engine, sess front.Sessio
 	t.Helper()
 	items := trace.NewDBSink(db, nil)
 	web := webchat.New("web")
-	if err := live.Restore(t.Context(), db, web); err != nil {
+	if err := live.Restore(t.Context(), db, web, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
 	m := live.New(live.Config{DB: db, Items: items, Lookup: apiKey, Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {

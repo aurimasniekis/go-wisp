@@ -15,7 +15,7 @@ require (
 	github.com/aurimasniekis/go-x/auth/session v0.6.0
 	github.com/aurimasniekis/go-x/auth/sqlstore v0.1.0
 	github.com/aurimasniekis/go-x/auth/token v0.8.0
-	github.com/aurimasniekis/go-x/auth/webapi v0.2.2
+	github.com/aurimasniekis/go-x/auth/webapi v0.3.0
 	github.com/aurimasniekis/go-x/changefeed v0.1.0
 	github.com/aurimasniekis/go-x/claude/headless v0.5.1
 	github.com/aurimasniekis/go-x/claude/hooks v0.3.0
