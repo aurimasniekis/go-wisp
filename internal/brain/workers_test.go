@@ -26,6 +26,8 @@ type fakeWorkers struct {
 	dir     string                               // each worker's directory, when set
 	max     int                                  // how many may be started, when set
 	busy    func(worker, permission string) bool // the last start's Spec.Busy
+	// stopping runs as a worker is being stopped, before it has ended.
+	stopping func(worker.Info)
 }
 
 func newFakeWorkers() *fakeWorkers { return &fakeWorkers{ws: map[string]*worker.Info{}} }
@@ -79,6 +81,12 @@ func (f *fakeWorkers) Decide(id, perm string, allow, always bool) error {
 func (f *fakeWorkers) Stop(_ context.Context, id string) (worker.Info, error) {
 	f.mu.Lock()
 	in := f.ws[id]
+	if f.stopping != nil && in.Ended == nil {
+		cp := *in
+		f.mu.Unlock()
+		f.stopping(cp)
+		f.mu.Lock()
+	}
 	if in.Ended != nil {
 		f.mu.Unlock()
 		return *in, worker.ErrFinished
@@ -203,7 +211,7 @@ func TestWorkerPermissionNeedsTheOperator(t *testing.T) {
 		t.Fatalf("notes = %+v", n)
 	}
 	r.clock.Advance(time.Minute)
-	r.task(t, front.Task{Thread: "J1", Text: "yes, and it may keep deploying"})
+	r.task(t, said(r, "yes, and it may keep deploying"))
 	if len(fw.decided) != 1 || fw.decided[0] != "w-1/p1 allow=true always=true" {
 		t.Fatalf("decided = %v", fw.decided)
 	}
@@ -218,7 +226,10 @@ func permissionTurn(t *testing.T, text string, call func(string, string, map[str
 		if out := call("brain", "decide_permission", map[string]any{"worker": "w-1", "permission": "p1", "allow": true}); !strings.HasPrefix(out, "ERROR") {
 			t.Errorf("early allow = %s", out)
 		}
-		call("brain", "ask", map[string]any{"question": "The worker wants to deploy the site now. Go ahead?", "urgency": "high"})
+		if !strings.Contains(text, `permissions ["w-1/p1"]`) {
+			t.Errorf("the wake does not say how to ask: %s", text)
+		}
+		askAbout(call, "The worker wants to deploy the site now. Go ahead?", "p1")
 	}
 }
 

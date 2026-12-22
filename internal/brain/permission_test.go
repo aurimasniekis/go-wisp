@@ -44,9 +44,12 @@ func TestPermissionWaitsForTheOpenQuestion(t *testing.T) {
 				case 3:
 					closed = text
 					early = allowPerm(call, "p1")
-					askOperator(call, "It wants to deploy. Go ahead?", "high")
-				case 4:
-					allow = allowPerm(call, "p1")
+					askAbout(call, "It wants to deploy. Go ahead?", "p1")
+				default:
+					if allow = allowPerm(call, "p1"); allow != allowedOnce {
+						askAbout(call, "It wants to deploy. Go ahead?", "p1")
+						return
+					}
 					call("brain", "note", map[string]any{"kind": "tell", "text": "Deploying."})
 				}
 			})
@@ -63,7 +66,7 @@ func TestPermissionWaitsForTheOpenQuestion(t *testing.T) {
 			if givenUp {
 				r.advance(t, 11*time.Minute)
 			} else {
-				r.task(t, front.Task{Thread: "J1", Text: "the second one"})
+				r.task(t, said(r, "the second one"))
 			}
 			if !strings.Contains(closed, `<permission worker="w-1" request="p1">`) {
 				t.Errorf("with the question closed: %s", closed)
@@ -74,8 +77,13 @@ func TestPermissionWaitsForTheOpenQuestion(t *testing.T) {
 			if fw.busy("w-1", "p1") {
 				t.Fatal("asked, but the time stands still")
 			}
-			r.clock.Advance(time.Second)
-			r.task(t, front.Task{Thread: "J1", Text: "yes"})
+			r.answer(t, "yes")
+			if givenUp { // the first words after it may answer that one
+				if !strings.Contains(allow, needsAnswer) || len(fw.decided) != 0 {
+					t.Fatalf("the first words: %q, decided = %v", allow, fw.decided)
+				}
+				r.answer(t, "yes")
+			}
 			if allow != "Allowed once." {
 				t.Fatalf("allow = %q", allow)
 			}
@@ -94,19 +102,18 @@ func TestAllowNeedsAnAnswerAfterTheQuestion(t *testing.T) {
 		case 1:
 			call("brain", "start_worker", map[string]any{"goal": "Deploy the site."})
 		case 2:
-			askOperator(call, "It wants to deploy. Go ahead?", "high")
+			askAbout(call, "It wants to deploy. Go ahead?", "p1")
 		case 3:
 			first = allowPerm(call, "p1")
 		case 4:
-			askOperator(call, "It wants to delete the old one. Go ahead?", "high")
+			askAbout(call, "It wants to delete the old one. Go ahead?", "p2")
 			second = allowPerm(call, "p2")
 		}
 	})
 	r.task(t, front.Task{Thread: "J1", New: true, Text: "deploy the site"})
 	fw.ask("w-1", perm(r, "p1"))
 	r.quiet(t)
-	r.clock.Advance(time.Second)
-	r.task(t, front.Task{Thread: "J1", Text: "yes"})
+	r.answer(t, "yes")
 	r.clock.Advance(time.Second)
 	fw.ask("w-1", perm(r, "p2"))
 	r.quiet(t)
@@ -136,11 +143,10 @@ func TestStatusTellsOfARequest(t *testing.T) {
 		if out := call("brain", "worker_status", map[string]any{"worker": "w-1"}); !strings.Contains(out, "p1") {
 			t.Errorf("status = %s", out)
 		}
-		askOperator(call, "It wants to deploy. Go ahead?", "high")
+		askAbout(call, "It wants to deploy. Go ahead?", "p1")
 	})
 	r.task(t, front.Task{Thread: "J1", New: true, Text: "deploy the site"})
-	r.clock.Advance(time.Second)
-	r.task(t, front.Task{Thread: "J1", Text: "yes"})
+	r.answer(t, "yes")
 	if allow != "Allowed once." {
 		t.Fatalf("allow = %q", allow)
 	}

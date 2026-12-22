@@ -27,7 +27,8 @@ const (
 
 // Wake is one reason to run a session.
 type Wake struct {
-	ID     string    `json:"id"`
+	ID string `json:"id"`
+	// At is when it came; with Said, when the operator wrote that.
 	At     time.Time `json:"at"`
 	Origin string    `json:"origin"`
 	// Thread names the session it belongs to; empty lets the router decide.
@@ -118,6 +119,12 @@ type Question struct {
 	Expires time.Time `json:"expires"`
 	// Note is the id of the note that asked it.
 	Note string `json:"note"`
+	// Permissions are the workers' requests it is about, as
+	// "worker/request". Not stored: a restart stops the workers.
+	Permissions []string `json:"-"`
+	// Shown is when the Front passed it on (Supervisor.Shown); zero until
+	// then. The operator can't answer it before.
+	Shown time.Time `json:"-"`
 }
 
 // Event is a Pulse event.

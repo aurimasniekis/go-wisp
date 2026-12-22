@@ -13,6 +13,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/live"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/internal/webchat"
 )
 
@@ -34,8 +35,9 @@ func (echo) Close() error { return nil }
 
 func TestChat(t *testing.T) {
 	var lm *live.Manager
+	items := &trace.Mem{}
 	c := newServerWith(t, func(d *api.Deps) {
-		lm = live.New(live.Config{DB: d.DB, Start: func(ctx context.Context, sd setup.Data, o assistant.Options) (*assistant.Assistant, error) {
+		lm = live.New(live.Config{DB: d.DB, Items: items, Start: func(ctx context.Context, sd setup.Data, o assistant.Options) (*assistant.Assistant, error) {
 			o.FrontStart = func(context.Context, string, string) (front.Session, error) { return echo{}, nil }
 			o.State, o.Volume = nil, ""
 			return assistant.Start(ctx, sd, o)
@@ -83,6 +85,23 @@ func TestChat(t *testing.T) {
 	replies, _ := out["replies"].([]any)
 	if code != http.StatusOK || len(replies) != 1 || replies[0].(map[string]any)["source"] != "api" {
 		t.Fatalf("send on api with wait: %d %v", code, out)
+	}
+	// Both count from when they were sent, not from when the Front got to them.
+	when := map[string]string{fmt.Sprint(sent): fmt.Sprint(msg["at"])}
+	msg, _ = out["message"].(map[string]any)
+	when[fmt.Sprint(msg["id"])] = fmt.Sprint(msg["at"])
+	for _, it := range items.Items() {
+		if d, _ := it.Data.(map[string]any); it.Type == "operator.message" {
+			id := fmt.Sprint(d["id"])
+			want, err := time.Parse(time.RFC3339Nano, when[id])
+			if got, _ := d["at"].(time.Time); err != nil || !got.Equal(want) {
+				t.Errorf("message %s at %v, want %q", id, got, when[id])
+			}
+			delete(when, id)
+		}
+	}
+	if len(when) != 0 {
+		t.Errorf("messages the Front did not get: %v", when)
 	}
 	_, _, out = c.do(http.MethodGet, "/chat/me/messages?source=api", nil)
 	if items, _ := out["items"].([]any); len(items) != 2 {

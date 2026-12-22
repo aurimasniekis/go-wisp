@@ -458,6 +458,30 @@ func TestTaskAs(t *testing.T) {
 	}
 }
 
+// TestTaskWords: a task for the operator's message carries their words and
+// when they wrote them; one for a brain's note carries neither.
+func TestTaskWords(t *testing.T) {
+	t.Parallel()
+	f, _, _ := newFront(t, front.Declared,
+		`<reply to="web_chat" re="m1">Sure.</reply><task re="m1">water the plants</task>`,
+		`<send to="web_chat" re="n1">It asks whether to go on.</send><task re="n1" thread="t1">yes, go on</task>`)
+	wrote := at.Add(-time.Minute)
+	out, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{{ID: "w1", Source: "web_chat", Text: "water them", At: wrote}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Tasks) != 1 || out.Tasks[0].Said != "water them" || !out.Tasks[0].At.Equal(wrote) {
+		t.Fatalf("task %+v, want the words and %v", out.Tasks, wrote)
+	}
+	out, err = f.Handle(t.Context(), front.Input{Notes: []front.Note{{ID: "q1", Thread: out.Tasks[0].Thread, Kind: front.NoteAsk, Text: "Go on?", At: at}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Tasks) != 1 || out.Tasks[0].Said != "" || !out.Tasks[0].At.IsZero() {
+		t.Fatalf("task %+v, want no words", out.Tasks)
+	}
+}
+
 func TestThreads(t *testing.T) {
 	t.Parallel()
 	f, s, _ := newFront(t, front.Declared,

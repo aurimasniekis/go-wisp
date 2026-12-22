@@ -251,7 +251,7 @@ func TestQueuePermission(t *testing.T) {
 	r.give(t, front.Task{Thread: "J2", New: true, Text: "a long job"})
 	g.next(t)
 	r.clock.Advance(time.Minute)
-	r.give(t, front.Task{Thread: "J1", Text: "yes, and tell Tom"})
+	r.give(t, said(r, "yes, and tell Tom"))
 	r.clock.Advance(time.Minute)
 	perm := worker.Permission{ID: "p1", Tool: "Bash", Summary: "Bash: make deploy", Asked: r.clock.Now()}
 	ev := fw.event(worker.EventBlocked, "w-1", func(in *worker.Info) { in.Pending = []worker.Permission{perm} })
@@ -280,7 +280,7 @@ func TestQueuePermissionTime(t *testing.T) {
 			call("brain", "start_worker", map[string]any{"goal": "Deploy the site."})
 			call("brain", "note", map[string]any{"kind": "tell", "text": "On it."})
 		case 2:
-			call("brain", "ask", map[string]any{"question": "It wants to deploy. Go ahead?", "urgency": "high"})
+			askAbout(call, "It wants to deploy. Go ahead?", "p1")
 		case 3:
 			allow = call("brain", "decide_permission", map[string]any{"worker": "w-1", "permission": "p1", "allow": true})
 		}
@@ -309,7 +309,7 @@ func TestQueuePermissionTime(t *testing.T) {
 	r.give(t, front.Task{Thread: "J2", Text: "another long job"})
 	g.next(t)
 	r.clock.Advance(time.Minute)
-	r.give(t, front.Task{Thread: "J1", Text: "yes"})
+	r.give(t, said(r, "yes"))
 	r.clock.Advance(time.Hour)
 	r.sup.Tick()
 	busy(true, "the answer waits in line")
@@ -337,7 +337,7 @@ func TestQueuePermissionOther(t *testing.T) {
 			decide := func(call func(string, string, map[string]any) string, p string) string {
 				return call("brain", "decide_permission", map[string]any{"worker": "w-1", "permission": p, "allow": true})
 			}
-			ask := map[string]any{"question": "Go ahead?", "urgency": "high"}
+			ask := func(call callFunc, p string) string { return askAbout(call, "Go ahead?", p) }
 			var other, again string
 			r.on("deploy the site", func(t *testing.T, n int, text string, call func(string, string, map[string]any) string) {
 				switch {
@@ -346,13 +346,13 @@ func TestQueuePermissionOther(t *testing.T) {
 					call("brain", "note", map[string]any{"kind": "tell", "text": "On it."})
 				case strings.Contains(text, "yes, the first"):
 					other = decide(call, "p2")
-					call("brain", "ask", ask)
+					ask(call, "p2")
 				case strings.Contains(text, "yes, the second"):
 					again = decide(call, "p2")
 				case strings.Contains(text, "request p1"):
-					call("brain", "ask", ask)
+					ask(call, "p1")
 				default: // told of p2 with the question about p1 open
-					if out := call("brain", "ask", ask); !strings.HasPrefix(out, "ERROR") {
+					if out := ask(call, "p2"); !strings.HasPrefix(out, "ERROR") {
 						t.Errorf("a second question = %s", out)
 					}
 				}
@@ -373,14 +373,14 @@ func TestQueuePermissionOther(t *testing.T) {
 				r.quiet(t)
 			}
 			r.clock.Advance(time.Second)
-			r.give(t, front.Task{Thread: "J1", Text: "yes, the first"})
+			r.give(t, said(r, "yes, the first"))
 			hold()
 			r.quiet(t)
 			if !strings.Contains(other, "needs the operator's answer") || len(fw.decided) != 0 {
 				t.Fatalf("the other request = %q, decided = %v", other, fw.decided)
 			}
 			r.clock.Advance(time.Second)
-			r.task(t, front.Task{Thread: "J1", Text: "yes, the second"})
+			r.task(t, said(r, "yes, the second"))
 			if again != "Allowed once." {
 				t.Fatalf("asked about it = %q", again)
 			}

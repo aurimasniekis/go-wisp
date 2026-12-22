@@ -137,6 +137,9 @@ type Task struct {
 	// answers their message: Text is the Front's own words for it, which
 	// can lose a name ("ybreakfast" read as "breakfast").
 	Said string
+	// At is when they wrote or said it, not when the Front got to it; zero
+	// without Said.
+	At time.Time
 }
 
 // Output is what a turn produced. Delivering and running tasks belong to
@@ -920,7 +923,7 @@ func (f *Front) apply(t *turn, b Block, out *Output) {
 	case KindTask:
 		task := Task{Re: ext, Text: b.Text}
 		if isMsg {
-			task.Said = msg.Text
+			task.Said, task.At = msg.Text, msg.At
 		}
 		if b.Thread != "" {
 			task.Thread = f.threadJob[b.Thread]

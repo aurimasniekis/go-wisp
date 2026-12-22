@@ -269,7 +269,7 @@ The `brain` MCP server is bound to the session that calls it.
 | Tool | |
 |---|---|
 | `note(kind, text, urgency, via, content, files)` | Tells the operator something through the Front. `kind` is `tell`, `call` (time-critical) or `hold` (for when they are free). `via` is a hint: `text`, `voice` or `call`. `content` is what the operator asked to get (a menu, a list, a draft), whole and in its original language, which the Front passes on as it is. `files` (up to 10 of the operator's file ids, not on `hold`) go with it ([Files](gateways.md#files)). |
-| `ask(question, urgency, default, wait)` | Asks one question (see [Questions](#questions)). |
+| `ask(question, urgency, default, wait_minutes, permissions)` | Asks one question (see [Questions](#questions)). `permissions` names the workers' requests it is about (see [Workers](#workers)). |
 | `subscribe(subject, filter, note, repeat)` | Wakes the session on matching Pulse events, once by default. |
 | `watch_state(name, condition, note, repeat)` | Wakes the session when a state matches. |
 | `wake_at(at \| in_minutes \| cron, note)` | Wakes the session later. A timer wakes the session, not the operator; reminders for the operator are the reminders tool's job. |
@@ -309,7 +309,7 @@ turns the same way ([front.md](front.md#the-turn-loop)).
 ## Questions
 
 The brain asks only for a fact it cannot find or reasonably infer, such as which of two people with the same
-name. It never asks for permission or confirmation. A question is a note of kind `ask`. A session has at most
+name. It never asks for permission or confirmation, but for a worker's [permission request](#workers). A question is a note of kind `ask`. A session has at most
 one open question; asking ends the turn, and the answer comes back as a Front wake on the thread.
 
 **How long a question waits depends on its urgency.** The setup holds the defaults:
@@ -363,7 +363,16 @@ The Front hands the brain a `front.Task`:
 
 When the task answers the operator's message, it also carries `said`: the message word for word. The Front's text
 is its own words and can lose a name (a service's name read as an ordinary word), so the wake shows both, the
-operator's in `<said>`, and the prompt says names and details there win.
+operator's in `<said>`, and the prompt says names and details there win. With `said` comes when they wrote it (`at`), which
+is the wake's time too, however long the Front or a queue held it:
+
+| Way in | The time that counts |
+|---|---|
+| Telegram text or file | when it was sent, by Telegram's clock |
+| Telegram voice note | when they began to speak: when it was sent, less its length |
+| Call | when they began to say it |
+| Web chat, API channel, playground, `wisp chat` | when wisp received it, before it waits for a turn |
+| A message given again after a restart | when it was first written |
 
 ## Joining the Front
 
@@ -599,13 +608,26 @@ The brain's sessions stay headless; only workers are interactive.
     after the request it is denied in any case.
   - A session has one question open at a time, so a request that comes while another is open waits its turn: its time
     stands still too. When that question is answered or given up, the turn's envelope lists the request to be asked
-    about now (`<permission>` under `<mine>`). The answer to the earlier question does not allow it.
+    about now (`<permission>` under `<mine>`).
   - A request that wisp denies itself, because nobody decided it in time, wakes the session with the reason, which is
     also logged and kept in the item (`why`). So does one whose hook was cut: the worker may then still be at Claude
-    Code's dialog, holding its place, and the session is told to look and to stop it.
-  - `decide_permission` allows only when the operator's words came after the session, told of the request, asked them
-    a question (`ask`). So words that answer an earlier request don't allow a later one, however long either waited in
-    line. Which of the requests it knew of a question was about, only the session can tell. It may deny on its own.
+    Code's dialog, holding its place, and the session is told to look and to stop it. A worker the session is stopping
+    wakes nobody.
+  - **What allows a request.** Only words the operator wrote after they were asked about exactly that request, whatever
+    the session makes of them. The session may deny on its own. When `decide_permission` refuses to allow, it says why
+    and whether to wait, ask once more or deny.
+    - `ask` names the requests its question is about (`permissions`, as `worker/request`). Only those count as asked
+      and can be allowed by the answer. The others wait, and the answer to the next question takes back what an
+      earlier one allowed and the session has not used. Whether the question's words fit the requests it names, wisp
+      can't tell.
+    - They were asked when the Front passed the question on, which the hub tells the brain, not when the session asked. A
+      question about a request stays open until the operator's own words come, written after that. Words they wrote
+      before, and a task the Front hands over without a message of theirs, don't close it.
+    - After a question was given up, or dropped with its session, the operator's next words may be the late answer to it.
+      So the first words that come after that allow nothing, also when several questions were given up or wisp
+      restarted in between. If a question about a request was open, the session asks it once more, and the words after
+      that count.
+    - A question about a request that nobody answered is not listed to be asked again: the session is told to deny it.
   - With `always`, the yes becomes a Claude Code session rule for the rest of the job: the rule Claude Code
     suggested with the request, or the tool with the exact command.
 - **Lifetime.** A live worker keeps its session open (a session ends by itself only with nothing to wait for).

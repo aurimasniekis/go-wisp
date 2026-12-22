@@ -30,16 +30,20 @@ func (s *Supervisor) stamp(t time.Time) string {
 func (s *Supervisor) permissions(b *strings.Builder, ss *session, wakes []Wake) {
 	for _, w := range s.unasked(ss) {
 		waits := ss.question != nil
-		if !waits && slices.ContainsFunc(wakes, func(k Wake) bool { return k.Ref == w.id && k.Data["permission"] == w.p.ID }) {
+		late := ss.perms[w.name()].late
+		if !waits && !late && slices.ContainsFunc(wakes, func(k Wake) bool { return k.Ref == w.id && k.Data["permission"] == w.p.ID }) {
 			continue
 		}
 		b.WriteString("<permission")
 		attr(b, "worker", w.id)
 		attr(b, "request", w.p.ID)
-		what := "Ask the operator about it now (ask, urgency high, no default), or deny it; no answer in time denies it."
-		if waits {
+		what := fmt.Sprintf("Ask the operator about it now (%s), or deny it; no answer in time denies it.", howToAsk(w.name()))
+		switch {
+		case waits:
 			attr(b, "waits", "true")
-			what = "It waits until your question is answered or given up, and its time stands still meanwhile; ask about it then."
+			what = "Your open question is not about it. It waits until that is answered or given up, and its time stands still meanwhile; ask about it then."
+		case late:
+			what = "The operator's last words came after a question of yours was given up, and may answer that one, so they don't allow this. " + what
 		}
 		fmt.Fprintf(b, ">%s. %s</permission>\n", escBody.Replace(w.p.Summary), what)
 	}
@@ -106,6 +110,7 @@ func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
 		s.permissions(&b, ss, wakes)
 		if q := ss.question; q != nil {
 			b.WriteString("<asking")
+			attr(&b, "permissions", strings.Join(q.Permissions, " "))
 			attr(&b, "default", q.Default)
 			attr(&b, "expires", s.stamp(q.Expires))
 			fmt.Fprintf(&b, ">%s</asking>\n", escBody.Replace(q.Text))

@@ -228,6 +228,49 @@ func TestQuestionRoundTrip(t *testing.T) {
 	}
 }
 
+// TestWordsKeepTheirTime: the brain gets the operator's words with when they
+// were written, however long the Front took over them.
+func TestWordsKeepTheirTime(t *testing.T) {
+	r := newRig(t, func(_ int, _ string, call func(string, map[string]any) string) {
+		call("note", map[string]any{"kind": "hold", "text": "Noted."})
+	},
+		`<reply to="web_chat" re="m1">Sure.</reply><task re="m1">x</task>`,
+		`<none re="n1" why="later"/>`,
+	)
+	wrote := time.Now().Add(-time.Minute)
+	if _, err := r.h.Handle(t.Context(), front.Input{Msgs: []front.Msg{{ID: "w1", Source: "web_chat", Text: "yes", At: wrote}}}); err != nil {
+		t.Fatal(err)
+	}
+	r.quiet(t)
+	for _, it := range r.items.Items() {
+		if w, ok := it.Data.(brain.Wake); ok {
+			if w.Said != "yes" || !w.At.Equal(wrote) {
+				t.Fatalf("wake %+v, want the words at %v", w, wrote)
+			}
+			return
+		}
+	}
+	t.Fatal("no wake")
+}
+
+// TestQuestionShown: the brain learns when the Front passed a question on,
+// and that it didn't when the Front said nothing.
+func TestQuestionShown(t *testing.T) {
+	for answer, want := range map[string]bool{
+		`<send to="web_chat" re="n1">Lidl or Maxima?</send>`: true,
+		`<none re="n1" why="later"/>`:                        false,
+	} {
+		r := newRig(t, func(_ int, _ string, call func(string, map[string]any) string) {
+			call("ask", map[string]any{"question": "Lidl or Maxima?"})
+		}, `<reply to="web_chat" re="m1">Sure.</reply><task re="m1">buy milk</task>`, answer)
+		r.say(t, "buy milk")
+		q := r.h.Brain().Sessions()[0].Question
+		if q == nil || !q.Shown.IsZero() != want || want && q.Shown.Before(q.Asked) {
+			t.Errorf("%s: question %+v, want shown %v", answer, q, want)
+		}
+	}
+}
+
 func TestNotesInOneTurn(t *testing.T) {
 	r := newRig(t, func(n int, text string, call func(string, map[string]any) string) {
 		call("note", map[string]any{"kind": "tell", "text": "First."})

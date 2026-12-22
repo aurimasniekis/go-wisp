@@ -1417,6 +1417,7 @@ export interface components {
             /** Format: double */
             cost_usd: number;
             error?: string;
+            given_up?: boolean;
             interrupted?: boolean;
             /** Format: int64 */
             notes: number;

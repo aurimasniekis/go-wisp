@@ -162,6 +162,7 @@ func (h *Hub) Run(ctx context.Context) {
 			h.log.Error("hub: front turn for notes", "notes", len(notes), "err", err)
 			out.Problems = append(out.Problems, fmt.Sprintf("front turn for %d notes: %v", len(notes), err))
 		}
+		h.shown(notes, out)
 		h.tasks(&out)
 		h.deliver(out)
 		h.mu.Lock()
@@ -169,6 +170,20 @@ func (h *Hub) Run(ctx context.Context) {
 		h.bump()
 		h.mu.Unlock()
 	}
+}
+
+// shown tells the brain that the notes of a turn were passed on, unless the
+// Front said nothing. It is told before they are delivered: an answer can't
+// come sooner, and a call's delivery lasts until it has been spoken.
+func (h *Hub) shown(notes []front.Note, out front.Output) {
+	if len(out.Deliveries) == 0 {
+		return
+	}
+	ids := make([]string, len(notes))
+	for i, n := range notes {
+		ids[i] = n.ID
+	}
+	h.brain.Shown(ids...)
 }
 
 // Quiet waits until the brain has no turn running or queued and no note

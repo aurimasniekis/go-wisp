@@ -547,6 +547,9 @@
           "error": {
             "type": "string"
           },
+          "given_up": {
+            "type": "boolean"
+          },
           "interrupted": {
             "type": "boolean"
           },
