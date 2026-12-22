@@ -62,8 +62,9 @@ func TestChatDuringSetupChange(t *testing.T) {
 	sess := slowClose{closing: make(chan struct{}, 1), release: make(chan struct{})}
 	release := sync.OnceFunc(func() { close(sess.release) })
 	chat := webchat.New("web")
+	items := &trace.Mem{}
 	c := newServerWith(t, func(d *api.Deps) {
-		lm = live.New(live.Config{DB: d.DB, Start: func(ctx context.Context, sd setup.Data, o assistant.Options) (*assistant.Assistant, error) {
+		lm = live.New(live.Config{DB: d.DB, Items: items, Start: func(ctx context.Context, sd setup.Data, o assistant.Options) (*assistant.Assistant, error) {
 			o.FrontStart = func(context.Context, string, string) (front.Session, error) { return sess, nil }
 			o.State, o.Volume = nil, ""
 			return assistant.Start(ctx, sd, o)
@@ -141,8 +142,20 @@ func TestChatDuringSetupChange(t *testing.T) {
 	<-changed
 	wait(len(ids))
 	time.Sleep(100 * time.Millisecond)
-	if re, _ := answered(); !slices.Equal(re, ids) {
-		t.Errorf("answered %q, want %q", re, ids)
+	// The order is the one the Front took them in: the answers are delivered
+	// after their turns, so two quick ones can overtake each other.
+	var taken []string
+	for _, it := range items.Items() {
+		if d, _ := it.Data.(map[string]any); it.Type == "operator.message" {
+			taken = append(taken, fmt.Sprint(d["id"]))
+		}
+	}
+	if !slices.Equal(taken, ids) {
+		t.Errorf("taken %q, want %q", taken, ids)
+	}
+	re, _ := answered()
+	if got, want := slices.Sorted(slices.Values(re)), slices.Sorted(slices.Values(ids)); !slices.Equal(got, want) {
+		t.Errorf("answered %q, want each of %q once", re, ids)
 	}
 }
 

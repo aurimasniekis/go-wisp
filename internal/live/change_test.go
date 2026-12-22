@@ -108,6 +108,67 @@ func TestMessageDuringSetupChange(t *testing.T) {
 	}
 }
 
+// TestStopAfterFindingOldAssistant: a stop doesn't wait either for a message
+// that had the old assistant when the change replaced it.
+func TestStopAfterFindingOldAssistant(t *testing.T) {
+	db := startDB(t, "me")
+	w := startNews(t, db, &post{}, quickTellers(), nil)
+	found, goOn := make(chan struct{}, 1), make(chan struct{})
+	w.OnFound(func() {
+		select {
+		case found <- struct{}{}:
+			<-goOn
+		default:
+		}
+	})
+	refused := make(chan error, 1)
+	go func() {
+		_, err := w.Message(context.Background(), "me", front.Msg{ID: "a", Source: "telegram_chat", Text: "hi"})
+		refused <- err
+	}()
+	got(t, "the message to find the assistant", found)
+	release, changed := changing(t, w)
+	close(goOn)
+	time.Sleep(100 * time.Millisecond) // it is waiting for the new one
+	w.Interrupt()
+	select {
+	case err := <-refused:
+		if apperr.CodeOf(err) != apperr.CodeUnavailable {
+			t.Errorf("got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the message waits for the change")
+	}
+	release()
+	got(t, "the change", changed)
+}
+
+// TestSetupChangeBehindWaitingMessage: a setup change saved while one message
+// is answered and another waits for its turn hangs nothing.
+func TestSetupChangeBehindWaitingMessage(t *testing.T) {
+	db := startDB(t, "me")
+	f := newTeller(false)
+	f.answering, f.answer = make(chan struct{}, 1), make(chan struct{})
+	w := startNews(t, db, &post{}, map[string]*teller{"me": f}, nil)
+	var wg sync.WaitGroup
+	say := func(id string) {
+		wg.Go(func() {
+			msg := front.Msg{ID: id, Source: "telegram_chat", Text: "are you there?"}
+			if _, err := w.Message(context.Background(), "me", msg); err != nil {
+				t.Errorf("%s: %v", id, err)
+			}
+		})
+	}
+	say("a")
+	got(t, "the first turn", f.answering)
+	say("b")
+	time.Sleep(100 * time.Millisecond) // it is waiting for its turn
+	wg.Go(func() { w.Changed(context.Background()) })
+	time.Sleep(100 * time.Millisecond) // and the change behind it
+	close(f.answer)
+	within(t, "the messages and the change", wg.Wait)
+}
+
 // TestNoAssistantAtOnce: an operator without an assistant gets the error at
 // once, also while a setup change is under way.
 func TestNoAssistantAtOnce(t *testing.T) {

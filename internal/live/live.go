@@ -79,6 +79,12 @@ type Config struct {
 var turnWait = 20 * time.Second
 
 // Manager keeps every operator's live assistant.
+//
+// Lock order: startMu, build, mu, a run's turn, then feedMu and lineMu. Only
+// a lock later in this list may be taken while one is held, and nothing is
+// taken under feedMu or lineMu. So whoever holds a turn must not take mu: a
+// setup change waits for the turn while holding it (onCall). resuming comes
+// before them all. Nothing is held while waiting in queue.
 type Manager struct {
 	cfg Config
 	// tracker is set, under mu, by Start: until then there is nothing to
@@ -100,9 +106,6 @@ type Manager struct {
 	// operators whose assistant a change under way has yet to bring back.
 	building  bool
 	replacing map[string]bool
-	// line ends the queue of what is said to an operator's assistant, by
-	// operator: closed once the last of it has its turn.
-	line map[string]chan struct{}
 	// turns counts the turns under way or waiting for one; idle, when
 	// somebody waits for none to be left, is closed then.
 	turns int
@@ -136,6 +139,12 @@ type Manager struct {
 	// found, when a test sets it, runs in handle once it has the assistant
 	// and before its turn.
 	found func()
+
+	// line ends the queue of what is said to an operator's assistant, by
+	// operator: closed once the last of it has its turn. It has a lock of its
+	// own because it is left with a turn held.
+	lineMu sync.Mutex
+	line   map[string]chan struct{}
 
 	// startMu makes Ensure start the assistants once; ctx is theirs, until
 	// Close.
@@ -582,16 +591,16 @@ func (m *Manager) turnContext(ctx context.Context) (context.Context, func()) {
 // queue waits until what was said to the operator's assistant before has its
 // turn; leave lets the next one on.
 func (m *Manager) queue(operator string) (leave func()) {
-	m.mu.Lock()
+	m.lineMu.Lock()
 	before, mine := m.line[operator], make(chan struct{})
 	m.line[operator] = mine
-	m.mu.Unlock()
+	m.lineMu.Unlock()
 	if before != nil {
 		<-before
 	}
 	return func() {
-		m.mu.Lock()
-		defer m.mu.Unlock()
+		m.lineMu.Lock()
+		defer m.lineMu.Unlock()
 		if m.line[operator] == mine {
 			delete(m.line, operator)
 		}
@@ -615,10 +624,7 @@ func (m *Manager) lockRun(operator string) (*run, error) {
 		if !r.gone {
 			return r, nil
 		}
-		// Unlocked first: the change takes turn under mu (onCall).
 		r.turn.Unlock()
-		m.build.Lock()
-		m.build.Unlock() //nolint:staticcheck // the wait is the point
 	}
 }
 
