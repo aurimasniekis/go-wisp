@@ -150,11 +150,11 @@ func (m *Manager) resume(ctx context.Context, ops []string, before time.Time, no
 }
 
 // resumeOne gives one message or note again, once wait has its gateways;
-// false when ctx ended, or a stop or a setup change ended the wait.
+// false when ctx ended, or a stop or a setup change came meanwhile.
 func (m *Manager) resumeOne(ctx, wait context.Context, p pending, telegram bool) bool {
 	r, err := m.get(p.operator)
 	if err != nil {
-		return ctx.Err() == nil
+		return ctx.Err() == nil && !interrupted(wait)
 	}
 	in := front.Input{}
 	what := ""
@@ -193,7 +193,9 @@ func (m *Manager) resumeOne(ctx, wait context.Context, p pending, telegram bool)
 	if _, err := m.handle(ctx, p.operator, in); err != nil {
 		m.cfg.Log.Warn("live: resume", "operator", p.operator, "what", what, "err", err)
 	}
-	return ctx.Err() == nil
+	// A setup change made meanwhile has closed the assistants: what is left
+	// goes to the next resume.
+	return ctx.Err() == nil && !interrupted(wait)
 }
 
 // connecting is a gateway that stands in while the channel's own connects.

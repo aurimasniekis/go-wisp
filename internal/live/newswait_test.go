@@ -3,9 +3,13 @@ package live_test
 import (
 	"context"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/aurimasniekis/go-wisp/internal/assistant"
+	"github.com/aurimasniekis/go-wisp/internal/brain"
+	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/live"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
@@ -187,4 +191,93 @@ func TestInterruptDuringSetupChange(t *testing.T) {
 	w.Interrupt()
 	w.Interrupt()
 	got(t, "the change", changed)
+}
+
+// TestSetupChangeWhileResuming: a setup change while a message is being
+// answered after a restart loses none of those behind it, of any operator.
+func TestSetupChangeWhileResuming(t *testing.T) {
+	db := startDB(t, "me", "you")
+	at := time.Now().Add(-time.Minute)
+	var ids []string
+	for _, op := range []string{"me", "you"} {
+		for _, id := range []string{"a", "b"} {
+			ids = append(ids, op+"-"+id)
+			at = at.Add(time.Second)
+			if err := trace.Insert(t.Context(), db, trace.Item{ID: trace.NewID(at), TS: at, Trace: op, Type: "operator.message",
+				Source: "telegram_chat", Data: map[string]any{"id": op + "-" + id, "text": "are you there?"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	fronts := quickTellers()
+	held := fronts["me"]
+	held.answering, held.answer = make(chan struct{}, 1), make(chan struct{})
+	w := startNews(t, db, &post{}, fronts, nil)
+	got(t, "the turn for the first message", held.answering)
+	// The assistant that is closed takes a moment.
+	w.closing = func() { time.Sleep(300 * time.Millisecond) }
+	answer := time.AfterFunc(200*time.Millisecond, func() { close(held.answer) })
+	defer answer.Stop()
+	within(t, "the change", func() { w.Changed(t.Context()) })
+	replies := func(id string) (n int) {
+		w.items.Flush()
+		if err := db.Read().QueryRowContext(context.Background(),
+			`SELECT count(*) FROM items WHERE type = 'front.block' AND json_extract(data, '$.re') = ? AND json_extract(data, '$.kind') = 'reply'`, id).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	waitFor(t, "the answers", func() bool {
+		return !slices.ContainsFunc(ids, func(id string) bool { return replies(id) == 0 })
+	})
+	w.Resumed()
+	for _, id := range ids {
+		if n := replies(id); n != 1 {
+			t.Errorf("%s: answered %d times", id, n)
+		}
+	}
+}
+
+// TestResumeThatWaited: what was new enough when a resume was asked for is
+// answered though an earlier one made it wait past that.
+func TestResumeThatWaited(t *testing.T) {
+	defer live.SetResumeWindow(2 * time.Second)()
+	db := startDB(t, "me")
+	items := trace.NewDBSink(db, nil)
+	m := live.New(live.Config{DB: db, Items: items, Flush: items.Flush,
+		Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {
+			o.FrontStart = func(context.Context, string, string) (front.Session, error) { return reminder{}, nil }
+			o.StartBrain = func(context.Context, setup.Data, assistant.Lookup) (brain.Engine, func() error, error) {
+				return newsBrain{operator: o.Operator}, func() error { return nil }, nil
+			}
+			return assistant.Start(ctx, d, o)
+		}})
+	m.AddGateway(&post{})
+	t.Cleanup(func() {
+		_ = m.Close()
+		items.Close()
+	})
+	at := time.Now()
+	if err := trace.Insert(t.Context(), db, trace.Item{ID: trace.NewID(at), TS: at, Trace: "me", Type: "operator.message",
+		Source: "telegram_chat", Data: map[string]any{"id": "tg-7", "text": "are you there?"}}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond) // from before the start
+	unlock := m.LockResume()
+	release := sync.OnceFunc(unlock)
+	defer release()
+	if err := m.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2500 * time.Millisecond) // an earlier resume still runs
+	release()
+	waitFor(t, "the answer", func() bool {
+		items.Flush()
+		var n int
+		if err := db.Read().QueryRowContext(context.Background(),
+			`SELECT count(*) FROM items WHERE type = 'front.block' AND json_extract(data, '$.re') = 'tg-7'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n > 0
+	})
 }

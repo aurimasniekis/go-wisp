@@ -33,6 +33,9 @@ type teller struct {
 	// that ended untold.
 	telling chan struct{}
 	cut     atomic.Int32
+	// answering, when set, gets a value as a turn about messages starts, which
+	// then waits for answer.
+	answering, answer chan struct{}
 }
 
 func newTeller(held bool) *teller {
@@ -46,6 +49,13 @@ func newTeller(held bool) *teller {
 func (s *teller) Turn(ctx context.Context, env string) (front.Answer, error) {
 	notes := noteRef.FindAllStringSubmatch(env, -1)
 	if len(notes) == 0 {
+		if s.answering != nil {
+			select {
+			case s.answering <- struct{}{}:
+			default:
+			}
+			<-s.answer
+		}
 		return remind(env), nil
 	}
 	s.telling <- struct{}{}
@@ -206,13 +216,22 @@ func (w *newsroom) stop(t *testing.T) {
 	})
 }
 
-// ask has operator's brain get a job, which ends in news.
+// ask has operator's brain get a job, which ends in news, and returns once the
+// job's turn has ended: one that a stop or a setup change cuts is run again,
+// with its news.
 func (w *newsroom) ask(t *testing.T, operator string) {
 	t.Helper()
 	msg := front.Msg{ID: "tg-" + operator, Source: "telegram_chat", Text: "remind me"}
 	if _, err := w.Message(t.Context(), operator, msg); err != nil {
 		t.Fatal(err)
 	}
+	waitFor(t, "the job's turn", func() bool {
+		return slices.ContainsFunc(w.Brains(), func(b live.Brain) bool {
+			return b.Operator == operator && slices.ContainsFunc(b.Sessions, func(s brain.SessionView) bool {
+				return s.Turns > 0 && s.State != brain.StateActive && s.State != brain.StateQueued
+			})
+		})
+	})
 }
 
 func got(t *testing.T, what string, c <-chan struct{}) {

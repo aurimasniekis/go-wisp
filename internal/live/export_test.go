@@ -26,6 +26,20 @@ func (m *Manager) Resumed() {
 	m.resuming.Unlock() //nolint:staticcheck // the wait is the point
 }
 
+// SetResumeWindow makes d how far back a resume looks, until restore is
+// called.
+func SetResumeWindow(d time.Duration) (restore func()) {
+	old := resumeWindow
+	resumeWindow = d
+	return func() { resumeWindow = old }
+}
+
+// LockResume holds back every resume, as one under way does, until unlock.
+func (m *Manager) LockResume() (unlock func()) {
+	m.resuming.Lock()
+	return m.resuming.Unlock
+}
+
 // LockBuild makes the caller the one starting assistants, until it unlocks.
 func (m *Manager) LockBuild() (unlock func()) {
 	m.build.Lock()
