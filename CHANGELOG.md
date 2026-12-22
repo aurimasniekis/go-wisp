@@ -24,6 +24,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- With Telegram disabled, a setup or secret change made before the assistants had been started crashed wisp.
 - An assistant that failed to start, because wisp came up before Docker or Docker hung, stayed stopped until the
   setup changed or wisp restarted: no chat, reminder or routine ran. It is now tried again with growing delays (3 s
   up to 1 minute), the docker commands of a container's start and removal have time limits, so shutdown no longer

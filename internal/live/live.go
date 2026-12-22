@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aurimasniekis/go-x/apperr"
@@ -67,8 +68,10 @@ type Config struct {
 
 // Manager keeps every operator's live assistant.
 type Manager struct {
-	cfg     Config
-	tracker *conversation.Tracker
+	cfg Config
+	// tracker is set, under mu, by Start: until then there is nothing to
+	// rebuild.
+	tracker atomic.Pointer[conversation.Tracker]
 
 	mu   sync.Mutex
 	runs map[string]*run
@@ -177,22 +180,13 @@ func (m *Manager) Running() bool {
 }
 
 // Start starts an assistant for every operator in the stored setup; the
-// conversation tracker runs until ctx ends.
+// conversation tracker runs until ctx ends. A setup change made meanwhile
+// takes effect before it returns.
 func (m *Manager) Start(ctx context.Context) error {
-	d, err := setup.Load(ctx, m.cfg.DB)
+	d, failed, err := m.startFirst(ctx)
 	if err != nil {
 		return err
 	}
-	tr, err := conversation.New(ctx, conversation.Config{DB: m.cfg.DB, Next: publishing{m}, Settings: d.Conversations, Log: m.cfg.Log,
-		Changed: func(c conversation.Change) { m.publish(c.Operator, pulsefeed.FromConversation(c)) }})
-	if err != nil {
-		return err
-	}
-	m.tracker = tr
-	go tr.Run(ctx, time.Minute)
-	m.build.Lock()
-	defer m.build.Unlock()
-	failed := m.buildAll(d)
 	var errs []error
 	var started []string
 	for _, o := range d.Operators {
@@ -202,8 +196,36 @@ func (m *Manager) Start(ctx context.Context) error {
 			started = append(started, o.ID)
 		}
 	}
+	// A change that came before there was a tracker waits for this.
+	m.rebuildIfChanged(ctx)
 	go m.resume(ctx, started)
 	return errors.Join(errs...)
+}
+
+// startFirst makes the conversation tracker and runs the first pass, with the
+// setup it returns.
+func (m *Manager) startFirst(ctx context.Context) (setup.Data, map[string]error, error) {
+	// Held from before there is a tracker: a change that sees one waits for
+	// this pass, and then replaces what it started.
+	m.build.Lock()
+	defer m.build.Unlock()
+	m.mu.Lock()
+	m.changed = false // the load below has it
+	m.mu.Unlock()
+	d, err := setup.Load(ctx, m.cfg.DB)
+	if err != nil {
+		return d, nil, err
+	}
+	tr, err := conversation.New(ctx, conversation.Config{DB: m.cfg.DB, Next: publishing{m}, Settings: d.Conversations, Log: m.cfg.Log,
+		Changed: func(c conversation.Change) { m.publish(c.Operator, pulsefeed.FromConversation(c)) }})
+	if err != nil {
+		return d, nil, err
+	}
+	m.mu.Lock()
+	m.tracker.Store(tr)
+	m.mu.Unlock()
+	go tr.Run(ctx, time.Minute)
+	return d, m.buildAll(d), nil
 }
 
 // Problems are what keeps the operators' assistants from working fully: an
@@ -227,7 +249,7 @@ func (m *Manager) Problems() map[string][]string {
 // newRun starts an operator's assistant; ctx bounds the start only.
 func (m *Manager) newRun(ctx context.Context, d setup.Data, operator string) (*run, error) {
 	r := &run{live: map[string]bool{}}
-	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: m.tracker, Brain: true,
+	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: m.tracker.Load(), Brain: true,
 		Deliver: func(out front.Output) { m.route(context.Background(), operator, out) }, Lookup: m.cfg.Lookup, SecretCheck: m.cfg.SecretCheck, Workers: m.cfg.Workers,
 		Attachments: m.cfg.Attachments, State: brainstate.New(m.cfg.DB, operator), Volume: "wisp-brain-" + volumeName(operator), ServiceTools: m.cfg.ServiceTools, Memory: m.cfg.Memory, Log: m.cfg.Log})
 	if err != nil {
@@ -449,7 +471,7 @@ func (m *Manager) deliver(ctx context.Context, r *run, d front.Delivery, turn st
 
 func (m *Manager) problem(r *run, turn string, d front.Delivery, err error) {
 	now := time.Now()
-	m.tracker.Emit(trace.Item{ID: trace.NewID(now), TS: now, Trace: r.a.Operator.ID, Span: turn, Source: d.Target,
+	m.tracker.Load().Emit(trace.Item{ID: trace.NewID(now), TS: now, Trace: r.a.Operator.ID, Span: turn, Source: d.Target,
 		Actor: trace.Actor{Kind: trace.ActorRuntime, ID: "live"}, Type: "gateway.problem",
 		Data: map[string]any{"target": d.Target, "kind": d.Kind, "error": err.Error()}})
 	m.cfg.Log.Warn("live: delivery failed", "operator", r.a.Operator.ID, "target", d.Target, "err", err)
@@ -458,8 +480,8 @@ func (m *Manager) problem(r *run, turn string, d front.Delivery, err error) {
 // Emit records an item in the live conversations (the gateways' own
 // items).
 func (m *Manager) Emit(it trace.Item) {
-	if m.tracker != nil {
-		m.tracker.Emit(it)
+	if tr := m.tracker.Load(); tr != nil {
+		tr.Emit(it)
 	}
 }
 
@@ -474,7 +496,7 @@ func (m *Manager) Changed(ctx context.Context) {
 
 func (m *Manager) rebuildIfChanged(ctx context.Context) {
 	m.mu.Lock()
-	if !m.changed || m.closed {
+	if !m.changed || m.closed || m.tracker.Load() == nil {
 		m.mu.Unlock()
 		return
 	}
@@ -541,8 +563,8 @@ func (m *Manager) Close() error {
 	for _, r := range runs {
 		errs = append(errs, r.close())
 	}
-	if m.tracker != nil {
-		m.tracker.Close()
+	if tr := m.tracker.Load(); tr != nil {
+		tr.Close()
 	}
 	return errors.Join(errs...)
 }
