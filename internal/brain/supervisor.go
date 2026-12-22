@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/aurimasniekis/go-x/clock"
 	"github.com/aurimasniekis/go-x/cron"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -99,8 +100,13 @@ type Store interface {
 var restartWait = 5 * time.Second // a variable for the tests
 
 // ErrClosing says a task or wake came after Close had saved the sessions
-// for the last time: it was not taken.
-var ErrClosing = errors.New("brain: shutting down, not taken")
+// for the last time: it was not taken. The API answers it as unavailable, to
+// be sent again.
+var ErrClosing = errors.New("after the last save")
+
+// errNotTaken is what Task and Wake refuse with. It wraps ErrClosing, which
+// is a value of its own: apperr errors match each other by their code.
+var errNotTaken = apperr.Wrap(apperr.CodeUnavailable, ErrClosing, "brain: shutting down, not taken")
 
 // Supervisor owns the brain sessions of one operator: it routes wakes,
 // runs turns and keeps what sessions hold. It is safe for concurrent use.
@@ -174,12 +180,16 @@ type session struct {
 	workers map[string]bool
 	// reported are workers that reported since their last turn ended.
 	reported map[string]bool
-	// answered is when the Front last brought the operator's words.
-	answered time.Time
 	// perms are the workers' permission requests a turn was told of, by
-	// "worker/request": when the session first asked the operator a question
-	// after that, zero before.
-	perms map[string]time.Time
+	// "worker/request".
+	perms map[string]permission
+	// givenUp is when the operator was shown the last question that was
+	// closed without an answer; zero once they wrote something after it. Until
+	// then their next words may answer that one.
+	givenUp time.Time
+	// unshown are the notes of such questions the Front had not passed on: it
+	// may still do so. Not stored: a restart loses the Front's notes.
+	unshown []string
 	// interrupted says shutting down cut its last turn.
 	interrupted bool
 	// inflight are the running turn's wakes, kept when the turn is cut so
@@ -207,9 +217,9 @@ type session struct {
 	owed    bool
 	rescue  string
 	rescued int
-	// unanswered is owed for the running turn's own words: a message that
+	// turnOwes is owed for the running turn's own words: a message that
 	// waits behind the turn doesn't set it.
-	unanswered bool
+	turnOwes bool
 	// rescueID is the id of the wake that rescue becomes.
 	rescueID string
 	// history is the session's record for the advisor, under hmu (emit runs
@@ -297,7 +307,7 @@ func (s *Supervisor) restore() error {
 		ss := &session{thread: v.Thread, purpose: v.Purpose, origin: v.Origin, routine: v.Routine, started: v.Started,
 			state: v.State, subs: v.Subs, watches: v.Watches, timers: v.Timers, question: v.Question, claudeID: v.ClaudeID,
 			model: s.cfg.Model, summary: v.Summary, turns: v.Turns, notes: v.Notes, costUSD: v.CostUSD, lastErr: v.Error,
-			tries: v.Retries, owed: v.Owed}
+			tries: v.Retries, owed: v.Owed, givenUp: v.GivenUp}
 		// A rescue that waits is the session's one, after a restart too.
 		if slices.ContainsFunc(v.Pending, func(w Wake) bool { return w.Origin == OriginRescue }) {
 			ss.rescued = MaxRescue
@@ -313,6 +323,11 @@ func (s *Supervisor) restore() error {
 			ss.state = StateIdle
 		case ss.state == StateDone:
 			ss.finished = true
+		}
+		if q := ss.question; q != nil && q.Shown.IsZero() {
+			// Stored by an earlier version, or never passed on, and then no
+			// answer to it can come.
+			q.Shown = q.Asked
 		}
 		s.sessions[ss.thread] = ss
 		s.order = append(s.order, ss.thread)
@@ -588,14 +603,17 @@ func (s *Supervisor) emit(ss *session, typ string, data any, caused ...string) s
 // Task takes a task from the Front: a new job (New, with a thread id and an
 // session) or an answer or change for a job's thread.
 func (s *Supervisor) Task(t front.Task) error {
-	w := Wake{Origin: OriginFront, Thread: t.Thread, Text: t.Text, Said: t.Said}
+	w := Wake{Origin: OriginFront, Thread: t.Thread, Text: t.Text, Said: t.Said, At: t.At}
+	if w.At.After(s.now()) {
+		w.At = time.Time{} // another machine's clock: now
+	}
 	if t.Re != "" {
 		w.Data = map[string]any{"re": t.Re}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.sealed {
-		return ErrClosing
+		return errNotTaken
 	}
 	if t.New {
 		if t.Thread == "" {
@@ -631,7 +649,7 @@ func (s *Supervisor) Wake(w Wake) error {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if s.sealed {
-				return ErrClosing
+				return errNotTaken
 			}
 			s.unrouted(w, "no subscription or routine")
 			return errors.New("brain: nothing subscribed to " + w.Subject)
@@ -641,7 +659,7 @@ func (s *Supervisor) Wake(w Wake) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.sealed {
-		return ErrClosing
+		return errNotTaken
 	}
 	ss, ok := s.sessions[w.Thread]
 	if !ok {
@@ -767,12 +785,16 @@ func (s *Supervisor) Tick() {
 // the default or drop what needed the answer. s.mu is held.
 func (s *Supervisor) expire(ss *session, q *Question) {
 	ss.question = nil
+	s.unanswered(ss, q)
 	s.emit(ss, "brain.ask_end", map[string]any{"outcome": "expired", "question": q.Text, "default": q.Default, "note": q.Note})
 	by := q.Expires.In(s.cfg.Location).Format("15:04")
 	text := fmt.Sprintf("No answer by %s to your question %q.", by, q.Text)
-	if q.Default != "" {
+	switch {
+	case len(q.Permissions) > 0:
+		text += fmt.Sprintf(" Deny what it asked for (decide_permission: %s), and tell the operator what was not done.", strings.Join(q.Permissions, ", "))
+	case q.Default != "":
 		text += fmt.Sprintf(" Go with your default (%s), then tell the operator what you did.", q.Default)
-	} else {
+	default:
 		text += " Drop what needed the answer, tell the operator what was not done, and finish."
 	}
 	s.enqueue(ss, Wake{Origin: OriginSchedule, Text: text, Ref: q.Note, At: q.Expires,
@@ -1001,27 +1023,15 @@ func (s *Supervisor) run(ss *session) {
 		for _, w := range wakes {
 			if w.Origin == OriginFront {
 				// Owed again: a note of the turn before may have cleared
-				// it while this message waited. Answered when it came, not
-				// now: a permission asked while it waited is not answered.
+				// it while this message waited.
 				ss.owed = true
-				if w.At.After(ss.answered) {
-					ss.answered = w.At
-				}
+				s.hear(ss, w)
 			}
 			if p, ok := w.Data["permission"].(string); ok && w.Origin == OriginWorker {
 				ss.told(w.Ref, p)
 			}
 		}
-		ss.unanswered = ss.owed
-		if q := ss.question; q != nil {
-			for _, w := range wakes {
-				if w.Origin == OriginFront {
-					ss.question = nil
-					s.emit(ss, "brain.ask_end", map[string]any{"outcome": "answered", "question": q.Text, "note": q.Note, "answer": w.Text}, w.ID)
-					break
-				}
-			}
-		}
+		ss.turnOwes = ss.owed
 		text := s.envelope(ss, wakes)
 		s.mu.Unlock()
 		s.turn(ss, wakes, text)
@@ -1245,6 +1255,7 @@ func (s *Supervisor) drop(ss *session) {
 	}
 	ss.tries, ss.retryAt = 0, time.Time{}
 	if q := ss.question; q != nil {
+		s.unanswered(ss, q)
 		s.emit(ss, "brain.ask_end", map[string]any{"outcome": "dropped", "question": q.Text, "note": q.Note})
 	}
 	ss.subs, ss.watches, ss.timers, ss.question = nil, nil, nil, nil
@@ -1255,7 +1266,7 @@ func (s *Supervisor) drop(ss *session) {
 // not call finish, or the operator's words still have no answer, and then its
 // finish is undone. s.mu is held.
 func (s *Supervisor) unfinished(ss *session) bool {
-	if ss.finished && !ss.unanswered {
+	if ss.finished && !ss.turnOwes {
 		return false
 	}
 	if ss.finished {
@@ -1379,6 +1390,10 @@ type SessionView struct {
 	// Owed says the operator waits for an answer no note gave yet: a job that
 	// ends without one is rescued, or they are told, after a restart too.
 	Owed bool `json:"owed,omitempty"`
+	// GivenUp is when the operator was shown the last question that was closed
+	// without an answer, while they wrote nothing after it: their next words
+	// may answer it, so they allow no permission.
+	GivenUp time.Time `json:"given_up_at,omitzero"`
 }
 
 // Sessions returns every session, oldest first.
@@ -1426,7 +1441,7 @@ func (s *Supervisor) view(ss *session) SessionView {
 	if ss.interrupted || ss.starting {
 		v.Pending = slices.Clone(ss.inflight)
 	}
-	v.Retries, v.RetryAt, v.Owed = ss.tries, ss.retryAt, ss.owed
+	v.Retries, v.RetryAt, v.Owed, v.GivenUp = ss.tries, ss.retryAt, ss.owed, ss.givenUp
 	v.Pending = append(append(v.Pending, ss.unseen...), ss.queue...)
 	if ss.rescue != "" {
 		// Not queued yet: a restart is to rescue it all the same.

@@ -1,0 +1,208 @@
+package brain
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/aurimasniekis/go-wisp/internal/worker"
+)
+
+// A worker's permission request is allowed only by words the operator wrote
+// after they were asked about exactly that request ("Workers" in
+// docs/brain.md). The session names the requests its question is about; the
+// words that answer the question answer those requests and no other.
+
+// permission is where a request the session knows of stands.
+type permission struct {
+	// asked says a question named it: one that is open, was answered or was
+	// given up.
+	asked bool
+	// answered says the operator's words answered that question.
+	answered bool
+	// late says their last words may have answered a question given up
+	// before, so it is to be asked about once more.
+	late bool
+}
+
+// told notes that the session knows of a request. s.mu is held.
+func (ss *session) told(worker, request string) {
+	if ss.perms == nil {
+		ss.perms = map[string]permission{}
+	}
+	k := worker + "/" + request
+	if _, ok := ss.perms[k]; !ok {
+		ss.perms[k] = permission{}
+	}
+}
+
+// hear takes what a wake from the Front means for the open question and the
+// requests. s.mu is held.
+func (s *Supervisor) hear(ss *session, w Wake) {
+	q := ss.question
+	// Not the operator's words, or words from before they saw the question,
+	// don't answer it.
+	answers := w.Said != "" && (q == nil || !q.Shown.IsZero() && w.At.After(q.Shown))
+	if q != nil {
+		if len(q.Permissions) > 0 && !answers {
+			return // it stays open
+		}
+		ss.question = nil
+		if !answers {
+			s.unanswered(ss, q) // their answer may still come
+		}
+		s.emit(ss, "brain.ask_end", map[string]any{"outcome": "answered", "question": q.Text, "note": q.Note, "answer": w.Text}, w.ID)
+	}
+	if !answers {
+		return
+	}
+	switch {
+	case !ss.givenUp.IsZero():
+		// They may answer the question that was given up, whatever was asked
+		// since. Words from before it was shown don't: its answer may still
+		// come.
+		if w.At.After(ss.givenUp) {
+			ss.givenUp = time.Time{}
+		} else if q == nil {
+			return
+		}
+		for k, p := range ss.perms {
+			ss.perms[k] = permission{late: p.asked}
+		}
+	case q != nil:
+		for k := range ss.perms {
+			named := slices.Contains(q.Permissions, k)
+			ss.perms[k] = permission{asked: named, answered: named}
+		}
+	}
+}
+
+// unanswered notes that q was closed without an answer: the operator's next
+// words may be the late one. s.mu is held.
+func (s *Supervisor) unanswered(ss *session, q *Question) {
+	at := q.Shown
+	if at.IsZero() {
+		at = s.now()
+		ss.unshown = append(ss.unshown, q.Note)
+	}
+	if at.After(ss.givenUp) {
+		ss.givenUp = at
+	}
+}
+
+// Shown tells the brain that the Front has passed these notes on to the
+// operator: a question among them can be answered from now on, also one that
+// was closed meanwhile.
+func (s *Supervisor) Shown(notes ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	for _, ss := range s.sessions {
+		if q := ss.question; q != nil && q.Shown.IsZero() && slices.Contains(notes, q.Note) {
+			q.Shown = now
+			s.markDirty(ss)
+		}
+		left := slices.DeleteFunc(ss.unshown, func(n string) bool { return slices.Contains(notes, n) })
+		if len(left) < len(ss.unshown) {
+			ss.givenUp = now
+			s.markDirty(ss)
+		}
+		ss.unshown = left
+	}
+}
+
+// howToAsk says how to ask about a request, by its "worker/request".
+func howToAsk(name string) string {
+	return fmt.Sprintf("ask with permissions [%q], urgency high, no default", name)
+}
+
+// notAnswered says why the operator's words don't allow a request yet, and
+// what to do; empty when they may. s.mu is held.
+func (ss *session) notAnswered(name string) string {
+	p, q := ss.perms[name], ss.question
+	switch {
+	case p.answered && slices.ContainsFunc(ss.queue, func(w Wake) bool { return w.Origin == OriginFront && w.Said != "" }):
+		return "a newer message of theirs waits for you and may change it. End your turn: that message wakes you, decide then"
+	case p.answered:
+		return ""
+	case q != nil && slices.Contains(q.Permissions, name):
+		return "you asked, and they have not answered yet. Only their own words count, written after your question. It is still open, so don't ask again: end your turn, their answer wakes you"
+	case q != nil:
+		return fmt.Sprintf("your open question is not about this request. End your turn; once that question is closed, ask about this one (%s)", howToAsk(name))
+	case p.late:
+		return fmt.Sprintf("their last words came after a question of yours was given up or closed without an answer, and may answer that one. Ask about this request once more (%s); their next words count", howToAsk(name))
+	case p.asked:
+		return fmt.Sprintf("nobody answered your question about this request in time: deny it, or ask once more if the operator is back (%s)", howToAsk(name))
+	}
+	return fmt.Sprintf("they were not asked about this request. Only a question that names it counts: ask them (%s), then decide when their answer wakes you", howToAsk(name))
+}
+
+// waiting is a pending permission request.
+type waiting struct {
+	id string // the worker's
+	p  worker.Permission
+}
+
+func (w waiting) name() string { return w.id + "/" + w.p.ID }
+
+// pending lists the requests the session's workers wait on. s.mu is held.
+func (s *Supervisor) pending(ss *session) []waiting {
+	if s.cfg.Workers == nil {
+		return nil
+	}
+	var out []waiting
+	for _, id := range strings.Fields(ss.workerNames()) {
+		in, err := s.cfg.Workers.Get(id)
+		if err != nil {
+			continue
+		}
+		for _, p := range in.Pending {
+			out = append(out, waiting{id, p})
+		}
+	}
+	return out
+}
+
+// unasked lists the pending requests the session was told of and has not
+// asked the operator about. s.mu is held.
+func (s *Supervisor) unasked(ss *session) []waiting {
+	return slices.DeleteFunc(s.pending(ss), func(w waiting) bool {
+		p, told := ss.perms[w.name()]
+		return !told || p.asked
+	})
+}
+
+// names joins the names of requests.
+func names(ws []waiting) string {
+	var out []string
+	for _, w := range ws {
+		out = append(out, w.name())
+	}
+	return strings.Join(out, ", ")
+}
+
+// asks marks the requests a question names as asked about. A name that is no
+// pending request marks none and returns an error. s.mu is held.
+func (s *Supervisor) asks(ss *session, requests []string) error {
+	if len(requests) == 0 {
+		return nil
+	}
+	pending := s.pending(ss)
+	for _, name := range requests {
+		if !slices.ContainsFunc(pending, func(w waiting) bool { return w.name() == name }) {
+			which := "none is pending (it may have been denied)"
+			if len(pending) > 0 {
+				which = "pending: " + names(pending)
+			}
+			return fmt.Errorf("permissions: %q is no pending request, as worker/request; %s", name, which)
+		}
+	}
+	if ss.perms == nil {
+		ss.perms = map[string]permission{}
+	}
+	for _, name := range requests {
+		ss.perms[name] = permission{asked: true}
+	}
+	return nil
+}

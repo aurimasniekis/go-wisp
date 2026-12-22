@@ -54,6 +54,10 @@ func runDir(dir string) (string, error) {
 	return d, nil
 }
 
+// coreRetryWait is how long after a failed start of the core the second one
+// comes.
+const coreRetryWait = time.Second
+
 // startCore starts an isolated herdr core under dir/herdr, or under the
 // run directory when the core's socket path would be too long there.
 func startCore(ctx context.Context, dir, run string) (*core.Client, func(), error) {
@@ -73,6 +77,15 @@ func startCore(ctx context.Context, dir, run string) (*core.Client, func(), erro
 		return nil, nil, fmt.Errorf("worker: herdr: %w", err)
 	}
 	st, err := cli.StartServer(ctx)
+	if err != nil {
+		// Once more, a moment later: a core that is still dying takes the
+		// start's connection and drops it.
+		select {
+		case <-ctx.Done():
+		case <-time.After(coreRetryWait):
+			st, err = cli.StartServer(ctx)
+		}
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("worker: herdr: start the core (is herdr-core installed?): %w", err)
 	}
@@ -160,26 +173,39 @@ func (m *Manager) permission(ctx context.Context, session string, in hooks.HookI
 	snap = j.snapshot()
 	m.mu.Unlock()
 	m.save(snap)
-	m.emit(Event{Kind: EventDecided, Worker: snap, Permission: &r.Permission, Allowed: d.allow})
+	ev := Event{Kind: EventDecided, Worker: snap, Permission: &r.Permission, Allowed: d.allow}
+	if d.unanswered {
+		ev.Why, ev.Cut = d.why, d.cut
+		m.cfg.Log.Warn("worker: permission denied", "worker", session, "permission", r.ID, "why", d.why)
+	}
+	m.emit(ev)
 	return out, nil
 }
 
 // decision waits for the answer to r, Config.PermissionTimeout from when the
-// session was last busy (Spec.Busy): while it has a turn to run, the operator
-// may not have been asked yet, or their answer waits there. ctx ends after
-// Config.PermissionLimit whatever the session does, and without an answer the
+// session was last busy (Spec.Busy): while it has a turn to run or another
+// question open, the operator may not have been asked yet, or their answer
+// waits there. ctx ends after Config.PermissionLimit whatever the session
+// does, or when the hook that asks goes away, and without an answer the
 // request is denied.
 func (m *Manager) decision(ctx context.Context, j *job, r *request) decision {
 	tick := time.NewTicker(min(time.Second, max(m.cfg.PermissionTimeout/20, time.Millisecond)))
 	defer tick.Stop()
 	since := time.Now()
 	for {
+		why, cut := "nobody answered in time", false
 		select {
 		case d := <-r.ch:
 			return d
 		case <-ctx.Done():
+			switch {
+			case errors.Is(ctx.Err(), context.DeadlineExceeded):
+				why = fmt.Sprintf("nobody answered within %s, the longest a request waits", m.cfg.PermissionLimit)
+			case m.ctx.Err() == nil:
+				why, cut = "the permission hook was cut before an answer", true
+			}
 		case <-tick.C:
-			if j.busy != nil && j.busy() {
+			if j.busy != nil && j.busy(j.info.ID, r.ID) {
 				since = time.Now()
 				continue
 			}
@@ -194,7 +220,7 @@ func (m *Manager) decision(ctx context.Context, j *job, r *request) decision {
 		if !open {
 			return <-r.ch // answered at the last moment
 		}
-		return decision{why: "nobody answered in time"}
+		return decision{why: why, cut: cut, unanswered: true}
 	}
 }
 

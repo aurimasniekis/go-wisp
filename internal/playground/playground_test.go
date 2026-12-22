@@ -62,8 +62,8 @@ func TestPlayground(t *testing.T) {
 	sess := &script{answers: []string{
 		`<reply to="web_chat" re="m1">Sure, at five.</reply><task re="m1" ability="reminders">remind Sam at 17:00</task>`,
 	}}
-	items := trace.NewDBSink(db, nil)
-	m := playground.New(playground.Config{DB: db, Items: items, SecretCheck: func(string) error { return nil },
+	items, seen := trace.NewDBSink(db, nil), &trace.Mem{}
+	m := playground.New(playground.Config{DB: db, Items: tee{items, seen}, SecretCheck: func(string) error { return nil },
 		Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {
 			if o.SecretCheck == nil {
 				t.Error("the assistant got no secret check")
@@ -91,6 +91,13 @@ func TestPlayground(t *testing.T) {
 	}
 	if ev.Message == nil || ev.Message.Source != "web_chat" || ev.Message.Text != "remind me at five" {
 		t.Errorf("the event does not carry the operator's message: %+v", ev.Message)
+	}
+	for _, it := range seen.Items() {
+		if d, _ := it.Data.(map[string]any); it.Type == "operator.message" && ev.Message != nil {
+			if got, _ := d["at"].(time.Time); !got.Equal(ev.Message.At) {
+				t.Errorf("the Front has the message from %v, sent %v", got, ev.Message.At)
+			}
+		}
 	}
 	if _, err := r.SetStatus(ctx, front.Status{"mood": "great"}); apperr.CodeOf(err) != apperr.CodeInvalid {
 		t.Errorf("unknown status field: %v", err)

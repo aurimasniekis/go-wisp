@@ -1,15 +1,18 @@
 package worker
 
 import (
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/aurimasniekis/go-x/claude/settings"
+	"github.com/aurimasniekis/go-x/herdr/core"
 	"github.com/aurimasniekis/go-x/term/recording"
 
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
@@ -133,7 +136,8 @@ func TestRealCoreCrash(t *testing.T) {
 						t.Fatalf("Start: %v", err)
 					}
 				}
-				eventually(t, "the workers to run", func() bool { _, started := alive(); return started == want })
+				// Both: a shell that has noted its pid may still be starting sleep.
+				eventually(t, "the workers to run", func() bool { n, started := alive(); return n == 2 && started == want })
 			}
 			old := newRealRig(t, dir, fake).m
 			start(old, 2)
@@ -153,9 +157,18 @@ func TestRealCoreCrash(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				// Its socket, not its process: a dying process loses its command line
+				// before its files, and a core started meanwhile reaches the old one.
+				paths, err := coreHome(t, dir).Paths()
+				if err != nil {
+					t.Fatal(err)
+				}
 				eventually(t, "the core to end", func() bool {
-					cmd, err := os.ReadFile("/proc/" + strconv.Itoa(st.PID) + "/cmdline")
-					return err != nil || len(cmd) == 0
+					c, err := net.Dial("unix", paths.Socket)
+					if err == nil {
+						_ = c.Close()
+					}
+					return err != nil
 				})
 			}
 			if n, _ := alive(); n != 2 {
@@ -211,8 +224,49 @@ func TestRealClaude(t *testing.T) {
 	}
 }
 
+// coreHome is where the core of a wisp with data directory dir runs.
+func coreHome(t *testing.T, dir string) core.Home {
+	t.Helper()
+	home := core.Home{Dir: filepath.Join(dir, "herdr"), Session: "wisp"}
+	if _, err := home.Paths(); err != nil { // as startCore does
+		run, err := runDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		home.Dir = filepath.Join(run, "herdr")
+	}
+	return home
+}
+
+// killCore kills what is left of dir's core after a failed test: the core, its
+// holders and their programs. They are told apart by their state directory,
+// which no other process has.
+func killCore(t *testing.T, state string) {
+	t.Helper()
+	ents, err := os.ReadDir("/proc")
+	if err != nil {
+		return // no way to tell which processes are ours
+	}
+	for _, e := range ents {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || pid == os.Getpid() {
+			continue
+		}
+		env, err := os.ReadFile("/proc/" + e.Name() + "/environ")
+		if err != nil || !slices.Contains(strings.Split(string(env), "\x00"), "XDG_STATE_HOME="+state) {
+			continue
+		}
+		if p, err := os.FindProcess(pid); err == nil && p.Kill() == nil {
+			t.Logf("killed process %d, which the test left running", pid)
+		}
+	}
+}
+
 func newRealRig(t *testing.T, dir, claude string) *rig {
 	t.Helper()
+	// Registered first, so it runs after Close, and also when Open fails.
+	state := coreHome(t, dir).Dir + "/state"
+	t.Cleanup(func() { killCore(t, state) })
 	m, err := Open(t.Context(), Config{Dir: dir, Hook: []string{"/usr/bin/false"}, Claude: claude})
 	if err != nil {
 		t.Fatalf("Open: %v", err)

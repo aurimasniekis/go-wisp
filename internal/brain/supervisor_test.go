@@ -188,6 +188,9 @@ type rig struct {
 	items *trace.Mem
 	mu    sync.Mutex
 	notes []front.Note
+	// unshown keeps the notes from the operator: the Front has yet to pass
+	// them on.
+	unshown bool
 }
 
 func newRig(t *testing.T, cfg Config) *rig {
@@ -198,16 +201,25 @@ func newRig(t *testing.T, cfg Config) *rig {
 	}
 	r := &rig{eng: &fakeEngine{t: t, scripts: map[string]script{}, turns: map[string][]string{}}, clock: clock.NewFake(t0), items: &trace.Mem{}}
 	cfg.Clock, cfg.Location, cfg.Engine, cfg.Sink, cfg.Operator = r.clock, loc, r.eng, r.items, "op1"
+	ready := make(chan struct{})
 	cfg.OnNote = func(ns ...front.Note) {
 		r.mu.Lock()
 		r.notes = append(r.notes, ns...)
+		unshown := r.unshown
 		r.mu.Unlock()
+		<-ready
+		for _, n := range ns {
+			if !unshown {
+				r.sup.Shown(n.ID)
+			}
+		}
 	}
 	sup, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.sup = sup
+	close(ready)
 	t.Cleanup(func() { _ = sup.Close() })
 	return r
 }

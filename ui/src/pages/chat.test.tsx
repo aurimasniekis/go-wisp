@@ -214,3 +214,214 @@ describe('chat dock over restarts and reloads', () => {
     expect(await bubble('Open the chat')).toBeInTheDocument()
   })
 })
+
+// Behind a reverse proxy that answers 502 while wisp is down, the browser gives up on the stream for good.
+describe('chat dock when the browser gives up on the stream', () => {
+  beforeEach(() => {
+    FakeEventSource.instances = []
+    vi.stubGlobal('EventSource', FakeEventSource)
+    localStorage.clear()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    return () => {
+      vi.useRealTimers()
+      Reflect.deleteProperty(document, 'visibilityState')
+    }
+  })
+
+  const handlers = {
+    'GET /config/operator': { items: [resource('operator', 'me', { id: 'me' })] },
+    'GET /feedback': { items: [] },
+    'GET /chat/me/messages': { messages: [] },
+  }
+  const streams = () => FakeEventSource.instances.filter((e) => e.url.includes('/chat/'))
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+  const giveUp = (es: FakeEventSource) =>
+    act(() => {
+      es.readyState = FakeEventSource.CLOSED
+      es.onerror?.()
+    })
+
+  async function start(extra: Parameters<typeof mockApi>[0] = {}) {
+    const calls = mockApi({ ...handlers, ...extra })
+    renderAt('/feedback')
+    await waitFor(() => expect(streams()).toHaveLength(1))
+    act(() => streams()[0].open())
+    fireEvent.click(await screen.findByRole('button', { name: /^Open the chat/ }))
+    const chat = await screen.findByRole('region', { name: 'Web chat' })
+    return { calls, chat, es: streams()[0] }
+  }
+
+  it('opens it again after the last line, and shows nothing twice', async () => {
+    const { chat, es } = await start()
+    act(() => es.emit('message', line(7, 'persona', 'Before.')))
+    giveUp(es)
+    expect(within(chat).getByText(/disconnected/)).toBeInTheDocument()
+    await pass(2_000)
+    expect(streams()).toHaveLength(2)
+    const next = streams()[1]
+    expect(next.url).toContain('source=web_chat&after=7')
+    act(() => next.open())
+    act(() => next.emit('message', line(7, 'persona', 'Before.')))
+    act(() => next.emit('message', line(8, 'persona', 'After.')))
+    expect(within(chat).getByText(/Web chat · connected/)).toBeInTheDocument()
+    expect(within(chat).getAllByText('Before.')).toHaveLength(1)
+    expect(within(chat).getByText('After.')).toBeInTheDocument()
+  })
+
+  it('waits longer after each failure, and starts over once connected', async () => {
+    await start()
+    for (const delay of [2_000, 5_000, 15_000, 30_000, 30_000]) {
+      const n = streams().length
+      giveUp(streams()[n - 1])
+      await pass(delay - 500)
+      expect(streams()).toHaveLength(n)
+      await pass(500)
+      expect(streams()).toHaveLength(n + 1)
+    }
+    act(() => streams().at(-1)!.open())
+    giveUp(streams().at(-1)!)
+    await pass(2_000)
+    expect(streams()).toHaveLength(7)
+  })
+
+  it('stops trying after a 401', async () => {
+    const { calls, es } = await start({ 'GET /chat/me/messages': () => Response.json({ status: 401, code: 'refused' }, { status: 401 }) })
+    giveUp(es)
+    await pass(120_000)
+    expect(streams()).toHaveLength(1)
+    expect(calls.filter((c) => c.path.startsWith('/chat/me/messages'))).toHaveLength(1)
+  })
+
+  it('goes on trying after a 403, as a proxy with its own login can answer while wisp is down', async () => {
+    const { calls, es } = await start({ 'GET /chat/me/messages': () => Response.json({ status: 403, code: 'forbidden' }, { status: 403 }) })
+    giveUp(es)
+    await pass(2_000)
+    expect(streams()).toHaveLength(2)
+    giveUp(streams()[1])
+    await pass(5_000)
+    expect(streams()).toHaveLength(3)
+    expect(calls.filter((c) => c.path.startsWith('/chat/me/messages'))).toHaveLength(2)
+  })
+
+  it('tries again when the check never answers', async () => {
+    // AbortSignal.timeout runs on its own clock, which the fake timers do not drive: a stand-in that aborts after the
+    // same time on the fake clock.
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const c = new AbortController()
+      setTimeout(() => c.abort(new DOMException('The operation timed out.', 'TimeoutError')), ms)
+      return c.signal
+    })
+    // A check that hangs until its signal aborts, as fetch does.
+    const check = vi.fn((req: Request) => new Promise<Response>((_, reject) => req.signal.addEventListener('abort', () => reject(req.signal.reason))))
+    const { es } = await start()
+    vi.stubGlobal('fetch', check)
+    giveUp(es)
+    await pass(2_000)
+    expect(check).toHaveBeenCalledTimes(1)
+    expect(timeout).toHaveBeenCalledWith(10_000)
+    expect(streams()).toHaveLength(1)
+    await pass(10_000)
+    expect(streams()).toHaveLength(2)
+    timeout.mockRestore()
+  })
+
+  it('goes on trying while the server is away', async () => {
+    const { es } = await start({ 'GET /chat/me/messages': () => new Response('Bad Gateway', { status: 502 }) })
+    giveUp(es)
+    await pass(2_000)
+    expect(streams()).toHaveLength(2)
+  })
+
+  it('opens only the new channel when it changes while waiting', async () => {
+    const { chat, es } = await start()
+    giveUp(es)
+    fireEvent.click(within(chat).getByRole('button', { name: 'Chat options' }))
+    fireEvent.click(await screen.findByText('API (what programs see)'))
+    await pass(120_000)
+    expect(streams().map((e) => e.url.includes('source=api'))).toEqual([false, true])
+  })
+
+  it('opens nothing after the page is left while waiting', async () => {
+    const { es } = await start()
+    giveUp(es)
+    cleanup()
+    await pass(120_000)
+    expect(streams()).toHaveLength(1)
+  })
+
+  it('opens nothing when the page is left while it asks whether to try again', async () => {
+    let answer = (_: Response) => {}
+    const { es } = await start()
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((r) => (answer = r))))
+    giveUp(es)
+    await pass(2_000)
+    cleanup()
+    await act(async () => answer(Response.json({ messages: [] })))
+    await pass(120_000)
+    expect(streams()).toHaveLength(1)
+  })
+
+  it('opens one stream when a hidden tab is shown again', async () => {
+    const { es } = await start()
+    const show = (state: DocumentVisibilityState) =>
+      act(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+    giveUp(es)
+    show('hidden')
+    await pass(5_000)
+    const n = streams().length
+    await pass(120_000)
+    expect(streams()).toHaveLength(n)
+    show('visible')
+    await pass(120_000)
+    expect(streams()).toHaveLength(n + 1)
+  })
+})
+
+describe('chat badge', () => {
+  beforeEach(() => {
+    // An earlier test's storage that keeps nothing would hide what these show.
+    vi.restoreAllMocks()
+    FakeEventSource.instances = []
+    vi.stubGlobal('EventSource', FakeEventSource)
+    localStorage.clear()
+  })
+
+  const reminder = (seq: number) => line(seq, 'persona', `Reminder ${seq}.`, { kind: 'send', for: 'telegram' })
+
+  async function load() {
+    mockApi({ 'GET /config/operator': { items: [resource('operator', 'me', { id: 'me' })] }, 'GET /feedback': { items: [] } })
+    renderAt('/feedback')
+    await waitFor(() => expect(FakeEventSource.last('/chat/me/stream')).toBeTruthy())
+    return FakeEventSource.last('/chat/me/stream')!
+  }
+  const openAndMinimize = async () => {
+    fireEvent.click(screen.getByRole('button', { name: /^Open the chat/ }))
+    await screen.findByRole('region', { name: 'Web chat' })
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize the chat' }))
+  }
+
+  it('clears after more redirected lines than the browser keeps', async () => {
+    const es = await load()
+    act(() => {
+      for (let i = 1; i <= 505; i++) es.emit('message', reminder(i))
+    })
+    await openAndMinimize()
+    expect(await screen.findByRole('button', { name: 'Open the chat' })).toBeInTheDocument()
+  }, 60_000)
+
+  it('clears when the storage is too full to take another id', async () => {
+    const setItem = Storage.prototype.setItem
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k: string, v: string) {
+      if (k.startsWith('wisp.chat.seen.') && v !== '[]') throw new DOMException('full', 'QuotaExceededError')
+      setItem.call(this, k, v)
+    })
+    const es = await load()
+    act(() => es.emit('message', reminder(1)))
+    expect(await screen.findByRole('button', { name: 'Open the chat, 1 new' })).toBeInTheDocument()
+    await openAndMinimize()
+    expect(await screen.findByRole('button', { name: 'Open the chat' })).toBeInTheDocument()
+  })
+})

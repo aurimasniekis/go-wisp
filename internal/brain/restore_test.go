@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aurimasniekis/go-x/apperr"
+
 	"github.com/aurimasniekis/go-wisp/internal/front"
 )
 
@@ -371,5 +373,31 @@ func TestNoteContent(t *testing.T) {
 	notes := r.Notes()
 	if len(notes) != 1 || notes[0].Content != "Cepelinai 7.90" {
 		t.Errorf("notes %+v", notes)
+	}
+}
+
+// TestEventAfterLastSave: an event that comes after the last save changes
+// nothing: nothing would save it, so a subscription must not be used up.
+func TestEventAfterLastSave(t *testing.T) {
+	st := &memStore{m: map[string]SessionView{}}
+	r := newRig(t, Config{Store: st})
+	r.on("watch the build", func(_ *testing.T, _ int, _ string, call func(string, string, map[string]any) string) {
+		call("brain", "subscribe", map[string]any{"subject": "evt.build", "note": "tell"})
+	})
+	r.task(t, front.Task{Thread: "th-1", New: true, Text: "watch the build"})
+	if err := r.sup.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r.sup.OnEvent(Event{Subject: "evt.build", At: t0})
+	err := r.sup.Wake(Wake{Subject: "evt.build"})
+	if !errors.Is(err, ErrClosing) || apperr.CodeOf(err) != apperr.CodeUnavailable {
+		t.Errorf("wake after the last save: %v (%s)", err, apperr.CodeOf(err))
+	}
+	if got := r.sup.Sessions(); len(got) != 1 || len(got[0].Subs) != 1 || len(got[0].Pending) != 0 {
+		t.Errorf("sessions after a late event: %+v", got)
+	}
+	// Only the refusal is ErrClosing, not whatever else is unavailable.
+	if errors.Is(apperr.New(apperr.CodeUnavailable, "something else"), ErrClosing) {
+		t.Error("another unavailable error matches ErrClosing")
 	}
 }

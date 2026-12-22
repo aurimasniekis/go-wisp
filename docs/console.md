@@ -81,7 +81,8 @@ wisp account list | passwd <username> | reset-2fa <username> | delete <username>
 - `/tokens`: the account's own tokens: everything it can do, Terraform's scope, or chosen areas (read, or read
   and write), with an expiry of up to a year. A new token is shown once.
 - `/accounts` (admins): add accounts (with a password, or SSO only), rename, set a password, remove the second
-  factor, unlink SSO identities, delete (which ends the account's sessions and revokes its tokens).
+  factor, unlink SSO identities (which ends the account's sessions; an administrator unlinking their own keeps
+  the current one), delete (which ends the account's sessions and revokes its tokens).
 - Step-up: a sensitive action answered with `reauth_required` or `mfa_required` opens a dialog for the password
   (and the code, when the account has a second factor), calls `POST /auth/reauth` and tries the action again.
   Actions that need the second factor ask only accounts that have one.

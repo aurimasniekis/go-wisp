@@ -446,6 +446,10 @@
           "note": {
             "type": "string"
           },
+          "shown": {
+            "format": "date-time",
+            "type": "string"
+          },
           "text": {
             "type": "string"
           },
@@ -545,6 +549,10 @@
             "type": "number"
           },
           "error": {
+            "type": "string"
+          },
+          "given_up_at": {
+            "format": "date-time",
             "type": "string"
           },
           "interrupted": {
@@ -5406,7 +5414,7 @@
             "description": "Error"
           }
         },
-        "summary": "Unlink an SSO identity from an account (not its only way to sign in); needs a recent sign-in",
+        "summary": "Unlink an SSO identity from an account, not its only way to sign in (its sessions end); needs a recent sign-in",
         "tags": [
           "Accounts"
         ]
