@@ -14,6 +14,12 @@ generated from Conventional Commits by the release workflow.
 - A container image for wisp (`Dockerfile`, `make image`; linux/amd64): the web UI, TDLib and NTgCalls, Claude Code,
   herdr-core for the workers and the Docker client, on Debian 13. It runs as an unprivileged user with a read-only root.
   The target `wisp-base` leaves Claude Code out (docs/container.md).
+- Images without Claude Code for public distribution: the brain's image has the target `brain-base`
+  (`make brain-image BRAIN_IMAGE_TARGET=brain-base`), `deploy/` has Dockerfiles that add the pinned Claude Code to
+  either image by digest, `make image-sources` builds a source image for each (the source of its packages, all but a few
+  large permissively licensed ones, and of NTgCalls, FFmpeg and GLib), and the brain's image without Claude Code carries
+  its packages' licence texts. Without Claude Code, `wisp serve` warns at start and a chat message is answered with an
+  error that says how to add it.
 - `wisp serve --trusted-proxies` (`WISP_TRUSTED_PROXIES`): CIDR ranges of the reverse proxies in front of the console.
   From these, the client's address is read from `X-Forwarded-For`, so sign-in throttling, sessions, API tokens and
   the audit log no longer see one shared address. Empty by default: the header is ignored. The access log now has

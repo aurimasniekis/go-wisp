@@ -25,7 +25,8 @@ HAS_COMPANION := $(wildcard companion/Cargo.toml)
 HAS_UI := $(wildcard ui/pnpm-lock.yaml)
 
 .PHONY: all tools build test test-go race vet lint golint lint-actions fmt fmt-check gen gen-check generate \
-	generate-check vuln leak-check companion-check ui-deps ui go-licenses third-party-licenses ui-check test-companion test-ui check release-snapshot image brain-image clean serve serve-dev account
+	generate-check vuln leak-check companion-check ui-deps ui go-licenses third-party-licenses ui-check test-companion test-ui check release-snapshot image brain-image \
+	image-sources clean serve serve-dev account
 
 all: build
 
@@ -186,9 +187,21 @@ image:
 	docker build --platform linux/amd64 --target $(IMAGE_TARGET) --build-arg VERSION=$(VERSION) -t $(IMAGE) .
 
 # The brain's container image (docker/brain.Dockerfile); the setup's brain.image names it.
+# BRAIN_IMAGE_TARGET=brain-base leaves Claude Code out.
 BRAIN_IMAGE ?= wisp-brain:latest
+BRAIN_IMAGE_TARGET ?= brain
 brain-image:
-	docker build -f docker/brain.Dockerfile -t $(BRAIN_IMAGE) docker
+	docker build -f docker/brain.Dockerfile --target $(BRAIN_IMAGE_TARGET) -t $(BRAIN_IMAGE) docker
+
+# The source images of both images, to publish with them (docs/container.md): `make image` and `make brain-image` first,
+# on the same builder. It fails unless each lists exactly the packages of its image (IMAGE, BRAIN_IMAGE).
+SOURCE_IMAGE ?= $(IMAGE)-source
+BRAIN_SOURCE_IMAGE ?= $(BRAIN_IMAGE)-source
+image-sources:
+	docker build --platform linux/amd64 --target wisp-sources --build-arg VERSION=$(VERSION) -t $(SOURCE_IMAGE) .
+	docker build --platform linux/amd64 -f docker/brain.Dockerfile --target brain-sources --build-arg VERSION=$(VERSION) \
+		-t $(BRAIN_SOURCE_IMAGE) docker
+	scripts/check-image-sources.sh $(IMAGE) $(SOURCE_IMAGE) $(BRAIN_IMAGE) $(BRAIN_SOURCE_IMAGE)
 
 # Local snapshot of the release archives in dist/ (never published). CI releases only from pushed v* tags.
 # The binaries embed the web UI, which GoReleaser builds first (make ui), so this needs Node and pnpm.

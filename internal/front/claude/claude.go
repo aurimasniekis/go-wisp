@@ -102,7 +102,7 @@ func Start(ctx context.Context, cfg Config, model, prompt string) (*Session, err
 	s, err := headless.New().Start(ctx, append(opts, cfg.Options...)...)
 	if err != nil {
 		_ = os.RemoveAll(dir)
-		return nil, fmt.Errorf("claude: start: %w", err)
+		return nil, fmt.Errorf("claude: start: %w", claudeauth.Explain(err, claudeauth.MissingHost))
 	}
 	return &Session{s: s, dir: dir, now: now}, nil
 }

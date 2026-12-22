@@ -14,12 +14,14 @@ import (
 	"time"
 
 	"github.com/aurimasniekis/go-x/audio"
+	"github.com/aurimasniekis/go-x/claude/headless"
 	"github.com/aurimasniekis/go-x/oggopus"
 	"github.com/aurimasniekis/go-x/speech"
 	"github.com/aurimasniekis/go-x/speech/speechtest"
 
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/audiostore"
+	"github.com/aurimasniekis/go-wisp/internal/claudeauth"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/store"
@@ -203,6 +205,7 @@ type assistants struct {
 	greeting []string
 	items    []trace.Item
 	reply    func(m front.Msg) string
+	fail     error
 }
 
 func (a *assistants) Operators() []persona.Operator {
@@ -212,8 +215,11 @@ func (a *assistants) Operators() []persona.Operator {
 func (a *assistants) Message(ctx context.Context, op string, m front.Msg) (front.Output, error) {
 	a.mu.Lock()
 	a.msgs = append(a.msgs, m)
-	reply := a.reply
+	reply, fail := a.reply, a.fail
 	a.mu.Unlock()
+	if fail != nil {
+		return front.Output{}, fail
+	}
 	if reply == nil {
 		return front.Output{}, nil
 	}
@@ -440,6 +446,17 @@ func TestChat(t *testing.T) {
 	}
 	if err := f.g.Deliver(ctx, f.a.Operators()[1], front.Delivery{Target: SourceChat, Text: "x"}, ""); !errors.Is(err, ErrNotResolved) {
 		t.Fatalf("unresolved operator: %v", err)
+	}
+}
+
+// Without Claude Code nothing answers: the chat says what to do.
+func TestChatWithoutClaudeCode(t *testing.T) {
+	f := newGateway(t, voiceFor(t, ttsOnly(), &speechtest.Synthesizer{}, nil))
+	f.a.fail = fmt.Errorf("front: start session: %w", headless.ErrNotFound)
+	f.g.Handle(t.Context(), textMessage(11, samUser, "hello"))
+	eventually(t, "the answer", func() bool { return len(f.client.snapshot().sent) == 1 })
+	if s := f.client.snapshot().sent[0]; s != claudeauth.MissingHost {
+		t.Fatalf("sent %q", s)
 	}
 }
 

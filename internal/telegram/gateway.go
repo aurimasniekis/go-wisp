@@ -15,10 +15,12 @@ import (
 	"time"
 
 	"github.com/aurimasniekis/go-x/audio"
+	"github.com/aurimasniekis/go-x/claude/headless"
 	"github.com/aurimasniekis/go-x/oggopus"
 	"github.com/aurimasniekis/go-x/speech"
 
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
+	"github.com/aurimasniekis/go-wisp/internal/claudeauth"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/telegram/td"
@@ -401,6 +403,12 @@ func (g *Gateway) received(op persona.Operator, id, source, kind, text string) {
 func (g *Gateway) say(ctx context.Context, op persona.Operator, m front.Msg) {
 	if _, err := g.cfg.Assistants.Message(ctx, op.ID, m); err != nil {
 		g.problem(op.ID, m.Source, "the assistant failed", err)
+		// Nothing answers until Claude Code is there: say so where the operator wrote.
+		if errors.Is(err, headless.ErrNotFound) && (m.Source == SourceChat || m.Source == SourceVoice) {
+			if err := g.send(ctx, op, SourceChat, "", claudeauth.MissingHost); err != nil {
+				g.problem(op.ID, m.Source, "the answer was not sent", err)
+			}
+		}
 	}
 }
 
