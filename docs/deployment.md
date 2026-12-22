@@ -518,13 +518,13 @@ From a Wisp that ran elsewhere. Read it to the end first.
    call the model. Start wisp, sign in, and look at the conversations and the Health page. Signing in and opening the
    console's pages, the chat page included, start no assistant. **Send no chat message** (web chat or API channel): the
    first one starts every operator's assistant. Overdue reminders and timers then fire and cut jobs go on, against real
-   services, and results meant for Telegram don't reach you: they are only in the conversation's record and the log
-   (`delivery failed`), and a reminder that has fired isn't sent again. Leave the playground alone too: its brain uses
-   your real MCP servers.
+   services. Results meant for Telegram show in the web chat, marked "Meant for Telegram"
+   ([gateways.md](gateways.md#when-a-channel-has-no-gateway)). With Telegram off, after a restart a due reminder waits
+   until someone writes in the web chat. Leave the playground alone too: its brain uses your real MCP servers.
 7. **Then turn Telegram on**, in the console under Configuration > Settings > Telegram. If you turned memory off, turn
    it on first, on the same page's Memory tab. Turning Telegram on starts the assistants at once, with no message needed:
-   what is overdue or cut runs now, and the Pulse feeds are read. A result that is ready before Telegram has connected can
-   be lost in the same way, so look at the conversations afterwards. (After `config put` instead of the page, run
+   what is overdue or cut runs now, and the Pulse feeds are read. A result that is ready before Telegram has connected goes
+   to the web chat instead, so look there afterwards. (After `config put` instead of the page, run
    `docker compose restart wisp`: a running wisp doesn't see that change.) The Telegram session continues without a login.
    **It runs in one process at a time**: from here on the old Wisp must never start again, or Telegram may end the session
    for both. Don't log out on the old machine either: that ends the session too.
