@@ -138,7 +138,7 @@ All five use **Make**. There is no Taskfile, `just`, mage or mise.
 | Versioning | SemVer `v0.x` | same | same | same | SemVer per module | SemVer, `v` tags |
 | Changelog | Keep a Changelog `CHANGELOG.md` | same | Keep a Changelog + GoReleaser groups by commit type | same | release-please | Keep a Changelog + GoReleaser groups |
 | Signing / SBOM | SPDX SBOMs with syft | SHA256SUMS | checksums; image provenance and SBOM | same | n/a | checksums only |
-| Containers | distroless-ish Debian, non-root, GHCR + Docker Hub | distroless static, non-root | distroless static nonroot, digest-pinned, GHCR + Docker Hub | same | n/a | Debian 13, non-root, digest-pinned ([Container images](#container-images)); not published yet |
+| Containers | distroless-ish Debian, non-root, GHCR + Docker Hub | distroless static, non-root | distroless static nonroot, digest-pinned, GHCR + Docker Hub | same | n/a | Debian 13, non-root, digest-pinned ([Container images](#container-images)); Docker Hub |
 | Homebrew / apt | no | no | no | no | n/a | no |
 
 ### Dependency updates
@@ -247,8 +247,26 @@ brain's sandbox (`make brain-image`). Both need BuildKit, Docker's default build
   `wisp-base` and `brain-base`), and are published with source images (`make image-sources`, `docker/sources/`), tagged
   `<version>-source` in the same registry repository. They hold the source of every distribution package except those in
   `docker/sources/skip.tsv`: a short list of large, permissively licensed ones, not a list of the GPL ones, so that a
-  new package is in by default. `brain-base` takes its packages' licence files from those sources, so it and
-  `brain-sources` need Alpine's source servers; `brain` doesn't.
+  new package is in by default. The list is of source packages: permissively licensed code linked into other packages (for
+  example the Rust crates in `sqv` and `ripgrep`) is not listed. `brain-base`
+  takes its packages' licence files from those sources, so it and `brain-sources` need Alpine's source servers; `brain`
+  doesn't.
+### Publishing
+
+The release workflow's `images` job runs `scripts/publish-images.sh`: `build`, the login, then `push`. The registry token
+is in the login step only.
+
+- **What is checked** before anything is pushed: each source image lists the packages of its image, and none of the four
+  holds a file named `claude`.
+- **Order.** Both source images first, then both images, then `X.Y` and `latest`.
+- **Provenance.** The job turns on Docker's containerd image store, so the index that was built and checked is the one
+  pushed.
+- **A rerun** of a partly failed job is safe: a tag that is there is left as it is. When only a source tag was pushed,
+  the rerun pushes the image if its packages still match, and fails if the distribution has updated one since: release a
+  new version then.
+- **CI** (`images.yml`) runs `build` and starts wisp's image, on pull requests that touch what the images are built
+  from, and weekly. It pushes nothing and has no registry secret.
+
 - **amd64 only.** The arm64 builds of the native libraries are not checked in a container. The brain's image also
   builds for arm64.
 
@@ -283,7 +301,7 @@ The hashes are a guard against accidents, not a secret. A short or common name c
 | Formatter target | gofmt check inside `lint` | Separate `fmt` and `fmt-check` (go-x names) | The task asks for `fmt`. |
 | Generate target names | `gen` (OR, PH, X) or `generate` (SM, HP) | `gen` and `gen-check`, with `generate` and `generate-check` as aliases | The task names `generate` and `generate:check`. Make targets use hyphens, like `sqlc-check` and `api-check`. |
 | Release platforms | OR/PH also build windows and darwin amd64 | linux amd64/arm64, darwin arm64 | Required by the bootstrap task; matches go-hallpass. |
-| Release extras | Container image to GHCR and Docker Hub; `before: make web` | Binaries only, with `before: make ui third-party-licenses` | The container image is built (`make image`) but not published yet. |
+| Release extras | Container image to GHCR and Docker Hub; `before: make web` | Binaries, with `before: make ui third-party-licenses`; two images to Docker Hub only | Public images hold no Claude Code and come with source images, so a script pushes them ([Publishing](#publishing)). |
 | Docs site | VitePress `site/` and `pages.yaml` | None | Nothing to publish yet. |
 | `.editorconfig`, `.gitattributes`, CODEOWNERS, templates | Only some or only go-x | All present | Required by the bootstrap task; go-x style. |
 | `.gitignore` | Project build outputs | Also `personas/*` except `personas/default/`, and `private/` anywhere | Private persona bundles and assets must not be committed by accident. |

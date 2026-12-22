@@ -183,23 +183,25 @@ check: fmt-check vet lint gen-check leak-check go-licenses race vuln companion-c
 # wisp's container image (Dockerfile, docs/container.md). IMAGE_TARGET=wisp-base leaves Claude Code out.
 IMAGE ?= wisp:latest
 IMAGE_TARGET ?= wisp
+# Extra flags for every docker build of the image targets (the release adds provenance).
+BUILD_FLAGS ?=
 image:
-	docker build --platform linux/amd64 --target $(IMAGE_TARGET) --build-arg VERSION=$(VERSION) -t $(IMAGE) .
+	docker build $(BUILD_FLAGS) --platform linux/amd64 --target $(IMAGE_TARGET) --build-arg VERSION=$(VERSION) -t $(IMAGE) .
 
 # The brain's container image (docker/brain.Dockerfile); the setup's brain.image names it.
 # BRAIN_IMAGE_TARGET=brain-base leaves Claude Code out.
 BRAIN_IMAGE ?= wisp-brain:latest
 BRAIN_IMAGE_TARGET ?= brain
 brain-image:
-	docker build -f docker/brain.Dockerfile --target $(BRAIN_IMAGE_TARGET) -t $(BRAIN_IMAGE) docker
+	docker build $(BUILD_FLAGS) -f docker/brain.Dockerfile --target $(BRAIN_IMAGE_TARGET) -t $(BRAIN_IMAGE) docker
 
 # The source images of both images, to publish with them (docs/container.md): `make image` and `make brain-image` first,
 # on the same builder. It fails unless each lists exactly the packages of its image (IMAGE, BRAIN_IMAGE).
 SOURCE_IMAGE ?= $(IMAGE)-source
 BRAIN_SOURCE_IMAGE ?= $(BRAIN_IMAGE)-source
 image-sources:
-	docker build --platform linux/amd64 --target wisp-sources --build-arg VERSION=$(VERSION) -t $(SOURCE_IMAGE) .
-	docker build --platform linux/amd64 -f docker/brain.Dockerfile --target brain-sources --build-arg VERSION=$(VERSION) \
+	docker build $(BUILD_FLAGS) --platform linux/amd64 --target wisp-sources --build-arg VERSION=$(VERSION) -t $(SOURCE_IMAGE) .
+	docker build $(BUILD_FLAGS) --platform linux/amd64 -f docker/brain.Dockerfile --target brain-sources --build-arg VERSION=$(VERSION) \
 		-t $(BRAIN_SOURCE_IMAGE) docker
 	scripts/check-image-sources.sh $(IMAGE) $(SOURCE_IMAGE) $(BRAIN_IMAGE) $(BRAIN_SOURCE_IMAGE)
 

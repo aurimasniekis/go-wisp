@@ -8,6 +8,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Version tags publish both images without Claude Code to Docker Hub, `aurimasniekis/wisp` and
+  `aurimasniekis/wisp-brain` (linux/amd64), with build provenance and each with its source image
+  (docs/container.md, "Published images").
 - Release archives carry the licence texts of Go and of every Go module in the binary (`third_party_licenses/go/`),
   and Ghostty's include those of the code and data in its WebAssembly build. They include libopus's and json2yaml's,
   whose code is in linked modules, and NOTICE says where to get the source of the MPL-2.0 module.

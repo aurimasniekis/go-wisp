@@ -1,7 +1,8 @@
 name: release
 
 # Runs only for pushed v* tags, never for branches or pull requests. GoReleaser attaches the archives and
-# checksums to a draft GitHub release, which a maintainer reviews and publishes.
+# checksums to a draft GitHub release, which a maintainer reviews and publishes. The images without Claude Code and
+# their source images go to Docker Hub (docs/container.md, "Published images"); those are public as soon as pushed.
 on:
   push:
     tags: ["v*"]
@@ -42,3 +43,41 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  images:
+    runs-on: ubuntu-24.04
+    needs: binaries
+    permissions:
+      contents: read
+    steps:
+      # All tags: whether X.Y and latest move depends on the other versions.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Docker's containerd image store keeps the index and provenance a build makes, so what is pushed is exactly
+      # what was built and checked.
+      - name: Containerd image store
+        run: |
+          config=/etc/docker/daemon.json
+          [ -f "$config" ] || echo '{}' | sudo tee "$config" >/dev/null
+          jq '.features["containerd-snapshotter"] = true' "$config" >"$RUNNER_TEMP/daemon.json"
+          sudo cp "$RUNNER_TEMP/daemon.json" "$config"
+          sudo systemctl restart docker
+          docker info --format '{{.DriverStatus}}' | grep -F io.containerd.snapshotter
+          df -h /
+      # No caches, as above: the builder is this runner's own, empty Docker.
+      - name: Build and check
+        env:
+          BUILD_FLAGS: --provenance=mode=max
+        run: scripts/publish-images.sh build "$GITHUB_REF_NAME"
+      - name: Disk space
+        if: always()
+        run: df -h /
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: docker.io
+          username: aurimasniekis
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Push
+        run: scripts/publish-images.sh push "$GITHUB_REF_NAME"

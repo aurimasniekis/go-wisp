@@ -1,0 +1,63 @@
+# Builds the published images, their sources and the checks of a release (scripts/publish-images.sh build), and starts
+# wisp's image. Nothing is pushed, and no registry secret is used. Weekly, because the builds take the distributions'
+# current packages and download from their servers.
+name: images
+
+on:
+  pull_request:
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "docker/**"
+      - "deploy/**"
+      - "ui/**"
+      - "go.mod"
+      - "scripts/go-licences*"
+      - "scripts/go-licences/**"
+      - "internal/telegram/libs/**"
+      - "Makefile"
+      - "scripts/publish-images.sh"
+      - "scripts/check-image-sources.sh"
+      - ".github/workflows/images.yml"
+  schedule:
+    - cron: "17 4 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Disk space before
+        run: df -h /
+      - name: Build and check
+        run: scripts/publish-images.sh build v0.0.0-ci
+      - name: Disk space after
+        if: always()
+        run: |
+          df -h /
+          docker system df
+      - name: Start wisp's image
+        env:
+          IMAGE: docker.io/aurimasniekis/wisp:0.0.0-ci
+        run: |
+          # A key made here, for this run only.
+          WISP_KEK=$(head -c 32 /dev/urandom | base64)
+          export WISP_KEK
+          run() {
+            docker run --read-only --cap-drop ALL --security-opt no-new-privileges \
+              --tmpfs /tmp:exec,mode=1777 --tmpfs /home/wisp:exec,uid=65532,gid=65532,mode=0700 \
+              -v wisp-data:/data -e WISP_KEK "$@"
+          }
+          run --rm -i --entrypoint sh "$IMAGE" -c 'cat >/tmp/setup.yaml && wisp seed --setup /tmp/setup.yaml' \
+            <wisp.setup.example.yaml
+          run -d --name wisp -p 127.0.0.1:8740:8740 "$IMAGE"
+          if ! curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://127.0.0.1:8740/healthz; then
+            docker logs wisp
+            exit 1
+          fi
