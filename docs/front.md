@@ -68,6 +68,10 @@ into the next one. Each turn runs these steps:
      live sources again, and gets a `<recap>` before its first envelope: the last 12 lines of the conversation
      (the operator's messages, brain notes with their threads, and what was delivered), marked as answered.
      The `front.restart` item records why.
+   - **Limits.** A turn that has no answer after 4 minutes, and a start that takes more than 2, is cut and the
+     process ended, so a hanging one doesn't keep every later message waiting. A cut turn counts as a failed
+     session: it is sent once more to a fresh one, and then the operator hears that Claude's service can't be
+     reached. claude's own retries of an overloaded or unreachable service take about 3 minutes and fit.
 3. **Parse.** The answer must be blocks and nothing else:
 
    ```text
