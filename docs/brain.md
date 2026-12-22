@@ -608,7 +608,7 @@ Every worker's terminal is recorded whole, from start to exit, the way SpaceMan 
   play/pause, speed and a seek slider (idle stretches shortened), and offers an asciicast v3 download
   (`recording.ExportAsciicast`).
 - **Console.** The worker's page draws the terminal with `ghostty-web` (Ghostty's VT parser as WebAssembly), the
-  same renderer as SpaceMan: watch-only unless you have taken it over (below), the font fitted to the 200 columns.
+  same renderer as SpaceMan: watch-only unless you have taken it over (below), the font fitted to the 120 columns.
   SpaceMan's fix carries over: write a full reset (`ESC c`) before disposing a terminal, or the next one hangs.
 - **Where it shows.** The worker's items (`brain.worker`) link to the recording, and the conversation that
   started it shows the worker inline: live while it runs, replay after.
