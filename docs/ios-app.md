@@ -300,8 +300,8 @@ Each event is the whole state. At most one is open per chat.
 - **It is sent again every 8 seconds** while open, unchanged or not.
 - **It always ends in one of two ways:** a `message` event whose row has `progress` equal to its id, or `ended` with
   an `outcome`: `no_message` (the assistant chose to say nothing, or only handed over a task), `failed`, `replaced` (a
-  newer one took its place) or `delayed` (the assistant isn't running; the message stays queued). When an answer is
-  several rows, the first ends it.
+  newer one took its place) or `delayed` (the assistant can't take it now; the message waits and is given to it again).
+  When an answer is several rows, the first ends it.
 - **An ended id never opens again.** After a `message` row that names it, or its `ended`, ignore any later event or
   `ready` entry with that id: a repeat sent just before the end can arrive just after it.
 - **After a broken connection** `ready` decides: a progress that isn't in its list is over. The server doesn't send an
@@ -332,6 +332,7 @@ Each event is the whole state. At most one is open per chat.
 {
   "client_id": "-4611686018427387904",
   "chat": 1,
+  "written_at": "2030-01-02T10:00:02.500Z",
   "text": "Two photos from the garden",
   "format": "plain",
   "file": "f-01j00000000000000000000002",
@@ -344,11 +345,27 @@ Each event is the whole state. At most one is open per chat.
 |---|---|
 | `client_id` | Required. A signed 64-bit integer as a decimal string, without `+` or leading zeros. Choose it at random: it is unique per operator, over all devices |
 | `chat` | Default 1, the only one in milestone 1. Another answers 404 |
+| `written_at` | Required. When the operator pressed send, by the server's clock, see [When it was written](#when-it-was-written) |
 | `text` | At most 8000 code points. Required without `file`; not allowed with a voice file |
 | `format` | `plain` (default) or `markdown` |
 | `file` | An uploaded file of this operator that no other send has used |
 | `group` | `key`: 16 to 64 of `A-Za-z0-9-`, random with at least 64 bits, **never used for another group**; `size`: 2 to 10; `index`: from 0. Needs a `file` that isn't a voice message |
 | `reply_to` | A row id. Stored as given; if the server still has the row, the Front is told what is being answered |
+
+### When it was written
+
+Only words written after a worker's permission question was shown can allow the request, and the app may send hours
+after the operator wrote them. So `written_at` says when they pressed send:
+
+- The app takes it at the press, keeps it with the pending message and repeats it unchanged.
+- It corrects the phone's clock: at each `GET /app` it keeps the difference between `server.time` and its own clock
+  as the answer arrives, and applies it to its clock at the press. It measures again when it can after the phone's
+  clock was set. The answer's time on the way errs early, which is the safe side.
+- The server gives the Front the **earlier** of `written_at` and its own real clock at receipt, never the row's `at`.
+  So a time in the future counts as the moment of receipt. A time far in the past is accepted as it is: the message is
+  stored and answered, but it answers no question shown after that time. Neither is refused; a missing or unreadable
+  value is a 422.
+- A repeat of the send keeps the first value, as it keeps everything else.
 
 **201** for a new message, once it is stored:
 
@@ -471,7 +488,7 @@ A change goes to every device as a `read` event, and so does a new `unread` or `
 |---|---|
 | The web chat's log: 500 lines per operator in memory | A log of its own, in the database |
 | `conversations.keep` deletes attachments by age, whatever still names them | Files of the log live as long as their rows |
-| Every route of `wisp serve` has a 1 MiB body limit, and 30 s to read and 60 s to write | Media routes get their own limits |
+| A route of `wisp serve` has a 1 MiB body limit, and 30 s to read and 60 s to write, unless `routeLimits` says more | The app's media routes are added there |
 | The Front picks where a brain job's answer goes (Telegram by default) | A job asked in the app answers in the app |
 | An open stream isn't checked again | The app's is, every 15 seconds |
 | The operator's speech isn't kept ([voice.md](voice.md)) | The app's voice messages are, as attachments |
@@ -540,7 +557,7 @@ New tables, in one migration. Times are Unix milliseconds, tables are `STRICT`:
 |---|---|---|
 | `app_operators` | `next_id`, `last_at`, `next_chat`, `removed_to` | operator |
 | `app_chats` | kind, title, `read_up_to`, `taken_up_to` | operator, id |
-| `app_messages` | The rows, with `file`, `ref` (the Front's message id), `state`, `tries`, and for deliveries `re`, `turn`, `n` (the delivery's number in its turn) and `part` (0, or the file's index). Unique: operator, `turn`, `n`, `part` | operator, id |
+| `app_messages` | The rows, with `file`, `ref` (the Front's message id), `written` (the time the Front gets), `state`, `tries`, and for deliveries `re`, `turn`, `n` (the delivery's number in its turn) and `part` (0, or the file's index). Unique: operator, `turn`, `n`, `part` | operator, id |
 | `app_groups` | size, first id, time | operator, key |
 | `app_sends` | client id → the first answer | operator, client id |
 | `app_files` | Attachment data as shown, when it was first sent, when it went. Which rows show it is said by the rows | operator, file |
@@ -616,14 +633,19 @@ One dispatcher per operator takes the operator's queued rows **in order of id** 
 turn at a time. A group is one message to the Front: the caption, and one line per file as in the web chat. A voice
 message is transcribed at once, beside at most one other, but keeps its place in the queue.
 
+The time of a message for the Front (`front.Msg.At`) is the row's `written`, the earlier time of
+[When it was written](#when-it-was-written); for a group, the earliest of its rows. It is the same each time the row is
+given.
+
 ```
 stored (queued) → [transcribed] → taken → done
                        └────────────┴──→ failed
 ```
 
-- **taken** is written when the Front's turn begins, seen from its `operator.message` item, and moves `taken_up_to`.
-  So the "taken in" moment exists. The item comes through a queue and can be late, so a state only ever moves forward.
-  An `operator.message` item without a span is a turn that never began and doesn't count.
+- **taken** is written when the Front's turn begins, seen from the `front.turn` item of the same span as the
+  message's `operator.message` item, and moves `taken_up_to`. So the "taken in" moment exists. The items come
+  through a queue and can be late, so a state only ever moves forward. An `operator.message` item without that
+  `front.turn` is a turn that never began and doesn't count.
 - **A delivery** for channel `ios` inserts its rows and ends the progress in one transaction. Text with several files
   becomes several rows in one group; spoken words are encoded first. It succeeds whether or not a stream is open, so
   there is no "undeliverable" and no redirect. One that can't be stored (a full disk) is tried again every minute, by
@@ -631,8 +653,12 @@ stored (queued) → [transcribed] → taken → done
 - **done** is written when `live.Manager.Message` returns, not with the first delivery: a turn can answer with a
   `reply` and several `send`s, and hands its tasks to the brain in between.
 - **A turn that says nothing** ends in `done` without a message.
-- **A turn that fails** answers with the line the Front has for it, which is a delivery like any other. If not even
-  that came, the row is `failed` and a system row says "That did not reach the assistant."
+- **A turn that failed by itself** answers with the line the Front has for it, which is a delivery like any other. If
+  not even that came, the row is `failed` and a system row says "That did not reach the assistant."
+- **A turn cut from outside doesn't fail the row.** A turn ended by a stop, and whatever `live` returns because the
+  assistant isn't there (today `Unavailable` at a stop and `NotFound` while a setup change closes the old
+  assistants), leave the row as it is and don't count as a try. It is given again, before any later row, at the next
+  start or once the assistants are back. The same goes for a brain note.
 - **The assistant isn't running** (its setup is broken): messages stay queued for up to 24 hours, then fail.
 
 **Starting the assistants.** With Telegram off, wisp starts them only at the first web chat message. A job asked in the
@@ -649,14 +675,17 @@ only 15 minutes, and an app's message may be older.)
 
 1. The send: the row, its answer and event, flushed to disk.
 2. The transcript of a voice message.
-3. The try is counted on the row, and the Front gets the message.
+3. The try is counted on the row, and the Front gets the message. A try that a stop or a missing assistant ends is
+   taken back.
 4. The turn's answer: its `front.block` items, and the `runtime.guard` item for files left over from a spoken answer.
    Two things change here. They are written **in one transaction** (today each has its own, so a kill can keep half an
    answer), and each one that is a delivery carries its number in the turn, `n`.
 5. The [homes](#answers-stay-in-the-app) of the jobs, then the tasks go to the brain, which saves its sessions shortly
    after.
 6. The rows of each delivery, one transaction per delivery, under (turn, `n`). Before the first, the gateway waits
-   until the items are written (`Flush`): **no row exists without the whole answer it came from.**
+   until the items are written (`Flush`): **no row exists without the whole answer it came from.** `Flush` returns
+   also when a write failed (it is only logged), so the write of a whole answer reports its error, and the gateway
+   then waits and tries again.
 7. `done`.
 
 **At the start,** after the items are flushed and before the app gets anything new, the dispatcher closes the gaps of
@@ -666,8 +695,11 @@ the last 24 hours (less, if `conversations.keep` is shorter: an older row was re
   messages **and to notes**, blocks and leftover files. A spoken one is encoded again, or becomes text. For a note, the
   brain is told that it was `Shown`, or it wouldn't take the operator's answer to a question.
 - **Tasks:** each `task` block for an app message, or for a note of a job with a home, is given to the brain, unless
-  the brain has it: its stored session holds a wake for that message or note, or a `brain.turn` began for one.
+  the brain has it: its stored session holds a wake for that message or note, or a `brain.turn` began for one. It
+  carries the original words and their time (`written`), never "now".
 - **Rows** that aren't `done` or `failed`: see the table.
+
+A clean stop leaves the same states, and they are treated the same.
 
 | Killed after step | At the next start |
 |---|---|
@@ -683,7 +715,7 @@ that was waiting for a Front turn isn't lost either:
 
 | Killed | At the next start |
 |---|---|
-| Before a block names the note | `live`'s resume gives it to the Front again. It looks back 15 minutes, too little here: a note of a job with a home counts for 24 hours. After the third try its text is stored as it is, as the Front's own fallback does |
+| Before a block names the note | `live`'s resume gives it to the Front again. It looks back 15 minutes, too little here: a note of a job with a home counts for 24 hours. After the third try its text is stored as it is, as the Front's own fallback does. A permission question isn't given again after its `Expires` or its `brain.ask_end`: the job's next note says what happened |
 | After | The deliveries and tasks are closed as above |
 
 A power cut can also take the last commits of the database, always the newest first. So it leaves one of the states
@@ -719,9 +751,9 @@ Exceptions for what has a home:
   in any case, so a wrong guess loses nothing. **A known limit:** it works for the answer to that message, not for a
   job's later answer, which comes in the app.
 - **A worker's permission request** is denied after 10 minutes, and the app can't notify yet. A question that names one
-  is routed as a note without a home, **and also** stored in the app: the guard makes two deliveries of it. The
-  operator can answer in either place. `front.Note` gets a field that says a question names a permission request; only
-  the brain knows it today. Other questions stay in the app.
+  is routed as a note without a home, **and also** stored in the app: the guard makes two deliveries of it, each with
+  its own item and `n`. The operator can answer in either place. `front.Note` gets a field that says a question names
+  a permission request; only the brain knows it today. Other questions stay in the app.
 
 **A job's home** is a row of `app_jobs`, written *before* the brain gets the task, on every task the Front hands over:
 - a message of the app sets the job's home to its chat, also when the job was begun elsewhere;
@@ -750,7 +782,7 @@ went to Telegram (answers twice).
 
 ### Progress
 
-It is kept in memory, one per chat, and fed by the items the assistant already emits: `operator.message`,
+It is kept in memory, one per chat, and fed by the items the assistant already emits: `operator.message`, `front.turn`,
 `front.block` with a task, `brain.wake`, `brain.turn`, `brain.turn_end` and `brain.note`. The tap only queues what it
 saw, so it never slows a turn. Every end the contract lists is one of these items, a stored delivery, or the return of
 `live.Manager.Message`. Before a progress event, a stream first sends the stored events that wait.
@@ -804,10 +836,9 @@ like others. The app's extra data is in `app_files`.
   made only up to 50 megapixels.
 - **Storage used up:** the unsent limits above, and uploads stop with 507 when the disk has less than 1 GiB free. An
   upload reserves its `Content-Length` before its body is read, so that parallel ones can't pass a limit together.
-- **Limits:** the app's upload and download are added to `routeLimits` in `internal/api` (the fix on branch
-  `fix/upload-limit`, which this builds on), with the limits the console's have: 21 MiB and 10 minutes for an upload,
-  10 minutes for a download. The handler checks the exact 20 MiB, and its 413 has the `code`. Above 21 MiB the outer
-  limit answers first, and its 413 has none today: it gets `too_large` too. The stream gets no total time; each write
+- **Limits:** the app's upload and download are added to `routeLimits` in `internal/api/limits.go`, with the limits
+  the console's have: 21 MiB and 10 minutes for an upload, 10 minutes for a download. The handler checks the exact
+  20 MiB, and its 413 has the `code`. Above 21 MiB the outer limit answers first, and its 413 has none today: it gets `too_large` too. The stream gets no total time; each write
   must reach the client within 30 seconds.
 - **The upload is streamed to disk,** not read into memory. It is therefore a plain handler and not a Huma operation,
   so it writes its audit event itself.
@@ -886,7 +917,8 @@ audio are generated.
 - **Stream:** resume after every single event gives the same rows as never having left; pruned and foreign cursors; a
   restored older database.
 - **Restart** after each step of [the list](#after-a-restart), for a text, a voice message, a turn with a reply and two
-  sends, a job's note, and a spoken answer with files: every delivery once, every task once.
+  sends, a job's note, and a spoken answer with files: every delivery once, every task once. A clean stop during a
+  turn, and a setup change: the row isn't `failed`, has lost no try and is answered afterwards.
 - **Credential:** revoked, expired, area removed and operator unlinked, on each route and on an open stream.
 - **Media:** 5 MiB and 20 MiB through the middleware, one byte more, an upload that lasts longer than 30 seconds,
   ranges.
@@ -910,6 +942,8 @@ audio are generated.
 
 ## Known limits
 
+- A kill after a job wrote its note and before its brain turn ended: the note is told, the turn runs again, and the
+  job may say much the same once more.
 - "Send it to my Telegram" works for the answer to that message, not for a job's later answer.
 - A database restored from a backup that is newer than the phone's cursor isn't noticed: a row the phone already has
   can come again under its id with other content. An epoch in `GET /app` and in the answer to a send would fix it later.
@@ -924,10 +958,10 @@ One pull request per line. Each keeps main working on its own.
 | 2 | The `app` area and `GET /app` | | No sources yet |
 | 3 | Snapshot, history, read state | 1, 2 | |
 | 4 | The event stream | 1, 2 | `sse.Guard` does the check of a credential |
-| 5 | Files: upload, download, retention | 1, 2, `fix/upload-limit` | The marker file, `code` in the outer 413, reserving `Content-Length`, several rows per file |
-| 6a | Text, answers and restarts, with the sources, their gateway and the guard | 1, 2 | States only move forward; items without a span; the whole answer in one transaction; `Ensure` at the start, and what [gateways.md](gateways.md) says about it. Until 7 no note has a home, and until 9 a spoken answer is stored as text |
-| 6b | Files and groups in sends and answers | 5, 6a | Late rows of a group. Until then a send with `file` or `group` is a 422 |
-| 7 | Homes of jobs | 6a | A new job inherits the home; the task gap; 24 hours for its notes; permission requests |
+| 5 | Files: upload, download, retention | 1, 2 | The marker file, `code` in the outer 413, reserving `Content-Length`, several rows per file. Uploads answer 503 without `ios_client`, which comes in 6a: the tests add it to their setup |
+| 6a | Text, answers and restarts, with the sources, their gateway and the guard | 1, 2 | States only move forward; `taken` comes from `front.turn`; `live` must let a turn cut by a stop be told from a failed one; the whole answer in one transaction, whose write reports an error; `Ensure` at the start, and what [gateways.md](gateways.md) says about it. Until 7 no note has a home, and until 9 a spoken answer is stored as text |
+| 6b | Files and groups in sends and answers | 5, 6a | Late rows of a group. Until then a send with `file` or `group` is a 422; until 9 one with a `voice` file is a 422 `validation_failed` |
+| 7 | Homes of jobs | 6a | A new job inherits the home; the task gap; 24 hours for its notes; permission requests: none given again once expired or ended, and the app's copy has its own item and `n` |
 | F | A time limit for the Front's turns | | Not part of the app: every channel gets it |
 | 8 | Progress | 4, 7, F | Stored events first; an ended id stays ended |
 | 9 | Voice messages both ways, and the rule in [voice.md](voice.md) | 6b | At most two are decoded at a time |
@@ -946,6 +980,7 @@ printf 'header = "Authorization: Bearer %s"\n' "$token" > auth   # keeps it out 
 api() { curl -sS --fail-with-body -K auth "$@"; }
 json() { api -H 'Content-Type: application/json' "$@"; }
 meta() { printf '%s' "$1" | base64 | tr -d '=\n' | tr '+/' '-_'; }
+now() { date -u +%Y-%m-%dT%H:%M:%S.000Z; }   # the server's clock too, on one machine
 
 # Who am I, and which operator?
 api "$base" | jq .
@@ -959,7 +994,7 @@ api -N --max-time 40 "$base/$op/events?cursor=$cursor" > events & stream=$!
 head -c 5242880 /dev/urandom > data.bin
 file=$(api -H 'Content-Type: application/octet-stream' -H "X-Wisp-File: $(meta '{"kind":"document","name":"data.bin"}')" \
   --data-binary @data.bin "$base/$op/files" | jq -r .id)
-send='{"client_id":"1001","text":"Keep this file","file":"'$file'"}'
+send='{"client_id":"1001","written_at":"'$(now)'","text":"Keep this file","file":"'$file'"}'
 json -d "$send" "$base/$op/messages" | tee first      # 201
 json -d "$send" "$base/$op/messages" | cmp - first    # 200, the same body
 
@@ -983,7 +1018,7 @@ wave=$(head -c 63 /dev/zero | base64 | tr -d '\n')
 voice=$(api -H 'Content-Type: audio/ogg' \
   -H "X-Wisp-File: $(meta '{"kind":"voice","name":"voice.ogg","duration":3,"waveform":"'$wave'"}')" \
   --data-binary @voice.ogg "$base/$op/files" | jq -r .id)
-json -d '{"client_id":"1002","file":"'$voice'"}' "$base/$op/messages" | jq .
+json -d '{"client_id":"1002","written_at":"'$(now)'","file":"'$voice'"}' "$base/$op/messages" | jq .
 api -N --max-time 20 "$base/$op/events?cursor=$cursor" | grep '"transcript"'
 
 # Read state
