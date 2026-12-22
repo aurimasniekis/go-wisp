@@ -2,6 +2,7 @@ import { ActionIcon, Badge, Box, Group, Loader, SegmentedControl, Slider, Stack,
 import { IconDownload, IconPlayerPauseFilled, IconPlayerPlayFilled, IconPlayerSkipBackFilled } from '@tabler/icons-react'
 import type { Terminal } from 'ghostty-web'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { followStream } from '@/lib/stream'
 import { useTabVisible } from '@/lib/useTabVisible'
 import { api, unwrap } from '@/api/client'
 import { API_PREFIX } from '@/api/session'
@@ -93,18 +94,23 @@ function TermBox({ box, inner, label, maxHeight }: { box: React.RefObject<HTMLDi
 
 /**
  * A running worker's terminal, watch-only: the end of its recording first, then live output, over server-sent events.
- * Reconnecting starts again from the end. onEnd is called once the worker's program has ended.
+ * Reconnecting starts again from the end. onEnd is called once the worker's program has ended, or wisp no longer has
+ * the worker.
  */
 function LiveTerminal({ id, maxHeight, onEnd, onInput }: { id: string; maxHeight: string; onEnd?: () => void; onInput?: (data: string) => void }) {
   const { ref, box, term, error } = useTerminal()
   const typing = onInput !== undefined
   const input = useRef(onInput)
   input.current = onInput
+  // Set while old output is drawn again: the terminal answers the queries in it as if they were typed.
+  const redrawing = useRef(false)
   // A takeover: what is typed goes to the worker; its echo comes back through the recording.
   useEffect(() => {
     if (!term || !typing) return
     term.options.disableStdin = false
-    const sub = term.onData((d) => input.current?.(d))
+    const sub = term.onData((d) => {
+      if (!redrawing.current) input.current?.(d)
+    })
     term.focus()
     return () => {
       sub.dispose()
@@ -119,26 +125,47 @@ function LiveTerminal({ id, maxHeight, onEnd, onInput }: { id: string; maxHeight
   ended.current = onEnd
   useEffect(() => {
     if (!term || !visible) return
-    const es = new EventSource(`${recordingPath(id)}/stream`)
-    es.onopen = () => setState('live')
-    es.onerror = () => setState(es.readyState === EventSource.CLOSED ? 'ended' : 'connecting')
-    es.addEventListener('tail', (ev) => {
-      const tail = JSON.parse((ev as MessageEvent<string>).data) as RecordingTail
-      drawn.current = applyTail(term, tail)
-      setSum(drawn.current)
+    return followStream({
+      url: () => `${recordingPath(id)}/stream`,
+      onOpen: () => setState('live'),
+      onError: () => setState('connecting'),
+      // Signed out, the worker has ended (its card shows the recording) or wisp has no such worker: asking again changes
+      // nothing. A proxy's 404, without wisp's code, can pass. A check that never answers is given up after 10 s.
+      mayRetry: () =>
+        api.GET('/workers/{id}', { params: { path: { id } }, signal: AbortSignal.timeout(10_000) }).then(
+          ({ data, response, error }) => {
+            const over = !!data?.ended || (response.status === 404 && error?.code === 'not_found')
+            if (!over && response.status !== 401) return true
+            setState('ended')
+            if (over) ended.current?.()
+            return false
+          },
+          () => true,
+        ),
+      listen: (es) => {
+        es.addEventListener('tail', (ev) => {
+          const tail = JSON.parse((ev as MessageEvent<string>).data) as RecordingTail
+          redrawing.current = true
+          try {
+            drawn.current = applyTail(term, tail)
+          } finally {
+            redrawing.current = false
+          }
+          setSum(drawn.current)
+        })
+        es.addEventListener('record', (ev) => {
+          const r = JSON.parse((ev as MessageEvent<string>).data) as RecordingRecord
+          if (r.seq <= drawn.current.lastSeq) return
+          drawn.current = apply(term, drawn.current, r)
+          setSum(drawn.current)
+        })
+        es.addEventListener('end', () => {
+          es.close()
+          setState('ended')
+          ended.current?.()
+        })
+      },
     })
-    es.addEventListener('record', (ev) => {
-      const r = JSON.parse((ev as MessageEvent<string>).data) as RecordingRecord
-      if (r.seq <= drawn.current.lastSeq) return
-      drawn.current = apply(term, drawn.current, r)
-      setSum(drawn.current)
-    })
-    es.addEventListener('end', () => {
-      es.close()
-      setState('ended')
-      ended.current?.()
-    })
-    return () => es.close()
   }, [term, id, visible])
   return (
     <Stack gap="xs">
