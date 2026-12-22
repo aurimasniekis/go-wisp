@@ -79,7 +79,7 @@ func (m *Manager) buildAll(d setup.Data) (failed map[string]error) {
 		m.closeRun(r)
 	}
 	if len(late) > 0 {
-		go m.resume(m.ctx, late, before)
+		go m.resume(m.ctx, late, before, false)
 	}
 	return failed
 }
@@ -214,7 +214,7 @@ func (m *Manager) attempt(gen context.Context, operator string) (done bool) {
 		m.cfg.Started()
 	}
 	if late {
-		go m.resume(m.ctx, []string{operator}, before)
+		go m.resume(m.ctx, []string{operator}, before, false)
 	}
 	return true
 }

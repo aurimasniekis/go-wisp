@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -43,7 +45,10 @@ type Gateway interface {
 type Config struct {
 	DB *store.DB
 	// Items is the item sink the conversation tracker writes to.
-	Items  trace.Sink
+	Items trace.Sink
+	// Flush, when set, waits until the items emitted so far are written to
+	// DB: what the Front has answered is read from there.
+	Flush  func()
 	Lookup assistant.Lookup
 	// SecretCheck goes to the assistants with Lookup.
 	SecretCheck assistant.SecretCheck
@@ -70,6 +75,7 @@ type Config struct {
 
 // turnWait bounds how long a stop waits for the turns under way. Their
 // context has ended, so only one that is delivering should take any time.
+// Once it has passed, a send of the brain's news is cut too.
 var turnWait = 20 * time.Second
 
 // Manager keeps every operator's live assistant.
@@ -96,6 +102,11 @@ type Manager struct {
 	// drainBy is when a stop gives up waiting for them: set by the first
 	// Drain, so that a later one doesn't wait anew.
 	drainBy time.Time
+	// sending is the context the turns about notes deliver under, ended
+	// when a stop gives up on them: closing an assistant waits for those.
+	sending  context.Context
+	giveUp   context.CancelFunc
+	resuming sync.Mutex // one resume at a time: each reads what the last answered
 	// warned is when a failing start was last logged, by operator.
 	warned map[string]time.Time
 	// neverStarted are the operators whose assistant has yet to start after
@@ -174,6 +185,7 @@ func New(cfg Config) *Manager {
 	m := &Manager{cfg: cfg, runs: map[string]*run{}, gateways: map[string]Gateway{}, feeds: map[string]*pulsefeed.Feed{},
 		neverStarted: map[string]bool{}}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
+	m.sending, m.giveUp = context.WithCancel(context.Background())
 	m.gen, m.genStop = context.WithCancel(m.ctx)
 	return m
 }
@@ -251,7 +263,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	}
 	// A change that came before there was a tracker waits for this.
 	m.rebuildIfChanged(ctx)
-	go m.resume(ctx, started, before)
+	go m.resume(ctx, started, before, false)
 	return errors.Join(errs...)
 }
 
@@ -309,8 +321,17 @@ func (m *Manager) Problems() map[string][]string {
 // newRun starts an operator's assistant; ctx bounds the start only.
 func (m *Manager) newRun(ctx context.Context, d setup.Data, operator string) (*run, error) {
 	r := &run{live: map[string]bool{}}
+	// What a turn about notes says goes out on this assistant, also when a
+	// setup change has taken it from m.runs meanwhile. r.a is set by the
+	// time there is something to say.
+	ready := make(chan struct{})
+	defer close(ready)
+	deliver := func(out front.Output) {
+		<-ready
+		m.send(m.sending, r, out)
+	}
 	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: m.tracker.Load(), Brain: true,
-		Deliver: func(out front.Output) { m.route(context.Background(), operator, out) }, Lookup: m.cfg.Lookup, SecretCheck: m.cfg.SecretCheck, Workers: m.cfg.Workers,
+		Deliver: deliver, NoteTurn: m.turnContext, Lookup: m.cfg.Lookup, SecretCheck: m.cfg.SecretCheck, Workers: m.cfg.Workers,
 		Attachments: m.cfg.Attachments, State: brainstate.New(m.cfg.DB, operator), Volume: "wisp-brain-" + volumeName(operator), ServiceTools: m.cfg.ServiceTools, Memory: m.cfg.Memory, Log: m.cfg.Log})
 	if err != nil {
 		return nil, err
@@ -485,27 +506,22 @@ func (m *Manager) Drain() {
 		case <-idle:
 		case <-timeout:
 			m.cfg.Log.Warn("live: closing with a turn still under way")
+			m.giveUp()
 			return
 		}
 	}
 }
 
 func (m *Manager) handle(ctx context.Context, operator string, in front.Input) (front.Output, error) {
-	defer m.beginTurn()()
+	// The turn ends with the manager's context; what it answered before
+	// that is still delivered.
+	tctx, done := m.turnContext(ctx)
+	defer done()
 	r, err := m.lockRun(operator)
 	if err != nil {
 		return front.Output{}, err
 	}
-	// The turn ends with the manager's context; what it answered before
-	// that is still delivered.
-	tctx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(m.ctx, cancel)
-	if m.ctx.Err() != nil {
-		cancel() // AfterFunc does it on its own goroutine
-	}
 	out, err := r.a.Handle(tctx, in)
-	stop()
-	cancel()
 	r.turn.Unlock()
 	// A stop doesn't cut the delivery of what was answered, though ctx is the
 	// manager's own for a resumed message; Drain bounds the wait.
@@ -518,6 +534,22 @@ func (m *Manager) handle(ctx context.Context, operator string, in front.Input) (
 	}
 	m.send(ctx, r, out)
 	return out, nil
+}
+
+// turnContext counts a turn until done is called, for Drain to wait for, and
+// returns a context for it that a stop ends.
+func (m *Manager) turnContext(ctx context.Context) (context.Context, func()) {
+	end := m.beginTurn()
+	tctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(m.ctx, cancel)
+	if m.ctx.Err() != nil {
+		cancel() // AfterFunc does it on its own goroutine
+	}
+	return tctx, func() {
+		stop()
+		cancel()
+		end()
+	}
 }
 
 // lockRun returns the operator's assistant with its turn locked. One that a
@@ -541,16 +573,6 @@ func (m *Manager) lockRun(operator string) (*run, error) {
 		m.build.Lock()
 		m.build.Unlock() //nolint:staticcheck // the wait is the point
 	}
-}
-
-// route sends what an operator's assistant says of its own accord.
-func (m *Manager) route(ctx context.Context, operator string, out front.Output) {
-	r, err := m.get(operator)
-	if err != nil {
-		m.cfg.Log.Warn("live: deliver", "operator", operator, "err", err)
-		return
-	}
-	m.send(ctx, r, out)
 }
 
 // send sends each delivery of r's assistant through its channel's gateway, or
@@ -725,6 +747,10 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 		r.turn.Unlock()
 		m.closeRun(r)
 	}
+	// Past the grain of the items' times: all that the closed ones recorded
+	// is from before this.
+	time.Sleep(time.Millisecond)
+	before := time.Now()
 	d, err := setup.Load(ctx, m.cfg.DB)
 	if err != nil {
 		m.cfg.Log.Warn("live: load the setup", "err", err)
@@ -733,6 +759,11 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 	for id, err := range m.buildAll(d) {
 		m.cfg.Log.Warn("live: start", "operator", id, "err", err)
 	}
+	// Closing them cut the turns about the brain's news: it is told now.
+	m.mu.Lock()
+	started := slices.Sorted(maps.Keys(m.runs))
+	m.mu.Unlock()
+	go m.resume(m.ctx, started, before, true)
 }
 
 // onCall says whether any operator has a live source going; the caller holds
@@ -761,6 +792,7 @@ func (m *Manager) Close() error {
 	runs := m.runs
 	m.runs = map[string]*run{}
 	m.mu.Unlock()
+	defer m.giveUp()
 	m.retries.Wait()
 	// A pass under way closes what it started too late, before this returns.
 	m.build.Lock()

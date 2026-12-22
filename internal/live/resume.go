@@ -10,8 +10,10 @@ import (
 
 // Resuming after a restart: what reached an operator's Front but got no
 // answer, because wisp stopped during the turn, is handed to the Front
-// again once its gateway is back, so the operator isn't left waiting. The
-// brain gives its cut turns their wakes again itself (brain.restore).
+// again once its gateway is back, so the operator isn't left waiting. So are
+// the brain's notes after a setup change, whose turns it cuts too (the
+// operator's own are waited for). The brain gives its cut turns their wakes
+// again itself (brain.restore).
 var (
 	// resumeWindow is how far back an unanswered message or note is still
 	// worth answering.
@@ -94,18 +96,29 @@ func (m *Manager) unanswered(ctx context.Context, operator string, now, before t
 	return out, rows.Err()
 }
 
-// resume hands the operators' unanswered messages and notes to their Front
-// again, once the gateways they need are back; before is when the start of
-// their assistants began.
-func (m *Manager) resume(ctx context.Context, ops []string, before time.Time) {
+// resume hands the operators' unanswered messages (not with notesOnly) and
+// notes to their Front again, once the gateways they need are back; before
+// is when the start of their assistants began.
+func (m *Manager) resume(ctx context.Context, ops []string, before time.Time, notesOnly bool) {
+	m.resuming.Lock()
+	defer m.resuming.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 	now := time.Now()
 	for _, op := range ops {
+		if m.cfg.Flush != nil {
+			m.cfg.Flush() // the last blocks may be on their way
+		}
 		ps, err := m.unanswered(ctx, op, now, before)
 		if err != nil {
 			m.cfg.Log.Warn("live: resume", "operator", op, "err", err)
 			continue
 		}
 		for _, p := range ps {
+			if notesOnly && p.note == nil {
+				continue
+			}
 			if !m.resumeOne(ctx, p) {
 				return
 			}

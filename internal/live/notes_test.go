@@ -1,0 +1,342 @@
+package live_test
+
+import (
+	"context"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/aurimasniekis/go-wisp/internal/assistant"
+	"github.com/aurimasniekis/go-wisp/internal/brain"
+	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/live"
+	"github.com/aurimasniekis/go-wisp/internal/persona"
+	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
+)
+
+var noteRef = regexp.MustCompile(`<note id="(n\d+)"[^>]*>(News[^<]*)</note>`)
+
+// teller is an operator's Front model: it hands each message to the brain
+// and tells the brain's news. hold, when set, is waited for before the news
+// is told.
+type teller struct {
+	hold chan struct{}
+	// deaf answers though the turn's context has ended.
+	deaf bool
+	// telling gets a value as a turn about news starts; cut counts those
+	// that ended untold.
+	telling chan struct{}
+	cut     atomic.Int32
+}
+
+func newTeller(held bool) *teller {
+	s := &teller{telling: make(chan struct{}, 16)}
+	if held {
+		s.hold = make(chan struct{})
+	}
+	return s
+}
+
+func (s *teller) Turn(ctx context.Context, env string) (front.Answer, error) {
+	notes := noteRef.FindAllStringSubmatch(env, -1)
+	if len(notes) == 0 {
+		return remind(env), nil
+	}
+	s.telling <- struct{}{}
+	if s.hold != nil {
+		done := ctx.Done()
+		if s.deaf {
+			done = nil
+		}
+		select {
+		case <-done:
+			s.cut.Add(1)
+			return front.Answer{}, ctx.Err()
+		case <-s.hold:
+		}
+	}
+	var raw strings.Builder
+	for _, n := range notes {
+		raw.WriteString(`<send to="telegram_chat" re="` + n[1] + `">` + n[2] + `</send>`)
+	}
+	return front.Answer{Raw: raw.String(), SessionID: "s1", Model: "test"}, nil
+}
+
+func (s *teller) Close() error { return nil }
+
+// newsBrain is a brain whose job for a task has one piece of news.
+type newsBrain struct{ operator string }
+
+func (b newsBrain) Start(ctx context.Context, spec brain.StartSpec) (brain.Conversation, error) {
+	if spec.Servers["brain"] == nil {
+		return idleBrain{}, nil
+	}
+	ct, st := mcp.NewInMemoryTransports()
+	if _, err := spec.Servers["brain"].Connect(ctx, st, nil); err != nil {
+		return nil, err
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "fake", Version: "v0"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		return nil, err
+	}
+	return newsJob{b, cs}, nil
+}
+
+type newsJob struct {
+	b  newsBrain
+	cs *mcp.ClientSession
+}
+
+func (j newsJob) Turn(ctx context.Context, _ string) (brain.TurnResult, error) {
+	args := map[string]any{"kind": "tell", "text": "News for " + j.b.operator + "."}
+	if _, err := j.cs.CallTool(ctx, &mcp.CallToolParams{Name: "note", Arguments: args}); err != nil {
+		return brain.TurnResult{}, err
+	}
+	return brain.TurnResult{SessionID: "b1", Model: "test"}, nil
+}
+
+func (j newsJob) Close() error { return j.cs.Close() }
+
+// post is a telegram gateway that keeps what it sent to every operator.
+type post struct {
+	mu  sync.Mutex
+	got []string
+	// stuck makes a send of news last until its context ends.
+	stuck   bool
+	sending chan struct{}
+}
+
+func (p *post) Channel() string { return "telegram" }
+
+func (p *post) Deliver(ctx context.Context, _ persona.Operator, d front.Delivery, _ string) error {
+	if !strings.HasPrefix(d.Text, "News") {
+		return nil
+	}
+	if p.stuck {
+		p.sending <- struct{}{}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.got = append(p.got, d.Text)
+	return nil
+}
+
+func (p *post) news() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	got := slices.Clone(p.got)
+	slices.Sort(got)
+	return got
+}
+
+type newsroom struct {
+	*live.Manager
+	items *trace.DBSink
+	once  sync.Once
+	// closing, when set, runs as an assistant's brain closes.
+	closing func()
+}
+
+// startNews starts the assistants of db, with the operators' Front models in
+// fronts and p to send on; tap, when set, sees every item first.
+func startNews(t *testing.T, db *store.DB, p *post, fronts map[string]*teller, tap func(trace.Item)) *newsroom {
+	t.Helper()
+	w := &newsroom{items: trace.NewDBSink(db, nil)}
+	w.Manager = live.New(live.Config{DB: db, Items: tapped{w.items, tap}, Flush: w.items.Flush,
+		Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {
+			o.FrontStart = func(ctx context.Context, _, _ string) (front.Session, error) { return fronts[o.Operator], ctx.Err() }
+			o.StartBrain = func(context.Context, setup.Data, assistant.Lookup) (brain.Engine, func() error, error) {
+				return newsBrain{o.Operator}, func() error {
+					if w.closing != nil {
+						w.closing()
+					}
+					return nil
+				}, nil
+			}
+			return assistant.Start(ctx, d, o)
+		}})
+	w.AddGateway(p)
+	t.Cleanup(func() { w.stop(t) })
+	if err := w.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond) // the warm-up
+	return w
+}
+
+func (w *newsroom) stop(t *testing.T) {
+	t.Helper()
+	w.once.Do(func() {
+		within(t, "closing", func() {
+			if err := w.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		w.items.Close()
+		time.Sleep(5 * time.Millisecond) // see wisp.stop
+	})
+}
+
+// ask has operator's brain get a job, which ends in news.
+func (w *newsroom) ask(t *testing.T, operator string) {
+	t.Helper()
+	msg := front.Msg{ID: "tg-" + operator, Source: "telegram_chat", Text: "remind me"}
+	if _, err := w.Message(t.Context(), operator, msg); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func got(t *testing.T, what string, c <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-c:
+	case <-time.After(10 * time.Second):
+		t.Fatal("waiting for " + what)
+	}
+}
+
+// toldOnce restarts over db and checks that with what p sent before, each
+// piece of news in want was told once; a further restart tells nothing.
+func toldOnce(t *testing.T, db *store.DB, p *post, want ...string) {
+	t.Helper()
+	fronts := map[string]*teller{"me": newTeller(false), "you": newTeller(false)}
+	w := startNews(t, db, p, fronts, nil)
+	waitFor(t, "the news", func() bool { return len(p.news()) >= len(want) })
+	time.Sleep(300 * time.Millisecond)
+	w.stop(t)
+	w = startNews(t, db, p, fronts, nil)
+	time.Sleep(300 * time.Millisecond)
+	if news := p.news(); !slices.Equal(news, want) {
+		t.Errorf("told %q, want %q", news, want)
+	}
+}
+
+const mine, yours = "News for me.", "News for you."
+
+// TestStopWhileTellingNews: a stop while both Fronts are telling news, with
+// an assistant that is slow to close, loses neither piece.
+func TestStopWhileTellingNews(t *testing.T) {
+	db := startDB(t, "me", "you")
+	p := &post{}
+	fronts := map[string]*teller{"me": newTeller(true), "you": newTeller(true)}
+	w := startNews(t, db, p, fronts, nil)
+	for op, f := range fronts {
+		w.ask(t, op)
+		got(t, "the turn for the news", f.telling)
+	}
+	w.closing = func() { time.Sleep(time.Second) }
+	// The models answer while the first assistant closes.
+	answer := time.AfterFunc(300*time.Millisecond, func() {
+		for _, f := range fronts {
+			close(f.hold)
+		}
+	})
+	defer answer.Stop()
+	w.stop(t)
+	toldOnce(t, db, p, mine, yours)
+}
+
+// TestDrainCutsNewsTurn: a stop ends the turn about news whose model hangs,
+// and waits for it, so that nothing is left for Close to wait for.
+func TestDrainCutsNewsTurn(t *testing.T) {
+	db := startDB(t, "me")
+	p := &post{}
+	f := newTeller(true)
+	w := startNews(t, db, p, map[string]*teller{"me": f}, nil)
+	w.ask(t, "me")
+	got(t, "the turn for the news", f.telling)
+	within(t, "draining", w.Drain)
+	if n := f.cut.Load(); n != 1 {
+		t.Errorf("%d turns for news cut by the time Drain returned, want 1", n)
+	}
+	w.stop(t)
+	toldOnce(t, db, p, mine)
+}
+
+// TestDrainWaitsForNewsDelivery: news that is being sent is waited for, for
+// no longer than Drain's limit, after which the send is cut.
+func TestDrainWaitsForNewsDelivery(t *testing.T) {
+	defer live.SetTurnWait(500 * time.Millisecond)()
+	db := startDB(t, "me")
+	p := &post{stuck: true, sending: make(chan struct{}, 1)}
+	w := startNews(t, db, p, map[string]*teller{"me": newTeller(false)}, nil)
+	w.ask(t, "me")
+	got(t, "the send of the news", p.sending)
+	start := time.Now()
+	within(t, "draining", w.Drain)
+	if d := time.Since(start); d < 400*time.Millisecond {
+		t.Errorf("Drain returned after %s, with the news still being sent", d)
+	}
+	w.stop(t)
+}
+
+// TestSetupChangeWhileTellingNews: news whose turn a setup change cuts is
+// told by the new assistant, once.
+func TestSetupChangeWhileTellingNews(t *testing.T) {
+	db := startDB(t, "me")
+	p := &post{}
+	f := newTeller(true)
+	fronts := map[string]*teller{"me": f}
+	w := startNews(t, db, p, fronts, nil)
+	w.ask(t, "me")
+	got(t, "the turn for the news", f.telling)
+	next := newTeller(false)
+	fronts["me"] = next
+	within(t, "the change", func() { w.Changed(t.Context()) })
+	waitFor(t, "the news", func() bool { return len(p.news()) > 0 })
+	within(t, "another change", func() { w.Changed(t.Context()) })
+	time.Sleep(500 * time.Millisecond)
+	if news := p.news(); !slices.Equal(news, []string{mine}) {
+		t.Errorf("told %q, want it once", news)
+	}
+}
+
+// TestSetupChangeAsNewsIsTold: news whose turn ends as a setup change
+// replaces the assistant is still sent, once.
+func TestSetupChangeAsNewsIsTold(t *testing.T) {
+	db := startDB(t, "me")
+	p := &post{}
+	var w *newsroom
+	var once sync.Once
+	changed := make(chan struct{})
+	w = startNews(t, db, p, map[string]*teller{"me": newTeller(false)}, func(it trace.Item) {
+		if d, _ := it.Data.(map[string]any); it.Type == "front.block" && d["kind"] == front.KindSend {
+			once.Do(func() {
+				go func() { defer close(changed); w.Changed(context.Background()) }()
+				time.Sleep(200 * time.Millisecond)
+			})
+		}
+	})
+	w.ask(t, "me")
+	got(t, "the change", changed)
+	time.Sleep(500 * time.Millisecond)
+	if news := p.news(); !slices.Equal(news, []string{mine}) {
+		t.Errorf("told %q, want it once", news)
+	}
+}
+
+// TestNewsCutTwice: news cut by two stops is still told after them.
+func TestNewsCutTwice(t *testing.T) {
+	db := startDB(t, "me")
+	p := &post{}
+	f := newTeller(true)
+	w := startNews(t, db, p, map[string]*teller{"me": f}, nil)
+	w.ask(t, "me")
+	got(t, "the turn for the news", f.telling)
+	w.stop(t)
+	f = newTeller(true)
+	w = startNews(t, db, p, map[string]*teller{"me": f}, nil)
+	got(t, "the news given again", f.telling)
+	w.stop(t)
+	toldOnce(t, db, p, mine)
+}

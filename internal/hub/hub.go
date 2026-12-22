@@ -26,16 +26,23 @@ type Config struct {
 	// The output of the operator's own turns is Handle's result. It is
 	// called from Run's goroutine, one output at a time.
 	Deliver func(front.Output)
-	Log     *slog.Logger
+	// NoteTurn, when set, is called as each turn for notes begins. The turn
+	// runs under the context it returns, which a stop ends; done is called
+	// once what the turn said has been delivered. A turn that is ended, or
+	// would begin ended, leaves its notes unanswered: whoever runs the hub
+	// gives them to a Front again.
+	NoteTurn func(context.Context) (turn context.Context, done func())
+	Log      *slog.Logger
 }
 
 // Hub is one operator's Front and brain. Handle is safe for concurrent
 // use.
 type Hub struct {
-	front   *front.Front
-	brain   *brain.Supervisor
-	deliver func(front.Output)
-	log     *slog.Logger
+	front    *front.Front
+	brain    *brain.Supervisor
+	deliver  func(front.Output)
+	noteTurn func(context.Context) (context.Context, func())
+	log      *slog.Logger
 
 	mu     sync.Mutex
 	notes  []front.Note
@@ -60,7 +67,10 @@ func New(cfg Config) (*Hub, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
-	h := &Hub{deliver: cfg.Deliver, log: cfg.Log, signal: make(chan struct{}, 1), change: make(chan struct{})}
+	if cfg.NoteTurn == nil {
+		cfg.NoteTurn = func(ctx context.Context) (context.Context, func()) { return ctx, func() {} }
+	}
+	h := &Hub{deliver: cfg.Deliver, noteTurn: cfg.NoteTurn, log: cfg.Log, signal: make(chan struct{}, 1), change: make(chan struct{})}
 	if cfg.Front.Advise == nil {
 		// The brain's advisor helps a Front turn that is stuck too.
 		cfg.Front.Advise = func(ctx context.Context, prompt, text string) (string, float64, error) {
@@ -147,6 +157,9 @@ func (h *Hub) Run(ctx context.Context) {
 			return
 		case <-h.signal:
 		}
+		if ctx.Err() != nil {
+			return // both were ready
+		}
 		h.mu.Lock()
 		notes := h.notes
 		h.notes, h.busy = nil, len(notes) > 0
@@ -154,21 +167,31 @@ func (h *Hub) Run(ctx context.Context) {
 		if len(notes) == 0 {
 			continue
 		}
-		out, err := h.front.Handle(ctx, front.Input{Notes: notes})
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			h.log.Error("hub: front turn for notes", "notes", len(notes), "err", err)
-			out.Problems = append(out.Problems, fmt.Sprintf("front turn for %d notes: %v", len(notes), err))
-		}
-		h.tasks(&out)
-		h.deliver(out)
+		h.tell(ctx, notes)
 		h.mu.Lock()
 		h.busy = false
 		h.bump()
 		h.mu.Unlock()
 	}
+}
+
+// tell gives notes to the Front and delivers what it says.
+func (h *Hub) tell(ctx context.Context, notes []front.Note) {
+	turn, done := h.noteTurn(ctx)
+	defer done()
+	if turn.Err() != nil {
+		return
+	}
+	out, err := h.front.Handle(turn, front.Input{Notes: notes})
+	if err != nil {
+		if turn.Err() != nil && len(out.Deliveries) == 0 {
+			return
+		}
+		h.log.Error("hub: front turn for notes", "notes", len(notes), "err", err)
+		out.Problems = append(out.Problems, fmt.Sprintf("front turn for %d notes: %v", len(notes), err))
+	}
+	h.tasks(&out)
+	h.deliver(out)
 }
 
 // Quiet waits until the brain has no turn running or queued and no note

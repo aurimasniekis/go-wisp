@@ -53,6 +53,8 @@ type Options struct {
 	Brain bool
 	// Deliver receives the output of the turns the brain's notes cause.
 	Deliver func(front.Output)
+	// NoteTurn begins each of those turns (hub.Config.NoteTurn).
+	NoteTurn func(context.Context) (context.Context, func())
 	// Lookup resolves the brain's credential and the MCP servers' secrets.
 	Lookup Lookup
 	// SecretCheck keeps a stored credential that does not open from being
@@ -196,7 +198,7 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 		o.Sink.Emit(trace.Item{ID: trace.NewID(time.Now()), TS: time.Now(), Trace: op.ID, Type: "brain.problem",
 			Actor: trace.Actor{Kind: trace.ActorBrain}, Data: map[string]any{"error": p, "what": "MCP server left out"}})
 	}
-	h, err := hub.New(hub.Config{Front: fcfg, Deliver: o.Deliver, Log: o.Log,
+	h, err := hub.New(hub.Config{Front: fcfg, Deliver: o.Deliver, NoteTurn: o.NoteTurn, Log: o.Log,
 		Brain: brain.Config{Engine: eng, Model: d.Brain.Model, Location: loc, TurnTimeout: d.Brain.TurnTimeout,
 			ParallelTurns: containerLimits().turns(),
 			AskWait:       d.Brain.AskWait, Routines: d.Brain.Routines, Prompt: d.BrainPrompt, PromptRef: d.Prompts[prompts.Brain],
@@ -422,6 +424,10 @@ func (a *Assistant) Brain() *brain.Supervisor {
 
 // Close stops the assistant and removes the brain's container.
 func (a *Assistant) Close() error {
+	// First: the tick may wait for the Front, which a turn about notes holds.
+	if a.cancel != nil {
+		a.cancel()
+	}
 	if a.stopTick != nil {
 		a.stopTick()
 		<-a.ticked
@@ -429,7 +435,6 @@ func (a *Assistant) Close() error {
 	if a.hub == nil {
 		return a.front.Close()
 	}
-	a.cancel()
 	<-a.done
 	err := a.hub.Close()
 	return errors.Join(err, a.stopEng())

@@ -262,6 +262,8 @@ type telegramParts struct {
 	Workers     brain.Workers
 	Files       *attachment.Store
 	Items       trace.Sink
+	// Flush waits until what went to Items is written to DB.
+	Flush func()
 	// ServiceTools returns the MCP servers' tool names (the brain's
 	// advisor).
 	ServiceTools func() map[string][]string
@@ -283,7 +285,7 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 	// An assistant that starts late has an operator whose account is still to
 	// be found.
 	late := make(chan struct{}, 1)
-	lm = live.New(live.Config{DB: conn, Items: p.Items, Lookup: p.Lookup, SecretCheck: p.SecretCheck, Workers: p.Workers, Attachments: p.Files, ServiceTools: p.ServiceTools, Memory: p.Memory, Log: log,
+	lm = live.New(live.Config{DB: conn, Items: p.Items, Flush: p.Flush, Lookup: p.Lookup, SecretCheck: p.SecretCheck, Workers: p.Workers, Attachments: p.Files, ServiceTools: p.ServiceTools, Memory: p.Memory, Log: log,
 		Started: func() {
 			select {
 			case late <- struct{}{}:

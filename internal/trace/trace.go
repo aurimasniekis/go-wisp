@@ -111,7 +111,7 @@ func (m *Mem) Types() []string {
 type DBSink struct {
 	db   *store.DB
 	log  *slog.Logger
-	ch   chan Item
+	ch   chan queued
 	done chan struct{}
 	// mu keeps Close from closing ch under an Emit.
 	mu     sync.RWMutex
@@ -123,7 +123,7 @@ func NewDBSink(db *store.DB, log *slog.Logger) *DBSink {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	s := &DBSink{db: db, log: log, ch: make(chan Item, 4096), done: make(chan struct{})}
+	s := &DBSink{db: db, log: log, ch: make(chan queued, 4096), done: make(chan struct{})}
 	go s.run()
 	return s
 }
@@ -137,7 +137,27 @@ func (s *DBSink) Emit(it Item) {
 		s.log.Warn("trace.write: dropped, the sink is closed", "id", it.ID, "type", it.Type)
 		return
 	}
-	s.ch <- it
+	s.ch <- queued{item: it}
+}
+
+// Flush waits until the items emitted before it are written.
+func (s *DBSink) Flush() {
+	written := make(chan struct{})
+	s.mu.RLock()
+	if s.closed {
+		s.mu.RUnlock()
+		<-s.done // Close writes what was queued
+		return
+	}
+	s.ch <- queued{written: written}
+	s.mu.RUnlock()
+	<-written
+}
+
+// queued is an item to write, or a Flush's mark, closed when it is reached.
+type queued struct {
+	item    Item
+	written chan struct{}
 }
 
 // Close writes the queued items and stops the sink.
@@ -151,7 +171,12 @@ func (s *DBSink) Close() {
 
 func (s *DBSink) run() {
 	defer close(s.done)
-	for it := range s.ch {
+	for q := range s.ch {
+		if q.written != nil {
+			close(q.written)
+			continue
+		}
+		it := q.item
 		if err := Insert(context.Background(), s.db, it); err != nil {
 			s.log.Error("trace.write", "id", it.ID, "type", it.Type, "err", err)
 		}
