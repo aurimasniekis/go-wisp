@@ -6,10 +6,16 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+### Changed
+
+- The web UI is built on Mantine 9 and current dependencies; it looks and works as before.
+
 ### Fixed
 
 - A sign-in request that is cancelled or times out is no longer reported as a server error, and a late request with a
   replaced session cookie no longer signs the browser out.
+- A message to a brain session while Wisp shut down could empty what the session had waiting, so the work was
+  lost over the restart.
 
 ## [0.1.0] - 2026-12-22
 

@@ -1,5 +1,5 @@
 import { MantineProvider } from '@mantine/core'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, fireEvent } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { DataTable, type ColumnDef } from '@/components/DataTable'
 import { resetView } from '@/lib/viewPrefs'
@@ -31,5 +31,29 @@ describe('DataTable', () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
     expect(cells).toBe(settled)
     expect(cells).toBeLessThan(30)
+  })
+
+  it('sorts by the type of a column’s values and filters every column', () => {
+    resetView('test.sort')
+    type Item = { id: string; name: string; size: number }
+    const columns: ColumnDef<Item>[] = [{ header: 'Name', accessorKey: 'name' }, { header: 'Size', accessorKey: 'size' }]
+    const data = [{ id: 'a', name: 'file10', size: 3 }, { id: 'b', name: 'file2', size: 11 }, { id: 'c', name: 'other', size: 2 }]
+    render(
+      <MantineProvider>
+        <DataTable view="test.sort" data={data} columns={columns} empty="none" filterLabel="Filter items" getRowId={(r) => r.id} />
+      </MantineProvider>,
+    )
+    const names = () => screen.getAllByRole('row').slice(1).map((r) => r.firstElementChild?.textContent)
+    // Text sorts ascending first, with its numbers compared as numbers.
+    fireEvent.click(screen.getByRole('button', { name: 'Name' }))
+    expect(names()).toEqual(['file2', 'file10', 'other'])
+    expect(screen.getByRole('columnheader', { name: 'Name' })).toHaveAttribute('aria-sort', 'ascending')
+    // Numbers sort descending first.
+    fireEvent.click(screen.getByRole('button', { name: 'Size' }))
+    expect(names()).toEqual(['file2', 'file10', 'other'])
+    fireEvent.click(screen.getByRole('button', { name: 'Size' }))
+    expect(names()).toEqual(['other', 'file10', 'file2'])
+    fireEvent.change(screen.getByRole('textbox', { name: 'Filter items' }), { target: { value: '11' } })
+    expect(names()).toEqual(['file2'])
   })
 })

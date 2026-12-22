@@ -47,7 +47,7 @@ function Brain() {
           </Card>
         )}
         {stats.data && <Tiles stats={stats.data} />}
-        <Grid gutter="md">
+        <Grid gap="md">
           <Grid.Col span={{ base: 12, lg: 7 }}>
             <Stack gap="md">
               <Schedule brains={brains} />

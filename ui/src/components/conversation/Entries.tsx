@@ -61,7 +61,7 @@ function SystemPrompt({ prompt }: { prompt: string }) {
   return (
     <>
       <Group><Toggle open={open} onClick={() => setOpen((o) => !o)}>System prompt ({prompt.length.toLocaleString()} characters)</Toggle></Group>
-      <Collapse in={open}>{open && <CodeView code={prompt} lang="markdown" mah="70vh" label="System prompt" />}</Collapse>
+      <Collapse expanded={open}>{open && <CodeView code={prompt} lang="markdown" mah="70vh" label="System prompt" />}</Collapse>
     </>
   )
 }
@@ -202,7 +202,7 @@ export function FrontTurnCard({ turn }: { turn: FrontTurn }) {
         {(turn.details.length > 0 || turn.turn) && (
           <>
             <Group><Toggle open={open} onClick={() => setOpen((o) => !o)}>Details: envelope, thinking, output ({turn.details.length + (turn.turn ? 1 : 0)})</Toggle></Group>
-            <Collapse in={open}>
+            <Collapse expanded={open}>
               {open && <Stack gap={2} className={classes.rail}>{[...(turn.turn ? [turn.turn] : []), ...turn.details].map((i) => <Line key={i.id} item={i} />)}</Stack>}
             </Collapse>
           </>
@@ -244,7 +244,7 @@ function ToolCall({ item }: { item: Item }) {
         {err ? <Badge color="urgent" size="xs">error</Badge> : null}
         {typeof d.duration_ms === 'number' && <Text size="xs" c="dimmed" className={classes.num}>{fmtMs(d.duration_ms)}</Text>}
       </Group>
-      <Collapse in={open}>{open && <ToolCallDetail item={item} />}</Collapse>
+      <Collapse expanded={open}>{open && <ToolCallDetail item={item} />}</Collapse>
     </ItemRow>
   )
 }
@@ -258,7 +258,7 @@ function Envelope({ item }: { item: Item }) {
   return (
     <ItemRow item={item} compact>
       <Group><Toggle open={open} onClick={() => setOpen((o) => !o)}>Envelope · {wakes} wake{wakes === 1 ? '' : 's'} · {env.length.toLocaleString()} characters</Toggle></Group>
-      <Collapse in={open}>{open && <CodeView code={env} lang="html" />}</Collapse>
+      <Collapse expanded={open}>{open && <CodeView code={env} lang="html" />}</Collapse>
     </ItemRow>
   )
 }
@@ -303,7 +303,7 @@ function BrainTurnView({ turn, n }: { turn: BrainTurn; n: number }) {
       {(turn.thinking.length > 0 || other.length > 0) && (
         <>
           <Group><Toggle open={thinking} onClick={() => setThinking((o) => !o)}>Thinking and more ({turn.thinking.length + other.length})</Toggle></Group>
-          <Collapse in={thinking}>{thinking && [...turn.thinking, ...other].map((i) => <Line key={i.id} item={i} />)}</Collapse>
+          <Collapse expanded={thinking}>{thinking && [...turn.thinking, ...other].map((i) => <Line key={i.id} item={i} />)}</Collapse>
         </>
       )}
       {turn.tools.map((i) => <ToolCall key={i.id} item={i} />)}
@@ -413,7 +413,7 @@ export function BrainThreadCard({ thread, open: startOpen = false }: { thread: B
         </Group>
       </Group>
       {!open && word && <Box className={classes.result}><Text size="sm" className={classes.prose} lineClamp={4}>{word}</Text></Box>}
-      <Collapse in={open}>
+      <Collapse expanded={open}>
         {open && (
           <Stack gap="sm">
             <Preamble thread={thread} purpose={purpose} />
