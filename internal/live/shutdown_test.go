@@ -86,6 +86,8 @@ type wisp struct {
 	g     *gateway
 	items *trace.DBSink
 	once  sync.Once
+	// closing, when a test sets it, runs as an assistant's brain closes.
+	closing func()
 }
 
 // runWisp starts the assistants of newWisp.
@@ -109,7 +111,12 @@ func newWisp(t *testing.T, db *store.DB, sess front.Session, tap func(trace.Item
 		// Like Claude Code, it does not start for a turn that has ended.
 		o.FrontStart = func(ctx context.Context, _, _ string) (front.Session, error) { return sess, ctx.Err() }
 		o.StartBrain = func(context.Context, setup.Data, assistant.Lookup) (brain.Engine, func() error, error) {
-			return idleBrain{}, func() error { return nil }, nil
+			return idleBrain{}, func() error {
+				if w.closing != nil {
+					w.closing()
+				}
+				return nil
+			}, nil
 		}
 		return assistant.Start(ctx, d, o)
 	}})

@@ -110,6 +110,9 @@ type Manager struct {
 	// loaded, when a test sets it, runs once the first pass has its setup
 	// and before there is a tracker.
 	loaded func()
+	// found, when a test sets it, runs in handle once it has the assistant
+	// and before its turn.
+	found func()
 
 	// startMu makes Ensure start the assistants once; ctx is theirs, until
 	// Close.
@@ -137,6 +140,9 @@ type run struct {
 	feed     *pulsefeed.Feed
 	stopFeed context.CancelFunc
 	feedDone chan struct{}
+	// gone, under turn, says that a setup change replaced it: it is closed
+	// and takes no further turn.
+	gone bool
 }
 
 // close stops the feed (when it was run), then the assistant.
@@ -486,11 +492,10 @@ func (m *Manager) Drain() {
 
 func (m *Manager) handle(ctx context.Context, operator string, in front.Input) (front.Output, error) {
 	defer m.beginTurn()()
-	r, err := m.get(operator)
+	r, err := m.lockRun(operator)
 	if err != nil {
 		return front.Output{}, err
 	}
-	r.turn.Lock()
 	// The turn ends with the manager's context; what it answered before
 	// that is still delivered.
 	tctx, cancel := context.WithCancel(ctx)
@@ -513,6 +518,29 @@ func (m *Manager) handle(ctx context.Context, operator string, in front.Input) (
 	}
 	m.send(ctx, r, out)
 	return out, nil
+}
+
+// lockRun returns the operator's assistant with its turn locked. One that a
+// setup change replaced on the way here is looked up again, once the change
+// has started the new one.
+func (m *Manager) lockRun(operator string) (*run, error) {
+	for {
+		r, err := m.get(operator)
+		if err != nil {
+			return nil, err
+		}
+		if m.found != nil {
+			m.found()
+		}
+		r.turn.Lock()
+		if !r.gone {
+			return r, nil
+		}
+		// Unlocked first: the change takes turn under mu (onCall).
+		r.turn.Unlock()
+		m.build.Lock()
+		m.build.Unlock() //nolint:staticcheck // the wait is the point
+	}
 }
 
 // route sends what an operator's assistant says of its own accord.
@@ -574,19 +602,40 @@ func (m *Manager) hangup(ctx context.Context, r *run, source, turn string) error
 	return h.Hangup(ctx, r.a.Operator, source, turn)
 }
 
-var errNoGateway = errors.New("no gateway runs for this channel")
+var (
+	errNoGateway      = errors.New("no gateway runs for this channel")
+	errAccountChanged = errors.New("the operator's Telegram account has changed")
+)
 
 func (m *Manager) deliver(ctx context.Context, r *run, d front.Delivery, turn string) error {
 	src, ok := r.a.Catalog.Source(d.Target)
 	if !ok {
 		return fmt.Errorf("unknown source %q", d.Target)
 	}
-	if err := m.mayGet(ctx, r, src.Channel); err != nil {
-		return err
-	}
 	m.mu.Lock()
 	g := m.gateways[src.Channel]
 	m.mu.Unlock()
+	if err := m.mayGet(ctx, r, src.Channel); err != nil {
+		// The assistants are rebuilt with the new account only later (a call
+		// puts that off), and until then the gateway has the old one: a call
+		// that goes on is with it, what is written goes to the web chat, and
+		// no new call is made.
+		if !errors.Is(err, errAccountChanged) {
+			return err
+		}
+		if !src.Live {
+			// A refused call's text comes here too, for its companion.
+			f, ok := g.(*Fallback)
+			if !ok {
+				return err
+			}
+			f.redirect(r.a.Operator.ID, d, turn, d.Text, nil)
+			return nil
+		}
+		if d.Kind == front.KindCall {
+			return err
+		}
+	}
 	if g == nil {
 		return fmt.Errorf("%w (%s)", errNoGateway, src.Channel)
 	}
@@ -595,18 +644,23 @@ func (m *Manager) deliver(ctx context.Context, r *run, d front.Delivery, turn st
 
 // mayGet says whether the operator r answered may still get it on channel, by
 // the stored setup: a change made meanwhile may have removed them, or given
-// them another account while the gateway still knows the old one.
+// them another account (errAccountChanged) while the gateway still knows the
+// old one. A setup that can't be read is no reason to lose the delivery.
 func (m *Manager) mayGet(ctx context.Context, r *run, channel string) error {
 	res, err := config.Get(ctx, m.cfg.DB.Read(), setup.KindOperator, r.a.Operator.ID)
+	if errors.Is(err, apperr.ErrNotFound) {
+		return fmt.Errorf("the operator's setup: %w", err)
+	}
 	var o persona.Operator
 	if err == nil {
 		err = json.Unmarshal(res.Doc, &o)
 	}
 	if err != nil {
-		return fmt.Errorf("the operator's setup: %w", err)
+		m.cfg.Log.Warn("live: read the operator's setup; delivering", "operator", r.a.Operator.ID, "err", err)
+		return nil
 	}
 	if channel == "telegram" && o.Telegram != r.a.Operator.Telegram {
-		return errors.New("the operator's Telegram account has changed")
+		return errAccountChanged
 	}
 	return nil
 }
@@ -666,6 +720,9 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 	m.dropFeeds()
 	m.mu.Unlock()
 	for _, r := range old {
+		r.turn.Lock()
+		r.gone = true
+		r.turn.Unlock()
 		m.closeRun(r)
 	}
 	d, err := setup.Load(ctx, m.cfg.DB)

@@ -16,8 +16,10 @@ setup, the Front, the brain and the hub, with deliveries routed to the gateways 
   all goes to the web chat ([When a channel has no gateway](#when-a-channel-has-no-gateway)).
 - Input from all gateways goes through the operator's assistant one turn at a time, as the Front requires.
 - A setup change rebuilds the live assistants when they are idle (no call in progress), like the playground's.
-  A reply to a message that was being answered is still delivered, unless the change removed the operator or (on
-  Telegram) gave them another account.
+  A reply to a message that was being answered is still delivered, unless the change removed the operator.
+- A call puts the rebuild off. Until it is done, for an operator whose Telegram account was changed, a call that
+  is already going on is finished, everything else meant for Telegram goes to the web chat, and no new call is
+  made. The same goes for a reply under way as the change is made.
 - An assistant that fails to start (Docker isn't up yet, say) is tried again until it does
   ([brain.md](brain.md), "When the assistant can't start").
 - Conversations are tracked as for the playground (`internal/conversation`), without the playground flag.
