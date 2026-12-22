@@ -65,10 +65,18 @@ A session is one headless Claude Code conversation (go-x `claude/headless`) with
   - `idle`: waits for wakes;
   - `waiting`: a question is open;
   - `done`;
-  - `failed`.
+  - `failed`: only sessions stored by earlier versions; a message on the thread reopens one.
 - **Holds:** a session holds subscriptions, watches, timers, workers and at most one open question. `finish`
   drops them all. A turn that ends with nothing held and no question open also ends the session, so a job
   can't be left open by mistake.
+
+**A start that fails** (Docker refuses, the process dies at once) is a failed turn: the session keeps what it
+holds, is rescued once, and then the operator is told the job stopped (below). The next wake starts it again,
+and gets the wakes no model saw (the last 20; none that the operator was already told did not get done).
+
+**A lost container.** When a start fails and the brain's container is gone (removed, or stopped), wisp starts a
+new one, once per lost container, and the start runs there. A conversation that did not survive it (no volume:
+`wisp chat`, the playground) is begun afresh.
 
 ### Stored state
 
@@ -218,7 +226,8 @@ operator it couldn't, it calls `stuck(problem, tried)`:
 
 **Rescue.** A job the operator asked for doesn't end in silence either. When its turn fails (an API error, a
 timeout), or ends without telling the operator anything and with nothing left to wait for, the advisor reads
-its record, and the session is woken (origin `rescue`) with the advice, once (`MaxRescue`). If it still says
+its record, and the session is woken (origin `rescue`) with the advice, once (`MaxRescue`). A process that did
+not start counts as a failed turn. If it still says
 nothing, the runtime notes the Front that the job stopped without a result, and why. The Front handles its own
 turns the same way ([front.md](front.md#the-turn-loop)).
 

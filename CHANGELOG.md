@@ -23,6 +23,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- A brain session whose process failed to start was dead for good: nobody was told, and later messages on its thread
+  were dropped. It is now rescued once, then the operator is told the job stopped, and a later message starts it
+  again. A brain container that was removed or has stopped is replaced without restarting wisp.
 - Checking an MCP server while the periodic check was finishing could crash wisp.
 - The processes wisp starts (the Front, dreams and the stock-line writer, stdio MCP servers, the Docker CLI, the
   workers' herdr core and terminals) no longer inherit `WISP_KEK_FILE` or `WISP_KEK`. A herdr core that an earlier

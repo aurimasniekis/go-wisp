@@ -36,12 +36,27 @@ type fakeEngine struct {
 	answers map[string]string
 	// errs fails the next brain turns, with no tools called.
 	errs int
+	// startErrs fails the next starts, every one when negative.
+	startErrs int
+	// onStart runs during the n-th start.
+	onStart func(n int)
 }
 
 func (f *fakeEngine) Start(ctx context.Context, spec StartSpec) (Conversation, error) {
 	f.mu.Lock()
 	f.starts = append(f.starts, spec)
+	fail := f.startErrs != 0
+	if f.startErrs > 0 {
+		f.startErrs--
+	}
+	n, hook := len(f.starts), f.onStart
 	f.mu.Unlock()
+	if hook != nil {
+		hook(n)
+	}
+	if fail {
+		return nil, errors.New("no such container")
+	}
 	clients := map[string]*mcp.ClientSession{}
 	for name, srv := range spec.Servers {
 		ct, st := mcp.NewInMemoryTransports()

@@ -187,7 +187,11 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	start := o.StartBrain
 	if start == nil {
 		start = func(ctx context.Context, d setup.Data, lookup Lookup) (brain.Engine, func() error, error) {
-			return startContainer(ctx, d, lookup, o.SecretCheck, o.Volume)
+			eng, stop, err := startContainer(ctx, d, lookup, o.SecretCheck, o.Volume)
+			if c, ok := eng.(*containerEngine); ok && o.Log != nil {
+				c.log = o.Log
+			}
+			return eng, stop, err
 		}
 	}
 	eng, stop, err := start(ctx, d, o.Lookup)
@@ -521,12 +525,15 @@ func startContainer(ctx context.Context, d setup.Data, lookup Lookup, check Secr
 	if volume != "" {
 		opts = append(opts, hostexec.WithVolume(volume+":/work"))
 	}
-	host, err := hostexec.StartContainer(ctx, hostexec.EngineDocker, st.Image, opts...)
+	eng, err := newContainerEngine(ctx, func(ctx context.Context) (*hostexec.Host, error) {
+		return hostexec.StartContainer(ctx, hostexec.EngineDocker, st.Image, opts...)
+	}, func(host *hostexec.Host) brain.Engine {
+		return brainclaude.New(brainclaude.Config{Host: host, WorkRoot: "/work", Auth: auth, Profile: servers, MaxTurns: st.MaxTurns})
+	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("brain container: %w", err)
 	}
-	eng := brainclaude.New(brainclaude.Config{Host: host, WorkRoot: "/work", Auth: auth, Profile: servers, MaxTurns: st.MaxTurns})
-	return eng, host.Close, nil
+	return eng, eng.Close, nil
 }
 
 // ContainerLabel marks the brain containers wisp starts; its value names the

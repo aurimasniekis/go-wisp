@@ -164,6 +164,9 @@ type session struct {
 	// inflight are the running turn's wakes, kept when the turn is cut so
 	// a restart gives them again.
 	inflight []Wake
+	// unseen are the wakes of turns whose start failed: no model saw them,
+	// so the next turn gets them again.
+	unseen []Wake
 	// stopped are the workers Close stopped, saved so the restored session
 	// hears of it.
 	stopped []string
@@ -791,10 +794,10 @@ func (s *Supervisor) enqueue(ss *session, w Wake, reason string) {
 		w.At = s.now()
 	}
 	w.Thread = ss.thread
-	if ss.state == StateDone && (w.Origin == OriginFront || w.Origin == OriginAPI) {
-		// A finished thread stays addressable: the operator following up,
-		// or an outside system delivering what the session waited for,
-		// reopens it.
+	if (ss.state == StateDone || ss.state == StateFailed) && (w.Origin == OriginFront || w.Origin == OriginAPI) {
+		// A finished or failed thread stays addressable: the operator
+		// following up, or an outside system delivering what the session
+		// waited for, reopens it.
 		ss.state, ss.finished, ss.autoFinished = StateIdle, false, false
 	}
 	wid := s.emit(ss, "brain.wake", w)
@@ -846,8 +849,8 @@ func (s *Supervisor) run(ss *session) {
 			s.wakeRun()
 			return
 		}
-		wakes := ss.queue
-		ss.queue = nil
+		wakes := append(ss.unseen, ss.queue...)
+		ss.unseen, ss.queue = nil, nil
 		ss.state = StateActive
 		for _, w := range wakes {
 			if w.Origin == OriginFront {
@@ -914,7 +917,7 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 		c, err := s.cfg.Engine.Start(ctx, spec)
 		startDur = time.Since(t0)
 		if err != nil {
-			s.fail(ss, ids, fmt.Errorf("start: %w", err))
+			s.startFailed(ss, wakes, ids, fmt.Errorf("start: %w", err))
 			return
 		}
 		conv = c
@@ -1027,14 +1030,36 @@ func (s *Supervisor) drop(ss *session) {
 	s.stopWorkers(ss)
 }
 
-func (s *Supervisor) fail(ss *session, caused []string, err error) {
+// maxUnseen bounds the wakes kept from turns that failed to start.
+const maxUnseen = 20
+
+// startFailed handles a turn whose process did not start: like a failed
+// turn, the session keeps what it holds and is rescued once, and the next
+// wake starts it again. The wakes are kept for that turn, as no model saw
+// them.
+func (s *Supervisor) startFailed(ss *session, wakes []Wake, caused []string, err error) {
+	ss.memRev = "" // the memory block went unread too
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ss.lastErr = err.Error()
-	ss.queue = nil
-	ss.state = StateFailed
-	s.drop(ss)
+	if s.closed {
+		ss.interrupted = true // saved as inflight, given again after a restart
+		return
+	}
+	for _, w := range wakes {
+		if w.Origin != OriginRescue { // its advice is about one failure
+			ss.unseen = append(ss.unseen, w)
+		}
+	}
+	ss.unseen = ss.unseen[max(len(ss.unseen)-maxUnseen, 0):]
 	s.emit(ss, "brain.problem", map[string]any{"error": err.Error()}, caused...)
+	owed := ss.owed
+	s.needsRescue(ss, "failed: "+err.Error())
+	if owed && ss.rescue == "" {
+		// The operator was told it didn't get done: a restart must not run
+		// it behind their back. They can ask again.
+		ss.unseen = nil
+	}
 }
 
 func errText(err error) string {
@@ -1116,7 +1141,7 @@ func (s *Supervisor) view(ss *session) SessionView {
 	if ss.interrupted {
 		v.Pending = slices.Clone(ss.inflight)
 	}
-	v.Pending = append(v.Pending, ss.queue...)
+	v.Pending = append(append(v.Pending, ss.unseen...), ss.queue...)
 	if len(v.Workers) == 0 && len(ss.stopped) > 0 {
 		v.Workers = slices.Clone(ss.stopped)
 	}

@@ -126,9 +126,32 @@ func (e *Engine) Start(ctx context.Context, spec brain.StartSpec) (brain.Convers
 		for _, b := range bridges {
 			_ = b.Close()
 		}
+		// The conversation is gone (a new container without the old one's
+		// volume): every later start would fail too, so begin a new one.
+		if spec.Resume != "" && resumeLost(err) {
+			e.cfg.Log.Warn("claude: the conversation to resume is gone, starting a new one", "thread", spec.Thread, "err", err)
+			spec.Resume = ""
+			return e.Start(ctx, spec)
+		}
 		return nil, fmt.Errorf("claude: start: %w", err)
 	}
 	return &Conv{s: s, bridges: bridges}, nil
+}
+
+// resumeLost reports whether err says there is no conversation to resume.
+// claude says so on standard error (headless.ErrResumeFailed), or in an
+// error result, which headless does not classify.
+func resumeLost(err error) bool {
+	return errors.Is(err, headless.ErrResumeFailed) || strings.Contains(strings.ToLower(err.Error()), "no conversation found")
+}
+
+// killed names the likely cause of exit status 137, SIGKILL: the kernel
+// ending a process that reached the container's memory limit.
+func killed(err error) error {
+	if ee, ok := errors.AsType[*headless.ExitError](err); ok && ee.Code == 137 {
+		return fmt.Errorf("%w (killed; a likely cause is the brain's memory limit, --brain-memory)", err)
+	}
+	return err
 }
 
 // prepare renders the session's profile, writes its files and returns how to
@@ -201,14 +224,14 @@ func (c *Conv) Turn(ctx context.Context, text string) (brain.TurnResult, error) 
 	t0 := time.Now()
 	var res brain.TurnResult
 	if _, err := c.s.SendText(ctx, text); err != nil {
-		return res, fmt.Errorf("claude: send: %w", err)
+		return res, fmt.Errorf("claude: send: %w", killed(err))
 	}
 	calls := map[string]int{}
 	var texts []string
 	for m, err := range c.s.Turn(ctx) {
 		if err != nil {
 			res.Duration = time.Since(t0)
-			return res, fmt.Errorf("claude: turn: %w", err)
+			return res, fmt.Errorf("claude: turn: %w", killed(err))
 		}
 		switch m := m.(type) {
 		case *headless.SystemInit:
