@@ -1,6 +1,6 @@
 import { Accordion, Badge, Button, Card, Code, Group, Select, Stack, Tabs, Text, TextInput, Title } from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { api, check, unwrap } from '@/api/client'
 import { useResources } from '@/api/queries'
 import { JsonEditor, parseDoc } from '@/components/JsonEditor'
@@ -37,9 +37,7 @@ export function StatusControls({ info, busy, setBusy, dispatch }: { info: PgInfo
   const error = parsed.error ?? (bad ? `${bad[0]}: values are strings` : computedHere ? `${computedHere} is computed; it cannot be set here` : undefined)
   const dirty = !error && JSON.stringify(parsed.doc) !== JSON.stringify(info.status)
   const qc = useQueryClient()
-  const applyKey = [useId()]
   const apply = useMutation({
-    mutationKey: applyKey,
     mutationFn: async (clean: Record<string, string>) => {
       setBusy(true)
       return unwrap(await api.POST('/playground/{operator}/status', { params: { path: { operator: info.operator } }, body: { status: clean } }))
@@ -61,7 +59,7 @@ export function StatusControls({ info, busy, setBusy, dispatch }: { info: PgInfo
           </>
         )}
         <Text size="xs" c="dimmed">Set directly</Text>
-        <SaveLock save={apply} mutationKey={applyKey} gap={6}>
+        <SaveLock save={apply} gap={6}>
           <JsonEditor aria-label="Status" minRows={3} maxRows={14} value={text} onChange={setText} error={text.trim() ? error : undefined} />
         </SaveLock>
         <ProblemAlert error={apply.error} />
@@ -110,15 +108,11 @@ export function WorldControls({ info }: { info: PgInfo }) {
     void qc.invalidateQueries({ queryKey: ['playground'] })
   }
   const parsed = parseDoc(data)
-  const eventKey = [useId()]
   const event = useMutation({
-    mutationKey: eventKey,
     mutationFn: async (body: { subject: string; data: typeof parsed.doc }) => check(await api.POST('/playground/{operator}/event', { params: { path: { operator: op } }, body })),
     onSuccess: done('Event sent'),
   })
-  const stateKey = [useId()]
   const state = useMutation({
-    mutationKey: stateKey,
     mutationFn: async (body: { name: string; value: ReturnType<typeof typed> }) => check(await api.POST('/playground/{operator}/state', { params: { path: { operator: op } }, body })),
     onSuccess: done('State changed'),
   })
@@ -133,7 +127,7 @@ export function WorldControls({ info }: { info: PgInfo }) {
         </Tabs.List>
         <Tabs.Panel value="state">
           <Stack gap={6}>
-            <SaveLock save={state} mutationKey={stateKey} gap={6}>
+            <SaveLock save={state} gap={6}>
               <TextInput label="Name" placeholder="car.driving" className="mono" value={name} onChange={(e) => setName(e.currentTarget.value)} />
               <TextInput label="Value" description="JSON (true, 12, &quot;x&quot;) or text" className="mono" value={value} onChange={(e) => setValue(e.currentTarget.value)} />
             </SaveLock>
@@ -146,7 +140,7 @@ export function WorldControls({ info }: { info: PgInfo }) {
         </Tabs.Panel>
         <Tabs.Panel value="event">
           <Stack gap={6}>
-            <SaveLock save={event} mutationKey={eventKey} gap={6}>
+            <SaveLock save={event} gap={6}>
               <TextInput label="Subject" placeholder="evt.home.door.opened" className="mono" value={subject} onChange={(e) => setSubject(e.currentTarget.value)} />
               <JsonEditor label="Data" minRows={3} maxRows={8} value={data} onChange={setData} />
             </SaveLock>
@@ -175,9 +169,7 @@ export function BrainControls({ info }: { info: PgInfo }) {
     notifyOk(what)
     void qc.invalidateQueries({ queryKey: ['playground', op, 'sessions'] })
   }
-  const wakeKey = [useId()]
   const wakeM = useMutation({
-    mutationKey: wakeKey,
     mutationFn: async (body: { thread?: string; text: string }) => check(await api.POST('/playground/{operator}/brain/wake', { params: { path: { operator: op } }, body })),
     onSuccess: () => { setWake(''); done('Wake sent')() },
   })
@@ -195,7 +187,7 @@ export function BrainControls({ info }: { info: PgInfo }) {
       <Title order={6} mb="xs">Brain</Title>
       <Text size="xs" c="dimmed" mb="xs">Wake a session as an outside system would.</Text>
       <Stack gap={6}>
-        <SaveLock save={wakeM} mutationKey={wakeKey} gap={6}>
+        <SaveLock save={wakeM} gap={6}>
           <Select label="Session" placeholder="A new session (if a routine takes it)" clearable value={thread} onChange={setThread}
           data={(sessions.data ?? []).map((s) => ({ value: s.thread, label: `${s.purpose.slice(0, 50)} (${shortId(s.thread, 6)})` }))} />
           <TextInput label="Text" value={wake} onChange={(e) => setWake(e.currentTarget.value)} placeholder="What the outside system says" />

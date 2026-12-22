@@ -24,6 +24,7 @@ export function IdentitiesCard() {
   const link = useMutation({ mutationFn: (provider: string) => withStepUp(() => auth.link(provider, '/account?linked=1')) })
   const unlink = useMutation({
     mutationFn: (id: string) => withStepUp(() => auth.unlink(id)),
+    onError: () => setUnlinking(null), // the card shows why
     onSuccess: () => {
       notifyOk('Unlinked')
       setUnlinking(null)

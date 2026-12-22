@@ -2,7 +2,7 @@ import { ActionIcon, Alert, Badge, Button, Card, Group, NumberInput, Select, Sim
 import { IconMicrophone, IconSparkles, IconTrash, IconVolume } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, Link } from '@tanstack/react-router'
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { api, check, unwrap, type Schemas } from '@/api/client'
 import { AudioClip } from '@/components/AudioClip'
 import { ConfirmModal } from '@/components/ConfirmModal'
@@ -67,9 +67,7 @@ function Voice() {
   const set = (patch: Partial<LineFilter>) => setFilter((f) => ({ ...f, ...patch }))
   const [text, setText] = useState('')
   const [said, setSaid] = useState<{ audio: string; cached: boolean; text: string } | null>(null)
-  const speakKey = [useId()]
   const speak = useMutation({
-    mutationKey: speakKey,
     mutationFn: async (line: string) => unwrap(await api.POST('/voice/speak', { body: { text: line } })),
     onSuccess: (r, line) => {
       setSaid({ audio: r.audio, cached: r.cached, text: line })
@@ -155,7 +153,7 @@ function Voice() {
           <StockLines all={all.data ?? []} categories={cats.data ?? []} onPick={(c) => set({ category: c })} />
           <Card p="sm">
             <Text fw={600} size="sm" mb="xs">Try a line</Text>
-            <SaveLock save={speak} mutationKey={speakKey}>
+            <SaveLock save={speak}>
               <Group align="flex-end">
                 <Textarea style={{ flex: 1 }} autosize minRows={1} maxRows={4} value={text} onChange={(e) => setText(e.currentTarget.value)}
                   placeholder="[laughs] The build is green." aria-label="Line to speak" />

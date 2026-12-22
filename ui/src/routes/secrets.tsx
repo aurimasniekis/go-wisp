@@ -2,7 +2,7 @@ import { ActionIcon, Alert, Badge, Button, CloseButton, FileButton, Group, Loade
 import { IconFileUpload, IconKey, IconLock, IconPencil, IconPlus, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { api, check, ifMatch, unwrap, type Secret } from '@/api/client'
 import { keys } from '@/api/keys'
 import { useSecrets, useSystem } from '@/api/queries'
@@ -11,7 +11,7 @@ import { DataTable, type ColumnDef } from '@/components/DataTable'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
 import { ProblemAlert } from '@/components/ProblemAlert'
-import { SaveLock, useDropWaiting } from '@/components/SaveLock'
+import { SaveLock } from '@/components/SaveLock'
 import { fmtAgo, fmtDateTime } from '@/lib/format'
 import { notifyOk } from '@/lib/notify'
 
@@ -118,12 +118,7 @@ function SecretDialog({ dialog, onClose }: { dialog: Exclude<Dialog, { mode: 'de
   const nameError = name && !SECRET_NAME.test(name) ? 'An environment variable name: letters, digits and _' : undefined
 
   // The form is passed with the submit: mutationFn is replaced only in an effect, after a file's value shows.
-  const saveKey = [useId()]
-  const dropWaiting = useDropWaiting(saveKey)
   const save = useMutation({
-    mutationKey: saveKey,
-    // The variables hold the value, so the mutation cache drops them soon after the dialog is gone (the default is 5 minutes).
-    gcTime: 1_000,
     mutationFn: async ({ name, description, value }: { name: string; description: string; value: string }) => {
       const res = await api.PUT('/secrets/{name}', {
         params: { path: { name }, header: editing ? { 'If-Match': ifMatch(editing.revision) } : {} },
@@ -137,9 +132,10 @@ function SecretDialog({ dialog, onClose }: { dialog: Exclude<Dialog, { mode: 'de
       notifyOk(editing ? (value ? `Rotated ${s.name} to v${s.version}` : `Saved ${s.name}`) : `Created ${s.name}`)
       void qc.invalidateQueries({ queryKey: keys.secrets })
     },
+    // The cache keeps the variables as long as the dialog is shown: the value leaves them with the answer.
+    onSettled: (_data, _error, form) => { form.value = '' },
   })
   const close = () => {
-    dropWaiting()
     forget()
     onClose()
   }
@@ -149,7 +145,7 @@ function SecretDialog({ dialog, onClose }: { dialog: Exclude<Dialog, { mode: 'de
     <Modal opened={dialog !== null} onClose={close} title={editing ? <>Secret <Text span className="mono" fw={600}>{editing.name}</Text></> : 'New secret'}>
       <form onSubmit={(e) => { e.preventDefault(); if (ok) save.mutate({ name, description, value }, { onSuccess: onClose }) }}>
         <Stack gap="sm">
-          <SaveLock save={save} mutationKey={saveKey}>
+          <SaveLock save={save}>
             {!editing && (
               <TextInput label="Name" required className="mono" value={name} error={nameError} autoFocus autoComplete="off"
                 description="Refer to it as ${NAME} in an MCP server's definition." onChange={(e) => setName(e.currentTarget.value)} />

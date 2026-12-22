@@ -49,6 +49,17 @@ afterEach(() => {
 
 describe('playground', () => {
   it('clears only what was sent, keeping what was typed meanwhile', async () => {
+    renderAt('/playground')
+    const chat = await screen.findByRole('region', { name: 'Source web_chat' })
+    const message = within(chat).getByLabelText('Message on web_chat')
+    fireEvent.change(message, { target: { value: 'hello' } })
+    fireEvent.click(within(chat).getByRole('button', { name: 'Send on web_chat' }))
+    fireEvent.change(message, { target: { value: 'hello again' } })
+    expect(await within(chat).findByText('You said: hello')).toBeInTheDocument()
+    expect(message).toHaveValue('again')
+  })
+
+  it('keeps the unsent text offline and sends nothing later', async () => {
     onTestFinished(() => onlineManager.setOnline(true))
     renderAt('/playground')
     const chat = await screen.findByRole('region', { name: 'Source web_chat' })
@@ -56,10 +67,10 @@ describe('playground', () => {
     act(() => onlineManager.setOnline(false))
     fireEvent.change(message, { target: { value: 'hello' } })
     fireEvent.click(within(chat).getByRole('button', { name: 'Send on web_chat' }))
-    fireEvent.change(message, { target: { value: 'hello again' } })
-    act(() => onlineManager.setOnline(true))
-    expect(await within(chat).findByText('You said: hello')).toBeInTheDocument()
-    expect(message).toHaveValue('again')
+    expect(await within(chat).findByText(/You are offline: nothing was sent/)).toBeInTheDocument()
+    await act(async () => onlineManager.setOnline(true))
+    expect(message).toHaveValue('hello')
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([])
   })
 
   it('shows one source at a time, warns about real calls, sends and follows the stream', async () => {

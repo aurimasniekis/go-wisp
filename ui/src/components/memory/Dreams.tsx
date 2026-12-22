@@ -1,7 +1,7 @@
 import { Badge, Button, Card, Code, Collapse, Grid, Group, Skeleton, Stack, Table, Text, Textarea, Title, UnstyledButton } from '@mantine/core'
 import { IconCheck, IconChevronDown, IconChevronRight, IconMessage, IconX } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { api, unwrap, type Schemas } from '@/api/client'
 import { AnchorLink } from '@/components/AnchorLink'
 import { CodeView } from '@/components/CodeView'
@@ -75,9 +75,7 @@ function DreamDetail({ operator, id }: { operator: string; id: string }) {
     queryKey: dreamKey(operator, id),
     queryFn: async ({ signal }) => unwrap(await api.GET('/memory/{operator}/dreams/{id}', { params: { path: { operator, id } }, signal })),
   })
-  const reviewKey = [useId()]
   const review = useMutation({
-    mutationKey: reviewKey,
     mutationFn: async ({ verdict, text }: { verdict: 'accept' | 'reject' | 'comment'; text?: string }) =>
       unwrap(await api.POST('/memory/{operator}/dreams/{id}/{verdict}', { params: { path: { operator, id, verdict } }, body: { text } })),
     onSuccess: () => setText(''),
@@ -109,7 +107,7 @@ function DreamDetail({ operator, id }: { operator: string; id: string }) {
                 ? 'Some changes were refused, so this dream waits for you: accept to merge the changes below, or reject it. What you write is read by later dreams.'
                 : 'This dream waits for review: accept to merge the changes below, or reject it. What you write is read by later dreams.'}
             </Text>
-            <SaveLock save={review} mutationKey={reviewKey} gap="xs">
+            <SaveLock save={review} gap="xs">
               <Textarea placeholder="Optional: why, or what to do differently next time" value={text} onChange={(e) => setText(e.currentTarget.value)} autosize minRows={2} />
               <Group gap="xs">
                 <Button size="xs" color="teal" leftSection={<IconCheck size={14} />} loading={review.isPending && review.variables?.verdict === 'accept'}

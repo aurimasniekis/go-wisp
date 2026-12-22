@@ -2,7 +2,7 @@ import { Accordion, Badge, Box, Button, Card, Grid, Group, SegmentedControl, Sel
 import { IconAlertTriangle, IconCalendarClock, IconEye, IconMessages } from '@tabler/icons-react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useId, useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { api, check, unwrap, type Schemas } from '@/api/client'
 import { useLiveBrains, useMe } from '@/api/queries'
 import { AnchorLink } from '@/components/AnchorLink'
@@ -372,9 +372,7 @@ function Wake({ brain }: { brain: Schemas['LiveBrain'] }) {
   const qc = useQueryClient()
   const [thread, setThread] = useState<string | null>(null)
   const [text, setText] = useState('')
-  const wakeKey = [useId()]
   const wake = useMutation({
-    mutationKey: wakeKey,
     mutationFn: async (body: { operator: string; thread?: string; text: string }) => check(await api.POST('/brain/wake', { body })),
     onSuccess: () => {
       notifyOk('Wake sent')
@@ -384,7 +382,7 @@ function Wake({ brain }: { brain: Schemas['LiveBrain'] }) {
   })
   return (
     <form onSubmit={(e) => { e.preventDefault(); wake.mutate({ operator: brain.operator, thread: thread ?? undefined, text }) }}>
-      <SaveLock save={wake} mutationKey={wakeKey}>
+      <SaveLock save={wake}>
         <Group align="flex-end" gap="xs">
           <Select label="Wake" placeholder="A new session (if a routine takes it)" clearable value={thread} onChange={setThread} w={260}
             data={brain.sessions.map((s) => ({ value: s.thread, label: `${s.purpose.slice(0, 40)} (${shortId(s.thread, 6)})` }))} />

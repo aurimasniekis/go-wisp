@@ -103,13 +103,13 @@ export function SourcePane({ operator, source, summary, style, lines, live, busy
     end.current?.scrollIntoView?.({ block: 'nearest' })
   }, [lines.length])
 
-  // The files are passed with the click: mutationFn is replaced only in an effect, after the send button shows.
+  // Files and confidence are passed with the click: mutationFn is replaced only in an effect, after the send button shows.
   const send = useMutation({
-    mutationFn: async ({ text: t, sent }: { text: string; typed: string; sent: Attachment[]; chips: string[] }) => {
+    mutationFn: async ({ text: t, sent, sttConf }: { text: string; typed: string; sttConf?: number; sent: Attachment[]; chips: string[] }) => {
       await ensure()
-      dispatch({ type: 'sent', source, text: t, sttConf: speech ? conf : undefined, at: new Date().toISOString(), key: `m${Date.now()}`, files: sent.length ? sent : undefined })
+      dispatch({ type: 'sent', source, text: t, sttConf, at: new Date().toISOString(), key: `m${Date.now()}`, files: sent.length ? sent : undefined })
       setBusy(true)
-      return unwrap(await api.POST('/playground/{operator}/send', { params: { path: { operator } }, body: { source, text: t, stt_conf: speech ? conf : undefined, files: sent.length ? sent.map((a) => a.id) : undefined } }))
+      return unwrap(await api.POST('/playground/{operator}/send', { params: { path: { operator } }, body: { source, text: t, stt_conf: sttConf, files: sent.length ? sent.map((a) => a.id) : undefined } }))
     },
     onSuccess: (ev, m) => {
       setText((t) => unsent(t, m.typed))
@@ -131,7 +131,7 @@ export function SourcePane({ operator, source, summary, style, lines, live, busy
     onSettled: () => setBusy(false),
   })
   const canSend = (!!text.trim() || files.ids.length > 0) && !files.uploading && !busy && (style !== 'call' || live)
-  const submit = () => canSend && send.mutate({ text: text.trim(), typed: text, sent: files.items.flatMap((p) => (p.att ? [p.att] : [])), chips: files.items.filter((p) => p.att).map((p) => p.key) })
+  const submit = () => canSend && send.mutate({ text: text.trim(), typed: text, sttConf: speech ? conf : undefined, sent: files.items.flatMap((p) => (p.att ? [p.att] : [])), chips: files.items.filter((p) => p.att).map((p) => p.key) })
 
   return (
     <Card p="sm" className={`${classes.pane} ${classes[style] ?? ''} ${drop.over ? filesClasses.drop : ''}`} aria-label={`Source ${source}`} component="section" {...drop.props}>

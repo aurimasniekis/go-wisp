@@ -2,7 +2,7 @@ import { Alert, Badge, Button, Card, Group, Select, Skeleton, Stack, Text, Texta
 import { IconArrowBackUp, IconDeviceFloppy, IconFilePlus, IconRefresh, IconSend, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { api, check, ifMatch, unwrap, type Prompt, type PromptVersion } from '@/api/client'
 import { keys } from '@/api/keys'
 import { usePrompt, usePromptDiff } from '@/api/queries'
@@ -70,9 +70,7 @@ function DraftCard({ prompt }: { prompt: Prompt }) {
     mutationFn: async () => unwrap(await api.PUT('/prompts/{id}/draft', { params: { path: { id } }, body: { body: prompt.latest?.body ?? '', notes: '' } })),
     onSuccess: () => void invalidate(),
   })
-  const saveKey = [useId()]
   const save = useMutation({
-    mutationKey: saveKey,
     mutationFn: async ({ revision, ...draft }: { revision: number; body: string; notes: string }) =>
       unwrap(await api.PUT('/prompts/{id}/draft', { params: { path: { id }, header: { 'If-Match': ifMatch(revision) } }, body: draft })),
     onSuccess: (v) => {
@@ -134,7 +132,7 @@ function DraftCard({ prompt }: { prompt: Prompt }) {
             </Tooltip>
           </Group>
         </Group>
-        <SaveLock save={save} mutationKey={saveKey}>
+        <SaveLock save={save}>
           {stale && (
             <Alert color="time" title="The draft was saved elsewhere" icon={<IconRefresh size={16} />}>
               <Group justify="space-between" gap="xs">

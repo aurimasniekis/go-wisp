@@ -2,7 +2,7 @@ import { ActionIcon, Badge, Button, Checkbox, Divider, Drawer, Group, Modal, Mul
 import { IconPlus, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { api, check, unwrap, type Schemas } from '@/api/client'
 import { useMe } from '@/api/queries'
 import { ConfirmModal } from '@/components/ConfirmModal'
@@ -10,7 +10,7 @@ import { DataTable, type ColumnDef } from '@/components/DataTable'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
 import { ProblemAlert } from '@/components/ProblemAlert'
-import { SaveLock, useDropWaiting } from '@/components/SaveLock'
+import { SaveLock } from '@/components/SaveLock'
 import { fmtAgo, fmtDateTime } from '@/lib/format'
 import { notifyOk } from '@/lib/notify'
 import { withStepUp } from '@/lib/stepUp'
@@ -84,23 +84,17 @@ function NewAccount({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
   const [ssoOnly, setSsoOnly] = useState(false)
-  const createKey = [useId()]
-  const dropWaiting = useDropWaiting(createKey)
   const create = useMutation({
-    mutationKey: createKey,
-    gcTime: 1_000, // the variables hold the password
     mutationFn: (body: Schemas['CreateInBody']) => withStepUp(async () => unwrap(await api.POST('/accounts', { body }))),
+    // The cache keeps the variables as long as the form is shown: the password leaves them with the answer.
+    onSettled: (_data, _error, body) => { body.password = '' },
     onSuccess: (a) => {
       notifyOk(`Added ${a.username}`)
       void qc.invalidateQueries({ queryKey: accountsKey })
     },
   })
-  const close = () => {
-    dropWaiting()
-    onClose()
-  }
   return (
-    <Modal opened onClose={close} title="New account" centered>
+    <Modal opened onClose={onClose} title="New account" centered>
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -108,7 +102,7 @@ function NewAccount({ onClose }: { onClose: () => void }) {
         }}
       >
         <Stack gap="sm">
-          <SaveLock save={create} mutationKey={createKey}>
+          <SaveLock save={create}>
             <TextInput label="User name" description="Lower case letters, digits, dots, dashes and underscores" value={username}
               onChange={(e) => setUsername(e.currentTarget.value)} data-autofocus required />
             <TextInput label="Display name" value={name} onChange={(e) => setName(e.currentTarget.value)} />
@@ -120,7 +114,7 @@ function NewAccount({ onClose }: { onClose: () => void }) {
           </SaveLock>
           <ProblemAlert error={create.error} />
           <Group justify="flex-end" gap="xs">
-            <Button variant="default" onClick={close}>Cancel</Button>
+            <Button variant="default" onClick={onClose}>Cancel</Button>
             <Button type="submit" loading={create.isPending} disabled={!username.trim() || (!ssoOnly && password.length < MIN_PASSWORD)}>Add account</Button>
           </Group>
         </Stack>
@@ -143,17 +137,13 @@ function AccountDetail({ id, onDeleted }: { id: string; onDeleted: () => void })
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState<'reset' | 'delete' | null>(null)
 
-  const renameKey = [useId()]
-  const passwordKey = [useId()]
   const rename = useMutation({
-    mutationKey: renameKey,
     mutationFn: async (display_name: string) => unwrap(await api.PATCH('/accounts/{id}', { params: { path: { id } }, body: { display_name } })),
     onSuccess: () => { notifyOk('Saved'); setName(null); void refresh() },
   })
   const setPw = useMutation({
-    mutationKey: passwordKey,
-    gcTime: 1_000, // the variables hold the password
-    mutationFn: (password: string) => withStepUp(async () => check(await api.POST('/accounts/{id}/password', { params: { path: { id } }, body: { password } }))),
+    mutationFn: (body: { password: string }) => withStepUp(async () => check(await api.POST('/accounts/{id}/password', { params: { path: { id } }, body }))),
+    onSettled: (_data, _error, body) => { body.password = '' },
     onSuccess: () => { notifyOk('Password set; their sessions ended'); setPassword(''); void refresh() },
   })
   const reset = useMutation({
@@ -189,7 +179,7 @@ function AccountDetail({ id, onDeleted }: { id: string; onDeleted: () => void })
           rename.mutate(shown.trim())
         }}
       >
-        <SaveLock save={rename} mutationKey={renameKey}>
+        <SaveLock save={rename}>
           <Group align="flex-end" gap="xs">
             <TextInput label="Display name" value={shown} onChange={(e) => setName(e.currentTarget.value)} style={{ flex: 1 }} />
             <Button type="submit" variant="default" loading={rename.isPending} disabled={name === null || name === a.display_name}>Save</Button>
@@ -208,10 +198,10 @@ function AccountDetail({ id, onDeleted }: { id: string; onDeleted: () => void })
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            setPw.mutate(password)
+            setPw.mutate({ password })
           }}
         >
-          <SaveLock save={setPw} mutationKey={passwordKey}>
+          <SaveLock save={setPw}>
             <Group align="flex-end" gap="xs">
               <PasswordInput label={a.has_password ? 'New password' : 'Set a password'} description={`At least ${MIN_PASSWORD} characters; ends their sessions`}
                 autoComplete="new-password" value={password} onChange={(e) => setPassword(e.currentTarget.value)} style={{ flex: 1 }} />
@@ -283,9 +273,7 @@ function AccessEditor({ account, onSaved }: { account: Schemas['AccountsAccount'
     queryKey: ['config', 'operator'],
     queryFn: async ({ signal }) => unwrap(await api.GET('/config/{kind}', { params: { path: { kind: 'operator' } }, signal })).items,
   })
-  const saveKey = [useId()]
   const save = useMutation({
-    mutationKey: saveKey,
     mutationFn: (body: { role: 'admin' | 'operator'; operators: string[] }) =>
       withStepUp(async () => unwrap(await api.PUT('/accounts/{id}/access', { params: { path: { id: account.id } }, body }))),
     onSuccess: () => { notifyOk('Access saved'); onSaved() },
@@ -293,7 +281,7 @@ function AccessEditor({ account, onSaved }: { account: Schemas['AccountsAccount'
   const changed = role !== account.role || (role === 'operator' && [...ops].sort().join() !== [...account.operators].sort().join())
   return (
     <Stack gap="xs">
-      <SaveLock save={save} mutationKey={saveKey}>
+      <SaveLock save={save}>
         <SegmentedControl value={role} onChange={setRole} data={[{ value: 'admin', label: 'Admin' }, { value: 'operator', label: 'Operator' }]} />
         <Text size="xs" c="dimmed">
           {role === 'admin'

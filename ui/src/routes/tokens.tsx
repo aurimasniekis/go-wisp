@@ -2,17 +2,18 @@ import { ActionIcon, Alert, Button, Checkbox, Code, CopyButton, Group, Modal, Ra
 import { IconCheck, IconCopy, IconPlus, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { auth, type IssuedToken, type Permission, type TokenInfo } from '@/api/auth'
 import { ConfirmModal } from '@/components/ConfirmModal'
 import { DataTable, type ColumnDef } from '@/components/DataTable'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
 import { ProblemAlert } from '@/components/ProblemAlert'
-import { SaveLock, useDropWaiting } from '@/components/SaveLock'
+import { SaveLock } from '@/components/SaveLock'
 import { fmtAgo, fmtDateTime } from '@/lib/format'
-import { notifyOk } from '@/lib/notify'
+import { notifyLost, notifyOk } from '@/lib/notify'
 import { withStepUp } from '@/lib/stepUp'
+import { useGone } from '@/lib/useGone'
 
 export const Route = createFileRoute('/tokens')({ component: Tokens })
 
@@ -69,6 +70,7 @@ function Tokens() {
   const [creating, setCreating] = useState(false)
   const [issued, setIssued] = useState<IssuedToken | null>(null)
   const [revoking, setRevoking] = useState<TokenInfo | null>(null)
+  const gone = useGone()
   const revoke = useMutation({
     mutationFn: (t: TokenInfo) => auth.revokeToken(t.id),
     onSuccess: (_, t) => {
@@ -107,7 +109,8 @@ function Tokens() {
         <NewToken
           onClose={() => setCreating(false)}
           onIssued={(t) => {
-            setIssued(t)
+            if (gone.current) notifyLost(`Token ${t.name} was created but its value was not shown: revoke it and create another.`)
+            else setIssued(t)
             void qc.invalidateQueries({ queryKey: tokensKey })
           }}
         />
@@ -151,22 +154,15 @@ function NewToken({ onClose, onIssued }: { onClose: () => void; onIssued: (t: Is
       level === 'write' ? [{ object: area, action: 'read' }, { object: area, action: 'write' }] : level === 'read' ? [{ object: area, action: 'read' }] : [],
     )
   }
-  const issueKey = [useId()]
-  const dropWaiting = useDropWaiting(issueKey)
   const issue = useMutation({
-    mutationKey: issueKey,
     gcTime: 1_000, // the answer holds the token
     mutationFn: (body: Parameters<typeof auth.issueToken>[0]) => withStepUp(() => auth.issueToken(body)),
     // Also after the dialog is gone: the token is shown only now.
     onSuccess: onIssued,
   })
-  const close = () => {
-    dropWaiting()
-    onClose()
-  }
   const empty = scope === 'pick' && !Object.values(picked).some(Boolean)
   return (
-    <Modal opened onClose={close} title="New API token" centered size="lg">
+    <Modal opened onClose={onClose} title="New API token" centered size="lg">
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -174,7 +170,7 @@ function NewToken({ onClose, onIssued }: { onClose: () => void; onIssued: (t: Is
         }}
       >
         <Stack gap="sm">
-          <SaveLock save={issue} mutationKey={issueKey}>
+          <SaveLock save={issue}>
             <TextInput label="Name" description="What uses it, such as terraform or a script's name" value={name} onChange={(e) => setName(e.currentTarget.value)} data-autofocus required />
             <Radio.Group label="Scope" value={scope} onChange={(v) => setScope(v as Scope)}>
               <Stack gap={6} mt={4}>
@@ -206,7 +202,7 @@ function NewToken({ onClose, onIssued }: { onClose: () => void; onIssued: (t: Is
           </SaveLock>
           <ProblemAlert error={issue.error} />
           <Group justify="flex-end" gap="xs">
-            <Button variant="default" onClick={close}>Cancel</Button>
+            <Button variant="default" onClick={onClose}>Cancel</Button>
             <Button type="submit" loading={issue.isPending} disabled={!name.trim() || empty}>Create token</Button>
           </Group>
         </Stack>

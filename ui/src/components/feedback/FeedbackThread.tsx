@@ -1,10 +1,10 @@
 import { Badge, Button, Card, Group, Menu, Modal, Stack, Text, Textarea, Tooltip } from '@mantine/core'
 import { IconChevronDown, IconMessageReply, IconThumbDown, IconThumbUp } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useId, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { api, ifMatch, unwrap, type Feedback, type FeedbackState, type Thread } from '@/api/client'
 import { ProblemAlert } from '@/components/ProblemAlert'
-import { SaveLock, useDropWaiting } from '@/components/SaveLock'
+import { SaveLock } from '@/components/SaveLock'
 import { needsNote, nextStates, STATE_COLOR, STATE_LABEL } from '@/lib/feedback'
 import { fmtAgo, fmtDateTime } from '@/lib/format'
 import { notifyOk } from '@/lib/notify'
@@ -42,10 +42,7 @@ export function FeedbackThread({ thread, context }: { thread: Thread; context?: 
     void qc.invalidateQueries({ queryKey: ['conversations'] })
   }
 
-  const moveKey = [useId()]
-  const dropMove = useDropWaiting(moveKey)
   const move = useMutation({
-    mutationKey: moveKey,
     mutationFn: async ({ revision, ...to }: { revision: number; state: FeedbackState; resolution?: string }) =>
       unwrap(await api.PATCH('/feedback/{id}', { params: { path: { id: thread.id }, header: { 'If-Match': ifMatch(revision) } }, body: to })),
     onSuccess: (f) => {
@@ -55,10 +52,7 @@ export function FeedbackThread({ thread, context }: { thread: Thread; context?: 
       refresh()
     },
   })
-  const answerKey = [useId()]
-  const dropAnswer = useDropWaiting(answerKey)
   const answer = useMutation({
-    mutationKey: answerKey,
     mutationFn: async (body: string) => unwrap(await api.POST('/feedback', { body: { conversation: thread.conversation, parent: thread.id, body } })),
     onSuccess: () => {
       setReply('')
@@ -72,10 +66,7 @@ export function FeedbackThread({ thread, context }: { thread: Thread; context?: 
       setMoving(s)
     } else move.mutate({ revision: thread.revision, state: s })
   }
-  const closeMove = () => {
-    dropMove()
-    setMoving(null)
-  }
+  const closeMove = () => setMoving(null)
 
   return (
     <Card p="sm" withBorder>
@@ -109,12 +100,12 @@ export function FeedbackThread({ thread, context }: { thread: Thread; context?: 
         {replying ? (
           <form onSubmit={(e) => { e.preventDefault(); if (reply.trim()) answer.mutate(reply.trim()) }}>
             <Stack gap="xs">
-              <SaveLock save={answer} mutationKey={answerKey}>
+              <SaveLock save={answer}>
                 <Textarea aria-label="Reply" placeholder="Reply…" autosize minRows={2} autoFocus value={reply} onChange={(e) => setReply(e.currentTarget.value)} />
               </SaveLock>
               <ProblemAlert error={answer.error} />
               <Group gap="xs" justify="flex-end">
-                <Button variant="default" onClick={() => { dropAnswer(); setReplying(false) }}>Cancel</Button>
+                <Button variant="default" onClick={() => setReplying(false)}>Cancel</Button>
                 <Button type="submit" disabled={!reply.trim()} loading={answer.isPending}>Reply</Button>
               </Group>
             </Stack>
@@ -126,7 +117,7 @@ export function FeedbackThread({ thread, context }: { thread: Thread; context?: 
       <Modal opened={moving !== null} onClose={closeMove} title={moving === 'resolved' ? 'Resolve' : "Won't fix"}>
         <form onSubmit={(e) => { e.preventDefault(); if (moving) move.mutate({ revision: thread.revision, state: moving, resolution: note.trim() }) }}>
           <Stack gap="sm">
-            <SaveLock save={move} mutationKey={moveKey}>
+            <SaveLock save={move}>
               <Textarea label="Resolution note" autosize minRows={3} autoFocus value={note} onChange={(e) => setNote(e.currentTarget.value)}
                 description={moving === 'resolved' ? 'What fixed it: a prompt version (front v4), a commit, a setting.' : 'Why it stays as it is.'} />
             </SaveLock>

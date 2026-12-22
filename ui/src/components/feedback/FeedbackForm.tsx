@@ -1,16 +1,16 @@
 import { Button, Group, SegmentedControl, Stack, TagsInput, Textarea } from '@mantine/core'
 import { IconThumbDown, IconThumbUp } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { api, unwrap, type Schemas } from '@/api/client'
 import { ProblemAlert } from '@/components/ProblemAlert'
-import { SaveLock, useDropWaiting } from '@/components/SaveLock'
+import { SaveLock } from '@/components/SaveLock'
 import { DEFAULT_LABELS } from '@/lib/feedback'
 import { notifyOk } from '@/lib/notify'
 
 /** Leave feedback on a conversation or one of its items: a rating, labels and a comment (any one is enough). */
 export function FeedbackForm(props: Props) {
-  // One form per target: a draft does not carry over, and a send that waits for the network keeps its own.
+  // One form per target: a draft does not carry over, nor does the answer to what was sent.
   return <Form key={`${props.conversation}:${props.item ?? ''}`} {...props} />
 }
 
@@ -27,10 +27,7 @@ function Form({ conversation, item, labels = DEFAULT_LABELS, onDone, autoFocus }
   const [rating, setRating] = useState<'' | 'good' | 'bad'>('')
   const [tags, setTags] = useState<string[]>([])
   const [body, setBody] = useState('')
-  const addKey = [useId()]
-  const dropWaiting = useDropWaiting(addKey)
   const add = useMutation({
-    mutationKey: addKey,
     mutationFn: async (feedback: Schemas['FeedbackNew']) => unwrap(await api.POST('/feedback', { body: feedback })),
     onSuccess: () => {
       notifyOk('Feedback added')
@@ -49,7 +46,7 @@ function Form({ conversation, item, labels = DEFAULT_LABELS, onDone, autoFocus }
       if (!empty) add.mutate({ conversation, item, rating: rating || undefined, labels: tags, body: body.trim() || undefined }, { onSuccess: () => onDone?.() })
     }}>
       <Stack gap="xs">
-        <SaveLock save={add} mutationKey={addKey}>
+        <SaveLock save={add}>
           <SegmentedControl value={rating || 'none'} onChange={(v) => setRating(v === 'none' ? '' : (v as 'good' | 'bad'))} aria-label="Rating"
             data={[
               { value: 'none', label: 'No rating' },
@@ -61,7 +58,7 @@ function Form({ conversation, item, labels = DEFAULT_LABELS, onDone, autoFocus }
         </SaveLock>
         <ProblemAlert error={add.error} />
         <Group justify="flex-end" gap="xs">
-          {onDone && <Button variant="default" onClick={() => { dropWaiting(); onDone() }}>Cancel</Button>}
+          {onDone && <Button variant="default" onClick={onDone}>Cancel</Button>}
           <Button type="submit" disabled={empty} loading={add.isPending}>Add feedback</Button>
         </Group>
       </Stack>

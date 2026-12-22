@@ -1,14 +1,14 @@
+import { notifications } from '@mantine/notifications'
 import { onlineManager } from '@tanstack/react-query'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FakeEventSource, mockApi, renderAt, type Call } from '@/test/render'
 
-// An action taken offline waits for the network, and the page can turn to something else meanwhile: it must still act
-// on what was on screen when it was taken.
-
-vi.mock('@/components/terminal/TerminalView', () => ({ TerminalView: () => null }))
+// Nothing goes out later without the person: an action confirmed offline fails at once, the form keeps what it holds,
+// and coming back online sends nothing.
 
 const scrollIntoView = Element.prototype.scrollIntoView
+const OFFLINE = /You are offline: nothing was sent/
 
 beforeEach(() => {
   Element.prototype.scrollIntoView = () => {} // jsdom has none, and the operator list scrolls
@@ -19,306 +19,140 @@ beforeEach(() => {
 
 afterEach(() => {
   onlineManager.setOnline(true)
+  notifications.clean()
   Element.prototype.scrollIntoView = scrollIntoView
   vi.unstubAllGlobals()
 })
 
-const resource = (kind: string, id: string, doc: object) => ({ kind, id, doc, position: 0, revision: 1, created_at: '', updated_at: '' })
-const operators = { items: [resource('operator', 'alice', { id: 'alice' }), resource('operator', 'bob', { id: 'bob' })] }
 const goOffline = () => act(() => onlineManager.setOnline(false))
-const goOnline = () => act(() => onlineManager.setOnline(true))
-const posts = (calls: Call[]) => calls.filter((c) => c.method !== 'GET').map((c) => [c.method, c.path, c.body])
+const goOnline = () => act(async () => onlineManager.setOnline(true))
+const sent = (calls: Call[]) => calls.filter((c) => c.method !== 'GET').map((c) => [c.method, c.path, c.body])
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
 const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
 
-async function pickOperator(id: string) {
-  fireEvent.click(screen.getByRole('combobox', { name: 'Operator' }))
-  // jsdom has no geometry, so the dropdown counts as hidden and its options have no accessible name.
-  fireEvent.click(await waitFor(() => {
-    const option = screen.getAllByRole('option', { hidden: true }).find((o) => o.textContent === id)
-    expect(option).toBeDefined()
-    return option!
-  }))
-  await waitFor(() => expect(screen.getByRole('combobox', { name: 'Operator' })).toHaveValue(id))
-}
+const account = { id: 'acc_2', username: 'kim', display_name: '', role: 'operator', operators: ['alice'], has_password: true, identities: 0, two_factor: false, created_at: '2026-01-01T10:00:00Z' }
 
-describe('playground', () => {
-  const info = (operator: string) => ({
-    operator, brain: false, started_at: `2026-01-01T10:00:0${operator.length}Z`, sources: ['web_chat'],
-    status: {}, computed: {}, computed_fields: [], live: [], states: {},
-  })
-
+describe('an account', () => {
   async function start() {
     const calls = mockApi({
-      'GET /config/operator': operators,
-      'GET /config/source': { items: [resource('source', 'web_chat', { channel: 'web', in: 'text', out: 'text' })] },
-      'GET /config/status_field': { items: [] },
-      'GET /playground': { items: [info('alice'), info('bob')] },
+      'GET /accounts': { items: [account] },
+      'GET /accounts/acc_2': account,
+      'GET /accounts/acc_2/identities': { items: [] },
+      'GET /config/operator': { items: [] },
       'GET /feedback': { items: [] },
-      'POST /playground/alice/clear': {},
-      'POST /playground/alice/state': {},
-      'POST /playground/alice/send': {
-        seq: 7, at: '2026-01-01T10:01:00Z', kind: 'turn', cause: 'message', problems: [], tasks: [],
-        message: { at: '2026-01-01T10:00:58Z', source: 'web_chat', text: 'for alice' },
-        deliveries: [{ kind: 'reply', target: 'web_chat', text: 'Hello, alice', note: false }],
-      },
+      'POST /accounts/acc_2/password': {},
+      'PUT /accounts/acc_2/access': account,
+      'DELETE /accounts/acc_2': {},
     })
-    renderAt('/playground')
-    await screen.findByRole('region', { name: 'Source web_chat' })
-    return calls
+    renderAt('/accounts')
+    const open = async () => {
+      fireEvent.click(await screen.findByText('kim', { selector: '.mono' }))
+      await screen.findByRole('button', { name: 'Save access' })
+    }
+    await open()
+    return { calls, open }
   }
 
-  it('clears the playground that was on screen', async () => {
-    const calls = await start()
+  it('keeps the typed password, sends nothing later and sends it when asked again', async () => {
+    const { calls } = await start()
+    type('New password', 'the-confirmed-one')
     goOffline()
-    click('Clear playground')
-    await pickOperator('bob')
-    expect(posts(calls)).toEqual([])
-    goOnline()
-    await waitFor(() => expect(posts(calls)).toEqual([['POST', '/playground/alice/clear', undefined]]))
+    click('Set')
+    expect(await screen.findByText(OFFLINE)).toBeInTheDocument()
+    expect(screen.getByLabelText('New password')).toBeEnabled()
+    expect(screen.getByLabelText('New password')).toHaveValue('the-confirmed-one')
+    await goOnline()
+    expect(sent(calls)).toEqual([])
+    click('Set')
+    await waitFor(() => expect(sent(calls)).toEqual([['POST', '/accounts/acc_2/password', { password: 'the-confirmed-one' }]]))
   })
 
-  it('sends to the operator it was written for, and shows nothing of it to the other', async () => {
-    const calls = await start()
+  it('grants no role after the drawer was closed', async () => {
+    const { calls, open } = await start()
+    fireEvent.click(screen.getByRole('radio', { name: 'Admin' }))
     goOffline()
-    type('Message on web_chat', 'for alice')
-    click('Send on web_chat')
-    await pickOperator('bob')
-    goOnline()
-    await waitFor(() => expect(posts(calls)).toEqual([['POST', '/playground/alice/send', { source: 'web_chat', text: 'for alice' }]]))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Clear playground' })).toBeEnabled())
-    expect(screen.queryByText('Hello, alice')).toBeNull()
-    expect(screen.queryByText('for alice')).toBeNull()
+    click('Save access')
+    expect(await screen.findByText(OFFLINE)).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await goOnline()
+    await open()
+    expect(screen.getByRole('radio', { name: 'Operator' })).toBeChecked()
+    expect(sent(calls)).toEqual([])
   })
 
-  it('sets a state for the operator on screen', async () => {
-    const calls = await start()
+  it('is not deleted later', async () => {
+    const { calls } = await start()
+    click('Delete account')
+    const dialog = await screen.findByRole('dialog', { name: 'Delete kim?' })
     goOffline()
-    type('Name', 'car.driving')
-    type(/^Value/, 'true')
-    click('Set state')
-    await pickOperator('bob')
-    goOnline()
-    await waitFor(() => expect(posts(calls)).toEqual([['POST', '/playground/alice/state', { name: 'car.driving', value: true }]]))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    expect(await within(dialog).findByText(OFFLINE)).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await goOnline()
+    expect(sent(calls)).toEqual([])
   })
 })
 
-describe('memory', () => {
-  const view = (operator: string) => ({ operator, enabled: true, revision: 'r1', dreaming: false, notes: [], problems: [] })
-
-  async function start() {
-    const calls = mockApi({
-      'GET /config/operator': operators,
-      'GET /memory/alice': view('alice'),
-      'GET /memory/bob': view('bob'),
-      'GET /feedback': { items: [] },
-      'POST /memory/alice/dream': {},
-      'POST /memory/alice/note': {},
-    })
-    renderAt('/memory?operator=bob')
-    await screen.findByRole('button', { name: /Dream now/ })
-    await pickOperator('alice')
-    await waitFor(() => expect(calls.some((c) => c.path === '/memory/alice')).toBe(true))
-    await screen.findByRole('button', { name: /Dream now/ })
-    return calls
-  }
-
-  it('dreams for the operator on screen', async () => {
-    const calls = await start()
-    goOffline()
-    click(/Dream now/)
-    await pickOperator('bob')
-    goOnline()
-    await waitFor(() => expect(posts(calls)).toEqual([['POST', '/memory/alice/dream', undefined]]))
-  })
-
-  it('writes a new note where it was saved', async () => {
-    const calls = await start()
-    click(/New note/)
-    type('Path', 'people/ona.md')
-    type(/^Note$/, 'Ona')
-    goOffline()
-    click('Save')
-    await pickOperator('bob')
-    goOnline()
-    await waitFor(() => expect(posts(calls)).toEqual([['POST', '/memory/alice/note', { path: 'people/ona.md', text: 'Ona' }]]))
-  })
-})
-
-it('takes over the worker that was on screen', async () => {
-  const worker = (id: string) => ({ id, operator: 'me', thread: 't', goal: `goal of ${id}`, dir: '/w', started: new Date().toISOString(), phase: 'idle', turn: 1 })
+it('creates no token and no recovery codes later', async () => {
   const calls = mockApi({
-    'GET /workers/w-1': worker('w-1'),
-    'GET /workers/w-2': worker('w-2'),
+    'GET /auth/me': { authenticated: true, user: { id: 'acc_1', username: 'sam', name: 'Sam' }, roles: ['admin'], permissions: [{ object: '*', action: '*' }], two_factor_enabled: true, has_password: true, limited: false, mfa_required: false, csrf_token: 'c', providers: [] },
+    'GET /auth/tokens': [],
+    'GET /auth/sessions': [],
+    'GET /auth/identities': { identities: [] },
     'GET /feedback': { items: [] },
-    'POST /workers/w-1/takeover': worker('w-1'),
+    'POST /auth/tokens': {},
+    'POST /auth/2fa/recovery-codes': {},
   })
-  const router = renderAt('/workers/w-2')
-  const go = async (id: string) => {
-    await act(() => router.navigate({ to: '/workers/$workerId', params: { workerId: id } }))
-    await screen.findByText(`goal of ${id}`)
-  }
-  await screen.findByText('goal of w-2')
-  await go('w-1')
+  const router = renderAt('/account')
+  const recovery = await screen.findByRole('button', { name: 'New recovery codes' })
   goOffline()
-  click('Take over')
-  await go('w-2')
-  goOnline()
-  await waitFor(() => expect(posts(calls)).toEqual([['POST', '/workers/w-1/takeover', undefined]]))
+  fireEvent.click(recovery)
+  expect(await screen.findByText(OFFLINE)).toBeInTheDocument()
+  await goOnline()
+  await act(() => router.navigate({ to: '/tokens' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'New token' }))
+  type(/^Name/, 'ci')
+  goOffline()
+  click('Create token')
+  expect(await screen.findByText(OFFLINE)).toBeInTheDocument()
+  expect(screen.getByLabelText(/^Name/)).toHaveValue('ci')
+  await goOnline()
+  expect(sent(calls)).toEqual([])
 })
 
-it('starts a draft of the prompt that was on screen', async () => {
-  const prompt = (id: string) => ({ id, name: `Prompt ${id}`, latest: { id: `${id}1`, number: 1, state: 'published', body: `body of ${id}`, sha256: 'x', created_at: '' }, versions: [] })
+it('says why a feedback state did not change', async () => {
+  const comment = {
+    id: 'f1', conversation: 'C1', author: 'sam', created_at: '2026-01-01T10:00:00Z', labels: [], body: 'too long', state: 'open', revision: 1, replies: [],
+  }
+  const calls = mockApi({ 'GET /feedback': { items: [comment] }, 'PATCH /feedback/f1': comment })
+  renderAt('/feedback')
+  const state = await screen.findByRole('button', { name: /Change state/ })
+  goOffline()
+  fireEvent.click(state)
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Acknowledge', hidden: true }))
+  expect(await screen.findByText(OFFLINE)).toBeInTheDocument()
+  expect(state).not.toHaveAttribute('data-loading')
+  await goOnline()
+  expect(sent(calls)).toEqual([])
+})
+
+it('does not try again by itself when the server cannot be reached', async () => {
   const calls = mockApi({
-    'GET /prompts/a': prompt('a'),
-    'GET /prompts/b': prompt('b'),
+    'GET /accounts': { items: [] },
     'GET /feedback': { items: [] },
-    'PUT /prompts/a/draft': {},
+    'POST /accounts': () => Promise.reject(new TypeError('Failed to fetch')),
   })
-  const router = renderAt('/prompts/b')
-  const go = async (id: string) => {
-    await act(() => router.navigate({ to: '/prompts/$promptId', params: { promptId: id } }))
-    await screen.findByText(`Prompt ${id}`)
-  }
-  await screen.findByText('Prompt b')
-  await go('a')
+  renderAt('/accounts')
+  fireEvent.click(await screen.findByRole('button', { name: 'New account' }))
+  type(/^User name/, 'kim')
+  type(/^Password/, 'another long password')
+  click('Add account')
+  expect(await screen.findByText(/Failed to fetch/)).toBeInTheDocument()
+  expect(screen.getByLabelText(/^User name/)).toHaveValue('kim')
+  expect(screen.getByLabelText(/^User name/)).toBeEnabled()
+  // Offline and online again, as a flaky network would have it.
   goOffline()
-  click('Start a draft')
-  await go('b')
-  goOnline()
-  await waitFor(() => expect(posts(calls)).toEqual([['PUT', '/prompts/a/draft', { body: 'body of a', notes: '' }]]))
-})
-
-it('adds feedback to the conversation it was written on', async () => {
-  const conv = (id: string) => ({
-    id, operator: 'me', origin: 'operator', source: 'web_chat', started_at: '2026-01-01T10:00:00Z', last_at: '2026-01-01T10:00:01Z',
-    ended_at: '2026-01-01T10:00:02Z', live: false, playground: false, more: false, items: [], sessions: [], feedback_items: [],
-    summary: { first: `first of ${id}`, items: 0, turns: 0, sessions: 0, cost_usd: 0, problems: 0 },
-  })
-  const calls = mockApi({
-    'GET /conversations/C1': conv('C1'),
-    'GET /conversations/C2': conv('C2'),
-    'GET /feedback': { items: [] },
-    'POST /feedback': {},
-  })
-  const router = renderAt('/conversations/C2')
-  const go = async (id: string) => {
-    await act(() => router.navigate({ to: '/conversations/$conversationId', params: { conversationId: id }, search: {} }))
-    await screen.findByText(`“first of ${id}”`)
-  }
-  await screen.findByText('“first of C2”')
-  await go('C1')
-  goOffline()
-  type('Comment', 'about C1')
-  click('Add feedback')
-  await go('C2')
-  expect(screen.getByLabelText('Comment')).toHaveValue('')
-  goOnline()
-  await waitFor(() => expect(posts(calls)).toEqual([['POST', '/feedback', { conversation: 'C1', labels: [], body: 'about C1' }]]))
-})
-
-it('writes stock lines of the category that was picked', async () => {
-  const calls = mockApi({
-    'GET /voice/status': { tts: { state: 'ok', since: '' }, stt: { state: 'ok', since: '' }, providers: { tts: [], stt: [] }, system_lines: [] },
-    'GET /voice/lines': { items: [] },
-    'GET /voice/categories': { categories: [{ name: 'greeting', about: '' }, { name: 'goodbye', about: '' }] },
-    'GET /feedback': { items: [] },
-    'POST /voice/lines/generate': { lines: [], writer_cost_usd: 0 },
-  })
-  renderAt('/voice')
-  await screen.findByText('greeting · 0')
-  goOffline()
-  click('Write and record')
-  fireEvent.click(screen.getByText('goodbye · 0'))
-  goOnline()
-  await waitFor(() => expect(posts(calls)).toEqual([['POST', '/voice/lines/generate', { category: 'greeting', count: 5 }]]))
-})
-
-// The editors replace their text with what was saved, so nothing may be typed while a save is under way.
-describe('a config editor while a save waits', () => {
-  async function start() {
-    const calls = mockApi({
-      'GET /config/persona': { items: [] },
-      'GET /feedback': { items: [] },
-      'PUT /config/persona/first': resource('persona', 'first', {}),
-    })
-    renderAt('/personas')
-    fireEvent.click(await screen.findByRole('button', { name: /^New / }))
-    const dialog = await screen.findByRole('dialog')
-    const id = within(dialog).getByLabelText(/^Id/)
-    fireEvent.change(id, { target: { value: 'first' } })
-    goOffline()
-    fireEvent.click(within(dialog).getByRole('button', { name: /^Create/ }))
-    return { calls, dialog, id }
-  }
-
-  it('locks the fields, says why, and saves what was on screen', async () => {
-    const { calls, dialog, id } = await start()
-    await waitFor(() => expect(id).toBeDisabled())
-    for (const box of within(dialog).getAllByRole('textbox')) expect(box).toBeDisabled()
-    expect(within(dialog).getByText(/The fields are locked/)).toBeInTheDocument()
-    goOnline()
-    await waitFor(() => expect(posts(calls).map(([m, p]) => [m, p])).toEqual([['PUT', '/config/persona/first']]))
-  })
-
-  it('lets the person stop waiting and keep editing, and then sends nothing', async () => {
-    const { calls, dialog, id } = await start()
-    fireEvent.click(await within(dialog).findByRole('button', { name: 'Stop waiting and keep editing' }))
-    await waitFor(() => expect(id).toBeEnabled())
-    expect(id).toHaveValue('first')
-    await act(async () => onlineManager.setOnline(true))
-    expect(posts(calls)).toEqual([])
-    fireEvent.click(within(dialog).getByRole('button', { name: /^Create/ }))
-    await waitFor(() => expect(posts(calls)).toHaveLength(1))
-  })
-})
-
-describe('the note editor while a save waits', () => {
-  async function start(answer: () => unknown = () => ({})) {
-    const calls = mockApi({
-      'GET /config/operator': operators,
-      'GET /memory/alice': { operator: 'alice', enabled: true, revision: 'r1', dreaming: false, notes: [], problems: [] },
-      'GET /feedback': { items: [] },
-      'POST /memory/alice/note': answer,
-    })
-    renderAt('/memory?operator=alice')
-    fireEvent.click(await screen.findByRole('button', { name: /New note/ }))
-    type('Path', 'people/ona.md')
-    type(/^Note$/, 'first')
-    return calls
-  }
-  const note = () => screen.getByLabelText(/^Note$/)
-
-  it('locks the fields until the answer comes', async () => {
-    let answer = (_: unknown) => {}
-    await start(() => new Promise((resolve) => (answer = resolve)))
-    click('Save')
-    await waitFor(() => expect(note()).toBeDisabled())
-    expect(screen.getByLabelText('Path')).toBeDisabled()
-    expect(screen.getByText(/the fields are locked/i)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Stop waiting and keep editing' })).toBeNull()
-    await act(async () => answer({}))
-    await waitFor(() => expect(screen.queryByLabelText(/^Note$/)).toBeNull())
-  })
-
-  it('lets the person stop waiting and keep the text', async () => {
-    const calls = await start()
-    goOffline()
-    click('Save')
-    fireEvent.click(await screen.findByRole('button', { name: 'Stop waiting and keep editing' }))
-    await waitFor(() => expect(note()).toBeEnabled())
-    expect(note()).toHaveValue('first')
-    await act(async () => onlineManager.setOnline(true))
-    expect(posts(calls)).toEqual([])
-  })
-
-  it('drops a waiting save on Cancel', async () => {
-    const calls = await start()
-    goOffline()
-    click('Save')
-    await screen.findByRole('button', { name: 'Stop waiting and keep editing' })
-    click('Cancel')
-    await act(async () => onlineManager.setOnline(true))
-    expect(posts(calls)).toEqual([])
-  })
+  await goOnline()
+  expect(sent(calls)).toHaveLength(1)
 })

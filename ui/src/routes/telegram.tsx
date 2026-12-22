@@ -2,7 +2,7 @@ import { Alert, Badge, Button, Card, Code, Group, List, PasswordInput, Stack, Te
 import { IconBrandTelegram, IconLogout } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useId, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { api, unwrap, type Schemas } from '@/api/client'
 import { ConfirmModal } from '@/components/ConfirmModal'
 import { ErrorAlert } from '@/components/ErrorAlert'
@@ -43,29 +43,25 @@ function Telegram() {
   const [code, setCode] = useState('')
   const [password, setPassword] = useState('')
   const [confirmLogout, setConfirmLogout] = useState(false)
-  const loginKey = [useId()]
-  const codeKey = [useId()]
-  const passwordKey = [useId()]
   const login = useMutation({
-    mutationKey: loginKey,
     mutationFn: (body: { phone: string }) => withStepUp(async () => unwrap(await api.POST('/telegram/login', { body }))),
     onSuccess: done,
   })
   const sendCode = useMutation({
-    mutationKey: codeKey,
-    gcTime: 1_000, // the variables hold the code
     mutationFn: (body: { code: string }) => withStepUp(async () => unwrap(await api.POST('/telegram/code', { body }))),
     onSuccess: (s) => { setCode(''); done(s) },
+    // The cache keeps the variables as long as the page is shown: code and password leave them with the answer.
+    onSettled: (_data, _error, body) => { body.code = '' },
   })
   const sendPassword = useMutation({
-    mutationKey: passwordKey,
-    gcTime: 1_000, // the variables hold the password
     mutationFn: (body: { password: string }) => withStepUp(async () => unwrap(await api.POST('/telegram/password', { body }))),
     onSuccess: (s) => { setPassword(''); done(s) },
+    onSettled: (_data, _error, body) => { body.password = '' },
   })
   const logout = useMutation({
     mutationFn: () => withStepUp(async () => unwrap(await api.POST('/telegram/logout'))),
     onSuccess: (s) => { setConfirmLogout(false); done(s) },
+    onError: () => setConfirmLogout(false), // the page shows why
   })
   const s = q.data
   const submit = (send: () => void) => (e: FormEvent) => { e.preventDefault(); send() }
@@ -101,7 +97,7 @@ function Telegram() {
               <Stack gap="xs">
                 <Text fw={600}>Log in</Text>
                 <Text size="sm" c="dimmed">Telegram sends a code to the account's other sessions, or by SMS.</Text>
-                <SaveLock save={login} mutationKey={loginKey}>
+                <SaveLock save={login}>
                   <TextInput label="Phone number" placeholder="+370 600 00000" value={phone} onChange={(e) => setPhone(e.currentTarget.value)} autoComplete="tel" />
                 </SaveLock>
                 <Group><Button type="submit" loading={login.isPending} disabled={phone.trim().length < 5}>Send the code</Button></Group>
@@ -112,7 +108,7 @@ function Telegram() {
             <Card component="form" onSubmit={submit(() => sendCode.mutate({ code: code.trim() }))}>
               <Stack gap="xs">
                 <Text fw={600}>The code</Text>
-                <SaveLock save={sendCode} mutationKey={codeKey}>
+                <SaveLock save={sendCode}>
                   <TextInput label="Code Telegram sent" value={code} onChange={(e) => setCode(e.currentTarget.value)} autoComplete="one-time-code" inputMode="numeric" />
                 </SaveLock>
                 <Group><Button type="submit" loading={sendCode.isPending} disabled={code.trim().length < 3}>Continue</Button></Group>
@@ -123,7 +119,7 @@ function Telegram() {
             <Card component="form" onSubmit={submit(() => sendPassword.mutate({ password }))}>
               <Stack gap="xs">
                 <Text fw={600}>Two-step verification</Text>
-                <SaveLock save={sendPassword} mutationKey={passwordKey}>
+                <SaveLock save={sendPassword}>
                   <PasswordInput label="Password" description={s.hint ? `Hint: ${s.hint}` : undefined} value={password}
                     onChange={(e) => setPassword(e.currentTarget.value)} autoComplete="current-password" />
                 </SaveLock>

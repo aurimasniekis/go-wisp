@@ -1,17 +1,16 @@
 import { MantineProvider } from '@mantine/core'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
-import { render } from '@testing-library/react'
+import { act, render } from '@testing-library/react'
 import { onTestFinished, vi } from 'vitest'
 import type { Me } from '@/api/auth'
-import { watchOrphanedErrors } from '@/lib/orphaned'
+import { createQueryClient } from '@/lib/queryClient'
 import { routeTree } from '@/routeTree.gen'
 import { cssVariablesResolver, theme } from '@/theme/theme'
 
 /** Renders the app at `path` with a fresh cache. */
 export function renderAt(path: string) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  watchOrphanedErrors(queryClient)
+  const queryClient = createQueryClient({ retry: false })
   const router = createRouter({ routeTree, context: { queryClient }, history: createMemoryHistory({ initialEntries: [path] }) })
   render(
     <MantineProvider theme={theme} cssVariablesResolver={cssVariablesResolver} defaultColorScheme="dark">
@@ -21,6 +20,13 @@ export function renderAt(path: string) {
     </MantineProvider>,
   )
   return router
+}
+
+/** An answer the test gives when it wants to: `answer` goes to mockApi, `give` sends it. */
+export function held(body: unknown = {}) {
+  let give = () => {}
+  const promise = new Promise((resolve) => (give = () => resolve(body)))
+  return { answer: () => promise, give: () => act(async () => give()) }
 }
 
 export interface Call {

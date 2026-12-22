@@ -1,6 +1,6 @@
 import { Button, Card, PasswordInput, Stack, Text, Title } from '@mantine/core'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { auth } from '@/api/auth'
 import { useMe } from '@/api/queries'
 import { ProblemAlert } from '@/components/ProblemAlert'
@@ -17,10 +17,7 @@ export function PasswordCard() {
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [again, setAgain] = useState('')
-  const changeKey = [useId()]
   const change = useMutation({
-    mutationKey: changeKey,
-    gcTime: 1_000, // the variables hold the passwords
     mutationFn: (p: { current: string; next: string }) => withStepUp(() => auth.changePassword(p.current, p.next)),
     onSuccess: (fresh) => {
       qc.setQueryData(['me'], fresh)
@@ -29,6 +26,8 @@ export function PasswordCard() {
       setAgain('')
       notifyOk('Password changed; your other sessions ended')
     },
+    // The cache keeps the variables as long as the card is shown: the passwords leave them with the answer.
+    onSettled: (_data, _error, p) => { p.current = p.next = '' },
   })
   const mismatch = again !== '' && again !== next
   return (
@@ -41,7 +40,7 @@ export function PasswordCard() {
         }}
       >
         <Stack gap="sm" maw={360}>
-          <SaveLock save={change} mutationKey={changeKey}>
+          <SaveLock save={change}>
             {me?.has_password ? (
               <PasswordInput label="Current password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.currentTarget.value)} required />
             ) : (
