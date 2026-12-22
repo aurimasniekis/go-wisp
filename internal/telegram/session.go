@@ -247,6 +247,13 @@ type sessionClient struct {
 
 func (sc *sessionClient) c() *tdClient { return &tdClient{c: sc.s.client(), proto: sc.proto} }
 
+func (sc *sessionClient) Account() int64 {
+	if me := sc.s.Status().Me; me != nil {
+		return me.ID
+	}
+	return 0
+}
+
 func (sc *sessionClient) SendText(ctx context.Context, userID int64, markdown string) (int64, error) {
 	return sc.c().SendText(ctx, userID, markdown)
 }
@@ -271,6 +278,10 @@ func (sc *sessionClient) SendVoiceNote(ctx context.Context, userID int64, v td.V
 func (sc *sessionClient) SendFile(ctx context.Context, userID int64, path string, photo bool, caption string) (int64, error) {
 	return sc.c().SendFile(ctx, userID, path, photo, caption)
 }
+func (sc *sessionClient) Message(ctx context.Context, userID, messageID int64) (json.RawMessage, error) {
+	return sc.c().Message(ctx, userID, messageID)
+}
+
 func (sc *sessionClient) Download(ctx context.Context, fileID int32) (string, error) {
 	return sc.c().Download(ctx, fileID)
 }

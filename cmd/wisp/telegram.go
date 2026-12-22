@@ -236,9 +236,10 @@ func (noAssistants) Message(context.Context, string, front.Msg) (front.Output, e
 func (noAssistants) SetLive(context.Context, string, string, bool) (front.Output, error) {
 	return front.Output{}, errors.New("no assistants")
 }
-func (noAssistants) Greeted(context.Context, string, string, string) error { return nil }
-func (noAssistants) Greetings(string) []string                             { return nil }
-func (noAssistants) Emit(trace.Item)                                       {}
+func (noAssistants) Greeted(context.Context, string, string, string) error    { return nil }
+func (noAssistants) Greetings(string) []string                                { return nil }
+func (noAssistants) Emit(trace.Item)                                          {}
+func (noAssistants) Waiting(context.Context, string) ([]front.Waiting, error) { return nil, nil }
 
 // telegramLoad and the delays between the tries to start the gateway
 // (variables for the tests).
