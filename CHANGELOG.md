@@ -6,6 +6,9 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+### Changed
+
+- The web UI is built on Mantine 9 and current dependencies; it looks and works as before.
 ### Fixed
 
 - A message to a brain session while Wisp shut down could empty what the session had waiting, so the work was

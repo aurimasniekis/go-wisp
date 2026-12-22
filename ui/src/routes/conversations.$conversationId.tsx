@@ -58,7 +58,7 @@ function ConversationPage() {
       <ErrorAlert error={q.error} />
       {q.isPending && <Skeleton h={400} />}
       {c && (
-        <Grid gutter="md">
+        <Grid gap="md">
           <Grid.Col span={{ base: 12, lg: 8 }}>
             <Stack gap="sm">
               {c.more && <Alert color="time">This conversation has more than {c.items.length} items; only the first {c.items.length} are shown.</Alert>}

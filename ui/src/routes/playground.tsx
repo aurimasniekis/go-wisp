@@ -101,7 +101,7 @@ function Playground() {
       {runs.isPending && <Skeleton h={300} />}
       {runs.data && !operator && <Text c="dimmed" size="sm" ta="center" py="xl">There are no operators.</Text>}
       {runs.data && operator && (
-        <Grid gutter="md">
+        <Grid gap="md">
           <Grid.Col span={{ base: 12, xl: info ? 8 : 12 }}>
             {state.ended && <Alert color="gray" mb="sm">This run has stopped.</Alert>}
             <Tabs value={source} onChange={setChosen} mb="sm" keepMounted={false}>

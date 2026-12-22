@@ -33,7 +33,7 @@ export function NotesTab({ operator, view, note, onNote }: {
   const [creating, setCreating] = useState(false)
   const problems = view.problems ?? []
   return (
-    <Grid gutter="lg">
+    <Grid gap="lg">
       <Grid.Col span={{ base: 12, md: 4 }}>
         <Stack gap="sm">
           <Group justify="space-between">

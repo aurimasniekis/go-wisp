@@ -44,7 +44,7 @@ export function ItemRow({ item, children, compact }: { item: Item; children: Rea
           </Group>
         </Group>
       </Group>
-      <Collapse in={raw}>{raw && <Box mt={4}><RawData item={item} /></Box>}</Collapse>
+      <Collapse expanded={raw}>{raw && <Box mt={4}><RawData item={item} /></Box>}</Collapse>
       {mine.length > 0 && (
         <Stack gap={6} mt={6}>
           {mine.map((t) => <FeedbackThread key={t.id} thread={t} />)}
