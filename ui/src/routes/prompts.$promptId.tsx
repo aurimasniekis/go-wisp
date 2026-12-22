@@ -82,21 +82,23 @@ function DraftCard({ prompt }: { prompt: Prompt }) {
   const discard = useMutation({
     mutationFn: async (revision: number) => check(await api.DELETE('/prompts/{id}/draft', { params: { path: { id }, header: { 'If-Match': ifMatch(revision) } } })),
     onSuccess: () => {
-      setConfirm(null)
+      closeFor('discard')
       notifyOk('Draft discarded')
       void invalidate()
     },
-    onError: () => setConfirm(null),
+    onError: () => closeFor('discard'),
   })
   const publish = useMutation({
     mutationFn: async (revision: number) => unwrap(await api.POST('/prompts/{id}/publish', { params: { path: { id }, header: { 'If-Match': ifMatch(revision) } } })),
     onSuccess: (v) => {
-      setConfirm(null)
+      closeFor('publish')
       notifyOk(`Published v${v.number}; sessions pick it up when they start again`)
       void invalidate()
     },
-    onError: () => setConfirm(null),
+    onError: () => closeFor('publish'),
   })
+  // The dialog may be the other one by the time the answer comes.
+  const closeFor = (which: 'discard' | 'publish') => setConfirm((c) => (c === which ? null : c))
   const preview = usePromptDiff(id, confirm === 'publish' ? prompt.latest?.id ?? null : null, confirm === 'publish' ? base?.id ?? null : null)
 
   if (!base) {
@@ -168,8 +170,9 @@ function Versions({ prompt, onCompare }: { prompt: Prompt; onCompare: (from: str
   const versions = prompt.versions ?? []
   const roll = useMutation({
     mutationFn: async (v: PromptVersion) => unwrap(await api.POST('/prompts/{id}/rollback', { params: { path: { id: prompt.id } }, body: { version: v.id } })),
-    onSuccess: (v) => {
-      setRollback(null)
+    onSuccess: (v, of) => {
+      // The dialog may be for another version by now.
+      setRollback((r) => (r?.id === of.id ? null : r))
       notifyOk(`Published v${v.number} with the earlier text`)
       void qc.invalidateQueries({ queryKey: keys.prompts })
     },

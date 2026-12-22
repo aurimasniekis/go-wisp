@@ -24,13 +24,15 @@ export function IdentitiesCard() {
   const link = useMutation({ mutationFn: (provider: string) => withStepUp(() => auth.link(provider, '/account?linked=1')) })
   const unlink = useMutation({
     mutationFn: (id: string) => withStepUp(() => auth.unlink(id)),
-    onError: () => setUnlinking(null), // the card shows why
-    onSuccess: () => {
+    onError: (_, id) => closeFor(id), // the card shows why
+    onSuccess: (_, id) => {
       notifyOk('Unlinked')
-      setUnlinking(null)
+      closeFor(id)
       void qc.invalidateQueries({ queryKey: key })
     },
   })
+  // The dialog may be for another identity by the time the answer comes.
+  const closeFor = (id: string) => setUnlinking((u) => (u?.id === id ? null : u))
   if (providers.length === 0) return null
   const ids = q.data ?? []
   return (

@@ -116,6 +116,73 @@ it('offers to close a confirm dialog, not to cancel, while the request is under 
   await del.give()
 })
 
+describe('a confirm dialog closed while the request is under way', () => {
+  const failure = () => problem(500, 'internal', 'disk full')
+  const token = (id: string, name: string) => ({ id, name, hint: 'wisp_x', permissions: [], created_at: '2026-01-01T10:00:00Z', last_used_at: null, expires_at: null })
+
+  async function confirmAndClose(open: string, confirm: string) {
+    fireEvent.click(await screen.findByRole('button', { name: open }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: confirm }))
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  }
+
+  it('still shows that a token was not revoked', async () => {
+    const del = held(failure())
+    mockApi({ 'GET /auth/tokens': [token('tk_1', 'one')], 'GET /feedback': { items: [] }, 'DELETE /auth/tokens/tk_1': del.answer })
+    renderAt('/tokens')
+    await confirmAndClose('Revoke one', 'Revoke')
+    await del.give()
+    expect(await screen.findByText(/disk full/)).toBeVisible()
+  })
+
+  it('leaves the dialog for another token open when the first is revoked', async () => {
+    const del = held()
+    mockApi({ 'GET /auth/tokens': [token('tk_1', 'one'), token('tk_2', 'two')], 'GET /feedback': { items: [] }, 'DELETE /auth/tokens/tk_1': del.answer })
+    renderAt('/tokens')
+    await confirmAndClose('Revoke one', 'Revoke')
+    click('Revoke two')
+    await screen.findByRole('dialog', { name: 'Revoke two?' })
+    await del.give()
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(screen.getByRole('dialog', { name: 'Revoke two?' })).toBeInTheDocument()
+  })
+
+  it('still shows that an account was not deleted', async () => {
+    const del = held(failure())
+    mockApi({ ...accountPage, 'DELETE /accounts/acc_2': del.answer })
+    await openAccount()
+    click('Delete account')
+    const dialog = await screen.findByRole('dialog', { name: 'Delete kim?' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete kim?' })).toBeNull())
+    await del.give()
+    expect(await screen.findByText(/disk full/)).toBeVisible()
+  })
+
+  it('still shows that a take was not deleted', async () => {
+    const del = held(failure())
+    const side = { state: 'ok', since: '2026-01-01T10:00:00Z' }
+    mockApi({
+      'GET /voice/status': { tts: side, stt: side, providers: { tts: [], stt: [] }, system_lines: [] },
+      'GET /voice/lines': { items: [{ id: 'vl_1', voice: 'v1', key: 'hi', text: 'Hi!', audio_id: 'aud_1', duration_ms: 800, plays: 0, created_at: '2026-01-01T10:00:00Z' }] },
+      'GET /voice/categories': { categories: [] },
+      'GET /feedback': { items: [] },
+      'DELETE /voice/lines/vl_1': del.answer,
+    })
+    renderAt('/voice')
+    fireEvent.click(await screen.findByRole('button', { name: /^Delete/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'Delete this take?' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete this take?' })).toBeNull())
+    await del.give()
+    expect(await screen.findByText(/disk full/)).toBeVisible()
+  })
+})
+
 describe('a password or a code', () => {
   it('leaves the cache with the answer, a success or a failure', async () => {
     let tries = 0

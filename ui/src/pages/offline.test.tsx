@@ -8,7 +8,7 @@ import { FakeEventSource, mockApi, renderAt, type Call } from '@/test/render'
 // and coming back online sends nothing.
 
 const scrollIntoView = Element.prototype.scrollIntoView
-const OFFLINE = /You are offline: nothing was sent/
+const OFFLINE = /You are offline: this was not sent now/
 
 beforeEach(() => {
   Element.prototype.scrollIntoView = () => {} // jsdom has none, and the operator list scrolls
@@ -87,8 +87,8 @@ describe('an account', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Delete kim?' })
     goOffline()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
-    expect(await within(dialog).findByText(OFFLINE)).toBeInTheDocument()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(await screen.findByText(OFFLINE)).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete kim?' })).toBeNull())
     await goOnline()
     expect(sent(calls)).toEqual([])
   })

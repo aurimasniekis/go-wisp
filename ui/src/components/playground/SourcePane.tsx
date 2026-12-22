@@ -107,9 +107,15 @@ export function SourcePane({ operator, source, summary, style, lines, live, busy
   const send = useMutation({
     mutationFn: async ({ text: t, sent, sttConf }: { text: string; typed: string; sttConf?: number; sent: Attachment[]; chips: string[] }) => {
       await ensure()
-      dispatch({ type: 'sent', source, text: t, sttConf, at: new Date().toISOString(), key: `m${Date.now()}`, files: sent.length ? sent : undefined })
+      const key = `m${Date.now()}`
+      dispatch({ type: 'sent', source, text: t, sttConf, at: new Date().toISOString(), key, files: sent.length ? sent : undefined })
       setBusy(true)
-      return unwrap(await api.POST('/playground/{operator}/send', { params: { path: { operator } }, body: { source, text: t, stt_conf: sttConf, files: sent.length ? sent.map((a) => a.id) : undefined } }))
+      try {
+        return unwrap(await api.POST('/playground/{operator}/send', { params: { path: { operator } }, body: { source, text: t, stt_conf: sttConf, files: sent.length ? sent.map((a) => a.id) : undefined } }))
+      } catch (err) {
+        dispatch({ type: 'unsent', source, key })
+        throw err
+      }
     },
     onSuccess: (ev, m) => {
       setText((t) => unsent(t, m.typed))

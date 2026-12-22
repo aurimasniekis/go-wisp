@@ -78,6 +78,7 @@ export const initialPg: PgState = { seen: {}, panes: {}, brain: [], threads: {},
 
 export type PgAction =
   | { type: 'sent'; source: string; text: string; sttConf?: number; at: string; key: string; files?: Attachment[] }
+  | { type: 'unsent'; source: string; key: string }
   | { type: 'event'; ev: PgEvent }
   | { type: 'ended' }
   | { type: 'reset' }
@@ -92,6 +93,9 @@ export function pgReducer(s: PgState, a: PgAction): PgState {
       return { ...s, ended: true }
     case 'sent':
       return { ...s, panes: push(s.panes, a.source, { key: a.key, at: a.at, from: 'operator', text: a.text, sttConf: a.sttConf, pending: true, files: a.files }) }
+    // The request failed: the line goes. If the server did get the message, its event puts it back.
+    case 'unsent':
+      return { ...s, panes: { ...s.panes, [a.source]: (s.panes[a.source] ?? []).filter((l) => l.key !== a.key) } }
     case 'event': {
       const ev = a.ev
       if (s.seen[ev.seq]) return s

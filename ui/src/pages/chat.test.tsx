@@ -358,7 +358,7 @@ describe('chat dock offline', () => {
     act(() => onlineManager.setOnline(false))
     fireEvent.change(message, { target: { value: 'first' } })
     send()
-    expect(await within(chat).findByRole('alert')).toHaveTextContent('You are offline: nothing was sent')
+    expect(await within(chat).findByRole('alert')).toHaveTextContent('You are offline: this was not sent now')
     expect(message).toHaveValue('first')
     await act(async () => onlineManager.setOnline(true))
     expect(posts()).toEqual([])

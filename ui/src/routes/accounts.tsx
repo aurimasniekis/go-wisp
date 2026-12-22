@@ -148,7 +148,8 @@ function AccountDetail({ id, onDeleted }: { id: string; onDeleted: () => void })
   })
   const reset = useMutation({
     mutationFn: () => withStepUp(async () => check(await api.POST('/accounts/{id}/reset-2fa', { params: { path: { id } } }))),
-    onSuccess: () => { notifyOk('Second factor removed'); setConfirm(null); void refresh() },
+    onSuccess: () => { notifyOk('Second factor removed'); closeFor('reset'); void refresh() },
+    onError: () => closeFor('reset'), // the drawer shows why
   })
   const unlink = useMutation({
     mutationFn: (i: Schemas['AccountsIdentity']) =>
@@ -159,8 +160,11 @@ function AccountDetail({ id, onDeleted }: { id: string; onDeleted: () => void })
   })
   const remove = useMutation({
     mutationFn: () => withStepUp(async () => check(await api.DELETE('/accounts/{id}', { params: { path: { id } } }))),
-    onSuccess: () => { notifyOk('Account deleted'); setConfirm(null); void refresh() },
+    onSuccess: () => { notifyOk('Account deleted'); closeFor('delete'); void refresh() },
+    onError: () => closeFor('delete'), // the drawer shows why
   })
+  // The dialog may be the other one by the time the answer comes.
+  const closeFor = (which: 'reset' | 'delete') => setConfirm((c) => (c === which ? null : c))
 
   const a = q.data
   if (!a) return <ErrorAlert error={q.error} />
@@ -217,6 +221,7 @@ function AccountDetail({ id, onDeleted }: { id: string; onDeleted: () => void })
         <Text size="sm">{a.two_factor ? 'An authenticator app is set up.' : 'None.'}</Text>
         {a.two_factor && !self && <Button size="xs" variant="light" color="urgent" onClick={() => setConfirm('reset')}>Remove</Button>}
       </Group>
+      <ProblemAlert error={reset.error} />
 
       <Divider label="Single sign-on" labelPosition="left" />
       <ErrorAlert error={ids.error} />
@@ -251,15 +256,14 @@ function AccountDetail({ id, onDeleted }: { id: string; onDeleted: () => void })
           <Button color="urgent" variant="light" w="fit-content" onClick={() => setConfirm('delete')}>Delete account</Button>
         </>
       )}
+      <ProblemAlert error={remove.error} />
       <ConfirmModal opened={confirm === 'reset'} onClose={() => setConfirm(null)} title={`Remove ${a.username}'s second factor?`} confirmLabel="Remove" color="urgent"
         loading={reset.isPending} onConfirm={() => reset.mutate()}>
         <Text size="sm">Their password alone signs them in until they set up an authenticator app again.</Text>
-        <ProblemAlert error={reset.error} />
       </ConfirmModal>
       <ConfirmModal opened={confirm === 'delete'} onClose={() => setConfirm(null)} title={`Delete ${a.username}?`} confirmLabel="Delete" color="urgent"
         loading={remove.isPending} onConfirm={() => remove.mutate(undefined, { onSuccess: onDeleted })}>
         <Text size="sm">They are signed out everywhere and their API tokens stop working.</Text>
-        <ProblemAlert error={remove.error} />
       </ConfirmModal>
     </Stack>
   )

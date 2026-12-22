@@ -75,10 +75,13 @@ function Tokens() {
     mutationFn: (t: TokenInfo) => auth.revokeToken(t.id),
     onSuccess: (_, t) => {
       notifyOk(`Revoked ${t.name}`)
-      setRevoking(null)
+      closeFor(t)
       void qc.invalidateQueries({ queryKey: tokensKey })
     },
+    onError: (_, t) => closeFor(t), // the page shows why
   })
+  // The dialog may be for another token by the time the answer comes.
+  const closeFor = (t: TokenInfo) => setRevoking((r) => (r?.id === t.id ? null : r))
 
   const columns: ColumnDef<TokenInfo>[] = [
     { header: 'Name', accessorKey: 'name', cell: (c) => <Text size="sm">{c.getValue<string>()}</Text> },
@@ -103,6 +106,7 @@ function Tokens() {
         actions={<Button leftSection={<IconPlus size={14} />} onClick={() => setCreating(true)}>New token</Button>} />
       {issued && <IssuedAlert token={issued} onDone={() => setIssued(null)} />}
       <ErrorAlert error={q.error} />
+      <ProblemAlert error={revoke.error} />
       <DataTable view="tokens" data={q.data ?? []} columns={columns} caption="API tokens" getRowId={(t) => t.id} defaultSort={[{ id: 'name', desc: false }]}
         empty={q.isPending ? 'Loading…' : 'No tokens yet.'} />
       {creating && (
@@ -118,7 +122,6 @@ function Tokens() {
       <ConfirmModal opened={!!revoking} onClose={() => setRevoking(null)} title={`Revoke ${revoking?.name ?? 'token'}?`} confirmLabel="Revoke" color="urgent"
         loading={revoke.isPending} onConfirm={() => revoking && revoke.mutate(revoking)}>
         <Text size="sm">Whatever uses it stops working at once.</Text>
-        <ProblemAlert error={revoke.error} />
       </ConfirmModal>
     </>
   )

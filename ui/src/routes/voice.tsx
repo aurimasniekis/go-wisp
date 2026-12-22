@@ -84,11 +84,14 @@ function Voice() {
   const [deleting, setDeleting] = useState<Line | null>(null)
   const del = useMutation({
     mutationFn: async (id: string) => check(await api.DELETE('/voice/lines/{id}', { params: { path: { id } } })),
-    onSuccess: () => {
-      setDeleting(null)
+    onSuccess: (_, id) => {
+      closeFor(id)
       void qc.invalidateQueries({ queryKey: ['voice'] })
     },
+    onError: (_, id) => closeFor(id), // the page shows why
   })
+  // The dialog may be for another take by the time the answer comes.
+  const closeFor = (id: string) => setDeleting((d) => (d?.id === id ? null : d))
   const columns: ColumnDef<Line>[] = [
     {
       header: 'Line', accessorKey: 'text',
@@ -174,12 +177,12 @@ function Voice() {
         {filtered && <Button variant="subtle" size="xs" onClick={() => { setFilter(ALL); setModel('') }}>Clear</Button>}
         {lines.data && <Text size="xs" c="dimmed">{shown.length} line{shown.length === 1 ? '' : 's'}</Text>}
       </Group>
+      <ErrorAlert error={del.error} />
       <DataTable view="voice-lines" data={shown} columns={columns} getRowId={(l) => l.id}
         empty="No voice lines yet: they are stored the first time she says them." />
       <ConfirmModal opened={!!deleting} title="Delete this take?" confirmLabel="Delete" color="urgent" loading={del.isPending}
         onClose={() => setDeleting(null)} onConfirm={() => deleting && del.mutate(deleting.id)}>
         <Text size="sm">“{deleting?.text}” will be made again the next time she says it.</Text>
-        <ErrorAlert error={del.error} />
       </ConfirmModal>
     </>
   )

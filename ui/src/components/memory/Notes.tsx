@@ -141,7 +141,7 @@ function NoteEditor({ operator, path, text, base, onDone }: { operator: string; 
           <Textarea label="Note" description="Frontmatter (name, description, type, tags, pinned) then the text. Pinned notes are shown whole to the assistant and never changed by a dream."
             value={t} onChange={(e) => setT(e.currentTarget.value)} autosize minRows={10} maxRows={30} classNames={{ input: classes.mono }} />
         </SaveLock>
-        <ErrorAlert error={save.error} title="Not saved" />
+        <ErrorAlert error={save.error} />
         <Group justify="flex-end" gap="xs">
           <Button variant="default" onClick={() => onDone(path)}>Cancel</Button>
           <Button loading={save.isPending} disabled={!p || !!pathError || t.trim() === ''} onClick={() => save.mutate({ path: p, text: t, base }, { onSuccess: (_, body) => onDone(body.path) })}>Save</Button>
