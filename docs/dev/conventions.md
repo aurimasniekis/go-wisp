@@ -178,7 +178,7 @@ All five use **Make**. There is no Taskfile, `just`, mage or mise.
 | Practice | SM | HP | OR | PH | X | Wisp |
 |---|---|---|---|---|---|---|
 | Dockerfile | root, multi-stage, non-root 65532 | root, distroless static | `deploy/Dockerfile`, distroless static nonroot | same | none | root, multi-stage, Debian 13 slim, non-root 65532 |
-| Compose | `deploy/compose.yaml` | same | no | no | no | no |
+| Compose | `deploy/compose.yaml` | same | no | no | no | `deploy/compose.yaml` ([deployment.md](../deployment.md)) |
 | Devcontainer | no | no | no | no | no | no |
 | Tool versions | `go.mod`, `packageManager` in `web/package.json` | same | same | same | `go.mod`, tool modules | `go.mod`, `companion/rust-toolchain.toml`, `ui/package.json` + `ui/.node-version` |
 | mise / asdf / `.tool-versions` | no | no | no | no | no | no |
@@ -215,6 +215,7 @@ ui/                TypeScript web UI (Node and pnpm pins only)
 scripts/           repository automation (leak check)
 Dockerfile         wisp's container image
 docker/            the brain's container image; licence texts for wisp's
+deploy/            the Compose example, and the Dockerfiles that add Claude Code
 docs/              design docs; docs/dev/ for contributor docs
 ```
 
