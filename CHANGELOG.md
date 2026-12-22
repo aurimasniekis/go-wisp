@@ -8,6 +8,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- A container image for wisp (`Dockerfile`, `make image`; linux/amd64): the web UI, TDLib and NTgCalls, Claude Code,
+  herdr-core for the workers and the Docker client, on Debian 13. It runs as an unprivileged user with a read-only root.
+  The target `wisp-base` leaves Claude Code out (docs/container.md).
 - `wisp serve --trusted-proxies` (`WISP_TRUSTED_PROXIES`): CIDR ranges of the reverse proxies in front of the console.
   From these, the client's address is read from `X-Forwarded-For`, so sign-in throttling, sessions, API tokens and
   the audit log no longer see one shared address. Empty by default: the header is ignored. The access log now has
@@ -19,6 +22,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Changed
 
+- The brain's image pins its base image and Claude Code (version and SHA-256) instead of installing the latest one.
 - Brain containers now start with limits by default (2 GB of memory without extra swap, 2 CPUs, 512 processes), with
   all capabilities dropped and `no-new-privileges`. The network is Docker's default, as before.
 

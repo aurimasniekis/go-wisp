@@ -138,7 +138,7 @@ All five use **Make**. There is no Taskfile, `just`, mage or mise.
 | Versioning | SemVer `v0.x` | same | same | same | SemVer per module | SemVer, `v` tags |
 | Changelog | Keep a Changelog `CHANGELOG.md` | same | Keep a Changelog + GoReleaser groups by commit type | same | release-please | Keep a Changelog + GoReleaser groups |
 | Signing / SBOM | SPDX SBOMs with syft | SHA256SUMS | checksums; image provenance and SBOM | same | n/a | checksums only |
-| Containers | distroless-ish Debian, non-root, GHCR + Docker Hub | distroless static, non-root | distroless static nonroot, digest-pinned, GHCR + Docker Hub | same | n/a | none yet |
+| Containers | distroless-ish Debian, non-root, GHCR + Docker Hub | distroless static, non-root | distroless static nonroot, digest-pinned, GHCR + Docker Hub | same | n/a | Debian 13, non-root, digest-pinned ([Container images](#container-images)); not published yet |
 | Homebrew / apt | no | no | no | no | n/a | no |
 
 ### Dependency updates
@@ -177,7 +177,7 @@ All five use **Make**. There is no Taskfile, `just`, mage or mise.
 
 | Practice | SM | HP | OR | PH | X | Wisp |
 |---|---|---|---|---|---|---|
-| Dockerfile | root, multi-stage, non-root 65532 | root, distroless static | `deploy/Dockerfile`, distroless static nonroot | same | none | none yet |
+| Dockerfile | root, multi-stage, non-root 65532 | root, distroless static | `deploy/Dockerfile`, distroless static nonroot | same | none | root, multi-stage, Debian 13 slim, non-root 65532 |
 | Compose | `deploy/compose.yaml` | same | no | no | no | no |
 | Devcontainer | no | no | no | no | no | no |
 | Tool versions | `go.mod`, `packageManager` in `web/package.json` | same | same | same | `go.mod`, tool modules | `go.mod`, `companion/rust-toolchain.toml`, `ui/package.json` + `ui/.node-version` |
@@ -213,11 +213,34 @@ personas/default/  the neutral default persona bundle
 companion/         Rust desktop companion (toolchain pin only; Cargo workspace later)
 ui/                TypeScript web UI (Node and pnpm pins only)
 scripts/           repository automation (leak check)
+Dockerfile         wisp's container image
+docker/            the brain's container image; licence texts for wisp's
 docs/              design docs; docs/dev/ for contributor docs
 ```
 
 Only folders with real content exist. Others (shared contracts, scenarios, evaluation cases) are added with
 their first content, not as placeholders. The web UI lives in `ui/` rather than the references' `web/`.
+
+## Container images
+
+`Dockerfile` is wisp's image ([docs/container.md](../container.md), `make image`) and `docker/brain.Dockerfile` the
+brain's sandbox (`make brain-image`). Both need BuildKit, Docker's default builder.
+
+- **Base images** are pinned by digest. `docker buildx imagetools inspect <image>:<tag>` prints the current one: take
+  the index's `Digest:`.
+- **Downloads** are pinned by version and SHA-256, and a mismatch fails the build. Change both together:
+
+| Download | Pinned in | SHA-256 from |
+|---|---|---|
+| TDLib, NTgCalls | `internal/telegram/libs`; NTgCalls also in `Dockerfile`, for its notices (the build fails when they differ) | the release archive |
+| Claude Code | `Dockerfile` (`linux-x64`) and `docker/brain.Dockerfile` (`linux-x64-musl`, `linux-arm64-musl`): keep the versions equal | `https://downloads.claude.ai/claude-code-releases/<version>/manifest.json` |
+| herdr-core | `Dockerfile`; go-x `herdr/core` names the version it was checked against (`SchemaVersion`) | `https://releases.herdr.dev/core/<version>/manifest.json` |
+
+- **Debian and Alpine packages** are not pinned: a build takes the current ones, with their security fixes.
+- **Licences.** NOTICE lists what the image bundles; the build collects the texts and fails on a Go module without one.
+  `docker/licenses/` has those that no download carries.
+- **amd64 only.** The arm64 builds of the native libraries are not checked in a container. The brain's image also
+  builds for arm64.
 
 ## Leak check
 
@@ -250,7 +273,7 @@ The hashes are a guard against accidents, not a secret. A short or common name c
 | Formatter target | gofmt check inside `lint` | Separate `fmt` and `fmt-check` (go-x names) | The task asks for `fmt`. |
 | Generate target names | `gen` (OR, PH, X) or `generate` (SM, HP) | `gen` and `gen-check`, with `generate` and `generate-check` as aliases | The task names `generate` and `generate:check`. Make targets use hyphens, like `sqlc-check` and `api-check`. |
 | Release platforms | OR/PH also build windows and darwin amd64 | linux amd64/arm64, darwin arm64 | Required by the bootstrap task; matches go-hallpass. |
-| Release extras | Container image to GHCR and Docker Hub; `before: make web` | Binaries only, with `before: make ui third-party-licenses` | No image to ship yet. |
+| Release extras | Container image to GHCR and Docker Hub; `before: make web` | Binaries only, with `before: make ui third-party-licenses` | The container image is built (`make image`) but not published yet. |
 | Docs site | VitePress `site/` and `pages.yaml` | None | Nothing to publish yet. |
 | `.editorconfig`, `.gitattributes`, CODEOWNERS, templates | Only some or only go-x | All present | Required by the bootstrap task; go-x style. |
 | `.gitignore` | Project build outputs | Also `personas/*` except `personas/default/`, and `private/` anywhere | Private persona bundles and assets must not be committed by accident. |

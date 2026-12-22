@@ -1,0 +1,32 @@
+# The build context of Dockerfile. An allowlist: what is not named here (local data, keys, setups, private personas,
+# .git) never reaches the build.
+*
+
+!go.mod
+!go.sum
+!LICENSE
+!NOTICE
+!api/
+!cmd/
+!docker/
+!internal/
+!migrations/
+!personas/default/
+!ui/
+
+# Built inside the image, never copied from here.
+ui/node_modules/
+ui/dist/
+ui/test-results/
+ui/playwright-report/
+ui/blob-report/
+
+# In case something private sits in an allowed folder.
+**/private/
+**/.env
+**/.env.*
+**/*.kek
+**/*.creds
+**/*.db
+**/*.db-wal
+**/*.db-shm
