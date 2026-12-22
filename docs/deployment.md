@@ -191,8 +191,9 @@ Run `systemctl daemon-reload && systemctl enable --now wisp-firewall`, and after
 failed or stopped `wisp-firewall`, start it and then the daemon's user again with `systemctl start user@<uid>`.
 
 **A file that begins with `flush ruleset`**, as Debian's default `/etc/nftables.conf` does, deletes every table when
-`nftables.service` loads, reloads or stops it: these, and the rules of the host's own Docker. Don't reload it on a
-running host; if you did, reload `wisp-firewall` and restart the host's Docker, if it has one.
+`nftables.service` loads or reloads it, and Debian's unit does the same when it is stopped: these, and the rules of the
+host's own Docker. Don't reload it on a running host; if you did, reload `wisp-firewall` and restart the host's Docker,
+if it has one.
 
 ## Images
 

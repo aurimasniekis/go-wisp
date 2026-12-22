@@ -8,12 +8,14 @@ microphone and push-to-talk.
 
 ## Status
 
-Pre-release. Built: the Front, the assistant's voice, and the brain, which does the work
-([docs/front.md](docs/front.md), [docs/brain.md](docs/brain.md)); interactive workers; voice
-([docs/voice.md](docs/voice.md)); the Telegram gateway with chat and calls ([docs/gateways.md](docs/gateways.md));
-and `wisp serve`, the web console with accounts, roles, SSO, the playground, health and metrics
-([docs/console.md](docs/console.md)). Wisp is a rebuild from scratch; nothing carries over from the earlier
-system except the persona, which lives outside this repository.
+Early days: 0.1.0 is the first release, and things may still change between minor versions. Built: the Front,
+the assistant's voice, and the brain, which does the work ([docs/front.md](docs/front.md),
+[docs/brain.md](docs/brain.md)); interactive workers; voice ([docs/voice.md](docs/voice.md)); the Telegram gateway
+with chat and calls ([docs/gateways.md](docs/gateways.md)); and `wisp serve`, the web console with accounts, roles,
+SSO, the playground, health and metrics ([docs/console.md](docs/console.md)). Container images without Claude Code
+are published on version tags ([docs/container.md](docs/container.md)), and
+[docs/deployment.md](docs/deployment.md) explains how to run them on a server. Wisp is a rebuild from scratch;
+nothing carries over from the earlier system except the persona, which lives outside this repository.
 
 ## Layout
 

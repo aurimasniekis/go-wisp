@@ -8,7 +8,9 @@ generated from Conventional Commits by the release workflow.
 
 ## [0.1.0] - 2026-12-22
 
-Wisp is a self-hosted personal assistant: one persona that the operator reaches from the web console, Telegram and an API, with a Front that talks and a brain that does the work. This is the first release, 0.1.0. Telegram voice notes and the desktop companion are not in it yet.
+The first release of Wisp, a self-hosted personal assistant: one persona that its operator talks to in the web console,
+on Telegram (text, voice notes and calls) and through an API. A Front talks, and a brain does the work. The desktop
+companion is not part of it yet.
 
 ### Added
 

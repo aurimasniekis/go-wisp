@@ -280,7 +280,8 @@ and gives `DOCKERHUB_TOKEN`; a repository secret of that name works too.
 
 ### For the person who tags
 
-1. Merge first, check that the latest `images` run is green, and tag a commit on `main`. One tag at a time.
+1. Merge first, check that the `ci` run of the commit on `main` is green, and the latest `images` run (on the last
+   pull request that changed more than text, or the weekly one), and tag a commit on `main`. One tag at a time.
 2. Consider a prerelease such as `v0.1.0-rc.1` first: it exercises the login and the push, and moves neither `X.Y` nor
    `latest`. Its image tags are public and stay.
 3. The images are public as soon as they are pushed, while the GitHub release is still a draft.
