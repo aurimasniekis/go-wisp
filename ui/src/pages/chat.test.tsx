@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOCK_KEY } from '@/components/chat/dock'
 import { FakeEventSource, mockApi, renderAt } from '@/test/render'
@@ -10,7 +10,7 @@ describe('chat dock', () => {
   beforeEach(() => {
     FakeEventSource.instances = []
     vi.stubGlobal('EventSource', FakeEventSource)
-    localStorage.removeItem(DOCK_KEY)
+    localStorage.clear()
   })
 
   it('counts answers while closed, opens on any page, sends and shows the stream', async () => {
@@ -112,5 +112,105 @@ describe('chat dock', () => {
     act(() => es.emit('message', line(1, 'operator', '', { files: [{ id: 'f-1', operator: 'me', kind: 'photo', name: 'shot.png', mime: 'image/png', size: 2048, at: '' }] })))
     const img = await within(chat).findByRole('img', { name: 'shot.png' })
     expect(img.getAttribute('src')).toContain('/attachments/me/f-1')
+  })
+})
+
+describe('chat dock over restarts and reloads', () => {
+  beforeEach(() => {
+    FakeEventSource.instances = []
+    vi.stubGlobal('EventSource', FakeEventSource)
+    localStorage.clear()
+  })
+
+  const operators = { 'GET /config/operator': { items: [resource('operator', 'me', { id: 'me' })] }, 'GET /feedback': { items: [] } }
+  const reminder = (seq: number, id: string) => line(seq, 'persona', 'Water the plants.', { id, kind: 'send', for: 'telegram' })
+
+  async function load() {
+    mockApi(operators)
+    renderAt('/feedback')
+    await waitFor(() => expect(FakeEventSource.last('/chat/me/stream')).toBeTruthy())
+    const es = FakeEventSource.last('/chat/me/stream')!
+    act(() => es.open())
+    return (...lines: object[]) => lines.forEach((l) => act(() => es.emit('message', l)))
+  }
+  const openChat = async () => {
+    fireEvent.click(screen.getByRole('button', { name: /^Open the chat/ }))
+    return screen.findByRole('region', { name: 'Web chat' })
+  }
+  const minimize = () => fireEvent.click(screen.getByRole('button', { name: 'Minimize the chat' }))
+  const bubble = (name: string) => screen.findByRole('button', { name })
+
+  it('shows new lines although the numbers started again', async () => {
+    const emit = await load()
+    emit(line(1, 'operator', 'a'), line(2, 'persona', 'b'), line(3, 'operator', 'c'), line(4, 'persona', 'd'))
+    const chat = await openChat()
+    // Wisp restarted with its clock behind: the numbers are lower than those seen.
+    emit(line(1, 'operator', 'hello', { id: 'n1' }), line(2, 'persona', 'Hi.', { id: 'n2' }), reminder(3, 'n3'))
+    expect(within(chat).getByText('hello')).toBeInTheDocument()
+    expect(within(chat).getByText('Hi.')).toBeInTheDocument()
+    expect(within(chat).getByText('Water the plants.')).toBeInTheDocument()
+    minimize()
+    expect(await bubble('Open the chat')).toBeInTheDocument()
+    emit(line(4, 'persona', 'Later.', { id: 'n4' }))
+    expect(await bubble('Open the chat, 1 new')).toBeInTheDocument()
+  })
+
+  it('shows a line it has only once, whatever its number', async () => {
+    const emit = await load()
+    const chat = await openChat()
+    emit(reminder(10, 'r1'))
+    emit(reminder(5000, 'r1'))
+    expect(within(chat).getAllByText('Water the plants.')).toHaveLength(1)
+  })
+
+  it('counts a redirected result that is the first line ever', async () => {
+    const emit = await load()
+    emit(reminder(1, 'r1'))
+    expect(await bubble('Open the chat, 1 new')).toBeInTheDocument()
+  })
+
+  it('counts on load only the redirected results this browser has not shown', async () => {
+    let emit = await load()
+    emit(line(1, 'persona', 'Earlier.'), reminder(2, 'r1'))
+    await openChat()
+    minimize()
+    expect(await bubble('Open the chat')).toBeInTheDocument()
+
+    cleanup()
+    FakeEventSource.instances = []
+    emit = await load()
+    emit(line(1, 'persona', 'Earlier.'), reminder(2, 'r1'))
+    expect(await bubble('Open the chat')).toBeInTheDocument()
+    emit(reminder(3, 'r2'))
+    expect(await bubble('Open the chat, 1 new')).toBeInTheDocument()
+  })
+
+  it('drops the count when another tab has shown the result', async () => {
+    const emit = await load()
+    emit(reminder(1, 'r1'))
+    expect(await bubble('Open the chat, 1 new')).toBeInTheDocument()
+    localStorage.setItem('wisp.chat.seen.me', JSON.stringify(['r1']))
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'wisp.chat.seen.me' })) })
+    expect(await bubble('Open the chat')).toBeInTheDocument()
+  })
+
+  it('counts nothing for answers while the chat is open', async () => {
+    const emit = await load()
+    await openChat()
+    emit(line(1, 'operator', 'hello'), line(2, 'persona', 'Hi.'), reminder(3, 'r1'))
+    minimize()
+    expect(await bubble('Open the chat')).toBeInTheDocument()
+  })
+
+  it('counts as before when the browser keeps nothing', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError') })
+    const emit = await load()
+    emit(reminder(1, 'r1'))
+    expect(await bubble('Open the chat')).toBeInTheDocument()
+    emit(reminder(2, 'r2'))
+    expect(await bubble('Open the chat, 1 new')).toBeInTheDocument()
+    await openChat()
+    minimize()
+    expect(await bubble('Open the chat')).toBeInTheDocument()
   })
 })
