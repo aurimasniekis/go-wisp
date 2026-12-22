@@ -2,6 +2,7 @@ import type { QueryClient, QueryKey } from '@tanstack/react-query'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { API_PREFIX } from '@/api/session'
+import { followStream } from './stream'
 
 /** One event of the change feed (GET /api/v1/watch, `event: change`). The feed is SSE and not in the OpenAPI document. */
 export interface Change {
@@ -65,8 +66,6 @@ export function batcher(qc: Pick<QueryClient, 'invalidateQueries'>, delay = 150)
   }
 }
 
-const RETRY_MS = [2_000, 5_000, 15_000, 30_000]
-
 /**
  * Follows the change feed with one EventSource for the app and invalidates what each change touches. The browser
  * reconnects by itself with Last-Event-ID; when it gives up (the server refused the stream) this retries with backoff.
@@ -79,46 +78,33 @@ export function useWatch(): LiveState {
   useEffect(() => {
     if (!supported) return
     const batch = batcher(qc)
-    let es: EventSource | undefined
-    let retry: ReturnType<typeof setTimeout> | undefined
-    let failures = 0
     let dropped = false
-    let stopped = false
-
-    const connect = () => {
-      es = new EventSource(`${API_PREFIX}/watch?live=1`)
-      es.onopen = () => {
+    const stop = followStream({
+      url: () => `${API_PREFIX}/watch?live=1`,
+      onOpen: () => {
         setState('live')
-        failures = 0
         // Changes may have been missed while the stream was down.
         if (dropped) batch.add([ALL])
         dropped = false
-      }
-      es.onerror = () => {
+      },
+      onError: (closed) => {
         dropped = true
-        if (es?.readyState === EventSource.CLOSED) {
-          setState('offline')
-          es.close()
-          if (!stopped) retry = setTimeout(connect, RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)])
-        } else {
-          setState('connecting')
-        }
-      }
-      es.addEventListener('change', (ev) => {
-        try {
-          batch.add(keysForChange(JSON.parse((ev as MessageEvent<string>).data) as Change))
-        } catch {
-          // a malformed event changes nothing
-        }
-      })
-      es.addEventListener('gap', () => batch.add([ALL]))
-    }
-    connect()
+        setState(closed ? 'offline' : 'connecting')
+      },
+      listen: (es) => {
+        es.addEventListener('change', (ev) => {
+          try {
+            batch.add(keysForChange(JSON.parse((ev as MessageEvent<string>).data) as Change))
+          } catch {
+            // a malformed event changes nothing
+          }
+        })
+        es.addEventListener('gap', () => batch.add([ALL]))
+      },
+    })
     return () => {
-      stopped = true
-      if (retry !== undefined) clearTimeout(retry)
       batch.cancel()
-      es?.close()
+      stop()
     }
   }, [qc, supported])
 
