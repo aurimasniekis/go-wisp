@@ -8,6 +8,8 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- With Telegram off or not logged in, the result of a reminder or job meant for it was lost. It now shows in the web
+  chat, marked, and stays there after a restart.
 - A message to a brain session while Wisp shut down could empty what the session had waiting, so the work was
   lost over the restart.
 

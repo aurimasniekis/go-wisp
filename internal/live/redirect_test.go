@@ -102,9 +102,9 @@ func telegramOff(t *testing.T, db *store.DB, eng brain.Engine, sess front.Sessio
 	}})
 	m.AddGateway(web)
 	m.AddGateway(&live.Fallback{Of: "telegram", Calls: []string{"telegram_call", "telegram_video_call"}, Web: web, Record: m.Emit})
-	var once sync.Once
+	var stopped sync.Once
 	stop := func() {
-		once.Do(func() {
+		stopped.Do(func() {
 			if err := m.Close(); err != nil {
 				t.Error(err)
 			}
