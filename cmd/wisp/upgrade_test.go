@@ -126,6 +126,12 @@ func TestOpen010Database(t *testing.T) {
 		}
 	}
 
+	// After the second factor the session from before is still signed in, and
+	// its cookie is not replaced.
+	if st, me, cookies := call(s.Handler(), "GET", "/api/v1/auth/me", "", nil, old); st != 200 || me["authenticated"] != true || len(cookies) != 0 {
+		t.Errorf("the old session after the second factor: %d %v, cookies %v", st, me, cookies)
+	}
+
 	// New session IDs have the same form as the stored ones.
 	var id string
 	if err := db.Read().QueryRowContext(ctx, `SELECT id FROM sessions ORDER BY created_us DESC LIMIT 1`).Scan(&id); err != nil {
@@ -133,6 +139,22 @@ func TestOpen010Database(t *testing.T) {
 	}
 	if _, err := ulid.Parse(id); err != nil {
 		t.Errorf("new session ID %q: %v", id, err)
+	}
+
+	// A token issued now has the same ID form.
+	var owner string
+	if err := db.Read().QueryRowContext(ctx, `SELECT owner_id FROM api_tokens LIMIT 1`).Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.IssueToken(ctx, owner, "upgrade", nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	var tokenID string
+	if err := db.Read().QueryRowContext(ctx, `SELECT id FROM api_tokens ORDER BY created_us DESC LIMIT 1`).Scan(&tokenID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ulid.Parse(tokenID); err != nil {
+		t.Errorf("new token ID %q: %v", tokenID, err)
 	}
 
 	feed := changefeed.NewRecorder(pubsub.New[changefeed.Change]())
