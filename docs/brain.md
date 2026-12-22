@@ -142,7 +142,8 @@ minutes and without waiting for it. It leaves the containers of the running wisp
 
 **A lost conversation** (no volume: `wisp chat`, the playground) is begun afresh: the turn says that the earlier
 one is gone and to check what was done before repeating it, carries the memory block again, and a
-`brain.problem` is recorded.
+`brain.problem` is recorded. An answer the operator gave to the old one allows no worker's request
+([Workers](#workers)).
 
 ### Stored state
 
@@ -302,7 +303,7 @@ The `brain` MCP server is bound to the session that calls it.
 | Tool | |
 |---|---|
 | `note(kind, text, urgency, via, content, files)` | Tells the operator something through the Front. `kind` is `tell`, `call` (time-critical) or `hold` (for when they are free). `via` is a hint: `text`, `voice` or `call`. `content` is what the operator asked to get (a menu, a list, a draft), whole and in its original language, which the Front passes on as it is. `files` (up to 10 of the operator's file ids, not on `hold`) go with it ([Files](gateways.md#files)). |
-| `ask(question, urgency, default, wait_minutes, permissions)` | Asks one question (see [Questions](#questions)). `permissions` names the workers' requests it is about (see [Workers](#workers)). |
+| `ask(question, urgency, default, wait_minutes, permissions)` | Asks one question (see [Questions](#questions)); refused after `finish`, as nothing would wait for the answer. `permissions` names the workers' requests it is about (see [Workers](#workers)). |
 | `subscribe(subject, filter, note, repeat)` | Wakes the session on matching Pulse events, once by default. |
 | `watch_state(name, condition, note, repeat)` | Wakes the session when a state matches. |
 | `wake_at(at \| in_minutes \| cron, note)` | Wakes the session later. A timer wakes the session, not the operator; reminders for the operator are the reminders tool's job. |
@@ -334,7 +335,9 @@ operator it couldn't, it calls `stuck(problem, tried)`:
 
 **Rescue.** A job the operator asked for doesn't end in silence either. When its turn fails (an API error, a
 timeout), or ends without telling the operator anything and with nothing left to wait for, the advisor reads
-its record, and the session is woken (origin `rescue`) with the advice, once (`MaxRescue`). A process that did
+its record, and the session is woken (origin `rescue`) with the advice, once (`MaxRescue`). That turn also gets
+the operator's words of the failed one again, marked `again` (as are their words that a restart gives
+again), unless the job was already finished. A process that did
 not start counts as a failed turn. A message that only waits behind the turn doesn't count: it gets its own
 turn. If it still says
 nothing, the runtime notes the Front that the job stopped without a result, and why. The Front handles its own
@@ -667,6 +670,13 @@ The brain's sessions stay headless; only workers are interactive.
       words after that count.
     - Nothing is allowed while a newer message of the operator waits for the session: it may take the yes back. The
       session reads it first, then decides.
+    - Words can go with a turn that fails or a process that does not start, and they may have said no. The turn that
+      follows gets them again where one follows: the rescue turn, unless the job was already finished, or a turn after
+      a failed start. Where their words get no other turn, every yes is taken back: `decide_permission` says something
+      they wrote was lost, and the session asks once more. A question asked by the failed turn stays open.
+    - Every yes is taken back the same way when the model may no longer have what the operator wrote: when the
+      session's conversation is lost and a new one begins, and before Claude Code compacts a conversation (its
+      `PreCompact` hook), also in the middle of a turn.
     - A question about a request that nobody answered is not listed to be asked again: the session is told to deny it.
   - With `always`, the yes becomes a Claude Code session rule for the rest of the job: the rule Claude Code
     suggested with the request, or the tool with the exact command.

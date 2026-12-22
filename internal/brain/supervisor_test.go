@@ -46,6 +46,8 @@ type fakeEngine struct {
 	failStart func() bool
 	// onStart runs during the n-th start.
 	onStart func(n int)
+	// compact says the conversation is compacted as the next turn begins.
+	compact bool
 }
 
 func (f *fakeEngine) Start(ctx context.Context, spec StartSpec) (Conversation, error) {
@@ -112,7 +114,12 @@ func (c *fakeConv) Turn(ctx context.Context, text string) (TurnResult, error) {
 		if fail {
 			c.f.errs--
 		}
+		compact := c.f.compact
+		c.f.compact = false
 		c.f.mu.Unlock()
+		if compact && c.spec.Compacting != nil {
+			c.spec.Compacting()
+		}
 		if fail {
 			return res, errors.New("API overloaded")
 		}

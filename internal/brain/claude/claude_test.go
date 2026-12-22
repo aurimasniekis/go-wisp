@@ -1,10 +1,12 @@
 package claude_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/aurimasniekis/go-x/claude/headless"
@@ -155,5 +157,46 @@ func TestTurns(t *testing.T) {
 	want, _ := filepath.EvalSymlinks(filepath.Join(root, "01J_x"))
 	if got, _ := filepath.EvalSymlinks(calls[0].Dir); got != want {
 		t.Errorf("dir = %q, want %q", got, want)
+	}
+}
+
+// TestCompactingIsSaid: claude's PreCompact hook reaches the caller while the
+// turn runs.
+func TestCompactingIsSaid(t *testing.T) {
+	t.Parallel()
+	fake, err := headlesstest.New(headlesstest.Script{
+		headlesstest.Handshake(),
+		headlesstest.Expect("user"),
+		headlesstest.Request(`{"subtype":"hook_callback","callback_id":"hook_0","input":{"hook_event_name":"PreCompact","trigger":"auto"}}`),
+		headlesstest.Expect("control_response"),
+		headlesstest.Emit(headlesstest.Init(sid), headlesstest.Assistant("done"), result("0.01")),
+		headlesstest.WaitEOF(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fake.Close()
+	var compacting atomic.Int32
+	eng := claude.New(claude.Config{WorkRoot: t.TempDir(), Options: []headless.Option{headless.WithBinary(fake.Path())}})
+	conv, err := eng.Start(t.Context(), brain.StartSpec{Thread: "J1", Compacting: func() { compacting.Add(1) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conv.Close()
+	if _, err := conv.Turn(t.Context(), "<turn/>"); err != nil {
+		t.Fatal(err)
+	}
+	if n := compacting.Load(); n != 1 {
+		t.Errorf("compacting = %d", n)
+	}
+	if err := conv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	calls, err := fake.Calls()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in := fmt.Sprint(calls); !strings.Contains(in, "PreCompact") {
+		t.Errorf("the hook is not registered: %s", in)
 	}
 }

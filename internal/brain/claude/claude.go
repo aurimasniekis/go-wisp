@@ -116,6 +116,13 @@ func (e *Engine) Start(ctx context.Context, spec brain.StartSpec) (brain.Convers
 			opts = append(opts, headless.WithEnv(k, v))
 		}
 	}
+	if spec.Compacting != nil {
+		// claude waits for the hook's answer before it compacts.
+		opts = append(opts, headless.WithHook(headless.HookPreCompact, "", func(context.Context, headless.HookInput) (headless.HookOutput, error) {
+			spec.Compacting()
+			return headless.HookOutput{}, nil
+		}))
+	}
 	var bridges []*mcpbridge.Bridge
 	for name, srv := range spec.Servers {
 		b := mcpbridge.New(srv)
