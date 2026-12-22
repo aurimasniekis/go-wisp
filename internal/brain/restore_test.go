@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -273,12 +274,12 @@ func TestMessageWhileClosing(t *testing.T) {
 // hookStore runs onSave before each save.
 type hookStore struct {
 	memStore
-	onSave func()
+	onSave atomic.Pointer[func()]
 }
 
 func (h *hookStore) Save(ctx context.Context, vs []SessionView) error {
-	if h.onSave != nil {
-		h.onSave()
+	if f := h.onSave.Load(); f != nil {
+		(*f)()
 	}
 	return h.memStore.Save(ctx, vs)
 }
@@ -302,7 +303,7 @@ func TestMessageAfterLastSave(t *testing.T) {
 		}
 	}
 	during := false
-	st.onSave = func() {
+	hook := func() {
 		r.sup.mu.Lock()
 		last := r.sup.sealed
 		r.sup.mu.Unlock()
@@ -311,6 +312,7 @@ func TestMessageAfterLastSave(t *testing.T) {
 			send("during")
 		}
 	}
+	st.onSave.Store(&hook) // the saver is already running
 	if err := r.sup.Close(); err != nil {
 		t.Fatal(err)
 	}
