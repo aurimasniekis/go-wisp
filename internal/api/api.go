@@ -113,6 +113,9 @@ func Config(version string) huma.Config {
 
 // Handler returns the API with its authentication, for mounting at Prefix.
 func Handler(d *Deps) (http.Handler, huma.API) {
+	if d.Log == nil {
+		d.Log = slog.New(slog.DiscardHandler)
+	}
 	mux := http.NewServeMux()
 	a := humago.NewWithPrefix(mux, Prefix, Config(d.Version))
 	a.UseMiddleware(d.auditWrites)
