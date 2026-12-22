@@ -32,7 +32,7 @@ func TestOpen010Database(t *testing.T) {
 	const (
 		kek          = "wisp-upgrade-test-key-0123456789"
 		password     = "correct horse battery"
-		sessionValue = "kN39tOWyi6j8CZyyMVxi3b7UwVJAcqFOcaU4K18AbXw"        
+		sessionValue = "kN39tOWyi6j8CZyyMVxi3b7UwVJAcqFOcaU4K18AbXw"
 		apiToken     = "wisp_at_GuvK-ar_NPp3Cxqo7KZO6glBLMtQFwrrZNaqPcIVBGQ"
 		totpSecret   = "LRDRZQ7QKQSFXEN4FUDW54FQ3KF5QZOX"
 		recoveryCode = "72hh-mzqn-gpbd-5s8d"
