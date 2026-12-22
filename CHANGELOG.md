@@ -14,7 +14,8 @@ generated from Conventional Commits by the release workflow.
   `client_ip`.
 - Limits for the brain's containers: `--brain-memory`, `--brain-cpus`, `--brain-pids` and `--brain-network` on
   `wisp serve` and `wisp chat` (`WISP_BRAIN_*`). The host's network is refused. A daemon without cgroups does not
-  enforce the memory, CPU and process limits (docs/brain.md, "Sandbox").
+  enforce the memory, CPU and process limits (docs/brain.md, "Sandbox"); `wisp serve` warns at start when it can't
+  enforce the memory or process limit.
 
 ### Changed
 

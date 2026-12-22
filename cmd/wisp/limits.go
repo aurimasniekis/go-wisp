@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
+	"strings"
+	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/assistant"
 )
@@ -43,5 +47,21 @@ func limitFlags(fs *flag.FlagSet) func() error {
 			}
 		}
 		return assistant.SetContainerLimits(l)
+	}
+}
+
+// warnUnenforcedLimits warns once when the Docker daemon can't enforce the
+// brain containers' memory or process limits. Without Docker it says nothing.
+func warnUnenforcedLimits(ctx context.Context, log *slog.Logger) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	missing, err := assistant.UnenforcedLimits(ctx)
+	if err != nil {
+		log.Debug("brain: container limits not checked", "err", err)
+		return
+	}
+	if len(missing) > 0 {
+		log.Warn("brain: the Docker daemon can't enforce container limits (no cgroups): brains run without them",
+			"unenforced", strings.Join(missing, ", "))
 	}
 }

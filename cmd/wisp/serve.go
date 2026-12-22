@@ -132,6 +132,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	} else if n > 0 {
 		log.Info("brain: removed containers an earlier run left", "count", n)
 	}
+	go warnUnenforcedLimits(ctx, log) // docker info may be slow: the start doesn't wait
 	hl, metrics, err := newObs(dataDir, log)
 	if err != nil {
 		return err
