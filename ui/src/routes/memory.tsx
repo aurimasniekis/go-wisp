@@ -50,9 +50,10 @@ function Memory() {
     queryFn: async ({ signal }) => unwrap(await api.GET('/memory/{operator}', { params: { path: { operator: operator! } }, signal })),
   })
   const dream = useMutation({
-    mutationFn: async () => unwrap(await api.POST('/memory/{operator}/dream', { params: { path: { operator: operator! } } })),
-    onSettled: () => qc.invalidateQueries({ queryKey: memoryKey(operator ?? '') }),
+    mutationFn: async (op: string) => unwrap(await api.POST('/memory/{operator}/dream', { params: { path: { operator: op } } })),
+    onSettled: (_data, _error, op) => qc.invalidateQueries({ queryKey: memoryKey(op) }),
   })
+  const dreaming = dream.variables === operator ? dream : null
   const set = (s: Partial<Search>) => void navigate({ search: (prev) => ({ ...prev, ...s }), replace: true })
   const v = view.data
 
@@ -66,8 +67,8 @@ function Memory() {
               ? <Badge color="indigo" variant="light" leftSection={<IconMoonStars size={12} />}>Dreaming…</Badge>
               : v.last_dream && <Text size="xs" c="dimmed">Last dream {fmtAgo(v.last_dream)}</Text>}
             <Tooltip disabled={!v.open && v.enabled} label={v.open ? 'A dream is waiting for review' : 'Memory is off in the settings'}>
-              <Button size="xs" variant="default" leftSection={<IconMoonStars size={14} />} loading={dream.isPending}
-                disabled={v.dreaming || !!v.open || !v.enabled} onClick={() => dream.mutate()}>Dream now</Button>
+              <Button size="xs" variant="default" leftSection={<IconMoonStars size={14} />} loading={dreaming?.isPending}
+                disabled={v.dreaming || !!v.open || !v.enabled} onClick={() => dream.mutate(operator)}>Dream now</Button>
             </Tooltip>
           </Group>
         )} />
@@ -75,7 +76,7 @@ function Memory() {
         <Select label="Operator" w={180} data={(operators.data ?? []).map((o) => o.id)} value={operator} allowDeselect={false}
           onChange={(o) => set({ operator: o ?? undefined, note: undefined, dream: undefined })} />
       </Group>
-      <ErrorAlert error={operators.error ?? view.error ?? dream.error} />
+      <ErrorAlert error={operators.error ?? view.error ?? dreaming?.error} />
       {operators.data && !operator && <Text c="dimmed" size="sm" ta="center" py="xl">There are no operators.</Text>}
       {operator && !v && !view.error && <Skeleton h={240} />}
       {operator && v && (
@@ -99,7 +100,7 @@ function Memory() {
               <Tabs.Tab value="dreams" rightSection={v.open ? <Badge size="xs" color="yellow">1</Badge> : undefined}>Dreams</Tabs.Tab>
             </Tabs.List>
             <Tabs.Panel value="notes">
-              <NotesTab operator={operator} view={v} note={search.note} onNote={(note) => set({ note })} />
+              <NotesTab key={operator} operator={operator} view={v} note={search.note} onNote={(note) => set({ note })} />
             </Tabs.Panel>
             <Tabs.Panel value="history">
               <HistoryTab operator={operator} />

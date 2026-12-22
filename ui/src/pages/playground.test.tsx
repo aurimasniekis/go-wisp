@@ -1,5 +1,6 @@
-import { fireEvent, screen, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { onlineManager } from '@tanstack/react-query'
+import { act, fireEvent, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { atFirstSight, FakeEventSource, mockApi, renderAt, type Call } from '@/test/render'
 
 const resource = (kind: string, id: string, doc: object) => ({ kind, id, doc, position: 0, revision: 1, created_at: '', updated_at: '' })
@@ -46,6 +47,20 @@ afterEach(() => {
 })
 
 describe('playground', () => {
+  it('clears only what was sent, keeping what was typed meanwhile', async () => {
+    onTestFinished(() => onlineManager.setOnline(true))
+    renderAt('/playground')
+    const chat = await screen.findByRole('region', { name: 'Source web_chat' })
+    const message = within(chat).getByLabelText('Message on web_chat')
+    act(() => onlineManager.setOnline(false))
+    fireEvent.change(message, { target: { value: 'hello' } })
+    fireEvent.click(within(chat).getByRole('button', { name: 'Send on web_chat' }))
+    fireEvent.change(message, { target: { value: 'hello again' } })
+    act(() => onlineManager.setOnline(true))
+    expect(await within(chat).findByText('You said: hello')).toBeInTheDocument()
+    expect(message).toHaveValue('again')
+  })
+
   it('shows one source at a time, warns about real calls, sends and follows the stream', async () => {
     renderAt('/playground')
     const chat = await screen.findByRole('region', { name: 'Source web_chat' })

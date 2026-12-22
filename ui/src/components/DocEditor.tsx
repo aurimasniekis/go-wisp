@@ -50,10 +50,10 @@ export function DocEditor({ kind, base, latest, template, noun, onSaved, onDelet
   }
 
   const save = useMutation({
-    mutationFn: async () => {
+    mutationFn: async ({ id, doc }: { id: string; doc: typeof parsed.doc }) => {
       const res = await api.PUT('/config/{kind}/{id}', {
-        params: { path: { kind, id: id.trim() }, header: opened ? { 'If-Match': ifMatch(opened.revision) } : {} },
-        body: { doc: parsed.doc },
+        params: { path: { kind, id }, header: opened ? { 'If-Match': ifMatch(opened.revision) } : {} },
+        body: { doc },
       })
       return unwrap(res)
     },
@@ -121,7 +121,7 @@ export function DocEditor({ kind, base, latest, template, noun, onSaved, onDelet
       <Group justify="space-between">
         <Group gap="xs">
           <Button leftSection={<IconDeviceFloppy size={14} />} loading={save.isPending} disabled={!dirty || !!parsed.error || (isNew && (!id.trim() || !!idError))}
-            onClick={() => save.mutate()}>{isNew ? `Create ${noun}` : 'Save'}</Button>
+            onClick={() => save.mutate({ id: id.trim(), doc: parsed.doc })}>{isNew ? `Create ${noun}` : 'Save'}</Button>
           {!isNew && dirty && <Button variant="default" onClick={() => { setText(pretty(opened.doc)); save.reset() }}>Undo changes</Button>}
         </Group>
         {allowDelete && !isNew && (

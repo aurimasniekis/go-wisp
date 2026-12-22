@@ -126,8 +126,8 @@ function NoteEditor({ operator, path, text, base, onDone }: { operator: string; 
   const [t, setT] = useState(text ?? NEW_NOTE)
   const pathError = p !== '' && !/^[a-z0-9][a-z0-9._/-]*\.md$/.test(p) ? 'A path like people/ona.md: lower case, ending in .md' : undefined
   const save = useMutation({
-    mutationFn: async () => unwrap(await api.POST('/memory/{operator}/note', { params: { path: { operator } }, body: { path: p, text: t, base } })),
-    onSuccess: () => onDone(p),
+    mutationFn: async (body: { path: string; text: string; base?: string }) => unwrap(await api.POST('/memory/{operator}/note', { params: { path: { operator } }, body })),
+    onSuccess: (_, body) => onDone(body.path),
     onSettled: () => qc.invalidateQueries({ queryKey: memoryKey(operator) }),
   })
   return (
@@ -140,7 +140,7 @@ function NoteEditor({ operator, path, text, base, onDone }: { operator: string; 
         <ErrorAlert error={save.error} title="Not saved" />
         <Group justify="flex-end" gap="xs">
           <Button variant="default" onClick={() => onDone(path)}>Cancel</Button>
-          <Button loading={save.isPending} disabled={!p || !!pathError || t.trim() === ''} onClick={() => save.mutate()}>Save</Button>
+          <Button loading={save.isPending} disabled={!p || !!pathError || t.trim() === ''} onClick={() => save.mutate({ path: p, text: t, base })}>Save</Button>
         </Group>
       </Stack>
     </Card>

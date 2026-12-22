@@ -288,6 +288,19 @@ describe('chat dock when the operator changes before a send goes out', () => {
     expect(within(chat).getByText('2 KB')).toBeInTheDocument()
   })
 
+  it('clears only what was sent, keeping what was typed and attached meanwhile', async () => {
+    const { finishUpload } = holdUploads()
+    const { chat, message, pick, goOnline } = await sendOffline(() => ({ message: line(1, 'operator', 'for alice') }))
+    await pick('alice')
+    fireEvent.change(message, { target: { value: 'for alice\nand more' } })
+    fireEvent.paste(message, { clipboardData: { files: [new File(['png'], 'shot.png', { type: 'image/png' })] } })
+    act(() => finishUpload())
+    expect(await within(chat).findByText('2 KB')).toBeInTheDocument()
+    goOnline()
+    await waitFor(() => expect(message).toHaveValue('and more'))
+    expect(within(chat).getByText('2 KB')).toBeInTheDocument()
+  })
+
   it('shows a failed send only in its own chat', async () => {
     const { chat, pick, posts, goOnline } = await sendOffline(() => Response.json({ status: 500, title: 'Internal Server Error', detail: 'alice is away' }, { status: 500 }))
     goOnline()

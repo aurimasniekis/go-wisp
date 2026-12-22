@@ -95,6 +95,22 @@ describe('secrets', () => {
     expect(calls.some((c) => c.method === 'PUT')).toBe(false)
   })
 
+  it('refuses an empty file, which would keep the old value', async () => {
+    const calls = mockApi({
+      'GET /system': system(true),
+      'GET /secrets': { items: [{ name: 'EXAMPLE_TOKEN', description: 'example', version: 2, revision: 5, rotated_at: '', created_at: '', updated_at: '' }] },
+      'GET /feedback': { items: [] },
+    })
+    renderAt('/secrets')
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit or rotate EXAMPLE_TOKEN' }))
+    await screen.findByLabelText('New value')
+    pick('')
+    expect(await screen.findByRole('alert')).toHaveTextContent('wisp.creds is empty')
+    expect(screen.queryByText(/From wisp.creds/)).toBeNull()
+    expect(screen.getByLabelText('New value')).toHaveValue('')
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
+  })
+
   // The mutation's variables hold the value: the cache must not keep it once the dialog is gone.
   async function rotate(...answers: Response[]) {
     mockApi({

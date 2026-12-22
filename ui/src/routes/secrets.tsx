@@ -96,7 +96,13 @@ function SecretDialog({ dialog, onClose }: { dialog: Exclude<Dialog, { mode: 'de
     setReadError(null)
     setReading(f.name)
     try {
-      setValue(await f.text())
+      const content = await f.text()
+      // An empty value keeps the stored one, so an empty file must not look taken.
+      if (!content) {
+        setReadError(`${f.name} is empty: nothing was loaded`)
+        return
+      }
+      setValue(content)
       setFile(f.name)
     } catch (err) {
       setReadError(`Could not read ${f.name}: ${(err as Error).message}`)
