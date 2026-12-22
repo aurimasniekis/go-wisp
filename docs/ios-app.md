@@ -294,11 +294,21 @@ Each event is the whole state. At most one is open per chat.
   an `outcome`: `no_message` (the assistant chose to say nothing, or only handed over a task), `failed`, `replaced` (a
   newer one took its place) or `delayed` (the assistant isn't running; the message stays queued). When an answer is
   several rows, the first ends it.
+- **After a broken connection** `ready` decides: a progress that isn't in its list is over. The server doesn't send an
+  end for one that ended meanwhile, or that a restart of the server cut. What goes on after a restart has a new id.
 - **`holds: true`** is the progress of the operator's own message. It ends with that Front turn, so the app may hold
   the next message for it.
-- **`holds: false`** is the progress of a brain job asked in this chat. It is open while a brain turn for it is queued
-  or running, or its answer is being put into words. Jobs take minutes, so **never hold a message for it**. A new
-  message replaces it; it comes back with a new id when that message is answered and the job still runs.
+- **`holds: false`** is the progress of a brain job asked in this chat. Jobs take minutes, so **never hold a message
+  for it**. It begins when the job waits for a brain turn, and ends at the first of these:
+  - an answer of the job is stored: that row names it. If the job works on, a new progress begins;
+  - its brain turn ends and has nothing for the operator, also when the job then waits for a timer, a worker or an
+    event: `no_message`;
+  - the Front turn for its answer says nothing: `no_message`;
+  - its brain turn fails and isn't tried again at once: `failed`;
+  - the operator sends a message in the chat: `replaced`. It comes back with a new id when that message is answered,
+    if the job still waits for a turn, runs, or has an answer on the way.
+
+  With several jobs, the one that changed last is shown.
 - `message` is the operator's row that caused it; for a group, the one with the lowest id.
 - `text` is reserved for the answer so far. Milestone 1 never sends it, see
   [Text as it is produced](#text-as-it-is-produced).
@@ -340,11 +350,14 @@ Each event is the whole state. At most one is open per chat.
 
 **200 with the same body** for a repeat of a client id, for good: after a restart, days later, whatever else the
 repeat says. The server doesn't look at the repeat's other fields, so a second upload named in it is simply never
-sent. The `message` event of the row carries the client id, for when the answer is lost. When retention has removed
-the message, the repeat still gets its first id and time, and `file` has only `id`, `kind`, `size` and `gone`.
+sent. The `message` event of the row carries the client id, for when the answer is lost.
 
-**410 `file_gone`** means the uploaded file waited more than 7 days: upload it again and send with the same client id.
-Nothing was stored, so the client id is still free.
+When retention has removed the message, a repeat still gets 200 with exactly these fields: `id`, `chat`, `at`,
+`client_id`, and for a message with a file `file` with `id`, `kind`, `size` and `"gone": true`. The file's `name`,
+`mime`, `detected_mime`, `width`, `height`, `duration` and `waveform` are left out.
+
+**410 `file_gone`** means the uploaded file waited more than 7 days, and **404** that the server doesn't know it:
+upload it again and send with the same client id. Nothing was stored, so the client id is still free.
 
 ### Groups
 
@@ -383,8 +396,8 @@ unused copy is deleted after 7 days.
 | `voice` | Ogg Opus with one or two channels, at most 10 minutes; `Content-Type: audio/ogg`; with `duration` and `waveform` | 422 `bad_file`, `voice_too_long` or `validation_failed` |
 | `audio`, `document` | Anything. A HEIC picture or a video is a `document` | |
 
-A file over 20 MiB gets 413 before its body is read. An upload is cut off after 30 seconds without a byte, not by its
-total time; the limit for the whole is an hour. An empty file is a 422.
+A file over 20 MiB gets 413 before its body is read. An upload has 10 minutes in all (20 MiB at 35 KB/s). An empty
+file is a 422.
 
 ## Downloading
 
@@ -392,6 +405,7 @@ total time; the limit for the whole is an hour. An empty file is a 422.
 
 - **200** with `Content-Length` equal to `size`, or **206** for one `Range` (`Content-Length` is then the range's).
   `ETag` is the file's id, for `If-Range`. Several ranges in one request are answered with the whole file.
+- A download has 10 minutes; continue a cut one with a `Range`.
 - `Content-Type` is always `application/octet-stream`: take the type from the row. The answer has
   `Content-Disposition: attachment`, `nosniff` and `Cache-Control: no-store, no-transform`, so that no HTTP cache
   keeps a copy after sign-out.
@@ -453,8 +467,7 @@ A change goes to every device as a `read` event, and so does a new `unread` or `
 | Start-up adds missing settings documents only | It also adds the two sources, once |
 
 The pull request that keeps voice messages changes the rule in [voice.md](voice.md). How long they are kept is under
-[Retention](#retention). The web chat and Telegram don't change, except that uploads over 1 MiB start to work in the
-console's chat too.
+[Retention](#retention). The web chat and Telegram don't change.
 
 **Code:** `internal/applog` (the log, ids, events and files' records), `internal/iosapp` (the gateway: dispatcher,
 deliveries, progress, voice), and the routes in `internal/api`.
@@ -496,6 +509,11 @@ wouldn't last).
   expects 404.
 - A token holds the permissions chosen when it was issued. **One issued before this change lacks `app` and gets 403**,
   so the app needs a new token. It is best issued for the area `app` alone: a lost phone then opens nothing else.
+- **Token and CSRF:** a request with an `Authorization` header goes through go-x `webapi.Bearer` instead of the
+  session middleware. That reads no cookie and checks neither origin nor `X-CSRF-Token`: a browser never adds the
+  header by itself, so another site can't make one send it. If a cookie comes along it is ignored. A request without
+  the header is a browser session's and needs `X-CSRF-Token` on every write, as everywhere; nothing is exempt for the
+  app's routes.
 - Sends and uploads are recorded in the audit log by operation, without text, like the other writes. "Read up to"
   isn't: it comes with every glance at the phone.
 
@@ -516,8 +534,8 @@ New tables, in one migration. Times are Unix milliseconds, tables are `STRICT`:
 
 ### Ids and time
 
-An id is taken from `app_operators.next_id` in the transaction that inserts the row. The database has one writer, so
-ids are committed in order: nobody sees row 12 before row 11 exists. The same transaction sets
+An id is taken from `app_operators.next_id` in the transaction that inserts the row. SQLite runs one write transaction
+at a time, so ids are committed in order: nobody sees row 12 before row 11 exists. The same transaction sets
 `at = max(now, last_at)`.
 
 - **32 bits:** 10,000 rows a day last 588 years. At the end sends fail with 503; ids never wrap.
@@ -558,8 +576,20 @@ the second finds the first.
 and waveform.
 
 **Durability.** The app deletes its pending copy once it has the answer, so a stored send must survive a power cut.
-The database runs with SQLite's `synchronous=NORMAL` today, which can lose the last commits then. It changes to `FULL`
-(go-x `sqlitedb.WithSynchronous`): one flush per commit. Files are flushed to disk before their record is inserted.
+The database's connections use `synchronous=NORMAL`, which can lose the last commits then. So **accepting a send or an
+upload uses a connection of its own with `synchronous=FULL`**: a second go-x `sqlitedb.Open` of the same file with
+`WithSynchronous`.
+
+- That is enough. The setting belongs to the connection. In WAL mode a `FULL` commit flushes the log file, and with it
+  every commit that came before, whichever connection made it.
+- It is safe beside the other writer: SQLite lets one write at a time, and both connections wait and retry when busy.
+  A transaction on one must never wait for the other, so sends are accepted outside any other transaction.
+- Files are flushed to disk, with their folder, before their record is inserted.
+- What the other connection loses in a power cut comes again: an answer that was lost leaves its row unfinished, so
+  the Front gets it once more, and the phone's cursor is then `cursor_unknown`.
+
+*Rejected:* `FULL` for all. It is one line less code, but each batch of trace items and each change of a brain session
+would wait for the disk, for a promise only the app's sends make.
 
 *Rejected:* go-x's `Idempotency-Key` support (keeps keys for a day, and refuses a repeat with another body).
 
@@ -611,11 +641,30 @@ gap.
 (`routing: declared`, the default) or by `note_routes` (`implied`), and nothing ties it to where the job was asked. A
 reply can be sent elsewhere in `declared` too.
 
-So a message can have a **home**. When a Front turn hands a task over for a message of the app, `app_jobs` remembers
-the job's thread. The Front asks its gateway for the home of what it answers, and a guard moves replies and sends for
-a message or note with a home to that channel, in the same form (text or voice). Calls aren't moved: the operator may
-have asked to be called. "Do not disturb" makes a spoken answer to such a note a text in the app, not a Telegram
-message.
+So a message can have a **home**: the source and chat it came from. The Front asks its gateway for the home of what it
+answers, and a guard moves replies and sends for a message or note with a home to that channel, in the same form (text
+or voice). Calls aren't moved: the operator may have asked to be called. "Do not disturb" makes a spoken answer to
+such a note a text in the app, not a Telegram message.
+
+**A job's home** is a row of `app_jobs`, written *before* the brain gets the task, on every task the Front hands over
+for an operator's message:
+- a message of the app sets the job's home to its chat, also when the job was begun elsewhere;
+- a message from another source removes it: the answer goes where today's routing says;
+- a task for a note leaves it as it is.
+
+**After a restart** the job's home is read from `app_jobs`, as is everything else; nothing about it is only in memory.
+The job's own session is saved after it, so in a power cut the home is never lost while the job survives.
+
+**When the home can't be used:**
+
+| Case | Then |
+|---|---|
+| The setup has no `ios_client` any more | The home counts for nothing: answers of its jobs follow today's routing, so they aren't lost. The rows stay, and the home counts again if the source comes back |
+| Only `ios_client_voice` is missing | The answer is a text on `ios_client` |
+| The message that asked was removed by retention | The answer is still stored in its chat. Its `reply_to` names a row that is gone: the app shows it without a quote |
+| The token was revoked, or no phone is signed in | The answer is stored, and read at the next sign-in |
+
+`app_jobs` rows are small and kept for good, since a finished job can be taken up again.
 
 Notes without a home, that is all proactive ones, are routed exactly as before. So are jobs asked in the web chat or
 on Telegram. In milestone 2, `app_jobs` also says which topic an answer belongs to.
@@ -627,7 +676,16 @@ to Telegram (answers twice).
 
 It is kept in memory, one per chat, and fed by the items the assistant already emits: `operator.message`,
 `front.block` with a task, `brain.wake`, `brain.turn`, `brain.turn_end` and `brain.note`. The tap only queues what it
-saw, so it never slows a turn. A restart ends all progress; `ready` then lists what the dispatcher opened again.
+saw, so it never slows a turn. Every end the contract lists is one of these items, a stored delivery, or the return of
+`live.Manager.Message`. The Front's and the brain's turns have time limits, so each end comes.
+
+**A restart** ends all progress without a word: the streams break with it, and the `ready` of the next stream lists
+what is open. What goes on opens anew, from the same facts as the work itself:
+- rows given to the Front again: `waiting`, then `thinking`;
+- jobs the brain gives their cut or waiting turns again: `handed_over` at their `brain.wake`;
+- notes given to the Front again: `note_received`.
+
+A job that was only waiting for a timer or a worker opens nothing, as before the restart.
 
 ### Text as it is produced
 
@@ -662,10 +720,12 @@ like others. The app's extra data is in `app_files`.
 - **Images from the app are never decoded.** For the assistant's, the size is read from the header, and a thumbnail is
   made only up to 50 megapixels.
 - **Storage used up:** the unsent limits above, and uploads stop with 507 when the disk has less than 1 GiB free.
-- **Limits in the middleware:** the 1 MiB limit moves from "everything" to "every route but uploads"; upload routes
-  get their own. For uploads, downloads and the stream, `httpmw.ReadProgress` and `WriteProgress` replace the server's
-  fixed timeouts: a transfer ends when nothing moves for 30 seconds. All other routes keep today's limits. The 413 of
-  the middleware gets a `code`.
+- **Limits:** the app's upload and download are added to `routeLimits` in `internal/api` (the fix on branch
+  `fix/upload-limit`, which this builds on), with the limits the console's have: 21 MiB and 10 minutes for an upload,
+  10 minutes for a download. The handler checks the exact 20 MiB, and its 413 has the `code`. The stream gets no total
+  time; each write must reach the client within 30 seconds.
+- **The upload is streamed to disk,** not read into memory. It is therefore a plain handler and not a Huma operation,
+  so it writes its audit event itself.
 - **A reverse proxy** must let bodies of 21 MiB through, must not buffer the event stream, and must allow requests
   without a total time limit.
 
@@ -735,8 +795,10 @@ audio are generated.
   restored older database.
 - **Restart** at each step between a stored send and a stored answer: one answer every time.
 - **Credential:** revoked, expired, area removed and operator unlinked, on each route and on an open stream.
-- **Media:** 5 MiB and 20 MiB through the middleware, one byte more, a slow upload that lasts longer than 30 seconds,
+- **Media:** 5 MiB and 20 MiB through the middleware, one byte more, an upload that lasts longer than 30 seconds,
   ranges.
+- **Homes:** a job's answer after a restart, with the source removed, and with its message pruned.
+- **Durability:** the accepting connection reports `synchronous=FULL`, the other `NORMAL`.
 - **Upgrade:** an existing database gets the tables and sources once.
 
 ## Assumptions
