@@ -105,6 +105,7 @@ health check is degraded in every state but `off` and `ready`. A change to the t
 restarts the account; a change to the operators rebuilds the live assistants and resolves their accounts again. A
 start of the account that can't load the setup is tried again, and the check is degraded (`not_started`) meanwhile
 ([brain.md](brain.md), "When the assistant can't start").
+When the setup can't be loaded, a restart keeps the old account running with the old settings until a later try succeeds.
 
 ### Who the persona talks to
 
