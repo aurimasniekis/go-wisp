@@ -7,6 +7,12 @@ import { ProblemAlert } from '@/components/ProblemAlert'
 import { registerStepUp, type StepUpNeed } from '@/lib/stepUp'
 
 /**
+ * Above Mantine's modals and drawers (200) and popovers (300), so a step-up opened from a dialog or a drawer is the
+ * layer the person sees and types in. Below its notifications (400), which stay visible above it.
+ */
+export const STEP_UP_Z_INDEX = 350
+
+/**
  * Asks for the password (and, for actions that need it, a fresh second factor) before a sensitive action, then
  * reauthenticates (POST /auth/reauth). Mounted once in the shell; withStepUp opens it.
  */
@@ -61,7 +67,7 @@ export function StepUpModal() {
   }
 
   return (
-    <Modal opened={need !== null} onClose={() => close(false)} title="Confirm it's you" centered>
+    <Modal opened={need !== null} onClose={() => close(false)} title="Confirm it's you" centered zIndex={STEP_UP_Z_INDEX}>
       <form
         onSubmit={(e) => {
           e.preventDefault()

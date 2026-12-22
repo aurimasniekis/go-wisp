@@ -10,10 +10,18 @@ generated from Conventional Commits by the release workflow.
 
 - The web UI is built on Mantine 9 and current dependencies; it looks and works as before.
 - The brain's image is on Alpine 3.25. Building the web UI needs Node 26.
+- An API error with status 413 has the problem code `too_large`; it was `request_entity_too_large`.
+
 ### Fixed
 
+- A sign-in request that is cancelled or times out is no longer reported as an internal error, and a late request with a
+  replaced session cookie no longer signs the browser out.
 - A message to a brain session while Wisp shut down could empty what the session had waiting, so the work was
   lost over the restart.
+- A start of the assistants and Telegram that can't load the setup is tried again, and `/readyz` shows it as degraded.
+- A call that starts as a setup change is applied is no longer cut off from its assistant.
+- A failed removal of containers left by an earlier run is tried again later, without slowing container starts.
+- The "Confirm it's you" dialog opens above the dialog or drawer that asked for it, so its password field is no longer hidden.
 
 ## [0.1.0] - 2026-12-22
 
