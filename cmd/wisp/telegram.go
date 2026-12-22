@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/aurimasniekis/go-x/changefeed"
@@ -37,6 +38,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/telegram/td"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/internal/voice"
+	"github.com/aurimasniekis/go-wisp/internal/webchat"
 )
 
 const telegramUsage = `wisp telegram: the Telegram gateway (docs/gateways.md).
@@ -265,7 +267,9 @@ type telegramParts struct {
 	ServiceTools func() map[string][]string
 	Bus          *pubsub.Bus[changefeed.Change]
 	Memory       *memory.Service
-	Log          *slog.Logger
+	// Chats are the web chat's and the API channel's gateways, by source.
+	Chats map[string]*webchat.Gateway
+	Log   *slog.Logger
 }
 
 // startTelegram starts the live assistants and the gateway when Telegram is
@@ -289,6 +293,15 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 	cfg := telegramConfig(conn, p.DataDir, p.LibDir, p.Lookup, p.Keyring, lm, p.Voice, log)
 	cfg.Attachments = p.Files
 	svc = telegram.NewService(cfg)
+	// Every gateway is there before an assistant starts, so that nothing
+	// finds its channel without one.
+	for _, g := range p.Chats {
+		lm.AddGateway(g)
+	}
+	var loaded atomic.Bool // the account has been started, or found off
+	for _, g := range fallbacks(svc, &loaded, p.Chats[webchat.Source], lm.Emit) {
+		lm.AddGateway(g)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	// A shutdown must not wait for an assistant that is starting.
@@ -306,9 +319,7 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 		if err := svc.Reload(ctx); err != nil {
 			return err
 		}
-		if g := svc.Gateway(); g != nil {
-			lm.AddGateway(g)
-		}
+		loaded.Store(true)
 		st := svc.Status()
 		log.Info("telegram", "state", st.State, "calls", st.Calls)
 		return nil
@@ -374,6 +385,31 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 		}
 	}()
 	return svc, lm, func() { cancel(); <-done }
+}
+
+// fallbacks are the gateways of the channels that may have nothing to carry a
+// delivery: Telegram without its account, and the desktop, which has no
+// gateway yet. What they can't carry goes to the web chat.
+func fallbacks(svc *telegram.Service, loaded *atomic.Bool, web *webchat.Gateway, record func(trace.Item)) []*live.Fallback {
+	return []*live.Fallback{
+		{Of: "telegram", Web: web, Record: record, Calls: []string{telegram.SourceCall, telegram.SourceVideoCall},
+			Account: func(operator string) (live.Gateway, bool) {
+				g := svc.Gateway()
+				if g == nil || svc.Status().State != telegram.StateReady || !g.Knows(operator) {
+					return nil, false
+				}
+				return g, true
+			},
+			Pending: func() bool {
+				if !loaded.Load() {
+					return true
+				}
+				st := svc.Status()
+				// Ready without operators: their accounts are being found.
+				return st.State == "starting" || st.State == telegram.StateReady && st.Operators == nil
+			}},
+		{Of: "desktop", Web: web, Record: record},
+	}
 }
 
 // telegramCheck is the gateway's health check.

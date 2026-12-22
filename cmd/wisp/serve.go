@@ -30,6 +30,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/claudeauth"
 	"github.com/aurimasniekis/go-wisp/internal/config"
 	"github.com/aurimasniekis/go-wisp/internal/feedback"
+	"github.com/aurimasniekis/go-wisp/internal/live"
 	"github.com/aurimasniekis/go-wisp/internal/mcpcheck"
 	"github.com/aurimasniekis/go-wisp/internal/playground"
 	"github.com/aurimasniekis/go-wisp/internal/prompts"
@@ -170,14 +171,15 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err := hostClaude(d, conn, lookup, check, log); err != nil {
 		return err
 	}
+	d.Chats = map[string]*webchat.Gateway{webchat.Source: webchat.New("web"), webchat.APISource: webchat.New("api")}
+	// Before anything can be delivered: what went to the web chat earlier.
+	if err := live.Restore(ctx, conn, d.Chats[webchat.Source]); err != nil {
+		log.Warn("web chat", "err", err)
+	}
 	tg, lm, stopTelegram := startTelegram(ctx, access, telegramParts{DB: conn, DataDir: dataDir, LibDir: *libDir,
-		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Files: d.Attachments, Items: metrics.Items(liveItems), ServiceTools: serviceTools(d.MCP), Bus: bus, Memory: d.Memory, Log: log})
+		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Files: d.Attachments, Items: metrics.Items(liveItems), ServiceTools: serviceTools(d.MCP), Bus: bus, Memory: d.Memory, Chats: d.Chats, Log: log})
 	defer stopTelegram()
 	d.Telegram, d.Live = tg, lm
-	d.Chats = map[string]*webchat.Gateway{webchat.Source: webchat.New("web"), webchat.APISource: webchat.New("api")}
-	for _, g := range d.Chats {
-		lm.AddGateway(g)
-	}
 	if err := hl.Checker.Add(telegramCheck(tg), assistantsCheck(lm), mcpCheck(d.MCP), ssoCheck(d.SignIn)); err != nil {
 		return err
 	}

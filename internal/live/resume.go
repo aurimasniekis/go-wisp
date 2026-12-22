@@ -145,18 +145,24 @@ func (m *Manager) resumeOne(ctx context.Context, p pending) bool {
 	return ctx.Err() == nil
 }
 
-// waitGateway waits until a gateway serves channel.
+// connecting is a gateway that stands in while the channel's own connects.
+type connecting interface{ Connecting() bool }
+
+// waitGateway waits until a gateway serves channel, one that stands in for
+// the channel's own until that has connected; after gatewayWait it takes
+// what there is.
 func (m *Manager) waitGateway(ctx context.Context, channel string) bool {
 	deadline := time.Now().Add(gatewayWait)
 	for {
 		m.mu.Lock()
-		_, ok := m.gateways[channel]
+		g, ok := m.gateways[channel]
 		m.mu.Unlock()
-		if ok {
+		c, stands := g.(connecting)
+		if ok && (!stands || !c.Connecting()) {
 			return true
 		}
 		if time.Now().After(deadline) {
-			return false
+			return ok
 		}
 		select {
 		case <-ctx.Done():

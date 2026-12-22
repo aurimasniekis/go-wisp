@@ -13,6 +13,7 @@ import { fmtTime } from '@/lib/format'
 import { useTabVisible } from '@/lib/useTabVisible'
 import classes from './ChatDock.module.css'
 import { DEFAULT, MIN_H, MIN_W, useDock, type DockState, type Source } from './dock'
+import { useSeen } from './seen'
 
 type Message = Schemas['WebchatMessage']
 type Conn = 'connecting' | 'live' | 'down'
@@ -22,9 +23,11 @@ function useChat(operator: string | null, source: Source) {
   const [conn, setConn] = useState<Conn>('connecting')
   const visible = useTabVisible()
   const last = useRef(0)
+  const ids = useRef(new Set<string>())
   useEffect(() => {
     setMsgs([])
     last.current = 0
+    ids.current.clear()
   }, [operator, source])
   useEffect(() => {
     if (!operator || !visible || typeof EventSource === 'undefined') return
@@ -33,14 +36,19 @@ function useChat(operator: string | null, source: Source) {
     es.onerror = () => setConn(es.readyState === EventSource.CLOSED ? 'down' : 'connecting')
     es.addEventListener('message', (ev) => {
       const m = JSON.parse((ev as MessageEvent<string>).data) as Message
-      if (m.seq <= last.current) return
+      // Where to resume. The numbers only say that: after a restart of wisp a line it had can come again under a new
+      // one, and with its clock set back new lines can have lower ones.
       last.current = m.seq
+      if (ids.current.has(m.id)) return
+      ids.current.add(m.id)
       setMsgs((all) => [...all, m])
     })
     return () => es.close()
   }, [operator, source, visible])
   return { msgs, conn }
 }
+
+const channelName = (c: string) => c.charAt(0).toUpperCase() + c.slice(1)
 
 function Line({ m, operator, first }: { m: Message; operator: string; first: boolean }) {
   if (m.from === 'system') return <div className={classes.sys}>{m.text}</div>
@@ -51,6 +59,7 @@ function Line({ m, operator, first }: { m: Message; operator: string; first: boo
         <div className={mine ? classes.me : classes.it}>
           <MessageFiles operator={operator} files={m.files} />
           {m.text && <Text size="sm" className={classes.text}>{m.text}</Text>}
+          {m.for && <Text size="xs" c="dimmed">Meant for {channelName(m.for)}</Text>}
         </div>
       </Tooltip>
     </div>
@@ -93,20 +102,24 @@ export function ChatDock() {
   const operators = useResources('operator')
   const operator = (state.operator && operators.data?.some((o) => o.id === state.operator) ? state.operator : operators.data?.[0]?.id) ?? null
   const { msgs, conn } = useChat(operator, state.source)
-  const [seen, setSeen] = useState(0)
-  const lastSeq = msgs.length ? msgs[msgs.length - 1].seq : 0
-  // What came while the window was closed; the first load counts as read.
+  // What came while the window was closed; the first load counts as read. What was meant for another channel is new
+  // until this browser has shown it (where it can't remember that, it counts as the rest does).
+  const [read, setRead] = useState(0)
   const loaded = useRef(false)
   useEffect(() => {
     if (!loaded.current && msgs.length) {
       loaded.current = true
-      setSeen(lastSeq)
+      setRead(msgs.length)
     }
-  }, [msgs.length, lastSeq])
+  }, [msgs.length])
+  const { seen, mark } = useSeen(operator)
   useEffect(() => {
-    if (state.open) setSeen(lastSeq)
-  }, [state.open, lastSeq])
-  const unread = state.open ? 0 : msgs.filter((m) => m.seq > seen && m.from !== 'operator').length
+    if (!state.open) return
+    setRead(msgs.length)
+    mark(msgs.filter((m) => m.for).map((m) => m.id))
+    // mark is new on every render; what it marks changes only with these.
+  }, [state.open, msgs]) // eslint-disable-line react-hooks/exhaustive-deps
+  const unread = state.open ? 0 : msgs.filter((m, i) => (m.for && seen ? !seen.includes(m.id) : i >= read && m.from !== 'operator')).length
 
   const [text, setText] = useState('')
   const end = useRef<HTMLDivElement>(null)
@@ -212,7 +225,7 @@ export function ChatDock() {
             Talk to {operator ?? 'the'} assistant: the same assistant, brain and memory as on Telegram. What is said here is kept until wisp restarts, and in the conversations.
           </Text>
         )}
-        {msgs.map((m, i) => <Line key={m.seq} m={m} operator={operator!} first={i === 0 || msgs[i - 1].from !== m.from} />)}
+        {msgs.map((m, i) => <Line key={m.id} m={m} operator={operator!} first={i === 0 || msgs[i - 1].from !== m.from} />)}
         {waiting && (
           <div className={classes.row}>
             <div className={`${classes.it} ${classes.typing}`} aria-label="The assistant is thinking…"><span /><span /><span /></div>

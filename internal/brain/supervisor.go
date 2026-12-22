@@ -962,15 +962,7 @@ func (s *Supervisor) run(ss *session) {
 		again := len(ss.queue) > 0 && !s.closed && ss.state != StateFailed
 		if !again || ran && len(s.line) > 0 {
 			ss.running = false
-			switch {
-			case ss.state == StateFailed:
-			case ss.finished:
-				ss.state = StateDone
-			case ss.question != nil:
-				ss.state = StateWaiting
-			default:
-				ss.state = StateIdle
-			}
+			ss.settle()
 			// Saved now: else a restart takes the turn for a cut one.
 			s.markDirty(ss)
 			s.active--
@@ -1019,12 +1011,25 @@ func (s *Supervisor) run(ss *session) {
 		s.mu.Unlock()
 		s.turn(ss, wakes, text)
 		s.mu.Lock()
-		reason := ss.rescue
-		ss.rescue = ""
+		reason := ss.rescue // cleared once its wake is queued, so saved till then
 		s.mu.Unlock()
 		if reason != "" {
 			s.rescueWake(ss, reason)
 		}
+	}
+}
+
+// settle gives a session whose turn is over the state it rests in. s.mu is
+// held.
+func (ss *session) settle() {
+	switch {
+	case ss.state == StateFailed:
+	case ss.finished:
+		ss.state = StateDone
+	case ss.question != nil:
+		ss.state = StateWaiting
+	default:
+		ss.state = StateIdle
 	}
 }
 
@@ -1149,7 +1154,13 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	if closeIt {
 		ss.conv = nil
 	}
+	// The turn is over, however long its process takes to close: a shutdown
+	// meanwhile must not save it as cut, to be run again.
+	ss.span, ss.inflight = "", nil
+	ss.settle()
+	s.markDirty(ss)
 	s.mu.Unlock()
+	s.flush(ss)
 	if closeIt {
 		_ = conv.Close()
 	}
@@ -1324,6 +1335,10 @@ func (s *Supervisor) view(ss *session) SessionView {
 	}
 	v.Retries, v.RetryAt, v.Owed = ss.tries, ss.retryAt, ss.owed
 	v.Pending = append(append(v.Pending, ss.unseen...), ss.queue...)
+	if ss.rescue != "" {
+		// Not queued yet: a restart is to rescue it all the same.
+		v.Pending = append(v.Pending, Wake{Origin: OriginRescue, Thread: ss.thread, Text: rescueText(ss.rescue) + "\n\n" + rescueAsk})
+	}
 	if len(v.Workers) == 0 && len(ss.stopped) > 0 {
 		v.Workers = slices.Clone(ss.stopped)
 	}

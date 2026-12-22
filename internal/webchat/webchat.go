@@ -2,7 +2,10 @@
 // (docs/gateways.md, "Web chat"), and the API channel's gateway, which works
 // the same way. What the operator writes is a message on the channel's
 // source; what the persona delivers on the channel is kept in a
-// per-operator log that the page or client follows, by sequence number.
+// per-operator log that the page or client follows, by sequence number. The
+// log does not outlive wisp, but the pages that follow it do: its numbers
+// start at the time, so that they go on rising over a restart, and a line is
+// known by its ID.
 package webchat
 
 import (
@@ -48,6 +51,9 @@ type Message struct {
 	Re string `json:"re,omitempty"`
 	// Source is the source a persona message was delivered on.
 	Source string `json:"source,omitempty"`
+	// For is the channel ("telegram") a message was meant for, when that had
+	// nothing to carry it and it came here instead.
+	For string `json:"for,omitempty"`
 	// Files are the files it carries (GET /attachments/{operator}/{id}).
 	Files []attachment.Attachment `json:"files,omitempty"`
 }
@@ -63,7 +69,7 @@ type Gateway struct {
 
 type chatLog struct {
 	msgs []Message
-	seq  int64
+	seq  int64         // the last number given out, or where they start
 	more chan struct{} // closed when a message is added
 }
 
@@ -79,6 +85,12 @@ func (g *Gateway) Channel() string { return g.channel }
 func (g *Gateway) Deliver(_ context.Context, op persona.Operator, d front.Delivery, _ string) error {
 	g.add(op.ID, Message{From: FromPersona, Text: d.Text, Kind: d.Kind, Re: d.Re, Source: d.Target, Files: d.Files})
 	return nil
+}
+
+// Redirected adds a message meant for another channel, which was said at at.
+func (g *Gateway) Redirected(operator string, m Message, at time.Time) {
+	m.From, m.At = FromPersona, at.UTC()
+	g.add(operator, m)
 }
 
 // Said adds the operator's own message (written by the account by, with
@@ -97,7 +109,10 @@ func (g *Gateway) add(operator string, m Message) Message {
 	defer g.mu.Unlock()
 	l := g.log(operator)
 	l.seq++
-	m.Seq, m.At = l.seq, g.now().UTC()
+	m.Seq = l.seq
+	if m.At.IsZero() {
+		m.At = g.now().UTC()
+	}
 	if m.ID == "" {
 		m.ID = trace.NewID(m.At)
 	}
@@ -114,18 +129,23 @@ func (g *Gateway) add(operator string, m Message) Message {
 func (g *Gateway) log(operator string) *chatLog {
 	l := g.logs[operator]
 	if l == nil {
-		l = &chatLog{more: make(chan struct{})}
+		// Unix milliseconds: exact as a JavaScript number.
+		l = &chatLog{seq: g.now().UnixMilli(), more: make(chan struct{})}
 		g.logs[operator] = l
 	}
 	return l
 }
 
 // Messages returns the operator's messages after seq (0: all it keeps),
-// and a channel closed when another arrives.
+// and a channel closed when another arrives. A seq higher than any it has
+// given is from before a restart with the clock set back: all it keeps.
 func (g *Gateway) Messages(operator string, after int64) ([]Message, <-chan struct{}) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	l := g.log(operator)
+	if after > l.seq {
+		after = 0
+	}
 	var out []Message
 	for _, m := range l.msgs {
 		if m.Seq > after {
