@@ -117,6 +117,9 @@ With one daemon and one wisp container, on a host whose `wisp-docker` group only
    install -d -m 0750 -o <daemon-user> -g wisp-docker /run/wisp-docker
    ```
 
+   After `usermod`, restart the daemon user's systemd manager (`systemctl restart user@<uid>.service`, or reboot):
+   until then `chgrp` in step 2 fails with "Operation not permitted". Restarting only the daemon is not enough.
+
 2. Have the daemon listen there (`dockerd-rootless.sh -H unix:///run/wisp-docker/docker.sock`). After **every** start, as
    the daemon's user (`ExecStartPost=` in its systemd unit, say), give the socket to the group. A rootless daemon can't
    do this itself: its own `--group` only names groups of its user namespace.
@@ -125,16 +128,19 @@ With one daemon and one wisp container, on a host whose `wisp-docker` group only
    chgrp wisp-docker /run/wisp-docker/docker.sock && chmod 0660 /run/wisp-docker/docker.sock
    ```
 
+   `ExecStartPost=` is not a shell, so write the two commands as `ExecStartPost=sh -c '...'` or as two `ExecStartPost=`
+   lines.
+
 3. Mount the **directory**, not the socket: a restarted daemon makes a new socket, which a mounted file doesn't follow.
 4. Give wisp's user that group with `--group-add`, by number:
 
    ```sh
    run … -v /run/wisp-docker:/run/wisp-docker -e DOCKER_HOST=unix:///run/wisp-docker/docker.sock \
-     --group-add "$(stat -c %g /run/wisp-docker/docker.sock)" wisp:latest serve …
+     --group-add "$(stat -c %g /run/wisp-docker)" wisp:latest serve …
    ```
 
    When wisp's own container runs on a rootless daemon too, that daemon must have the group: add the line
-   `<its-user>:<gid>:1` to `/etc/subgid`, restart it, and use the number that `ls -ln /run/wisp-docker` shows **inside**
+   `<its-user>:<gid>:1` to `/etc/subgid`, restart it, and use the number that `ls -lnd /run/wisp-docker` shows **inside**
    a container, not the host's. A group it doesn't have shows as 65534, and the socket refuses wisp.
 
 A rootless daemon is not harmless: whoever uses it can read and change everything its host user can. And that is not
@@ -153,4 +159,5 @@ A daemon on another machine works too: `DOCKER_HOST=tcp://…:2376` with `DOCKER
 
 **Without a daemon, leave `brain.image` empty** in the setup: the console and the Front then run, without the brain.
 With `brain.image` set and no daemon that wisp can reach, the operator's whole assistant doesn't start, the Front
-included: chat answers 404, and `/readyz` shows `assistants` as degraded.
+included: chat answers 404, and `/readyz` shows `assistants` as degraded. Without Telegram, `/readyz` shows
+`assistants` as degraded only after the first chat message.
