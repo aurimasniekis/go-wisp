@@ -84,7 +84,7 @@ var turnWait = 20 * time.Second
 // a lock later in this list may be taken while one is held, and nothing is
 // taken under feedMu or lineMu. So whoever holds a turn must not take mu: a
 // setup change waits for the turn while holding it (onCall). resuming comes
-// before them all. Nothing is held while waiting in queue.
+// before them all. Nothing but resuming is held while waiting in queue.
 type Manager struct {
 	cfg Config
 	// tracker is set, under mu, by Start: until then there is nothing to
@@ -94,10 +94,13 @@ type Manager struct {
 	mu   sync.Mutex
 	runs map[string]*run
 	// failed is why an operator's assistant didn't start, by operator.
-	failed   map[string]string
-	gateways map[string]Gateway
-	changed  bool
-	closed   bool
+	failed map[string]string
+	// configured are the operators of the setup the assistants were last
+	// started from.
+	configured []persona.Operator
+	gateways   map[string]Gateway
+	changed    bool
+	closed     bool
 	// underway counts the passes starting assistants and the setup changes
 	// replacing them; settled is closed once there are none, and is nil then.
 	underway int
@@ -407,6 +410,32 @@ func (m *Manager) Operators() []persona.Operator {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
+}
+
+// Configured returns the operators of the setup, by id, also those whose
+// assistant isn't running; like Operators it waits for assistants being
+// started.
+func (m *Manager) Configured() []persona.Operator {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.waitPass(func() bool { return !m.building && len(m.replacing) == 0 })
+	by := map[string]persona.Operator{}
+	for _, o := range m.configured {
+		by[o.ID] = o
+	}
+	for id, r := range m.runs {
+		by[id] = r.a.Operator // as its assistant has them
+	}
+	return slices.SortedFunc(maps.Values(by), func(a, b persona.Operator) int { return strings.Compare(a.ID, b.ID) })
+}
+
+// Down says whether the operator's assistant failed to start and has not been
+// started since.
+func (m *Manager) Down(operator string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	why, ok := m.failed[operator]
+	return ok && why != starting
 }
 
 // Has says whether what an operator says now can be given to Message: they

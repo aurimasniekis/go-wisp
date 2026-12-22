@@ -229,7 +229,8 @@ func telegramConfig(conn *store.DB, dataDir, libDir string, lookup assistant.Loo
 // noAssistants are for the terminal login, which answers no one.
 type noAssistants struct{}
 
-func (noAssistants) Operators() []persona.Operator { return nil }
+func (noAssistants) Configured() []persona.Operator { return nil }
+func (noAssistants) Down(string) bool               { return false }
 func (noAssistants) Message(context.Context, string, front.Msg) (front.Output, error) {
 	return front.Output{}, errors.New("no assistants")
 }

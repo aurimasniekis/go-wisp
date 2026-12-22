@@ -157,10 +157,25 @@ matched on the id from then on. The settings' `allow` lists other people the acc
 default; they are not operators, so for now their messages are only recorded, as `telegram.ignored` with the
 reason). Operators that could not be found are listed on the console page.
 
-- A message or call from anyone else is ignored and logged with the sender's id. She never messages or calls
+- A message or call from anyone else is ignored and logged with the sender's id, never its content. She never messages or calls
   anyone on her own except operators, and never joins a group call unless told to.
 - This keeps the account inside Telegram's terms: automating a user account to message people who did not ask
   for it is spam.
+
+### Before the accounts are found
+
+Telegram can bring messages, written while wisp was down, before the operators' accounts are found, when nobody can
+tell an operator from a stranger. Until the first look for the accounts has finished, messages and calls are held, in
+memory only, and then taken in the order they came. A stranger's is ignored like any other.
+
+At most 1000 are held, for at most two minutes from the first. What is over either limit, or still held when the
+gateway closes, is let go: a `telegram.ignored` item keeps who sent it, its id and kind, never its content, and it is
+not read again. Once that sender turns out to be an operator, they are asked once to send it again. The senders are
+remembered in memory, so after a restart of wisp only the items are left. The same request is made after an
+operator's account could not be found at a look and is found at a later one.
+
+An operator whose assistant failed to start is an operator all the same: their messages are answered as below
+([Over a restart](#over-a-restart)), and their calls declined.
 
 ### Sources
 
@@ -250,10 +265,16 @@ not saved again. After a change of the settings or a secret, the new gateway als
 - One deleted in Telegram meanwhile, that reached another account of wisp's, written by an account that is no
   longer the operator's, or older than a day is left, with a line in the log. After a week it is not looked at.
 
-This does not cover every loss. The gateway is also done with a message when handing it on or telling the operator
-failed for another reason than the stop: the assistants refused it with another error, or the gateway's own line
-(say, that a voice note held no words) could not be sent. Those are in `telegram.problem` or the log. An item is
-written a moment after it is made, so a process killed at once can lose it.
+**A message nobody took.** When no assistant takes a message (it failed to start, say), the operator reads "I can't
+answer right now. Please send it again later.", one line for all that comes within a minute, and the gateway is done
+with those. When that line, or another of the gateway's own (say, that a voice note held no words), could certainly
+not be sent, the message stays open and is taken up again at the next look for waiting messages (a restart, a setup
+change, an assistant that starts late), as above. A turn that fails is answered by the Front's own line
+([front.md](front.md#the-turn-loop)).
+
+This does not cover every loss. A line of which it isn't certain that nothing was sent counts as sent. A reply that
+could not be delivered is not sent again. An item is written a moment after it is made, so a process killed at once
+can lose it.
 
 ### Items
 
@@ -261,7 +282,7 @@ written a moment after it is made, so a process killed at once can lose it.
 text, which the turn's own items have), `telegram.call` (states: ringing, accepted, declined, connected,
 degraded with the side and the hang-up delay, recovered, barge_in, ended with the reason and duration),
 `telegram.file` (a file kept: its attachment id, kind, name, type and size), `telegram.ignored` (a message or call
-from someone who is not an operator, in the `telegram` trace), `gateway.inbox` (see [Over a restart](#over-a-restart)) and
+from someone who is not known to be an operator, in the `telegram` trace), `gateway.inbox` (see [Over a restart](#over-a-restart)) and
 `telegram.problem`. Items about an operator go in the operator's live conversation. Speech items are in
 [voice.md](voice.md).
 

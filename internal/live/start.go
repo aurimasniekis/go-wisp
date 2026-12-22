@@ -40,6 +40,7 @@ func (m *Manager) buildAll(d setup.Data) (failed map[string]error) {
 	}
 	m.begin()
 	m.building = true
+	m.configured = d.Operators
 	before := time.Now()
 	m.failed, m.warned = map[string]string{}, map[string]time.Time{}
 	for _, o := range d.Operators {

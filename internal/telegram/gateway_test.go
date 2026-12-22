@@ -55,6 +55,7 @@ type fakeClient struct {
 	history   map[int64]td.Update     // for Message
 	held      map[int32]chan struct{} // Download of these waits, then fails
 	account   int64                   // wisp's own, as Account gives it
+	refuse    error                   // SendText fails with it
 }
 
 func (f *fakeClient) Account() int64 {
@@ -82,6 +83,9 @@ func (f *fakeClient) SendText(_ context.Context, user int64, text string) (int64
 	defer f.mu.Unlock()
 	if user != samUser {
 		return 0, errors.New("wrong user")
+	}
+	if f.refuse != nil {
+		return 0, f.refuse
 	}
 	f.sent = append(f.sent, text)
 	return int64(len(f.sent)), nil
@@ -239,6 +243,7 @@ type assistants struct {
 	reply    func(m front.Msg) string
 	fail     error
 	lag      time.Duration // items are written in the background: how late
+	down     bool          // the assistant failed to start
 	stale    bool          // what waits is too old
 	expired  bool          // or even older
 }
@@ -279,6 +284,10 @@ func (a *assistants) Waiting(_ context.Context, op string) ([]front.Waiting, err
 	return out, nil
 }
 
+func (a *assistants) Configured() []persona.Operator { return a.Operators() }
+
+func (a *assistants) Down(string) bool { a.mu.Lock(); defer a.mu.Unlock(); return a.down }
+
 func (a *assistants) Operators() []persona.Operator {
 	return []persona.Operator{{ID: "me", Name: "Sam", Telegram: "@sam_example"}, {ID: "other", Name: "Other"}}
 }
@@ -286,7 +295,7 @@ func (a *assistants) Operators() []persona.Operator {
 func (a *assistants) Message(ctx context.Context, op string, m front.Msg) (front.Output, error) {
 	a.mu.Lock()
 	reply, fail := a.reply, a.fail
-	if errors.Is(fail, apperr.ErrUnavailable) { // shut down: refused, not recorded
+	if errors.Is(fail, apperr.ErrUnavailable) || errors.Is(fail, apperr.ErrNotFound) { // refused, not recorded
 		a.mu.Unlock()
 		return front.Output{}, fail
 	}

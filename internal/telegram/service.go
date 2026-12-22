@@ -183,8 +183,8 @@ func (s *Service) resolve(ctx context.Context) {
 		}
 		s.cfg.Log.Warn("telegram: resolve", "err", err)
 	}
-	// An operator whose assistant isn't running can't be found: say why,
-	// rather than only that no operator was.
+	// Say why an operator's assistant isn't running: they are found, but not
+	// answered.
 	if p, ok := s.cfg.Assistants.(interface{ Problems() map[string][]string }); ok {
 		all := p.Problems()
 		for _, id := range slices.Sorted(maps.Keys(all)) {
