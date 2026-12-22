@@ -302,6 +302,69 @@ func lateAnswerAfterRestart(t *testing.T, open, unseen bool) {
 	}
 }
 
+// TestOldQuestionToldAfterRestart: a question that was closed before the
+// Front passed it on is told again after a restart, beside a newer one about a
+// request. "yes" may answer either, so it allows nothing.
+func TestOldQuestionToldAfterRestart(t *testing.T) {
+	st := &memStore{m: map[string]SessionView{}}
+	r, _ := deployRig(t, Config{Store: st}, func(text string, call callFunc) {
+		if strings.Contains(text, "ask him") {
+			askOperator(call, "Shall I tell Tom?", "high")
+		}
+	})
+	r.mu.Lock()
+	r.unshown = true
+	r.mu.Unlock()
+	r.answer(t, "ask him")
+	note := r.session(t, "J1").Question.Note
+	r.advance(t, 11*time.Minute) // given up, never passed on
+	r.answer(t, "what is up")    // their words after that
+	if err := r.sup.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// As it is stored: JSON.
+	b, err := json.Marshal(st.get("J1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v SessionView
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	st.m["J1"] = v
+
+	fw := newFakeWorkers()
+	var allow []string
+	r2 := newRig(t, Config{Store: st, Workers: fw})
+	r2.clock.Advance(time.Hour)
+	r2.on("deploy the site", func(_ *testing.T, _ int, text string, call callFunc) {
+		switch {
+		case strings.Contains(text, "a new worker"):
+			call("brain", "start_worker", map[string]any{"goal": "Deploy the site."})
+		case strings.Contains(text, "request p1"):
+			askAbout(call, "It wants to deploy. Go ahead?", "p1")
+		case strings.Contains(text, ">yes<"):
+			allow = append(allow, allowPerm(call, "p1"))
+			if len(allow) == 1 {
+				askAbout(call, "It wants to deploy. Go ahead?", "p1")
+			}
+		}
+	})
+	r2.quiet(t)
+	if err := r2.sup.Wake(Wake{Thread: "J1", Text: "a new worker"}); err != nil {
+		t.Fatal(err)
+	}
+	r2.quiet(t)
+	fw.ask("w-1", perm(r2, "p1"))
+	r2.quiet(t)
+	r2.sup.Shown(note) // the old question, told now
+	r2.answer(t, "yes")
+	r2.answer(t, "yes")
+	if len(allow) != 2 || !strings.Contains(allow[0], needsAnswer) || allow[1] != allowedOnce {
+		t.Fatalf("allow = %q", allow)
+	}
+}
+
 // TestAnswerMustBeTheirs: only words the operator wrote after the question
 // answer it. Others leave it open, so it is not asked again.
 func TestAnswerMustBeTheirs(t *testing.T) {
