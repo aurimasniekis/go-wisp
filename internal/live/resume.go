@@ -93,16 +93,10 @@ func (m *Manager) unanswered(ctx context.Context, operator string, now time.Time
 	return out, rows.Err()
 }
 
-// resume hands every running operator's unanswered messages and notes to
-// its Front again, once the gateways they need are back.
-func (m *Manager) resume(ctx context.Context) {
+// resume hands the operators' unanswered messages and notes to their Front
+// again, once the gateways they need are back.
+func (m *Manager) resume(ctx context.Context, ops []string) {
 	now := time.Now()
-	m.mu.Lock()
-	ops := make([]string, 0, len(m.runs))
-	for id := range m.runs {
-		ops = append(ops, id)
-	}
-	m.mu.Unlock()
 	for _, op := range ops {
 		ps, err := m.unanswered(ctx, op, now)
 		if err != nil {

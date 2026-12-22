@@ -607,7 +607,7 @@ The UI uses go-spaceman's stack with go-orbit's colours.
 | `voice.tts`, `voice.stt` | no | the provider's health from `speech.Resilient` (healthy, on the fallback, down), and `off` when voice is not configured |
 | `telegram` | no | the account's state: degraded unless off or logged in ([gateways.md](gateways.md)) |
 | `signin.sso` | no | the stored SSO configuration is in use (degraded when it can't be, with the reason) |
-| `assistants` | no | the live assistants started, each with all its brain's MCP servers (`not_started`, `mcp_missing`) |
+| `assistants` | no | the live assistants started, each with all its brain's MCP servers (`not_started`, `mcp_missing`); a failed start is tried again ([brain.md](brain.md)) |
 | `mcp` | no | every MCP server checked (below) connects and lists its tools (`unreachable` names those that don't) |
 
 `GET /healthz` and `GET /readyz` answer without sign-in (for a load balancer or container probe): `/healthz`

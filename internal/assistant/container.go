@@ -2,10 +2,12 @@ package assistant
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +33,119 @@ type containerEngine struct {
 
 // replaceTimeout bounds starting a container that replaces a lost one.
 const replaceTimeout = time.Minute
+
+// The bounds of the docker commands, so that a Docker that hangs holds up
+// neither the assistant's start nor wisp's shutdown (variables for the
+// tests).
+var (
+	// probeTimeout is how long the daemon has to answer.
+	probeTimeout = 30 * time.Second
+	// runTimeout is how long docker run has, a first pull of the image
+	// included.
+	runTimeout = 10 * time.Minute
+	// removeTimeout is how long removing a container has.
+	removeTimeout = 30 * time.Second
+)
+
+// startLabel marks the container of one docker run, to find it when the run
+// is cut off.
+const startLabel = "wisp.brain.start"
+
+// runContainer starts a brain container, once the daemon answers. The error
+// carries Docker's own message.
+func runContainer(ctx context.Context, image string, opts []hostexec.StartOption) (*hostexec.Host, error) {
+	pctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	probe := exec.CommandContext(pctx, "docker", "version", "--format", "{{.Server.Version}}")
+	probe.WaitDelay = time.Second
+	if _, err := probe.Output(); err != nil {
+		if errors.Is(pctx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("docker didn't answer within %s", probeTimeout)
+		}
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+			return nil, withMessage(fmt.Errorf("docker version: %w", err), ee.Stderr)
+		}
+		return nil, fmt.Errorf("docker version: %w", err)
+	}
+	rctx, cancel := context.WithTimeout(ctx, runTimeout)
+	defer cancel()
+	id := rand.Text()
+	host, err := hostexec.StartContainer(rctx, hostexec.EngineDocker, image,
+		append(slices.Clip(opts), hostexec.WithRunArgs("--label", startLabel+"="+id))...)
+	if err == nil {
+		return host, nil
+	}
+	if rctx.Err() != nil {
+		// The daemon may have made the container all the same.
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeTimeout/3)
+		defer cancel()
+		_, _ = removeContainers(cctx, startLabel+"="+id)
+		if errors.Is(rctx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("docker run didn't finish in time: %w", err)
+		}
+		return nil, err
+	}
+	if ee, ok := errors.AsType[*hostexec.ExitError](err); ok {
+		return nil, withMessage(err, ee.Stderr)
+	}
+	return nil, err
+}
+
+// maxMessage bounds how much of Docker's message an error carries.
+const maxMessage = 500
+
+// withMessage adds what docker wrote on stderr to err, on one line and
+// without its pointers to --help.
+func withMessage(err error, stderr []byte) error {
+	var lines []string
+	for line := range strings.Lines(string(stderr)) {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.Contains(line, "--help'") {
+			lines = append(lines, line)
+		}
+	}
+	msg := strings.Join(lines, " ")
+	if msg == "" {
+		return err
+	}
+	if len(msg) > maxMessage {
+		msg = "…" + strings.ToValidUTF8(msg[len(msg)-maxMessage:], "")
+	}
+	return fmt.Errorf("%w: %s", err, msg)
+}
+
+// removeContainers removes the containers with label, and returns how many.
+func removeContainers(ctx context.Context, label string) (int, error) {
+	ps := exec.CommandContext(ctx, "docker", "ps", "-aq", "--filter", "label="+label) //nolint:gosec // fixed program; the label is one argument, no shell
+	ps.WaitDelay = time.Second
+	out, err := ps.Output()
+	if err != nil {
+		return 0, fmt.Errorf("list brain containers: %w", err)
+	}
+	ids := strings.Fields(string(out))
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	rm := exec.CommandContext(ctx, "docker", append([]string{"rm", "-f"}, ids...)...) //nolint:gosec // ids from docker ps
+	rm.WaitDelay = time.Second
+	if err := rm.Run(); err != nil {
+		return 0, fmt.Errorf("remove brain containers: %w", err)
+	}
+	return len(ids), nil
+}
+
+// closeHost removes h's container, waiting removeTimeout at most: what is
+// left then is removed when wisp starts again.
+func closeHost(h *hostexec.Host) error {
+	done := make(chan error, 1)
+	go func() { done <- h.Close() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(removeTimeout):
+		return fmt.Errorf("docker didn't remove the brain container within %s", removeTimeout)
+	}
+}
 
 func newContainerEngine(ctx context.Context, log *slog.Logger, run func(context.Context) (*hostexec.Host, error), engine func(*hostexec.Host) brain.Engine) (*containerEngine, error) {
 	host, err := run(ctx)
@@ -83,7 +198,7 @@ func (e *containerEngine) replace(ctx context.Context, old *hostexec.Host) (brai
 		return nil, fmt.Errorf("replace the brain container: %w", err)
 	}
 	e.log.Warn("brain: the container was gone, started a new one", "old", old.String(), "new", host.String())
-	_ = old.Close() // removes a stopped one; a removed one is no error worth telling
+	_ = closeHost(old) // removes a stopped one; a removed one is no error worth telling
 	e.host, e.eng = host, e.engine(host)
 	return e.eng, nil
 }
@@ -93,7 +208,7 @@ func (e *containerEngine) Close() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.closed = true
-	return e.host.Close()
+	return closeHost(e.host)
 }
 
 // restartWait is how long a stopped container has to run again, as one that

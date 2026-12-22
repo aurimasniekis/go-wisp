@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -169,13 +168,6 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	// with the rest, and the problem is recorded.
 	var skipped []string
 	d.Brain.MCP, skipped = usableMCP(d, d.Brain.MCP, o.Lookup)
-	for _, p := range skipped {
-		if o.Log != nil {
-			o.Log.Warn("brain: MCP server left out", "operator", op.ID, "problem", p)
-		}
-		o.Sink.Emit(trace.Item{ID: trace.NewID(time.Now()), TS: time.Now(), Trace: op.ID, Type: "brain.problem",
-			Actor: trace.Actor{Kind: trace.ActorBrain}, Data: map[string]any{"error": p, "what": "MCP server left out"}})
-	}
 	a.Skipped = skipped
 	// The Front hears of the brain's services, so it knows a request about one is the brain's.
 	c.Services = nil
@@ -193,6 +185,15 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	eng, stop, err := start(ctx, d, o.Lookup)
 	if err != nil {
 		return nil, fmt.Errorf("brain: %w", err)
+	}
+	// Recorded only for a brain that started: a failed start is tried again
+	// and again.
+	for _, p := range skipped {
+		if o.Log != nil {
+			o.Log.Warn("brain: MCP server left out", "operator", op.ID, "problem", p)
+		}
+		o.Sink.Emit(trace.Item{ID: trace.NewID(time.Now()), TS: time.Now(), Trace: op.ID, Type: "brain.problem",
+			Actor: trace.Actor{Kind: trace.ActorBrain}, Data: map[string]any{"error": p, "what": "MCP server left out"}})
 	}
 	h, err := hub.New(hub.Config{Front: fcfg, Deliver: o.Deliver, Log: o.Log,
 		Brain: brain.Config{Engine: eng, Model: d.Brain.Model, Location: loc, TurnTimeout: d.Brain.TurnTimeout,
@@ -526,7 +527,7 @@ func startContainer(ctx context.Context, d setup.Data, lookup Lookup, check Secr
 		opts = append(opts, hostexec.WithVolume(volume+":/work"))
 	}
 	eng, err := newContainerEngine(ctx, log, func(ctx context.Context) (*hostexec.Host, error) {
-		return hostexec.StartContainer(ctx, hostexec.EngineDocker, st.Image, opts...)
+		return runContainer(ctx, st.Image, opts)
 	}, func(host *hostexec.Host) brain.Engine {
 		return brainclaude.New(brainclaude.Config{Host: host, WorkRoot: "/work", Auth: auth, Profile: servers, MaxTurns: st.MaxTurns, Log: log})
 	})
@@ -568,18 +569,9 @@ func containerOwner() string {
 // shutdown. Call it at start, before any brain starts. It returns how many
 // it removed.
 func RemoveStaleContainers(ctx context.Context) (int, error) {
-	out, err := exec.CommandContext(ctx, "docker", "ps", "-aq", "--filter", "label="+ContainerLabel+"="+containerOwner()).Output() //nolint:gosec // fixed program; the owner is one argument, no shell
-	if err != nil {
-		return 0, fmt.Errorf("list brain containers: %w", err)
-	}
-	ids := strings.Fields(string(out))
-	if len(ids) == 0 {
-		return 0, nil
-	}
-	if err := exec.CommandContext(ctx, "docker", append([]string{"rm", "-f"}, ids...)...).Run(); err != nil { //nolint:gosec // ids from docker ps
-		return 0, fmt.Errorf("remove brain containers: %w", err)
-	}
-	return len(ids), nil
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	return removeContainers(ctx, ContainerLabel+"="+containerOwner())
 }
 
 // usableMCP returns the named MCP servers that can be given to a launch,

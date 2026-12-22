@@ -46,6 +46,13 @@ type Config struct {
 	SecretCheck assistant.SecretCheck
 	// Start replaces assistant.Start (tests).
 	Start func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error)
+	// After and Now replace time.After and time.Now for the retries of a
+	// failed start (tests).
+	After func(time.Duration) <-chan time.Time
+	Now   func() time.Time
+	// Started is called when a retry has started an assistant that had
+	// failed to start; it must not block.
+	Started func()
 	// Workers gives the brain's sessions workers; nil gives them none.
 	Workers brain.Workers
 	// Attachments are the files operators send through the gateways.
@@ -70,6 +77,20 @@ type Manager struct {
 	gateways map[string]Gateway
 	changed  bool
 	closed   bool
+	// pass is closed when the pass starting assistants ends; nil outside
+	// one.
+	pass chan struct{}
+	// warned is when a failing start was last logged, by operator.
+	warned map[string]time.Time
+	// neverStarted are the operators whose assistant has yet to start after
+	// failing to: once it does, what the restart cut is answered.
+	neverStarted map[string]bool
+	gen          context.Context
+	genStop      context.CancelFunc
+	retries      sync.WaitGroup
+
+	// build is held while assistants are started or replaced.
+	build sync.Mutex
 
 	// startMu makes Ensure start the assistants once; ctx is theirs, until
 	// Close.
@@ -94,9 +115,9 @@ type run struct {
 	feedDone chan struct{}
 }
 
-// close stops the feed, then the assistant.
+// close stops the feed (when it was run), then the assistant.
 func (r *run) close() error {
-	if r.feed != nil {
+	if r.stopFeed != nil {
 		r.stopFeed()
 		<-r.feedDone
 	}
@@ -114,8 +135,16 @@ func New(cfg Config) *Manager {
 	if cfg.Items == nil {
 		cfg.Items = trace.Discard
 	}
-	m := &Manager{cfg: cfg, runs: map[string]*run{}, gateways: map[string]Gateway{}, feeds: map[string]*pulsefeed.Feed{}}
+	if cfg.After == nil {
+		cfg.After = time.After
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	m := &Manager{cfg: cfg, runs: map[string]*run{}, gateways: map[string]Gateway{}, feeds: map[string]*pulsefeed.Feed{},
+		neverStarted: map[string]bool{}}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
+	m.gen, m.genStop = context.WithCancel(m.ctx)
 	return m
 }
 
@@ -128,7 +157,8 @@ func (m *Manager) AddGateway(g Gateway) {
 
 // Ensure starts the assistants unless they run: a gateway calls it when
 // it is enabled or first used. They run until Close. An operator whose
-// assistant fails to start is tried again at the next setup change.
+// assistant fails to start is tried again after growing delays, and at the
+// next setup change.
 func (m *Manager) Ensure() error {
 	m.startMu.Lock()
 	defer m.startMu.Unlock()
@@ -160,15 +190,19 @@ func (m *Manager) Start(ctx context.Context) error {
 	}
 	m.tracker = tr
 	go tr.Run(ctx, time.Minute)
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.build.Lock()
+	defer m.build.Unlock()
+	failed := m.buildAll(d)
 	var errs []error
+	var started []string
 	for _, o := range d.Operators {
-		if err := m.startLocked(ctx, d, o.ID); err != nil {
+		if err := failed[o.ID]; err != nil {
 			errs = append(errs, fmt.Errorf("live: operator %s: %w", o.ID, err))
+		} else {
+			started = append(started, o.ID)
 		}
 	}
-	go m.resume(ctx)
+	go m.resume(ctx, started)
 	return errors.Join(errs...)
 }
 
@@ -190,23 +224,14 @@ func (m *Manager) Problems() map[string][]string {
 	return out
 }
 
-func (m *Manager) startLocked(ctx context.Context, d setup.Data, operator string) (err error) {
-	defer func() {
-		if m.failed == nil {
-			m.failed = map[string]string{}
-		}
-		if err != nil {
-			m.failed[operator] = err.Error()
-		} else {
-			delete(m.failed, operator)
-		}
-	}()
+// newRun starts an operator's assistant; ctx bounds the start only.
+func (m *Manager) newRun(ctx context.Context, d setup.Data, operator string) (*run, error) {
 	r := &run{live: map[string]bool{}}
-	a, err := m.cfg.Start(context.WithoutCancel(ctx), d, assistant.Options{Operator: operator, Sink: m.tracker, Brain: true,
+	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: m.tracker, Brain: true,
 		Deliver: func(out front.Output) { m.route(context.Background(), operator, out) }, Lookup: m.cfg.Lookup, SecretCheck: m.cfg.SecretCheck, Workers: m.cfg.Workers,
 		Attachments: m.cfg.Attachments, State: brainstate.New(m.cfg.DB, operator), Volume: "wisp-brain-" + volumeName(operator), ServiceTools: m.cfg.ServiceTools, Memory: m.cfg.Memory, Log: m.cfg.Log})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	r.a = a
 	if p := a.Operator.Pulse; p != nil {
@@ -227,6 +252,14 @@ func (m *Manager) startLocked(ctx context.Context, d setup.Data, operator string
 			return src, err
 		}
 		r.feed = pulsefeed.New(pulsefeed.Config{Target: a, Subject: p.Subject, Publish: p.Publish, Log: log, Connect: connect})
+	}
+	return r, nil
+}
+
+// register makes a new run the operator's, and runs its feed; the caller
+// holds mu.
+func (m *Manager) register(operator string, r *run) {
+	if r.feed != nil {
 		m.feedMu.Lock()
 		m.feeds[operator] = r.feed
 		m.feedMu.Unlock()
@@ -236,13 +269,13 @@ func (m *Manager) startLocked(ctx context.Context, d setup.Data, operator string
 		go func() { defer close(r.feedDone); r.feed.Run(fctx) }()
 	}
 	m.runs[operator] = r
-	return nil
 }
 
 // Operators returns the running operators, by id.
 func (m *Manager) Operators() []persona.Operator {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.waitPass(func() bool { return false })
 	out := make([]persona.Operator, 0, len(m.runs))
 	for _, r := range m.runs {
 		out = append(out, r.a.Operator)
@@ -254,6 +287,7 @@ func (m *Manager) Operators() []persona.Operator {
 func (m *Manager) get(operator string) (*run, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.waitPass(func() bool { return m.runs[operator] != nil })
 	if m.closed {
 		return nil, apperr.New(apperr.CodeUnavailable, "the live assistants are shut down")
 	}
@@ -459,11 +493,20 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 	m.changed = false
 	old := m.runs
 	m.runs, m.failed = map[string]*run{}, map[string]string{}
-	m.mu.Unlock()
+	m.genStop() // the pending retries, and an attempt under way
 	m.dropFeeds()
-	for id, r := range old {
-		if err := r.close(); err != nil {
-			m.cfg.Log.Warn("live: stop", "operator", id, "err", err)
+	m.mu.Unlock()
+	m.build.Lock()
+	defer m.build.Unlock()
+	// A pass that ran since may have started some.
+	m.mu.Lock()
+	since := m.runs
+	m.runs = map[string]*run{}
+	m.dropFeeds()
+	m.mu.Unlock()
+	for _, runs := range []map[string]*run{old, since} {
+		for _, r := range runs {
+			m.closeRun(r)
 		}
 	}
 	d, err := setup.Load(ctx, m.cfg.DB)
@@ -471,14 +514,15 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 		m.cfg.Log.Warn("live: load the setup", "err", err)
 		return
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, o := range d.Operators {
-		if err := m.startLocked(ctx, d, o.ID); err != nil {
-			m.cfg.Log.Warn("live: start", "operator", o.ID, "err", err)
-		}
+	for id, err := range m.buildAll(d) {
+		m.cfg.Log.Warn("live: start", "operator", id, "err", err)
 	}
 }
+
+// Interrupt ends the starting of assistants, a pending retry and an attempt
+// under way, so that a shutdown doesn't wait for Docker. The assistants that
+// run keep running until Close.
+func (m *Manager) Interrupt() { m.cancel() }
 
 // Close stops every assistant.
 func (m *Manager) Close() error {
@@ -488,6 +532,10 @@ func (m *Manager) Close() error {
 	runs := m.runs
 	m.runs = map[string]*run{}
 	m.mu.Unlock()
+	m.retries.Wait()
+	// A pass under way closes what it started too late, before this returns.
+	m.build.Lock()
+	m.build.Unlock() //nolint:staticcheck // the wait is the point
 	m.dropFeeds()
 	var errs []error
 	for _, r := range runs {
