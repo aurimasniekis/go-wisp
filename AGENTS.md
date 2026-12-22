@@ -104,7 +104,7 @@ are uncommitted.
 
 - Never commit straight to `main`, before the first release or after it. Work on a branch named
   `<type>/<topic>` (for example `feat/gateway-telegram`), push the branch to the repository's GitHub remote and open
-  a pull request against `main`. Dependabot opens its dependency updates as pull requests the same way.
+  a pull request against `main`. Push only when the operator allows it. Dependabot opens its dependency updates as pull requests the same way.
 - Commits and pull request titles are Conventional Commits (`feat(gateway): …`, `fix(store): …`; repo-wide
   changes use `build`, `ci`, `docs`, `test` or `chore`). Pull requests are squash-merged.
 - Sign off every commit (`git commit -s`, DCO).

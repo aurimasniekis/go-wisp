@@ -19,7 +19,7 @@ system except the persona, which lives outside this repository.
 
 | Path | What lives there |
 |---|---|
-| `cmd/wisp/` | The single Go binary: `serve`, `seed`, `import`, `chat`, `items`, `account`, `feedback`, `telegram`, `openapi`. |
+| `cmd/wisp/` | The single Go binary: `serve`, `seed`, `import`, `chat`, `items`, `account`, `feedback`, `telegram`, `config`, `openapi`. |
 | `internal/` | The Go packages: the assistant (`front`, `brain`, `hub`, `worker`, …), voice, the Telegram gateway and the console. |
 | `api/` | The console API's OpenAPI description, generated. |
 | `migrations/` | The SQLite schema migrations, embedded in the binary. |
