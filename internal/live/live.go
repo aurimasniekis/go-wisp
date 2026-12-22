@@ -100,13 +100,17 @@ type Manager struct {
 	turns int
 	idle  chan struct{}
 	// drainBy is when a stop gives up waiting for them: set by the first
-	// Drain, so that a later one doesn't wait anew.
+	// Interrupt or Drain, so that a later one doesn't wait anew.
 	drainBy time.Time
 	// sending is the context the turns about notes deliver under, ended
 	// when a stop gives up on them: closing an assistant waits for those.
 	sending  context.Context
 	giveUp   context.CancelFunc
 	resuming sync.Mutex // one resume at a time: each reads what the last answered
+	// messagesLeft, under resuming, are the operators whose messages a resume
+	// didn't get through before a setup change ended it: the next one takes
+	// them too.
+	messagesLeft map[string]bool
 	// warned is when a failing start was last logged, by operator.
 	warned map[string]time.Time
 	// neverStarted are the operators whose assistant has yet to start after
@@ -183,7 +187,8 @@ func New(cfg Config) *Manager {
 		cfg.Now = time.Now
 	}
 	m := &Manager{cfg: cfg, runs: map[string]*run{}, gateways: map[string]Gateway{}, feeds: map[string]*pulsefeed.Feed{},
-		neverStarted: map[string]bool{}}
+		neverStarted: map[string]bool{},
+		messagesLeft: map[string]bool{}}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.sending, m.giveUp = context.WithCancel(context.Background())
 	m.gen, m.genStop = context.WithCancel(m.ctx)
@@ -479,7 +484,7 @@ func (m *Manager) beginTurn() (done func()) {
 }
 
 // Drain ends the turns under way, as Interrupt does, and waits for them, for
-// turnWait at most, counted from the first call. A turn the Front had answered hands its tasks to the
+// turnWait at most, counted from the first call of either. A turn the Front had answered hands its tasks to the
 // brain and delivers; one it hadn't leaves no answer, and its messages and
 // notes are given again after the restart. A shutdown calls it while the
 // gateways still deliver.
@@ -781,8 +786,17 @@ func (m *Manager) onCall() bool {
 // Interrupt ends the starting of assistants, a pending retry and an attempt
 // under way, so that a shutdown doesn't wait for Docker, and the turns under
 // way, so that it doesn't wait for a model. The assistants that run keep
-// running until Close.
-func (m *Manager) Interrupt() { m.cancel() }
+// running until Close. It starts Drain's limit: a setup change under way
+// waits for what is being sent, and Drain may only be called after it.
+func (m *Manager) Interrupt() {
+	m.cancel()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.drainBy.IsZero() {
+		m.drainBy = time.Now().Add(turnWait)
+		time.AfterFunc(turnWait, m.giveUp)
+	}
+}
 
 // Close stops every assistant, after the turns under way (see Drain).
 func (m *Manager) Close() error {

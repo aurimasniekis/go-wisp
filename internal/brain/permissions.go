@@ -59,8 +59,12 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 			return // it stays open
 		}
 		ss.question = nil
-		if !answers {
+		switch {
+		case !answers:
 			s.unanswered(ss, q) // their answer may still come
+		case q.Shown.IsZero():
+			// Closed before they saw it: their answer may follow its telling.
+			ss.unshown = append(ss.unshown, q.Note)
 		}
 		s.emit(ss, "brain.ask_end", map[string]any{"outcome": "answered", "question": q.Text, "note": q.Note, "answer": w.Text}, w.ID)
 	}

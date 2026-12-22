@@ -12,6 +12,20 @@ func SetTurnWait(d time.Duration) (restore func()) {
 	return func() { turnWait = old }
 }
 
+// SetGatewayWait bounds a resume's wait for gateways by d until restore is
+// called.
+func SetGatewayWait(d time.Duration) (restore func()) {
+	old := gatewayWait
+	gatewayWait = d
+	return func() { gatewayWait = old }
+}
+
+// Resumed returns once no resume is under way.
+func (m *Manager) Resumed() {
+	m.resuming.Lock()
+	m.resuming.Unlock() //nolint:staticcheck // the wait is the point
+}
+
 // LockBuild makes the caller the one starting assistants, until it unlocks.
 func (m *Manager) LockBuild() (unlock func()) {
 	m.build.Lock()

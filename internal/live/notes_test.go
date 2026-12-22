@@ -113,7 +113,13 @@ type post struct {
 	// stuck makes a send of news last until its context ends.
 	stuck   bool
 	sending chan struct{}
+	// connecting says Telegram is still connecting: what is sent meanwhile
+	// goes to web, as the fallback gateway shows it.
+	connecting atomic.Bool
+	web        []string
 }
+
+func (p *post) Connecting() bool { return p.connecting.Load() }
 
 func (p *post) Channel() string { return "telegram" }
 
@@ -128,8 +134,18 @@ func (p *post) Deliver(ctx context.Context, _ persona.Operator, d front.Delivery
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.connecting.Load() {
+		p.web = append(p.web, d.Text)
+		return nil
+	}
 	p.got = append(p.got, d.Text)
 	return nil
+}
+
+func (p *post) shown() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.web)
 }
 
 func (p *post) news() []string {

@@ -3,22 +3,28 @@ package live
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/setup"
 )
 
 // Resuming after a restart: what reached an operator's Front but got no
 // answer, because wisp stopped during the turn, is handed to the Front
-// again once its gateway is back, so the operator isn't left waiting. So are
-// the brain's notes after a setup change, whose turns it cuts too (the
+// again once its gateway is back, so the operator isn't left waiting. A note
+// has no gateway of its own, so it waits for any that is still connecting.
+// So are the brain's notes after a setup change, whose turns it cuts too (the
 // operator's own are waited for). The brain gives its cut turns their wakes
 // again itself (brain.restore).
 var (
 	// resumeWindow is how far back an unanswered message or note is still
 	// worth answering.
 	resumeWindow = 15 * time.Minute
-	// gatewayWait bounds the wait for a source's gateway to come back.
+	// gatewayWait bounds a resume's waits for gateways to come back, all of
+	// them together.
 	gatewayWait = 2 * time.Minute
 )
 
@@ -98,15 +104,26 @@ func (m *Manager) unanswered(ctx context.Context, operator string, now, before t
 
 // resume hands the operators' unanswered messages (not with notesOnly) and
 // notes to their Front again, once the gateways they need are back; before
-// is when the start of their assistants began.
+// is when the start of their assistants began. A stop or a setup change ends
+// its wait for a gateway; what is left then goes to the next resume.
 func (m *Manager) resume(ctx context.Context, ops []string, before time.Time, notesOnly bool) {
+	// Taken before the lock: waiting for an earlier resume ages nothing.
+	now := time.Now()
 	m.resuming.Lock()
 	defer m.resuming.Unlock()
 	if ctx.Err() != nil {
 		return
 	}
-	now := time.Now()
-	for _, op := range ops {
+	m.mu.Lock()
+	gen := m.gen
+	m.mu.Unlock()
+	wait, cancel := context.WithDeadline(gen, time.Now().Add(gatewayWait))
+	defer cancel()
+	telegram := true
+	if d, err := setup.Load(ctx, m.cfg.DB); err == nil {
+		telegram = d.Telegram.Enabled
+	}
+	for i, op := range ops {
 		if m.cfg.Flush != nil {
 			m.cfg.Flush() // the last blocks may be on their way
 		}
@@ -116,18 +133,25 @@ func (m *Manager) resume(ctx context.Context, ops []string, before time.Time, no
 			continue
 		}
 		for _, p := range ps {
-			if notesOnly && p.note == nil {
+			if p.note == nil && notesOnly && !m.messagesLeft[op] {
 				continue
 			}
-			if !m.resumeOne(ctx, p) {
+			if !m.resumeOne(ctx, wait, p, telegram) {
+				if !notesOnly {
+					for _, left := range ops[i:] {
+						m.messagesLeft[left] = true
+					}
+				}
 				return
 			}
 		}
+		delete(m.messagesLeft, op)
 	}
 }
 
-// resumeOne gives one message or note again; false when ctx ended.
-func (m *Manager) resumeOne(ctx context.Context, p pending) bool {
+// resumeOne gives one message or note again, once wait has its gateways;
+// false when ctx ended, or a stop or a setup change ended the wait.
+func (m *Manager) resumeOne(ctx, wait context.Context, p pending, telegram bool) bool {
 	r, err := m.get(p.operator)
 	if err != nil {
 		return ctx.Err() == nil
@@ -144,12 +168,26 @@ func (m *Manager) resumeOne(ctx context.Context, p pending) bool {
 	} else {
 		in.Notes, what = []front.Note{*p.note}, "note "+p.note.ID
 	}
-	if p.channel != "" && !m.waitGateway(ctx, p.channel) {
-		if ctx.Err() != nil {
+	if p.channel != "" {
+		switch ok := m.waitGateway(wait, p.channel); {
+		case interrupted(wait):
 			return false
+		case !ok:
+			m.cfg.Log.Warn("live: resume: no gateway came back", "operator", p.operator, "channel", p.channel, "what", what)
+			return true
 		}
-		m.cfg.Log.Warn("live: resume: no gateway came back", "operator", p.operator, "channel", p.channel, "what", what)
-		return true
+	} else {
+		// The Front picks where to tell it: every channel that may still
+		// reach the operator has to be there.
+		for _, channel := range m.channels() {
+			if channel == "telegram" && (!telegram || r.a.Operator.Telegram == "") {
+				continue
+			}
+			m.waitGateway(wait, channel)
+			if interrupted(wait) {
+				return false
+			}
+		}
 	}
 	m.cfg.Log.Info("live: resume: answering what the restart cut", "operator", p.operator, "what", what)
 	if _, err := m.handle(ctx, p.operator, in); err != nil {
@@ -161,11 +199,21 @@ func (m *Manager) resumeOne(ctx context.Context, p pending) bool {
 // connecting is a gateway that stands in while the channel's own connects.
 type connecting interface{ Connecting() bool }
 
+// channels are those with a gateway.
+func (m *Manager) channels() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Sorted(maps.Keys(m.gateways))
+}
+
+// interrupted says that a stop or a setup change ended a resume's wait, not
+// its time limit.
+func interrupted(wait context.Context) bool { return errors.Is(wait.Err(), context.Canceled) }
+
 // waitGateway waits until a gateway serves channel, one that stands in for
-// the channel's own until that has connected; after gatewayWait it takes
-// what there is.
-func (m *Manager) waitGateway(ctx context.Context, channel string) bool {
-	deadline := time.Now().Add(gatewayWait)
+// the channel's own until that has connected; once wait ends it takes what
+// there is.
+func (m *Manager) waitGateway(wait context.Context, channel string) bool {
 	for {
 		m.mu.Lock()
 		g, ok := m.gateways[channel]
@@ -174,12 +222,9 @@ func (m *Manager) waitGateway(ctx context.Context, channel string) bool {
 		if ok && (!stands || !c.Connecting()) {
 			return true
 		}
-		if time.Now().After(deadline) {
-			return ok
-		}
 		select {
-		case <-ctx.Done():
-			return false
+		case <-wait.Done():
+			return ok
 		case <-time.After(250 * time.Millisecond):
 		}
 	}

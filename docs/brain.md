@@ -173,8 +173,10 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
   that arrives once the sessions are saved for the last time is refused (`brain.ErrClosing`): the API answers it
   as unavailable, to be sent again. A task of the Front's does not come that late, as below.
 - **The Front too:** an operator message or a brain note of the last 15 minutes that no Front block answers
-  (wisp stopped during its turn) is handed to the Front again once its channel's gateway is back (up to 2
-  minutes), so the operator isn't left waiting. Not a call's words (the call ended with the restart), not the
+  (wisp stopped during its turn) is handed to the Front again, so the operator isn't left waiting. A message
+  waits for its channel's gateway, a note for every one that is still connecting (not for Telegram when it is off
+  or the operator has no account), up to 2 minutes for all of them together. A stop or a setup change ends that
+  wait at once, and what is left goes to the next start or the new assistant. Not a call's words (the call ended with the restart), not the
   playground's, not one the Front was given three times already, and not a note the brain withdrew before it
   reached the Front (it asked for advice: `brain.advice`'s `withdrawn`) (`internal/live/resume.go`).
 - **A setup change** rebuilds the assistants. It waits for the operator's own turns, but ends a turn about the
@@ -182,13 +184,16 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
   had already said is still delivered.
 - **A question given again** to the Front (after a restart or a setup change) counts as shown to the operator
   from when it is then passed on ([workers](#workers)). A plain question stored without that time can also be
-  answered by words written after it was asked, as one stored by an earlier version must be.
+  answered by words written after it was asked, as one stored by an earlier version must be. Such a question, when
+  closed that way before it was passed on, counts as one the operator had not seen: their first answer after it is
+  told doesn't allow a permission request.
 - **A Front turn under way when wisp is told to stop** is ended at once, whether or not its model would answer.
   It leaves no block and hands no task over, and what it had, or what waited behind it, is given again as above.
   A turn that had its answer by then is finished: the brain is still open for its tasks and the gateways for its
   reply, so neither comes again. A turn about the brain's notes is one of these, and a
   note whose turn would begin after the stop is left for the restart. A stop waits up to 20 s in all for such turns
-  (`internal/live`, `Drain`), and then cuts a send of the brain's news that is still under way. A reply
+  (`internal/live`, `Drain`), counted from when it was told to, also while a setup change is under way, and then
+  cuts a send of the brain's news that is still under way. A reply
   that cannot be delivered even so counts as answered and is not sent again, like any failed delivery.
 - **The words of a call** are not given again: the call ends with the restart, so there is nothing to answer them
   on. They stay in the conversation's items, but no task is made of them; say it again, in a chat or the next

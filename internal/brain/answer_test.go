@@ -223,11 +223,13 @@ func TestLateAnswer(t *testing.T) {
 // TestLateAnswerAfterRestart: a restart does not forget that a question was
 // given up, nor when the operator was shown the one that is open.
 func TestLateAnswerAfterRestart(t *testing.T) {
-	t.Run("given up", func(t *testing.T) { lateAnswerAfterRestart(t, false) })
-	t.Run("open", func(t *testing.T) { lateAnswerAfterRestart(t, true) })
+	t.Run("given up", func(t *testing.T) { lateAnswerAfterRestart(t, false, false) })
+	t.Run("open", func(t *testing.T) { lateAnswerAfterRestart(t, true, false) })
+	// A stop cut its telling: it is closed, then told again.
+	t.Run("closed before it was shown", func(t *testing.T) { lateAnswerAfterRestart(t, true, true) })
 }
 
-func lateAnswerAfterRestart(t *testing.T, open bool) {
+func lateAnswerAfterRestart(t *testing.T, open, unseen bool) {
 	t.Helper()
 	st := &memStore{m: map[string]SessionView{}}
 	r, _ := deployRig(t, Config{Store: st}, func(text string, call callFunc) {
@@ -241,7 +243,10 @@ func lateAnswerAfterRestart(t *testing.T, open bool) {
 	r.answer(t, "ask him")
 	r.clock.Advance(time.Second)
 	early := said(r, "make it blue") // after it was asked, before they were shown it
-	if r.clock.Advance(time.Second); open {
+	note := r.session(t, "J1").Question.Note
+	if r.clock.Advance(time.Second); unseen {
+		// Never passed on before the restart.
+	} else if open {
 		r.sup.Shown(r.session(t, "J1").Question.Note)
 	} else {
 		r.advance(t, 11*time.Minute)
@@ -280,6 +285,9 @@ func lateAnswerAfterRestart(t *testing.T, open bool) {
 	r2.quiet(t)
 	if open {
 		r2.task(t, early) // closes it, and doesn't answer it
+	}
+	if unseen {
+		r2.sup.Shown(note) // told again
 	}
 	if err := r2.sup.Wake(Wake{Thread: "J1", Text: "a new worker"}); err != nil {
 		t.Fatal(err)
