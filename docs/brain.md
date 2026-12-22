@@ -150,6 +150,8 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
   was saved active (wisp was killed). The cut turn's wakes and the ones still queued are saved and come again
   with the notice, under new ids (`data.again` names the first), so the task isn't lost and its reply still
   threads.
+- A task or wake that arrives while wisp is closing is saved with what waits and given after the restart. One
+  that arrives once the sessions are saved for the last time is refused, so its sender knows it was not taken.
 - **The Front too:** an operator message or a brain note of the last 15 minutes that no Front block answers
   (wisp stopped during its turn) is handed to the Front again once its channel's gateway is back (up to 2
   minutes), so the operator isn't left waiting. Not a call's words (the call ended with the restart), not the
