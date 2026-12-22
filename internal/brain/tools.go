@@ -168,6 +168,10 @@ func (t *tools) ask(_ context.Context, in askIn) (any, error) {
 	}
 	n.Default, n.Expires = strings.TrimSpace(in.Default), n.At.Add(wait)
 	t.s.mu.Lock()
+	if t.ss.finished {
+		t.s.mu.Unlock()
+		return nil, t.refuse("ask", errors.New("you finished this job, so nothing would wait for the answer: end your turn"))
+	}
 	if q := t.ss.question; q != nil {
 		t.s.mu.Unlock()
 		return nil, t.refuse("ask", fmt.Errorf("already waiting for an answer to %q", q.Text))

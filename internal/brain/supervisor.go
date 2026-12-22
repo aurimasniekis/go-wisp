@@ -1025,7 +1025,9 @@ func (s *Supervisor) run(ss *session) {
 				// Owed again: a note of the turn before may have cleared
 				// it while this message waited.
 				ss.owed = true
-				s.hear(ss, w)
+				if !w.heard {
+					s.hear(ss, w)
+				}
 			}
 			if p, ok := w.Data["permission"].(string); ok && w.Origin == OriginWorker {
 				ss.told(w.Ref, p)
@@ -1163,6 +1165,7 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 		ss.interrupted = s.closed && s.unfinished(ss)
 		s.emit(ss, "brain.problem", map[string]any{"error": err.Error()})
 		if !ss.interrupted {
+			finished := ss.finished
 			if ss.finished { // it called finish before it failed
 				s.endSession(ss)
 				s.dropAsked(ss)
@@ -1172,6 +1175,16 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 				if ss.rescue != "" && ss.finished {
 					ss.reopen() // a restart is to give the rescue
 				}
+			}
+			// The operator's words go with the rescue, unless the job was
+			// finished: that must not be done twice.
+			if words := operators(wakes); ss.rescue != "" && !finished {
+				for i := range words {
+					words[i].heard = true
+				}
+				ss.unseen = append(words, ss.unseen...)
+			} else {
+				ss.lose(words)
 			}
 			ss.span, ss.inflight = "", nil
 			ss.settle()
@@ -1333,7 +1346,10 @@ func (s *Supervisor) startFailed(ss *session, wakes []Wake, caused []string, err
 			ss.unseen = append(ss.unseen, w)
 		}
 	}
-	ss.unseen = ss.unseen[max(len(ss.unseen)-maxUnseen, 0):]
+	if more := len(ss.unseen) - maxUnseen; more > 0 {
+		ss.lose(ss.unseen[:more])
+		ss.unseen = ss.unseen[more:]
+	}
 	s.emit(ss, "brain.problem", map[string]any{"error": err.Error()}, caused...)
 	owed := ss.owed
 	s.needsRescue(ss, "failed: "+err.Error())
@@ -1343,6 +1359,7 @@ func (s *Supervisor) startFailed(ss *session, wakes []Wake, caused []string, err
 	if owed {
 		// The operator was told it didn't get done: a restart must not run
 		// their words behind their back. They can ask again.
+		ss.lose(ss.unseen)
 		ss.unseen = slices.DeleteFunc(ss.unseen, func(w Wake) bool { return w.Origin == OriginFront })
 	}
 	s.retryLater(ss, err)
@@ -1442,7 +1459,7 @@ func (s *Supervisor) view(ss *session) SessionView {
 	v.Pending = append(append(v.Pending, ss.unseen...), ss.queue...)
 	if ss.rescue != "" {
 		// Not queued yet: a restart is to rescue it all the same.
-		v.Pending = append(v.Pending, Wake{ID: ss.rescueID, Origin: OriginRescue, Thread: ss.thread, Text: rescueText(ss.rescue) + "\n\n" + rescueAsk})
+		v.Pending = append(v.Pending, Wake{ID: ss.rescueID, Origin: OriginRescue, Thread: ss.thread, Text: rescueText(ss.rescue) + "\n\n" + rescueAsk + ss.givenAgain()})
 	}
 	if len(v.Workers) == 0 && len(ss.stopped) > 0 {
 		v.Workers = slices.Clone(ss.stopped)
