@@ -37,9 +37,10 @@ const (
 	shortTimeout = 300 * time.Millisecond
 )
 
-// uploadServer serves the API behind serve's middleware and server, with
-// short timeouts, and returns its address and an API token.
-func uploadServer(t *testing.T) (base, token string) {
+// uploadServer serves the API behind serve's middleware and server, and
+// returns its address with short timeouts, its address with the usual ones
+// and an API token.
+func uploadServer(t *testing.T) (base, usual, token string) {
 	t.Helper()
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -87,12 +88,15 @@ func uploadServer(t *testing.T) (base, token string) {
 	mux := http.NewServeMux()
 	mux.Handle(api.Prefix+"/auth/", sign.Handler())
 	mux.Handle(api.Prefix+"/", h)
-	srv := httptest.NewUnstartedServer(nil)
-	srv.Config = httpserver.New(consoleMiddleware(log, nil)(metrics.HTTPMiddleware(mux)),
-		httpserver.Config{ReadTimeout: shortTimeout, WriteTimeout: shortTimeout})
-	srv.Start()
-	t.Cleanup(srv.Close)
-	return srv.URL, token
+	handler := consoleMiddleware(log, nil)(metrics.HTTPMiddleware(mux))
+	serve := func(cfg httpserver.Config) string {
+		srv := httptest.NewUnstartedServer(nil)
+		srv.Config = httpserver.New(handler, cfg)
+		srv.Start()
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	return serve(httpserver.Config{ReadTimeout: shortTimeout, WriteTimeout: shortTimeout}), serve(httpserver.Config{}), token
 }
 
 func multipartFile(t *testing.T, size int) (body []byte, contentType string) {
@@ -150,7 +154,7 @@ func send(t *testing.T, c *http.Client, method, url, contentType string, body io
 func TestUploadLimits(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
-	base, token := uploadServer(t)
+	base, usual, token := uploadServer(t)
 	files := base + api.Prefix + "/attachments/me"
 	auth := []string{"Authorization", "Bearer " + token}
 
@@ -217,22 +221,24 @@ func TestUploadLimits(t *testing.T) {
 	})
 
 	t.Run("browser session", func(t *testing.T) {
+		// Checking a password takes longer than the short timeouts allow.
 		jar, err := cookiejar.New(nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		c := &http.Client{Jar: jar}
 		login := `{"username":"sam","password":"` + uploadPassword + `"}`
-		code, me := send(t, c, http.MethodPost, base+api.Prefix+"/auth/login", "application/json", strings.NewReader(login), "Origin", uploadOrigin)
+		code, me := send(t, c, http.MethodPost, usual+api.Prefix+"/auth/login", "application/json", strings.NewReader(login), "Origin", uploadOrigin)
 		if code != http.StatusOK {
 			t.Fatalf("login: %d %v", code, me)
 		}
 		csrf, _ := me["csrf_token"].(string)
 		body, ct := multipartFile(t, 2<<20)
-		if code, out := send(t, c, http.MethodPost, files, ct, bytes.NewReader(body), "Origin", uploadOrigin); code != http.StatusForbidden {
+		usualFiles := usual + api.Prefix + "/attachments/me"
+		if code, out := send(t, c, http.MethodPost, usualFiles, ct, bytes.NewReader(body), "Origin", uploadOrigin); code != http.StatusForbidden {
 			t.Fatalf("without the CSRF token: %d %v", code, out)
 		}
-		if code, out := send(t, c, http.MethodPost, files, ct, bytes.NewReader(body), "Origin", uploadOrigin, "X-CSRF-Token", csrf); code != http.StatusCreated {
+		if code, out := send(t, c, http.MethodPost, usualFiles, ct, bytes.NewReader(body), "Origin", uploadOrigin, "X-CSRF-Token", csrf); code != http.StatusCreated {
 			t.Fatalf("with the CSRF token: %d %v", code, out)
 		}
 	})
