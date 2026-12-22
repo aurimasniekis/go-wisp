@@ -394,4 +394,8 @@ func TestEventAfterLastSave(t *testing.T) {
 	if got := r.sup.Sessions(); len(got) != 1 || len(got[0].Subs) != 1 || len(got[0].Pending) != 0 {
 		t.Errorf("sessions after a late event: %+v", got)
 	}
+	// Only the refusal is ErrClosing, not whatever else is unavailable.
+	if errors.Is(apperr.New(apperr.CodeUnavailable, "something else"), ErrClosing) {
+		t.Error("another unavailable error matches ErrClosing")
+	}
 }

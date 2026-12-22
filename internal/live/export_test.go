@@ -1,6 +1,16 @@
 package live
 
-import "context"
+import (
+	"context"
+	"time"
+)
+
+// SetTurnWait bounds the wait of Drain by d until restore is called.
+func SetTurnWait(d time.Duration) (restore func()) {
+	old := turnWait
+	turnWait = d
+	return func() { turnWait = old }
+}
 
 // LockBuild makes the caller the one starting assistants, until it unlocks.
 func (m *Manager) LockBuild() (unlock func()) {

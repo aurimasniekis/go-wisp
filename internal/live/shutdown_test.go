@@ -88,9 +88,21 @@ type wisp struct {
 	once  sync.Once
 }
 
-// runWisp starts the assistants with sess as their Front's model; tap, when
-// set, sees every item first.
+// runWisp starts the assistants of newWisp.
 func runWisp(t *testing.T, db *store.DB, sess front.Session, tap func(trace.Item)) *wisp {
+	t.Helper()
+	w := newWisp(t, db, sess, tap)
+	if err := w.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// The warm-up takes the Front's turn: let it pass before the first message.
+	time.Sleep(200 * time.Millisecond)
+	return w
+}
+
+// newWisp makes the assistants, not started yet, with sess as their Front's
+// model; tap, when set, sees every item first.
+func newWisp(t *testing.T, db *store.DB, sess front.Session, tap func(trace.Item)) *wisp {
 	t.Helper()
 	w := &wisp{g: &gateway{}, items: trace.NewDBSink(db, nil)}
 	w.Manager = live.New(live.Config{DB: db, Items: tapped{w.items, tap}, Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {
@@ -103,11 +115,6 @@ func runWisp(t *testing.T, db *store.DB, sess front.Session, tap func(trace.Item
 	}})
 	w.AddGateway(w.g)
 	t.Cleanup(func() { w.stop(t) })
-	if err := w.Start(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	// The warm-up takes the Front's turn: let it pass before the first message.
-	time.Sleep(200 * time.Millisecond)
 	return w
 }
 

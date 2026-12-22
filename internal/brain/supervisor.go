@@ -101,8 +101,12 @@ var restartWait = 5 * time.Second // a variable for the tests
 
 // ErrClosing says a task or wake came after Close had saved the sessions
 // for the last time: it was not taken. The API answers it as unavailable, to
-// be sent again. errors.Is matches any apperr error of that code against it.
-var ErrClosing error = apperr.New(apperr.CodeUnavailable, "brain: shutting down, not taken")
+// be sent again.
+var ErrClosing = errors.New("after the last save")
+
+// errNotTaken is what Task and Wake refuse with. It wraps ErrClosing, which
+// is a value of its own: apperr errors match each other by their code.
+var errNotTaken = apperr.Wrap(apperr.CodeUnavailable, ErrClosing, "brain: shutting down, not taken")
 
 // Supervisor owns the brain sessions of one operator: it routes wakes,
 // runs turns and keeps what sessions hold. It is safe for concurrent use.
@@ -581,7 +585,7 @@ func (s *Supervisor) Task(t front.Task) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.sealed {
-		return ErrClosing
+		return errNotTaken
 	}
 	if t.New {
 		if t.Thread == "" {
@@ -617,7 +621,7 @@ func (s *Supervisor) Wake(w Wake) error {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if s.sealed {
-				return ErrClosing
+				return errNotTaken
 			}
 			s.unrouted(w, "no subscription or routine")
 			return errors.New("brain: nothing subscribed to " + w.Subject)
@@ -627,7 +631,7 @@ func (s *Supervisor) Wake(w Wake) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.sealed {
-		return ErrClosing
+		return errNotTaken
 	}
 	ss, ok := s.sessions[w.Thread]
 	if !ok {

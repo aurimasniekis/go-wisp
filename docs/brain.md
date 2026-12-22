@@ -171,8 +171,8 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
 - **A Front turn under way when wisp is told to stop** is ended at once, whether or not its model would answer.
   It leaves no block and hands no task over, and what it had, or what waited behind it, is given again as above.
   A turn that had its answer by then is finished: the brain is still open for its tasks and the gateways for its
-  reply, so neither comes again. Closing waits up to 20 s for such turns (`internal/live`, `Drain`). A reply that
-  cannot be delivered even so counts as answered and is not sent again, like any failed delivery.
+  reply, so neither comes again. A stop waits up to 20 s in all for such turns (`internal/live`, `Drain`). A reply
+  that cannot be delivered even so counts as answered and is not sent again, like any failed delivery.
 - **The words of a call** are not given again: the call ends with the restart, so there is nothing to answer them
   on. They stay in the conversation's items, but no task is made of them; say it again, in a chat or the next
   call.
