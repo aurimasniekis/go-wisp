@@ -382,8 +382,16 @@ more than once.
 | and six brain turns at once | 170 MB more | 840 MB |
 
 So a Front takes about 120 MB, a brain turn 140 MB and a worker 180 MB, before any real work; what a worker runs comes on
-top. **Wisp caps neither the turns nor the workers**: at a container's limit the kernel kills a process, usually a Front,
-a turn or a worker, since each is larger than wisp's server; that turn or worker fails, a Front is started afresh, and a
+top. Two limits bound how many run at once, each `4` by default; `0` is no limit:
+
+- `--brain-parallel-turns` (`WISP_BRAIN_PARALLEL_TURNS`): brain turns in each brain container, so per operator and per
+  playground in use. More turns wait in line.
+- `--max-workers` (`WISP_MAX_WORKERS`): workers in wisp's container, over all operators and the playground. The brain is
+  refused more, and told what it can do instead.
+
+Lower them on a server with little memory: `compose.yaml` takes both variables from `.env`. They count processes, not
+memory, so at a container's limit the kernel still kills one: in wisp's container a worker first, or the core with all
+of them (then restart wisp: no worker starts before that). That turn or worker fails, a Front is started afresh, and a
 killed wisp or brain container is started again. At the slice's limit the kernel chooses among all containers and the
 daemon. On disk, a worker leaves about 24 MB in the data volume until its conversation is deleted (`keep` in the
 conversations settings).

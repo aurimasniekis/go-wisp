@@ -8,6 +8,7 @@
 #   WISP_DOCKER_DIR   the directory of the rootless daemon's socket: /run/user/<uid>/wisp-docker
 #   WISP_TRUSTED_PROXIES  the proxies to trust, by address (default: the two on the network "edge")
 #   WISP_DOCKER_GID   the socket's group as a container sees it (default 0, the daemon user's own group)
+#   WISP_BRAIN_PARALLEL_TURNS, WISP_MAX_WORKERS  brain turns and workers at once (default 4 each, 0 is no limit)
 #
 #   docker compose --profile images build                                          # wisp:claude and wisp-brain:claude
 #   docker network create wisp-brain                                       # once
@@ -46,6 +47,10 @@ services:
       WISP_KEK_FILE: /etc/wisp/kek
       WISP_SECRETS_DIR: /run/secrets
       DOCKER_HOST: unix:///run/wisp-docker/docker.sock
+      # What runs at once: brain turns in each brain container, and workers in this one. Lower them on a server with
+      # little memory (docs/deployment.md, "Resources").
+      WISP_BRAIN_PARALLEL_TURNS: ${WISP_BRAIN_PARALLEL_TURNS:-4}
+      WISP_MAX_WORKERS: ${WISP_MAX_WORKERS:-4}
     user: "65532:65532"
     group_add: ["${WISP_DOCKER_GID:-0}"]
     read_only: true
