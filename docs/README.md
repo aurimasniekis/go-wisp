@@ -10,4 +10,5 @@ Design docs for Wisp: what each part does, why, and the decisions behind it. A p
   conversations, and how the Front and the brain read them.
 - [Personas](personas.md): persona bundles and how they are imported.
 - [Voice](voice.md): speech to text and text to speech, the voice-line store, audio and its items.
+- [Container image](container.md): what the image holds, how to run it, and the Docker daemon it needs.
 - [Gateways](gateways.md): live assistants and the Telegram gateway (user account, voice notes, calls).

@@ -8,6 +8,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- A container image for wisp (`Dockerfile`, `make image`; linux/amd64): the web UI, TDLib and NTgCalls, Claude Code,
+  herdr-core for the workers and the Docker client, on Debian 13. It runs as an unprivileged user with a read-only root.
+  The target `wisp-base` leaves Claude Code out (docs/container.md).
 - `wisp serve --trusted-proxies` (`WISP_TRUSTED_PROXIES`): CIDR ranges of the reverse proxies in front of the console.
   From these, the client's address is read from `X-Forwarded-For`, so sign-in throttling, sessions, API tokens and
   the audit log no longer see one shared address. Empty by default: the header is ignored. The access log now has
@@ -19,6 +22,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Changed
 
+- The brain's image pins its base image and Claude Code (version and SHA-256) instead of installing the latest one.
 - Brain containers now start with limits by default (2 GB of memory without extra swap, 2 CPUs, 512 processes), with
   all capabilities dropped and `no-new-privileges`. The network is Docker's default, as before.
 
@@ -32,6 +36,12 @@ generated from Conventional Commits by the release workflow.
   also when Docker was down as wisp started again.
 - Setup changes in quick succession could start an operator's assistant twice and leave one, with its brain
   container, running.
+- A reminder, a finished worker's report, an expired question or a routine run was lost when the brain failed to
+  start and nobody was waiting for an answer. Such starts are now tried again after 1, 5 and 15 minutes, across
+  restarts; then one note says what was not done. Sessions that failed together, or that a restart wakes, start
+  5 s apart; after a restart the operator's own message doesn't wait behind them. A reopened session no longer keeps the failed outcome of its earlier run.
+- `wisp serve` never came up when Docker commands hung: removing an earlier run's brain containers now gives up
+  after 30 s with a warning.
 - A brain session whose process failed to start was dead for good: nobody was told, and later messages on its thread
   were dropped. When the operator is waiting for an answer, it is now rescued once, then they are told the job
   stopped, and a later message starts it again. A routine run that can't start ends, so failed runs don't pile up.

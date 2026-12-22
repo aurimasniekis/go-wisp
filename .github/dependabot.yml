@@ -46,6 +46,17 @@ updates:
       cargo:
         patterns: ["*"]
 
+  # The images on the FROM lines of Dockerfile and docker/brain.Dockerfile.
+  - package-ecosystem: docker
+    directories: ["/", "/docker"]
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: build
+      include: scope
+    labels: [dependencies]
+
   # The web UI (ui/package.json; pnpm through the lock file once it exists).
   - package-ecosystem: npm
     directory: "/ui"

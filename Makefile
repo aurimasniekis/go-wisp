@@ -25,7 +25,7 @@ HAS_COMPANION := $(wildcard companion/Cargo.toml)
 HAS_UI := $(wildcard ui/pnpm-lock.yaml)
 
 .PHONY: all tools build test test-go race vet lint golint lint-actions fmt fmt-check gen gen-check generate \
-	generate-check vuln leak-check companion-check ui-deps ui third-party-licenses ui-check test-companion test-ui check release-snapshot brain-image clean serve serve-dev account
+	generate-check vuln leak-check companion-check ui-deps ui third-party-licenses ui-check test-companion test-ui check release-snapshot image brain-image clean serve serve-dev account
 
 all: build
 
@@ -175,6 +175,12 @@ endif
 check: fmt-check vet lint gen-check leak-check race vuln companion-check ui-check build
 
 # ---- Release ----
+# wisp's container image (Dockerfile, docs/container.md). IMAGE_TARGET=wisp-base leaves Claude Code out.
+IMAGE ?= wisp:latest
+IMAGE_TARGET ?= wisp
+image:
+	docker build --platform linux/amd64 --target $(IMAGE_TARGET) --build-arg VERSION=$(VERSION) -t $(IMAGE) .
+
 # The brain's container image (docker/brain.Dockerfile); the setup's brain.image names it.
 BRAIN_IMAGE ?= wisp-brain:latest
 brain-image:

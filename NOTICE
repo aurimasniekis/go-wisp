@@ -6,3 +6,28 @@ This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 The web UI embedded in the released binaries includes third-party software, among it Ghostty (MIT) compiled to
 WebAssembly, and the Inter and JetBrains Mono fonts (SIL Open Font License 1.1). Their licence texts are in
 third_party_licenses/ in each release archive (make third-party-licenses).
+
+The container image (Dockerfile) also bundles the software below, unmodified. Its licence texts are in the image, in
+/usr/share/doc/wisp/third_party_licenses/ unless another place is named.
+
+- The Go standard library (BSD-3-Clause) and the Go modules compiled into wisp: go/.
+- The npm packages and fonts in the web UI: npm.txt.
+- TDLib (Boost Software License 1.0), which includes SQLite (public domain) and SQLCipher (BSD-3-Clause): tdlib/.
+  Built by the tdlib-rs project, https://github.com/FedericoBruzzone/tdlib-rs.
+- NTgCalls 3.0.7 (LGPL-3.0), a shared library that wisp loads at run time and that you can replace (WISP_LIB_DIR). It
+  statically links WebRTC, OpenH264, and FFmpeg and GLib (both LGPL-2.1-or-later), among others: ntgcalls/, whose
+  THIRD_PARTY_NOTICES.md names each component's source and carries a notice about H.264 and HEVC patents. Source:
+  https://github.com/pytgcalls/ntgcalls. The GPL-3.0 text, on which LGPL-3.0 builds, is in the image at
+  /usr/share/common-licenses/GPL-3.
+- herdr-core (Apache-2.0) and what it includes: herdr-core/.
+- Debian packages, among them the Docker client (Apache-2.0), git (GPL-2.0), bash (GPL-3.0-or-later), curl, OpenSSL,
+  libc++, libunwind and tini, each under its own licences: /usr/share/doc/<package>/copyright. Debian publishes their
+  sources at https://sources.debian.org and https://snapshot.debian.org.
+- Claude Code: © Anthropic PBC. All rights reserved. It is not open source: use is subject to Anthropic's Commercial
+  Terms of Service, https://www.anthropic.com/legal/commercial-terms. The image target wisp-base leaves it out.
+
+The brain's image (docker/brain.Dockerfile, built locally with make brain-image) bundles Alpine Linux packages, among
+them musl (MIT), BusyBox (GPL-2.0-only), bash (GPL-3.0-or-later), git (GPL-2.0-only), curl (curl), jq (MIT), ripgrep
+(MIT or Unlicense), CA certificates (MPL-2.0 and MIT), and GCC's libgcc and libstdc++ (GPL-2.0-or-later and
+LGPL-2.1-or-later), and Claude Code on the terms above. That image holds no copies of the licence texts; each package's
+licence and source are listed at https://pkgs.alpinelinux.org.
