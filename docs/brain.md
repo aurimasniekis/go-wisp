@@ -147,7 +147,8 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
 - A session whose turn was cut by the shutdown, or whose workers stopped with it, is woken (origin
   `restart`) to check what was done or start new workers. A turn counts as cut when it ended with an error
   after wisp began stopping, when it was still running after the 5 s wisp waits for it, or when the session
-  was saved active (wisp was killed). The cut turn's wakes and the ones still queued are saved and come again
+  was saved active (wisp was killed). A turn that ended well is over, even while its process is still closing, and
+  isn't given again. The cut turn's wakes and the ones still queued are saved and come again
   with the notice, under new ids (`data.again` names the first), so the task isn't lost and its reply still
   threads.
 - A task or wake that arrives while wisp is closing is saved with what waits and given after the restart. One
