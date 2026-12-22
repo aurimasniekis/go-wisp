@@ -281,7 +281,8 @@ func consoleMiddleware(log *slog.Logger, trusted []netip.Prefix) func(http.Handl
 		httpmw.Recover(log, httpmw.Problem),
 		httpmw.SecurityHeaders(httpmw.SecurityConfig{CSP: csp}),
 		httpmw.NoStore(api.Prefix+"/"),
-		httpmw.LimitBody(1<<20, httpmw.Problem),
+		// Uploads have their own limit (internal/api/limits.go).
+		api.LimitBodies(1<<20),
 	)
 }
 

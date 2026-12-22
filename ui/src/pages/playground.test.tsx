@@ -113,6 +113,7 @@ describe('playground', () => {
       response = { id: 'f-1', operator: 'me', kind: 'document', name: 'a.txt', mime: 'text/plain', size: 2048, at: '' }
       onload: (() => void) | null = null
       open() {}
+      setRequestHeader() {}
       send() { finishUpload = () => this.onload?.() }
     })
     renderAt('/playground')
