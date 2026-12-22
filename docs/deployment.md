@@ -40,7 +40,8 @@ and secrets as the real one: a test there acts on real services. To turn it off,
 ## Host
 
 You need a Linux host (amd64) with systemd and cgroup v2, Docker's packages with the rootless extras and Compose, and
-root for the steps marked so.
+root for the steps marked so. On Debian and Ubuntu also install `uidmap`, `dbus-user-session` and
+`systemd-container` (it has `machinectl`).
 
 ### The daemon's user
 
@@ -117,14 +118,40 @@ Running wisp on the host's own daemon, with only the brain on the rootless one, 
 services on the host. Both run commands from a model that reads untrusted text, and Docker's networks don't stop them:
 a container reaches whatever its host reaches. Wisp doesn't filter traffic.
 
-- The brain has a network of its own (`--brain-network`), but the workers are in wisp's container. So the rules must
-  cover both, and with this layout one rule can: all traffic of a rootless daemon leaves the host as its user, whatever
-  the container, so match on that user's id.
-- Let through what they need: DNS, HTTPS to the model's API and to your MCP servers, and for Telegram calls outbound
-  UDP. An MCP server on the local network needs an exception for its address and port only.
-- Cover IPv6 as well as IPv4, and the host's own addresses as well as its neighbours'.
+- The brain has a network of its own (`--brain-network`), but the workers are in wisp's container, and they can start
+  containers of their own. So match traffic by **user id** on the host: the daemon user's **and its whole `/etc/subuid`
+  range**. Containers on Docker's networks send as the daemon's user. A `--network host` container is, since Docker Engine
+  29.5, on the host's real network, and a process in it that isn't root sends with an id from the range.
+  `grep '^<daemon-user>:' /etc/subuid` prints `<daemon-user>:<first>:<count>`; the range ends at `<first>+<count>-1`.
+- Cover IPv4 and IPv6, loopback included: the host's own addresses as well as its neighbours'.
+- Let through what is needed: DNS to the host's resolver (which may be `127.0.0.53`), HTTPS to the model's API and your
+  MCP servers, Telegram (TCP, and UDP for calls), Pulse, the speech providers, the sites the brain and workers should
+  reach and, because builds run as the same user, the image registry and `downloads.claude.ai`. An MCP server on the
+  local network needs an exception for its address and port only.
 
-[Go-live checks](#go-live-checks) has the commands to test it.
+An example for nftables, which allows the public internet and rejects the host and the local network. **It has not been
+tried**; only its syntax was checked.
+
+```text
+table inet wisp {
+	chain output {
+		type filter hook output priority filter; policy accept;
+		meta skuid { <uid>, <first>-<last> } jump daemon
+	}
+	chain daemon {
+		ct state established,related accept
+		ip daddr <resolver> meta l4proto { tcp, udp } th dport 53 accept
+		ip daddr <mcp-address> tcp dport <port> accept
+		fib daddr type local reject
+		ip daddr { 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4 } reject
+		ip6 daddr { fc00::/7, fe80::/10, ff00::/8 } reject
+		ip6 daddr <local-public-prefix> reject
+	}
+}
+```
+
+The last line is for a local network with public addresses, as is usual with IPv6; drop the lines you don't need.
+[Go-live checks](#go-live-checks) has the commands to test the result.
 
 ## Images
 
@@ -175,7 +202,7 @@ or `ANTHROPIC_API_KEY`. **Use the token when workers are on:** with an API key, 
 at its question whether to use the key, and does nothing until someone answers in the console.
 
 ```sh
-read -rs TOKEN && printf %s "$TOKEN" > secrets/CLAUDE_CODE_OAUTH_TOKEN; unset TOKEN
+(umask 077; read -rs TOKEN && printf %s "$TOKEN" > secrets/CLAUDE_CODE_OAUTH_TOKEN)
 docker run --rm --user 0 --network none -v "$PWD/secrets:/s" --entrypoint sh wisp:claude -c \
   'chown 65532:65532 /s/* && chmod 0400 /s/*'
 ```
@@ -239,19 +266,64 @@ services:
   entry, which the visitor may have written.
 - **No client may have an address in a trusted range**: list single addresses, never `edge`'s whole subnet, a private
   range, `0.0.0.0/0` or `::/0`. The networks' gateway (`192.0.2.1`) counts as a client: a request through a published
-  port comes from there, whoever sent it. So don't publish wisp's port, and never trust the gateway.
+  port comes from there, whoever sent it. So with proxies on `edge`, don't publish wisp's port or trust the gateway.
 - With one proxy, list only that one.
+
+### A reverse proxy outside this daemon
+
+A proxy that isn't a container of this daemon needs a published port. Add it in a `compose.override.yaml`, and put the
+address to publish on and the one proxy to trust, `edge`'s gateway, in `.env`:
+
+```yaml
+services:
+  wisp:
+    ports: ["${WISP_PUBLISH_ADDRESS:?set WISP_PUBLISH_ADDRESS in .env}:8740:8740"]
+```
+
+```sh
+WISP_PUBLISH_ADDRESS=127.0.0.1
+WISP_TRUSTED_PROXIES=192.0.2.1/32
+```
+
+- **A proxy that runs directly on the host** connects to `127.0.0.1`.
+- **A proxy in a container of another daemon** (the host's own) can't reach the host's loopback. Publish on the host's
+  address on that daemon's bridge, which the proxy reaches as `host.docker.internal` (in Compose:
+  `extra_hosts: ["host.docker.internal:host-gateway"]`). The address must exist when wisp's container starts. Any
+  other container there, and the host's neighbours if they route to that address, could connect and claim an address, so
+  the host's firewall must **let only the proxy reach the port**. With a fixed address for the proxy (not tried; only
+  its syntax was checked):
+
+  ```text
+  table inet wisp-proxy {
+  	chain input {
+  		type filter hook input priority filter; policy accept;
+  		ip daddr <bridge-address> tcp dport 8740 ip saddr != <proxy-address> reject
+  	}
+  }
+  ```
+
+**Never publish on `0.0.0.0` or an address that other machines reach.** Every request through a published port comes from
+the gateway, whoever sent it: whoever can connect can claim any address. The proxy must trust its own tunnel and send
+**one** address, the visitor's, replacing the header (Caddy: `header_up X-Forwarded-For {client_ip}`, not tried here).
+Processes on the host can claim an address too, and so can a worker through the Docker socket unless the firewall stops
+it: the audit log's addresses are only as good as that. Sign-in is required on this port as everywhere.
+
+Before going live, request a page through the proxy and directly (from the host, before the rule above is in place), each
+with a made-up `X-Forwarded-For`, and compare `client_ip` in wisp's log: the direct request must show the address it made
+up, which shows that wisp sees it come from the gateway; through the proxy it must show your own. Without the header, a
+direct request must show `192.0.2.1`. If it shows something else, don't trust the gateway.
 
 ## Resources
 
-| Limit | Example | Where |
-|---|---|---|
-| wisp's container: the server, a Front per assistant, every worker | 4 GB, 2 CPUs, 1024 processes | `compose.yaml` |
-| Each brain container: one per operator, and one per playground in use | 2 GB, 2 CPUs, 512 processes | `--brain-memory`, `--brain-cpus`, `--brain-pids` |
-| The daemon's user: all of the above, the daemon and the proxies | 9 GB, 4 CPUs, 4096 processes | [the slice](#limits) |
+| Limit | Example (9 GB) | 6 GB server | Where |
+|---|---|---|---|
+| wisp's container: the server, a Front per assistant, every worker | 4 GB, 2 CPUs, 1024 processes | 3 GB | `mem_limit`, `memswap_limit` in `compose.yaml` |
+| Each brain container: one per operator, and one per playground in use | 2 GB, 2 CPUs, 512 processes | 1.5 GB | `--brain-memory` (`1536m`), `--brain-cpus`, `--brain-pids` |
+| The playground | on | off | `--playground=false` |
+| The daemon's user: all of the above, the daemon and the proxies | 9 GB, 4 CPUs, 4096 processes | 6 GB | `MemoryMax` in [the slice](#limits) |
 
-The memory is for one operator: 4 GB, two brain containers and 1 GB for the rest. Add 4 GB for each further one. On a
-smaller server, turn the playground off first, then lower the limits.
+The memory is for one operator: in the first column 4 GB, two brain containers and 1 GB for the rest, and 4 GB more for
+each further one. In the second, wisp and one brain leave 1.5 GB. With the playground on, 6 GB would be full.
 
 Measured with a stand-in for the model, so with the real Claude Code but almost empty conversations. Real ones need more:
 take these numbers as the least. They are resident memory, summed over a container's processes, so shared pages count
@@ -266,8 +338,10 @@ more than once.
 | and six brain turns at once | 170 MB more | 840 MB |
 
 So a Front takes about 120 MB, a brain turn 140 MB and a worker 180 MB, before any real work; what a worker runs comes on
-top. **Wisp caps neither the turns nor the workers**: at a container's limit the kernel kills a process, and that turn or
-worker fails. On disk, a worker leaves about 24 MB in the data volume until its conversation is deleted (`keep` in the
+top. **Wisp caps neither the turns nor the workers**: at a container's limit the kernel kills a process, usually a Front,
+a turn or a worker, since each is larger than wisp's server; that turn or worker fails, a Front is started afresh, and a
+killed wisp or brain container is started again. At the slice's limit the kernel chooses among all containers and the
+daemon. On disk, a worker leaves about 24 MB in the data volume until its conversation is deleted (`keep` in the
 conversations settings).
 
 Stopping took 4 to 7 seconds when idle, 10 seconds with three brain turns, and 24 seconds with three turns and a worker.
@@ -313,14 +387,26 @@ Then, with wisp running:
    `systemctl show user-<uid>.slice -p MemoryMax -p MemoryCurrent` shows the daemon's, and a current value that grows
    when a container uses memory.
 2. The log (`docker compose logs wisp`) has no `can't enforce container limits` and no `brain workers are off`.
-3. The firewall holds, from wisp's container (the workers) and from a brain's. For the host's own address, another
-   machine's and the router's, on a port that is open there, both of these must fail, and the last must work:
+3. The firewall holds. Test TCP connections, not HTTP: `curl` also fails on an open port that speaks no HTTP, such as
+   SSH. For the host's own address, another machine's and the router's, take a port that is open there, and first see it
+   answer to another user of the host (not the daemon's):
 
    ```sh
-   docker compose exec wisp curl -m 5 -sS -o /dev/null http://<address>:<port>
-   docker exec <brain-container> curl -m 5 -sS -o /dev/null http://<address>:<port>
-   docker exec <brain-container> curl -m 5 -sS -o /dev/null https://api.anthropic.com
+   t='timeout 5 bash -c "</dev/tcp/$0/$1" && echo open || echo blocked'
+   sh -c "$t" <address> <port>
    ```
+
+   Then from wisp's container (the workers), from a brain's, and from a host-network container that isn't root, as a
+   worker could start. All must print `blocked`:
+
+   ```sh
+   docker compose exec wisp sh -c "$t" <address> <port>
+   docker exec <brain-container> sh -c "$t" <address> <port>
+   docker run --rm --network host --user 1000 --entrypoint sh wisp:claude -c "$t" <address> <port>
+   ```
+
+   Run the last one for a port on the host's `127.0.0.1` too. And `docker exec <brain-container> sh -c "$t"
+   api.anthropic.com 443` must print `open`.
 
 4. Sign in through the public address, then look at the Audit page: it shows your own address, not a proxy's. A request
    with a made-up header (`curl -H 'X-Forwarded-For: 203.0.113.99' …`) shows your address too.
@@ -332,10 +418,20 @@ Then, with wisp running:
 
 From a Wisp that ran elsewhere. Read it to the end first.
 
-1. **Stop the old Wisp**, make sure that nothing starts it again, and **copy the whole folder cold**: the database with
-   its `wisp.db-wal`, `attachments/`, `audio/`, `telegram/` and the rest. A copy taken while Wisp runs may be broken: TDLib
-   and SQLite are writing. The brain's conversations are in Docker volumes (`wisp-brain-<operator>`): copy those as in
-   [Backup](#backup).
+1. **Before you stop the old Wisp**, let its running jobs finish, and look at the reminders and timers that are due or
+   soon due. What is overdue or was cut off is run when the new Wisp starts its assistants, **for real**: cancel what must
+   not happen then. Then stop it, make sure that nothing starts it again, and **copy the whole folder cold**: the database
+   with its `wisp.db-wal`, `attachments/`, `audio/`, `telegram/` and the rest. A copy taken while Wisp runs may be
+   broken: TDLib and SQLite are writing. The brain's conversations are in Docker volumes, one per operator. On the old
+   machine, list them, then archive each (`busybox` is a small public image; a misspelled name makes an empty volume):
+
+   ```sh
+   docker volume ls -q --filter name=wisp-brain-
+   (umask 077; docker run --rm --network none -v wisp-brain-<operator>:/v:ro busybox \
+     tar -C /v --numeric-owner -cz . > wisp-brain-<operator>.tgz)
+   ```
+
+   Put the archives in `backup/` on the server and restore them as in [Backup](#backup).
 2. **Bring the same key.** Put it at `key/kek` (owner 65532, mode 0400). A folder used with `serve --dev` has it in
    `dev.kek`, which a plain `serve` doesn't read. Keep the key out of the data's archive.
 3. Create the volume and fill it, with the copy in `./data`. **Everything must belong to 65532**: when only the
@@ -359,18 +455,27 @@ From a Wisp that ran elsewhere. Read it to the end first.
 
    Change MCP and SSO addresses that pointed at the old machine (`localhost`) the same way, or later in the console.
    Secrets that came from the old machine's environment, and a Claude Code login there, don't move: add them as files.
-6. **Start without Telegram first.** Do the same with `settings telegram`, setting `"enabled": false`, and start wisp.
-   Sign in, look at the conversations and the Health page, and send a message in the web chat. Reminders and timers that
-   fell due in between fire at once.
-7. **Then turn Telegram on**, on the console's Telegram page or by setting `"enabled": true` again. The session continues
-   without a login. **A Telegram session runs in one process at a time**: from here on the old Wisp must never start
-   again, or Telegram may end the session for both. Don't log out on the old machine either: that ends the session too.
+   Wisp remembers the old paths of earlier workers' folders, so it never deletes them: remove `/data/work` entries yourself
+   when you don't need them.
+6. **Start with Telegram off.** Before the first start, do the same with `settings telegram`, setting `"enabled": false`.
+   Start wisp, sign in, and look at the conversations and the Health page. Signing in and opening the console's pages, the
+   chat page included, start no assistant. **Send no chat message** (web chat or API channel): the first one starts every
+   operator's assistant. Overdue reminders and timers then fire and cut jobs go on, against real services, and results
+   meant for Telegram don't reach you: they are only in the conversation's record and the log (`delivery failed`), and a
+   reminder that has fired isn't sent again. Leave the playground alone too: its brain uses your real MCP servers.
+7. **Then turn Telegram on**, on the console's Telegram page. This starts the assistants at once, with no message needed:
+   what is overdue or cut runs now, and the Pulse feeds are read. A result that is ready before Telegram has connected can
+   be lost in the same way, so look at the conversations afterwards. (After `config put` instead of the page, run
+   `docker compose restart wisp`: a running wisp doesn't see that change.) The Telegram session continues without a login.
+   **It runs in one process at a time**: from here on the old Wisp must never start again, or Telegram may end the session
+   for both. Don't log out on the old machine either: that ends the session too.
 
-**Going back.** Before step 7, start the old Wisp again: nothing of its own has changed (what was said to the new one is
-not in it). After step 7, stop the new one for good first, then take a cold copy of its volume back to the old machine,
-with the same key and the same release of Wisp. If the new data can't be used, the old folder still works, without
-what happened since, and Telegram may ask for a login. Keep the old folder and its key until a backup of the new one has
-been restored once.
+**Going back.** Before step 7, and if you sent no chat message, start the old Wisp again: what was done in the new one is
+not in it. After step 7, stop the new one for good first, then take a cold copy of its volume back to the old machine,
+with the same key and the same release of Wisp. If the new data can't be used, the old folder still works, without what
+happened since, and Telegram may ask for a login. **The old folder still holds the reminders and cut jobs as not done**:
+whatever the new Wisp ran of them, the old one runs a second time. Keep the old folder and its key until a backup of the
+new one has been restored once.
 
 ## Backup
 
@@ -404,12 +509,20 @@ with Telegram turned off (step 6 above) before the first start.
 
 1. Read the release's changelog, and take its `deploy/` files: the Claude Code pin is in them. Put the new digests in
    `.env` and keep the old ones.
-2. `docker compose --profile images build`. The running wisp goes on; the downloads happen here.
-3. Make a [backup](#backup).
+2. `docker compose --profile images build`. The running wisp goes on; the downloads happen here. The new images take the
+   old names, so a brain that starts from now on uses the new one: go on right away.
+3. `docker compose stop wisp`, and copy the volumes as in [Backup](#backup), without starting it again.
 4. `docker compose up -d`. The new wisp brings the database up to date and starts brains from the new image.
 
 **Going back** needs the backup: wisp changes its database only forwards, so an older wisp must not open one that a newer
-wisp has used. Put the old digests and `deploy/` files back, build, remove the volumes' contents and restore.
+wisp has used. Put the old digests and `deploy/` files back and build. Then remove the volumes, which deletes their
+contents for good (check the archives first), and restore them:
+
+```sh
+docker compose down
+docker volume rm wisp_data wisp-brain-<operator>    # each operator's
+```
+
 `docker image prune` removes the images no longer used.
 
 ## What was tried
@@ -425,13 +538,19 @@ brain's sessions kept, and cut jobs begun again; a new socket in the mounted dir
 volume; the move of a data folder; a wrong, a missing and a too open key, each refused; switching `telegram` off before
 the first start.
 
+Also on 2026-12-22, for the later changes to this page, with a build of the image without Claude Code: publishing on a
+loopback address and on another address of the host, both of which wisp sees as `edge`'s gateway; signing in and reading
+the chat starting no assistant, and the first chat message starting it; the TCP test commands, including a host-network
+container that isn't root reaching the host's loopback; and archiving and restoring a brain volume. The nftables examples
+were only checked for syntax.
+
 **Not run:**
 
 - everything under [Host](#host): the user, the delegation, the slice and the daemon's unit (its syntax was checked), on
   a real systemd host. The same goes for the split setup in [container.md](container.md#the-docker-daemon), with wisp on
   the host's own daemon;
 - **enforced limits**: the daemon enforced none, so the go-live checks have only shown their "Not enforced" column;
-- the firewall, and a real tunnel;
+- the firewall, a real tunnel, and a proxy in a container of another daemon;
 - a real model turn, and with it the memory of real conversations;
 - Telegram: a login, a call, and a session that moves with its data folder;
 - the published images, and an update from one release to the next.

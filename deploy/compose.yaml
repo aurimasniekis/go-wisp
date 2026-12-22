@@ -6,6 +6,7 @@
 #   WISP_BRAIN_BASE   the public brain image, by digest: <brain-image>@sha256:<digest>
 #   WISP_PUBLIC_URL   the address browsers use: https://wisp.example.com
 #   WISP_DOCKER_DIR   the directory of the rootless daemon's socket: /run/user/<uid>/wisp-docker
+#   WISP_TRUSTED_PROXIES  the proxies to trust, by address (default: the two on the network "edge")
 #   WISP_DOCKER_GID   the socket's group as a container sees it (default 0, the daemon user's own group)
 #
 #   docker compose --profile images build                                          # wisp:claude and wisp-brain:claude
@@ -28,8 +29,9 @@ services:
       - serve
       - --addr=0.0.0.0:8740
       - --public-url=${WISP_PUBLIC_URL:?set WISP_PUBLIC_URL in .env}
-      # The reverse proxy and the tunnel in front of it, each by its one address. Never a whole subnet or the gateway.
-      - --trusted-proxies=192.0.2.2/32,192.0.2.3/32
+      # The reverse proxy and the tunnel in front of it, each by its one address. Never a whole subnet or the gateway
+      # (for a reverse proxy outside this daemon, see docs/deployment.md, "The proxies").
+      - --trusted-proxies=${WISP_TRUSTED_PROXIES:-192.0.2.2/32,192.0.2.3/32}
       # Workers run in this container as wisp's user: they can read the key file, the database and the Docker socket.
       # =false turns them off.
       - --workers=true

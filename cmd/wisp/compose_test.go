@@ -20,7 +20,7 @@ func TestComposeExampleFlagsExist(t *testing.T) {
 	if err := serveCmd(t.Context(), []string{"-h"}, &usage); !errors.Is(err, flag.ErrHelp) {
 		t.Fatalf("serve -h: %v", err)
 	}
-	flags := regexp.MustCompile(`(?m)^      - --([a-z-]+)=`).FindAllSubmatch(b, -1)
+	flags := regexp.MustCompile(`(?m)^\s*- ["']?--([a-z0-9_-]+)`).FindAllSubmatch(b, -1)
 	if len(flags) < 5 {
 		t.Fatalf("found %d flags in the example's command", len(flags))
 	}
