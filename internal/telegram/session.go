@@ -247,6 +247,13 @@ type sessionClient struct {
 
 func (sc *sessionClient) c() *tdClient { return &tdClient{c: sc.s.client(), proto: sc.proto} }
 
+func (sc *sessionClient) Account() int64 {
+	if me := sc.s.Status().Me; me != nil {
+		return me.ID
+	}
+	return 0
+}
+
 func (sc *sessionClient) SendText(ctx context.Context, userID int64, markdown string) (int64, error) {
 	return sc.c().SendText(ctx, userID, markdown)
 }

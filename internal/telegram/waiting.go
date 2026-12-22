@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
@@ -22,37 +23,71 @@ import (
 // itemInbox is the item of a waiting message, and of its end.
 const itemInbox = "gateway.inbox"
 
+// lookAfter is how long after a release the gateway in use looks again: the
+// message's item is written in the background.
+const lookAfter = time.Second
+
+// claim is a message a gateway has taken on. Message ids belong to wisp's own
+// account.
+type claim struct {
+	account           int64
+	operator, message string
+}
+
 // claims are the messages a process has taken on, so that none is handled
 // twice.
 type claims struct {
 	mu sync.Mutex
-	m  map[string]bool
+	m  map[claim]bool
+	// by is the gateway in use, and look reads what is waiting for it.
+	by   *Gateway
+	look func()
 }
 
 // take claims a message; false when it is claimed already.
-func (c *claims) take(operator, id string) bool {
+func (c *claims) take(k claim) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.m[operator+"/"+id] {
+	if c.m[k] {
 		return false
 	}
 	if c.m == nil {
-		c.m = map[string]bool{}
+		c.m = map[claim]bool{}
 	}
-	c.m[operator+"/"+id] = true
+	c.m[k] = true
 	return true
 }
 
-func (c *claims) has(operator, id string) bool {
+func (c *claims) has(k claim) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.m[operator+"/"+id]
+	return c.m[k]
 }
 
-func (c *claims) release(operator, id string) {
+// watch makes g the gateway in use.
+func (c *claims) watch(g *Gateway, look func()) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	delete(c.m, operator+"/"+id)
+	c.by, c.look = g, look
+}
+
+// release gives up messages g could not handle. The gateway in use looks
+// again, unless that is g itself: what it can't take now it would be refused
+// again at once, so that waits for its next look.
+func (c *claims) release(g *Gateway, ks ...claim) {
+	c.mu.Lock()
+	for _, k := range ks {
+		delete(c.m, k)
+	}
+	c.mu.Unlock()
+	time.AfterFunc(lookAfter, func() {
+		c.mu.Lock()
+		by, look := c.by, c.look
+		c.mu.Unlock()
+		if look != nil && by != g {
+			look()
+		}
+	})
 }
 
 // stopping says the gateway takes no more input: what fails now may be
@@ -65,20 +100,23 @@ func (g *Gateway) stopping() bool {
 
 // take records a claimed message as waiting and puts f, which handles it,
 // into the operator's inbox. f says whether it is done with.
-func (g *Gateway) take(op persona.Operator, user int64, id, source, kind string, f func() bool) {
-	g.emit(op.ID, "", source, itemInbox, map[string]any{"message": id, "kind": kind, "user": user})
-	g.inbox(op.ID, func() {
+func (g *Gateway) take(k claim, user int64, source, kind string, f func() bool) {
+	g.emit(k.operator, "", source, itemInbox, map[string]any{"message": k.message, "account": k.account, "kind": kind, "user": user})
+	queued := g.inbox(k.operator, func() {
 		switch {
 		case f():
-			g.done(op.ID, id)
+			g.done(k)
 		case g.stopping():
-			g.cfg.claims.release(op.ID, id) // the next gateway's
+			g.cfg.claims.release(g, k) // the next gateway's
 		}
 	})
+	if !queued {
+		g.cfg.claims.release(g, k)
+	}
 }
 
-func (g *Gateway) done(operator, id string) {
-	g.emit(operator, "", SourceChat, itemInbox, map[string]any{"message": id, "done": true})
+func (g *Gateway) done(k claim) {
+	g.emit(k.operator, "", SourceChat, itemInbox, map[string]any{"message": k.message, "account": k.account, "done": true})
 }
 
 // kept is the line of the file of a message read again, when it was saved
@@ -94,66 +132,94 @@ func (g *Gateway) kept(op persona.Operator, again *front.Waiting) (string, bool)
 	return a.Line(), true
 }
 
+// recoverAll reads every operator's waiting messages again, on its own, as it
+// asks TDLib.
+func (g *Gateway) recoverAll(ctx context.Context) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for user, o := range g.byUser {
+		go g.recover(ctx, o, user)
+	}
+}
+
 // recover reads the operator's waiting messages again and takes them in. One
 // that is too old, or can't be read, is asked for again, once.
 func (g *Gateway) recover(ctx context.Context, op persona.Operator, user int64) {
+	account := g.cfg.Client.Account()
+	if account == 0 {
+		g.cfg.Log.Warn("telegram: own account unknown; what is waiting is left", "operator", op.ID)
+		return
+	}
 	waiting, err := g.cfg.Assistants.Waiting(ctx, op.ID)
 	if err != nil {
 		g.cfg.Log.Warn("telegram: read what is waiting", "operator", op.ID, "err", err)
 		return
 	}
-	var lost []string
-	drop := func(w front.Waiting, why string) {
-		if g.cfg.claims.take(op.ID, w.Message) {
-			g.cfg.Log.Warn("telegram: a waiting message is dropped", "operator", op.ID, "message", w.Message, "why", why)
-			g.done(op.ID, w.Message)
+	var lost []claim
+	drop := func(k claim, why string) {
+		if g.cfg.claims.take(k) {
+			g.cfg.Log.Warn("telegram: a waiting message is dropped", "operator", op.ID, "message", k.message, "why", why)
+			g.done(k)
+		}
+	}
+	ask := func(k claim) {
+		if g.cfg.claims.take(k) {
+			lost = append(lost, k)
 		}
 	}
 	for _, w := range waiting {
 		if g.stopping() {
 			return
 		}
+		k := claim{w.Account, op.ID, w.Message}
 		switch {
-		case g.cfg.claims.has(op.ID, w.Message):
+		case g.cfg.claims.has(k):
 		case w.Expired:
-			drop(w, "older than a day")
+			drop(k, "older than a day")
+		case w.Account != 0 && w.Account != account:
+			drop(k, "it reached another account of wisp's")
 		case w.User != user:
-			drop(w, "the operator's account has changed")
-		case w.Stale:
-			if g.cfg.claims.take(op.ID, w.Message) {
-				lost = append(lost, w.Message)
-			}
+			drop(k, "the operator's account has changed")
+		case w.Stale, w.Account == 0:
+			// Without its account the id could name another message.
+			ask(k)
 		default:
 			raw, err := g.read(ctx, user, w.Message)
 			var refused *td.Error
 			switch {
 			case err == nil:
-				g.message(ctx, raw, &w)
+				if g.message(ctx, raw, &w) {
+					lost = append(lost, k)
+				}
 			case g.stopping():
 				return
 			case errors.As(err, &refused) && refused.Code == 404:
-				drop(w, "it was deleted")
+				drop(k, "it was deleted")
 			default:
 				g.cfg.Log.Warn("telegram: read a waiting message", "operator", op.ID, "message", w.Message, "err", err)
-				if g.cfg.claims.take(op.ID, w.Message) {
-					lost = append(lost, w.Message)
-				}
+				ask(k)
 			}
 		}
 	}
 	if len(lost) == 0 {
 		return
 	}
-	g.inbox(op.ID, func() {
+	queued := g.inbox(op.ID, func() {
 		err := g.send(ctx, op, SourceChat, "", "I restarted before I could take in some of what you sent. Please send it again.")
 		if err != nil {
 			g.problem(op.ID, SourceChat, "send", err) // asked at the next start
+			if g.stopping() {
+				g.cfg.claims.release(g, lost...)
+			}
 			return
 		}
-		for _, id := range lost {
-			g.done(op.ID, id)
+		for _, k := range lost {
+			g.done(k)
 		}
 	})
+	if !queued {
+		g.cfg.claims.release(g, lost...)
+	}
 }
 
 // read reads a message again, as the update that brought it held it.

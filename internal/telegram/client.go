@@ -24,6 +24,8 @@ type Client interface {
 	SendCallSignalingData(ctx context.Context, callID int32, data []byte) error
 	// Download fetches a file whole and returns its path on disk.
 	Download(ctx context.Context, fileID int32) (string, error)
+	// Account is the user id of wisp's own account; 0 while it isn't known.
+	Account() int64
 	// Message reads a message of a private chat again, as an update holds
 	// it.
 	Message(ctx context.Context, userID, messageID int64) (json.RawMessage, error)

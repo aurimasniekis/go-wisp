@@ -39,6 +39,10 @@ describe('items', () => {
   it('reads a kept file', () => {
     expect(describeItem(item('telegram.file', { kind: 'photo', name: 'photo.jpg', size: 123456, attachment: 'f-1' })).title).toBe('Telegram: kept a photo, photo.jpg (120 KB)')
   })
+  it('reads a gateway inbox', () => {
+    expect(describeItem(item('gateway.inbox', { message: 'tg-1', kind: 'voice', user: 1 })).title).toBe('Telegram: a voice message is waiting to be taken in')
+    expect(describeItem(item('gateway.inbox', { message: 'tg-1', done: true })).title).toBe('Telegram: done with a received message')
+  })
   it('falls back to the type', () => {
     expect(describeItem(item('something.new', null)).title).toBe('something.new')
   })

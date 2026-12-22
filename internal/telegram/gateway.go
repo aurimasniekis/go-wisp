@@ -168,13 +168,15 @@ func (g *Gateway) Resolve(ctx context.Context) error {
 		}
 		errs = append(errs, fmt.Errorf("telegram: allow %s: %w", a, err))
 	}
+	rctx := context.WithoutCancel(ctx)
 	g.mu.Lock()
 	g.byUser, g.userOf, g.allowed = byUser, userOf, allowed
-	g.mu.Unlock()
-	// What a stop left waiting; on its own, as it asks TDLib.
-	for user, o := range byUser {
-		go g.recover(context.WithoutCancel(ctx), o, user)
+	if !g.closed {
+		g.cfg.claims.watch(g, func() { g.recoverAll(rctx) })
 	}
+	g.mu.Unlock()
+	// What a stop left waiting.
+	g.recoverAll(rctx)
 	return errors.Join(errs...)
 }
 
@@ -198,12 +200,13 @@ func (g *Gateway) Knows(operator string) bool {
 	return ok
 }
 
-// inbox runs an operator's input in order, one at a time.
-func (g *Gateway) inbox(operator string, f func()) {
+// inbox runs an operator's input in order, one at a time; false when f was
+// not taken, as the gateway is closed or the inbox full.
+func (g *Gateway) inbox(operator string, f func()) bool {
 	g.mu.Lock()
 	if g.closed {
 		g.mu.Unlock()
-		return
+		return false
 	}
 	ch, ok := g.inboxes[operator]
 	if !ok {
@@ -227,6 +230,7 @@ func (g *Gateway) inbox(operator string, f func()) {
 	if !sent {
 		g.cfg.Log.Warn("telegram: inbox full; input dropped", "operator", operator)
 	}
+	return sent
 }
 
 func (g *Gateway) emit(operator, span, source, typ string, data map[string]any) {
@@ -309,16 +313,17 @@ type incomingContent struct {
 }
 
 // message takes one received message; again is set when it was received
-// before and is read anew.
-func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front.Waiting) {
+// before and is read anew. True: it was read anew, is claimed and holds
+// nothing to take.
+func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front.Waiting) bool {
 	var in incoming
 	if err := json.Unmarshal(raw, &in); err != nil {
-		return
+		return false
 	}
 	m := in.Message
 	// Only private chats (chat id = the user's id), and not our own.
 	if m.Outgoing || m.Sender.Type != "messageSenderUser" || m.ChatID != m.Sender.UserID {
-		return
+		return false
 	}
 	user := int64(m.Sender.UserID)
 	op, ok := g.operator(user)
@@ -331,19 +336,25 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 			why = "allowed, but only operators are answered for now"
 		}
 		g.emit("", "", SourceChat, "telegram.ignored", map[string]any{"user": user, "kind": m.Content.Type, "why": why})
-		return
+		return false
 	}
 	id := "tg-" + strconv.FormatInt(int64(m.ID), 10)
 	at := g.written(m.Date)
-	if !g.cfg.claims.take(op.ID, id) {
-		return // already in hand
+	k := claim{operator: op.ID, message: id}
+	if again != nil {
+		k.account = again.Account
+	} else {
+		k.account = g.cfg.Client.Account()
+	}
+	if !g.cfg.claims.take(k) {
+		return false // already in hand
 	}
 	switch m.Content.Type {
 	case "messageText":
 		if again == nil {
 			g.received(op, id, SourceChat, "text", m.Content.Text.Text)
 		}
-		g.take(op, user, id, SourceChat, "text", func() bool {
+		g.take(k, user, SourceChat, "text", func() bool {
 			return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: m.Content.Text.Text, At: at})
 		})
 	case "messageVoiceNote":
@@ -353,7 +364,7 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 		}
 		file := m.Content.VoiceNote.Voice
 		at = at.Add(-time.Duration(m.Content.VoiceNote.Duration) * time.Second) // when they began to speak
-		g.take(op, user, id, SourceVoice, "voice", func() bool { return g.voiceNote(ctx, op, id, at, file) })
+		g.take(k, user, SourceVoice, "voice", func() bool { return g.voiceNote(ctx, op, id, at, file) })
 	default:
 		text := m.Content.Caption.Text
 		if again == nil {
@@ -361,23 +372,25 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 		}
 		kind, file, ok := m.Content.file()
 		if !ok || g.cfg.Attachments == nil {
-			if text != "" {
-				g.take(op, user, id, SourceChat, "file", func() bool {
-					return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: text, At: at})
-				})
+			if text == "" {
+				return again != nil
 			}
-			return
+			g.take(k, user, SourceChat, "file", func() bool {
+				return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: text, At: at})
+			})
+			return false
 		}
-		g.take(op, user, id, SourceChat, "file", func() bool {
+		g.take(k, user, SourceChat, "file", func() bool {
 			line, ok := g.kept(op, again)
 			if !ok {
-				if line, ok = g.keep(ctx, op, id, kind, file); !ok {
+				if line, ok = g.keep(ctx, op, k, kind, file); !ok {
 					return false
 				}
 			}
 			return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: strings.TrimSpace(text + "\n" + line), At: at})
 		})
 	}
+	return false
 }
 
 // written is when a message was sent: by Telegram's clock, or now when that
@@ -434,14 +447,14 @@ func (m mediaFile) ref(f td.File) fileRef {
 // keep downloads a file into the attachments and returns the line naming
 // it in the message, or one saying why it isn't there; false when a stop cut
 // the download.
-func (g *Gateway) keep(ctx context.Context, op persona.Operator, id, kind string, f fileRef) (string, bool) {
+func (g *Gateway) keep(ctx context.Context, op persona.Operator, k claim, kind string, f fileRef) (string, bool) {
 	if f.size > attachment.MaxSize {
 		g.problem(op.ID, SourceChat, "file not kept", fmt.Errorf("%s: %w", attachment.HumanSize(f.size), attachment.ErrTooLarge))
 		return fmt.Sprintf("[%s: %s, too large to keep]", kind, attachment.HumanSize(f.size)), true
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	a, err := g.download(ctx, op, id, kind, f)
+	a, err := g.download(ctx, op, k.message, kind, f)
 	if err != nil {
 		if g.stopping() {
 			return "", false
@@ -449,7 +462,7 @@ func (g *Gateway) keep(ctx context.Context, op persona.Operator, id, kind string
 		g.problem(op.ID, SourceChat, "file not kept", err)
 		return fmt.Sprintf("[%s: could not be downloaded]", kind), true
 	}
-	g.emit(op.ID, "", SourceChat, "telegram.file", map[string]any{"message": id, "attachment": a.ID, "kind": kind,
+	g.emit(op.ID, "", SourceChat, "telegram.file", map[string]any{"message": k.message, "account": k.account, "attachment": a.ID, "kind": kind,
 		"name": a.Name, "mime": a.MIME, "size": a.Size})
 	return a.Line(), true
 }

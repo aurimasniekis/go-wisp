@@ -144,7 +144,7 @@ func TestWaitingKeptFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.a.Emit(trace.Item{Trace: "me", Type: "telegram.file", Data: map[string]any{"message": "tg-31", "attachment": a.ID}})
+	f.a.Emit(trace.Item{Trace: "me", Type: "telegram.file", Data: map[string]any{"message": "tg-31", "attachment": a.ID, "account": wispUser}})
 	f.stop(t, held)
 	f.client.files = nil // a download would fail
 	f.restart(t, vs, files)
@@ -154,39 +154,41 @@ func TestWaitingKeptFile(t *testing.T) {
 	}
 }
 
-// A gateway that replaces another, as at a change of the settings, leaves
-// what the old one has in hand, and takes what the old one could not finish.
-func TestWaitingOverAReload(t *testing.T) {
-	f, vs, files, held := waitingFile(t)
-	eventually(t, "both recorded", func() bool { return len(f.a.itemsOf("gateway.inbox")) == 2 })
+// reload is a new gateway beside the old one, sharing its claims, as at a
+// change of the settings.
+func (f *fixture) reload(t *testing.T, vs *voice.Holder, files *attachment.Store) *Gateway {
+	t.Helper()
 	next := NewGateway(GatewayConfig{Client: f.client, Assistants: f.a, Voice: vs, Attachments: files, claims: f.g.cfg.claims})
 	t.Cleanup(next.Close)
-	f.g.Close()
 	f.a.mu.Lock()
 	f.a.g = next
 	f.a.mu.Unlock()
 	if err := next.Resolve(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	return next
+}
+
+// A gateway that replaces another, as at a change of the settings, leaves
+// what the old one has in hand, and takes what the old one could not finish.
+func TestWaitingOverAReload(t *testing.T) {
+	f, vs, files, held := waitingFile(t)
+	eventually(t, "both recorded", func() bool { return len(f.a.itemsOf("gateway.inbox")) == 2 })
+	f.g.Close()
+	next := f.reload(t, vs, files)
 	time.Sleep(100 * time.Millisecond)
 	if m := f.a.messages(); len(m) != 0 {
 		t.Fatalf("taken while the old gateway had them: %+v", m)
 	}
-	f.client.mu.Lock()
-	f.client.held = nil
-	f.client.mu.Unlock()
-	close(held) // the old gateway's download fails; the text behind it goes on
-	eventually(t, "the text", func() bool { return len(f.a.messages()) == 1 })
 	path := filepath.Join(t.TempDir(), "tdlib-file")
 	if err := os.WriteFile(path, []byte("data"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	f.client.mu.Lock()
-	f.client.files = map[int32]string{5: path}
+	f.client.files, f.client.held = map[int32]string{5: path}, nil
 	f.client.mu.Unlock()
-	if err := next.Resolve(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	close(held) // the old gateway's download fails; the text behind it goes on
+	// The new one looks again on its own.
 	eventually(t, "the file", func() bool { return len(f.a.messages()) == 2 })
 	// What Telegram brings again is not taken twice.
 	next.Handle(t.Context(), textMessage(32, samUser, "and pay it"))
@@ -230,5 +232,147 @@ func TestWaitingNotTakenIn(t *testing.T) {
 				t.Errorf("sent %q, want %q", s, tc.sent)
 			}
 		})
+	}
+}
+
+// What reaches a gateway after its Close, before TDLib has closed, is taken
+// by the next one, also when its item is written a moment later.
+func TestWaitingRefusedByAClosingGateway(t *testing.T) {
+	f := newGateway(t, nil)
+	late := message(51, map[string]any{"@type": "messageText", "text": map[string]any{"text": "one more"}})
+	f.client.history = map[int64]td.Update{51: late}
+	f.a.lag = 200 * time.Millisecond
+	f.g.Close()
+	f.reload(t, nil, nil)
+	f.g.Handle(t.Context(), late)
+	eventually(t, "it", func() bool { return len(f.a.messages()) == 1 })
+}
+
+// fill blocks the operator's inbox and fills it; the returned func lets it
+// run out.
+func fill(g *Gateway) func() {
+	release, started := make(chan struct{}), make(chan struct{})
+	g.inbox("me", func() { close(started); <-release })
+	<-started
+	for range 256 {
+		g.inbox("me", func() {})
+	}
+	return func() {
+		close(release)
+		done := make(chan struct{})
+		for {
+			time.Sleep(10 * time.Millisecond)
+			if g.inbox("me", func() { close(done) }) {
+				<-done
+				return
+			}
+		}
+	}
+}
+
+// What the gateway in use has no room for is not read again at once, or it
+// would go round: the next look takes it.
+func TestWaitingFullInbox(t *testing.T) {
+	f := newGateway(t, nil)
+	m := message(52, map[string]any{"@type": "messageText", "text": map[string]any{"text": "busy"}})
+	f.client.history = map[int64]td.Update{52: m}
+	time.Sleep(100 * time.Millisecond) // the first look is over
+	drain := fill(f.g)
+	f.g.Handle(t.Context(), m)
+	time.Sleep(lookAfter + 200*time.Millisecond)
+	if n := len(f.a.itemsOf("gateway.inbox")); n != 1 {
+		t.Fatalf("%d items: tried again at once", n)
+	}
+	drain()
+	if err := f.g.Resolve(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "it", func() bool { return len(f.a.messages()) == 1 })
+}
+
+// The request to send it again that finds no room is made at the next look.
+func TestWaitingAskRefused(t *testing.T) {
+	f, _, _, held := waitingFile(t)
+	f.stop(t, held)
+	f.a.stale = true
+	g := NewGateway(GatewayConfig{Client: f.client, Assistants: f.a})
+	t.Cleanup(g.Close)
+	drain := fill(g)
+	if err := g.Resolve(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	drain()
+	if err := g.Resolve(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the request", func() bool { return len(f.client.snapshot().sent) == 1 })
+}
+
+// Message ids belong to wisp's account: the same id on another one is another
+// message.
+func TestWaitingAccounts(t *testing.T) {
+	f := newGateway(t, nil)
+	f.g.Handle(t.Context(), textMessage(71, samUser, "to the first"))
+	eventually(t, "the first", func() bool { return len(f.a.messages()) == 1 })
+	f.client.mu.Lock()
+	f.client.account = wispUser + 1
+	f.client.mu.Unlock()
+	f.g.Handle(t.Context(), textMessage(71, samUser, "to the second"))
+	eventually(t, "the second", func() bool { return len(f.a.messages()) == 2 })
+}
+
+// An open message of another account is never read; one recorded before wisp
+// knew its account can't be read safely, so it is asked for again.
+func TestWaitingOtherAccount(t *testing.T) {
+	const again = "I restarted before I could take in some of what you sent. Please send it again."
+	for _, tc := range []struct {
+		name          string
+		before, after int64
+		sent          []string
+		open          int
+	}{
+		{"another account", wispUser, wispUser + 1, nil, 0},
+		{"not known when it came", 0, wispUser, []string{again}, 0},
+		{"not known now", wispUser, 0, nil, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, vs, files, held := waitingFile(t)
+			f.stop(t, held)
+			for _, it := range f.a.itemsOf("gateway.inbox") {
+				data(it)["account"] = tc.before
+			}
+			f.client.mu.Lock()
+			f.client.account = tc.after
+			f.client.mu.Unlock()
+			f.restart(t, vs, files)
+			time.Sleep(200 * time.Millisecond)
+			if m := f.a.messages(); len(m) != 0 {
+				t.Errorf("messages %+v", m)
+			}
+			if s := f.client.snapshot().sent; strings.Join(s, "|") != strings.Join(tc.sent, "|") {
+				t.Errorf("sent %q, want %q", s, tc.sent)
+			}
+			if w, _ := f.a.Waiting(t.Context(), "me"); len(w) != tc.open {
+				t.Errorf("open %+v, want %d", w, tc.open)
+			}
+		})
+	}
+}
+
+// A message read again that holds nothing to take is asked for again, once.
+func TestWaitingNothingToTake(t *testing.T) {
+	f, vs, files, held := waitingFile(t)
+	f.stop(t, held)
+	f.client.history[31] = message(31, map[string]any{"@type": "messageExpiredDocument"})
+	f.restart(t, vs, files)
+	eventually(t, "it closed", func() bool {
+		w, _ := f.a.Waiting(t.Context(), "me")
+		return len(w) == 0
+	})
+	f.restart(t, vs, files)
+	time.Sleep(100 * time.Millisecond)
+	if s := f.client.snapshot().sent; len(s) != 1 || !strings.Contains(s[0], "send it again") {
+		t.Errorf("sent %q", s)
 	}
 }

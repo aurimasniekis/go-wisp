@@ -45,6 +45,28 @@ func TestWaiting(t *testing.T) {
 	inbox(time.Minute, "tg-fresh")
 	put(time.Minute, "telegram.file", map[string]any{"message": "tg-fresh", "attachment": "f-1"})
 
+	// One message id on two accounts of wisp's: what ends one leaves the other.
+	of := func(ago time.Duration, account int64, done bool) {
+		d := map[string]any{"message": "tg-both", "account": account}
+		if done {
+			d["done"] = true
+		} else {
+			d["kind"], d["user"] = "file", int64(1001)
+		}
+		put(ago, "gateway.inbox", d)
+	}
+	of(50*time.Second, 9001, false)
+	of(40*time.Second, 9002, false)
+	put(40*time.Second, "telegram.file", map[string]any{"message": "tg-both", "account": int64(9002), "attachment": "f-2"})
+	of(30*time.Second, 9002, true)
+	// Only items as new as the week are read at all: by their ids, which the
+	// index orders.
+	old := now.Add(-8 * 24 * time.Hour)
+	if err := trace.Insert(ctx, db, trace.Item{ID: trace.NewID(old), TS: now, Trace: "me", Type: "gateway.inbox",
+		Data: map[string]any{"message": "tg-old-id"}}); err != nil {
+		t.Fatal(err)
+	}
+
 	got, err := live.New(live.Config{DB: db}).Waiting(ctx, "me")
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +75,7 @@ func TestWaiting(t *testing.T) {
 		return front.Waiting{Message: id, Kind: "file", User: 1001, Stale: stale, Expired: expired, Attachment: file}
 	}
 	want := []front.Waiting{w("tg-expired", true, true, ""), w("tg-stale", true, false, ""), w("tg-tried", true, false, ""),
-		w("tg-fresh", false, false, "f-1")}
+		w("tg-fresh", false, false, "f-1"), {Message: "tg-both", Kind: "file", User: 1001, Account: 9001}}
 	if len(got) != len(want) {
 		t.Fatalf("waiting %+v", got)
 	}

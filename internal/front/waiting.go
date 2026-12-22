@@ -6,6 +6,9 @@ type Waiting struct {
 	Message string // the gateway's message id, as Msg.ID
 	Kind    string // what it was: the gateway's word
 	User    int64  // who wrote it: the gateway's id for them
+	// Account is the gateway's own account it reached, the one Message
+	// belongs to; 0 when it wasn't known.
+	Account int64
 	// Stale says it is too old, or was tried too often, to be taken in: the
 	// gateway asks for it again instead. Expired says it is too old even for
 	// that.
