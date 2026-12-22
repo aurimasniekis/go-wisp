@@ -159,5 +159,7 @@ A daemon on another machine works too: `DOCKER_HOST=tcp://…:2376` with `DOCKER
 
 **Without a daemon, leave `brain.image` empty** in the setup: the console and the Front then run, without the brain.
 With `brain.image` set and no daemon that wisp can reach, the operator's whole assistant doesn't start, the Front
-included: chat answers 404, and `/readyz` shows `assistants` as degraded. Without Telegram, `/readyz` shows
+included: chat answers 404, and `/readyz` shows `assistants` as degraded. wisp tries again, at most a minute apart,
+for as long as it runs, so the assistant starts once the daemon can be reached ([brain.md](brain.md), "When the
+assistant can't start"). Without Telegram, `/readyz` shows
 `assistants` as degraded only after the first chat message.

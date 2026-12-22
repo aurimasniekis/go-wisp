@@ -268,12 +268,23 @@ type telegramParts struct {
 func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (svc *telegram.Service, lm *live.Manager, stop func()) {
 	p = access.telegram(p)
 	conn, log, bus := p.DB, p.Log, p.Bus
-	lm = live.New(live.Config{DB: conn, Items: p.Items, Lookup: p.Lookup, SecretCheck: p.SecretCheck, Workers: p.Workers, Attachments: p.Files, ServiceTools: p.ServiceTools, Memory: p.Memory, Log: log})
+	// An assistant that starts late has an operator whose account is still to
+	// be found.
+	late := make(chan struct{}, 1)
+	lm = live.New(live.Config{DB: conn, Items: p.Items, Lookup: p.Lookup, SecretCheck: p.SecretCheck, Workers: p.Workers, Attachments: p.Files, ServiceTools: p.ServiceTools, Memory: p.Memory, Log: log,
+		Started: func() {
+			select {
+			case late <- struct{}{}:
+			default:
+			}
+		}})
 	cfg := telegramConfig(conn, p.DataDir, p.LibDir, p.Lookup, p.Keyring, lm, p.Voice, log)
 	cfg.Attachments = p.Files
 	svc = telegram.NewService(cfg)
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
+	// A shutdown must not wait for an assistant that is starting.
+	context.AfterFunc(ctx, lm.Interrupt)
 	start := func() {
 		d, err := setup.Load(ctx, conn)
 		if err != nil {
@@ -318,6 +329,8 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 				case playground.Affects(c, setup.Kinds):
 					changed = time.After(2 * time.Second)
 				}
+			case <-late:
+				svc.Changed(ctx)
 			case <-restart:
 				restart = nil
 				start()
