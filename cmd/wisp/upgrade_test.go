@@ -124,12 +124,11 @@ func TestOpen010Database(t *testing.T) {
 		if st != 200 {
 			t.Errorf("second factor %q: %d %v", code, st, me)
 		}
-	}
-
-	// After the second factor the session from before is still signed in, and
-	// its cookie is not replaced.
-	if st, me, cookies := call(s.Handler(), "GET", "/api/v1/auth/me", "", nil, old); st != 200 || me["authenticated"] != true || len(cookies) != 0 {
-		t.Errorf("the old session after the second factor: %d %v, cookies %v", st, me, cookies)
+		// The cookie the login answer set is refused after the second factor,
+		// and /me sets no cookie, neither a new one nor a clearing one.
+		if st, me, set := call(s.Handler(), "GET", "/api/v1/auth/me", "", nil, cookies...); st != 200 || me["authenticated"] != false || len(set) != 0 {
+			t.Errorf("/me with the cookie from before the second factor %q: %d %v, set-cookie %v", code, st, me, set)
+		}
 	}
 
 	// New session IDs have the same form as the stored ones.
