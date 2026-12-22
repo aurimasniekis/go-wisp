@@ -98,6 +98,10 @@ type Store interface {
 // saves the sessions a last time.
 var restartWait = 5 * time.Second // a variable for the tests
 
+// ErrClosing says a task or wake came after Close had saved the sessions
+// for the last time: it was not taken.
+var ErrClosing = errors.New("brain: shutting down, not taken")
+
 // Supervisor owns the brain sessions of one operator: it routes wakes,
 // runs turns and keeps what sessions hold. It is safe for concurrent use.
 type Supervisor struct {
@@ -119,9 +123,12 @@ type Supervisor struct {
 	lastRetry time.Time
 	idle      chan struct{}
 	closed    bool
-	ctx       context.Context
-	cancel    context.CancelFunc
-	unlisten  func()
+	// sealed says the last save has its sessions: what came later would be
+	// lost, so Task and Wake refuse it.
+	sealed   bool
+	ctx      context.Context
+	cancel   context.CancelFunc
+	unlisten func()
 
 	// dirty are the threads to save; dmu guards it and is never held while
 	// taking mu.
@@ -385,24 +392,30 @@ func (s *Supervisor) saver() {
 	for {
 		select {
 		case <-s.saveKick:
-			s.save()
+			s.save(false)
 		case <-s.saveStop:
-			s.save()
+			s.save(true)
 			return
 		}
 	}
 }
 
-// save writes the dirty sessions' current state.
-func (s *Supervisor) save() {
+// save writes the dirty sessions' current state; the last save writes every
+// session's and seals the Supervisor.
+func (s *Supervisor) save(last bool) {
 	s.dmu.Lock()
 	threads := slices.Collect(maps.Keys(s.dirty))
 	clear(s.dirty)
 	s.dmu.Unlock()
-	if len(threads) == 0 {
+	if len(threads) == 0 && !last {
 		return
 	}
 	s.mu.Lock()
+	if last {
+		// Under the same lock as the views: a message is either in them or
+		// refused.
+		threads, s.sealed = slices.Clone(s.order), true
+	}
 	views := make([]SessionView, 0, len(threads))
 	for _, th := range threads {
 		if ss, ok := s.sessions[th]; ok {
@@ -565,6 +578,9 @@ func (s *Supervisor) Task(t front.Task) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.sealed {
+		return ErrClosing
+	}
 	if t.New {
 		if t.Thread == "" {
 			return errors.New("brain: a new task needs a thread id")
@@ -597,14 +613,20 @@ func (s *Supervisor) Wake(w Wake) error {
 		}
 		if !s.event(Event{Subject: w.Subject, At: s.now(), Data: w.Data}, w.Origin, w.Text) {
 			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.sealed {
+				return ErrClosing
+			}
 			s.unrouted(w, "no subscription or routine")
-			s.mu.Unlock()
 			return errors.New("brain: nothing subscribed to " + w.Subject)
 		}
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.sealed {
+		return ErrClosing
+	}
 	ss, ok := s.sessions[w.Thread]
 	if !ok {
 		s.unrouted(w, "unknown thread")
@@ -620,6 +642,9 @@ func (s *Supervisor) OnEvent(e Event) { s.event(e, OriginEvent, "") }
 func (s *Supervisor) event(e Event, origin, text string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.sealed {
+		return false // nothing would save what it changes
+	}
 	hit := false
 	for _, th := range s.order {
 		ss := s.sessions[th]
@@ -892,7 +917,10 @@ func (s *Supervisor) launch(ss *session) {
 	if ss.inLine {
 		return // its next turn takes what was queued since
 	}
-	if s.closed || ss.state == StateFailed || ss.state == StateDone {
+	if s.closed {
+		return // what is queued is saved, for after the restart
+	}
+	if ss.state == StateFailed || ss.state == StateDone {
 		ss.queue = nil
 		return
 	}
