@@ -620,6 +620,12 @@
             "format": "int64",
             "type": "integer"
           },
+          "unshown": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "watches": {
             "items": {
               "$ref": "#/components/schemas/BrainWatch"

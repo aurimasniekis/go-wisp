@@ -188,8 +188,11 @@ type session struct {
 	// then their next words may answer that one.
 	givenUp time.Time
 	// unshown are the notes of such questions the Front had not passed on: it
-	// may still do so. Not stored: a restart loses the Front's notes.
+	// may still do so, after a restart too.
 	unshown []string
+	// stored is the open question as it was restored, when it says nothing of
+	// being shown (see hear).
+	stored *Question
 	// interrupted says shutting down cut its last turn.
 	interrupted bool
 	// inflight are the running turn's wakes, kept when the turn is cut so
@@ -307,7 +310,7 @@ func (s *Supervisor) restore() error {
 		ss := &session{thread: v.Thread, purpose: v.Purpose, origin: v.Origin, routine: v.Routine, started: v.Started,
 			state: v.State, subs: v.Subs, watches: v.Watches, timers: v.Timers, question: v.Question, claudeID: v.ClaudeID,
 			model: s.cfg.Model, summary: v.Summary, turns: v.Turns, notes: v.Notes, costUSD: v.CostUSD, lastErr: v.Error,
-			tries: v.Retries, owed: v.Owed, givenUp: v.GivenUp}
+			tries: v.Retries, owed: v.Owed, givenUp: v.GivenUp, unshown: v.Unshown}
 		// A rescue that waits is the session's one, after a restart too.
 		if slices.ContainsFunc(v.Pending, func(w Wake) bool { return w.Origin == OriginRescue }) {
 			ss.rescued = MaxRescue
@@ -325,9 +328,7 @@ func (s *Supervisor) restore() error {
 			ss.finished = true
 		}
 		if q := ss.question; q != nil && q.Shown.IsZero() {
-			// Stored by an earlier version, or never passed on, and then no
-			// answer to it can come.
-			q.Shown = q.Asked
+			ss.stored = q
 		}
 		s.sessions[ss.thread] = ss
 		s.order = append(s.order, ss.thread)
@@ -1391,6 +1392,9 @@ type SessionView struct {
 	// without an answer, while they wrote nothing after it: their next words
 	// may answer it, so they allow no permission.
 	GivenUp time.Time `json:"given_up_at,omitzero"`
+	// Unshown are the notes of such questions the Front had not passed on: it
+	// may still do so, and their next words may then answer one.
+	Unshown []string `json:"unshown,omitempty"`
 }
 
 // Sessions returns every session, oldest first.
@@ -1439,6 +1443,7 @@ func (s *Supervisor) view(ss *session) SessionView {
 		v.Pending = slices.Clone(ss.inflight)
 	}
 	v.Retries, v.RetryAt, v.Owed, v.GivenUp = ss.tries, ss.retryAt, ss.owed, ss.givenUp
+	v.Unshown = slices.Clone(ss.unshown)
 	v.Pending = append(append(v.Pending, ss.unseen...), ss.queue...)
 	if ss.rescue != "" {
 		// Not queued yet: a restart is to rescue it all the same.

@@ -1443,6 +1443,7 @@ export interface components {
             timers?: components["schemas"]["BrainTimer"][];
             /** Format: int64 */
             turns: number;
+            unshown?: string[];
             watches?: components["schemas"]["BrainWatch"][];
             workers?: string[];
         };
