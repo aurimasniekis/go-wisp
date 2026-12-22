@@ -22,8 +22,9 @@ type fakeWorkers struct {
 	decided []string
 	stopped []string
 	files   []worker.File
-	dir     string // each worker's directory, when set
-	max     int    // how many may be started, when set
+	dir     string      // each worker's directory, when set
+	max     int         // how many may be started, when set
+	busy    func() bool // the last start's Spec.Busy
 }
 
 func newFakeWorkers() *fakeWorkers { return &fakeWorkers{ws: map[string]*worker.Info{}} }
@@ -37,6 +38,7 @@ func (f *fakeWorkers) Start(_ context.Context, spec worker.Spec) (worker.Info, e
 	f.n++
 	in := &worker.Info{ID: fmt.Sprintf("w-%d", f.n), Operator: spec.Operator, Thread: spec.Thread, Goal: spec.Goal, Phase: worker.PhaseStarting, Dir: f.dir}
 	f.files = append(f.files, spec.Files...)
+	f.busy = spec.Busy
 	f.ws[in.ID] = in
 	fn := f.fn
 	f.mu.Unlock()
@@ -94,6 +96,15 @@ func (f *fakeWorkers) Listen(_ string, fn func(worker.Event)) func() {
 	defer f.mu.Unlock()
 	f.fn = fn
 	return func() {}
+}
+
+// ask is a worker asking a permission.
+func (f *fakeWorkers) ask(id string, p worker.Permission) {
+	f.mu.Lock()
+	f.ws[id].Pending = append(f.ws[id].Pending, p)
+	ev, fn := worker.Event{Kind: worker.EventPermission, Worker: *f.ws[id], Permission: &p}, f.fn
+	f.mu.Unlock()
+	fn(ev)
 }
 
 func (f *fakeWorkers) event(kind, id string, mod func(*worker.Info)) worker.Event {

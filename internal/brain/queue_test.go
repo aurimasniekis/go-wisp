@@ -267,6 +267,171 @@ func TestQueuePermission(t *testing.T) {
 	}
 }
 
+// TestQueuePermissionTime: a permission's time stands still while its request
+// or the operator's answer waits in line or is handled, and runs while the
+// session waits for them; an answer in time allows it after the wait.
+func TestQueuePermissionTime(t *testing.T) {
+	fw := newFakeWorkers()
+	r := newRig(t, Config{Workers: fw, ParallelTurns: 1})
+	var allow string
+	r.on("deploy the site", func(_ *testing.T, n int, _ string, call func(string, string, map[string]any) string) {
+		switch n {
+		case 1:
+			call("brain", "start_worker", map[string]any{"goal": "Deploy the site."})
+			call("brain", "note", map[string]any{"kind": "tell", "text": "On it."})
+		case 2:
+			call("brain", "ask", map[string]any{"question": "It wants to deploy. Go ahead?", "urgency": "high"})
+		case 3:
+			allow = call("brain", "decide_permission", map[string]any{"worker": "w-1", "permission": "p1", "allow": true})
+		}
+	})
+	r.task(t, front.Task{Thread: "J1", New: true, Text: "deploy the site"})
+	busy := func(want bool, when string) {
+		t.Helper()
+		if fw.busy() != want {
+			t.Fatalf("%s: busy = %v", when, !want)
+		}
+	}
+	busy(false, "idle")
+	g := newGate(r)
+	r.give(t, front.Task{Thread: "J2", New: true, Text: "a long job"})
+	g.next(t)
+	fw.ask("w-1", worker.Permission{ID: "p1", Tool: "Bash", Summary: "Bash: make deploy", Asked: r.clock.Now()})
+	r.clock.Advance(time.Hour)
+	busy(true, "the request waits in line")
+	g.free <- struct{}{}
+	g.next(t)
+	busy(true, "the turn that asks")
+	g.free <- struct{}{}
+	r.quiet(t)
+	busy(false, "the operator was asked")
+
+	r.give(t, front.Task{Thread: "J2", Text: "another long job"})
+	g.next(t)
+	r.clock.Advance(time.Minute)
+	r.give(t, front.Task{Thread: "J1", Text: "yes"})
+	r.clock.Advance(time.Hour)
+	r.sup.Tick()
+	busy(true, "the answer waits in line")
+	g.free <- struct{}{}
+	g.next(t)
+	g.free <- struct{}{}
+	r.quiet(t)
+	if allow != "Allowed once." || len(fw.decided) != 1 {
+		t.Fatalf("allow = %q, decided = %v", allow, fw.decided)
+	}
+	_ = r.sup.Close()
+	busy(false, "closed")
+}
+
+// TestQueuePermissionOther: an answer to the question about one request does
+// not allow another that was asked for while the question was open.
+func TestQueuePermissionOther(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		read bool // the second request's wake is read before the answer comes
+	}{{"in line", false}, {"read", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			fw := newFakeWorkers()
+			r := newRig(t, Config{Workers: fw, ParallelTurns: 1})
+			decide := func(call func(string, string, map[string]any) string, p string) string {
+				return call("brain", "decide_permission", map[string]any{"worker": "w-1", "permission": p, "allow": true})
+			}
+			ask := map[string]any{"question": "Go ahead?", "urgency": "high"}
+			var other, again string
+			r.on("deploy the site", func(t *testing.T, n int, text string, call func(string, string, map[string]any) string) {
+				switch {
+				case n == 1:
+					call("brain", "start_worker", map[string]any{"goal": "Deploy the site."})
+					call("brain", "note", map[string]any{"kind": "tell", "text": "On it."})
+				case strings.Contains(text, "yes, the first"):
+					other = decide(call, "p2")
+					call("brain", "ask", ask)
+				case strings.Contains(text, "yes, the second"):
+					again = decide(call, "p2")
+				case strings.Contains(text, "request p1"):
+					call("brain", "ask", ask)
+				default: // told of p2 with the question about p1 open
+					if out := call("brain", "ask", ask); !strings.HasPrefix(out, "ERROR") {
+						t.Errorf("a second question = %s", out)
+					}
+				}
+			})
+			r.task(t, front.Task{Thread: "J1", New: true, Text: "deploy the site"})
+			fw.ask("w-1", worker.Permission{ID: "p1", Tool: "Bash", Summary: "Bash: make deploy", Asked: r.clock.Now()})
+			r.quiet(t)
+			r.clock.Advance(time.Second)
+			hold := func() {}
+			if !tc.read {
+				g := newGate(r)
+				r.give(t, front.Task{Thread: "J2", New: true, Text: "a long job"})
+				g.next(t)
+				hold = func() { close(g.free) }
+			}
+			fw.ask("w-1", worker.Permission{ID: "p2", Tool: "Bash", Summary: "Bash: rm -r old", Asked: r.clock.Now()})
+			if tc.read {
+				r.quiet(t)
+			}
+			r.clock.Advance(time.Second)
+			r.give(t, front.Task{Thread: "J1", Text: "yes, the first"})
+			hold()
+			r.quiet(t)
+			if !strings.Contains(other, "needs the operator's answer") || len(fw.decided) != 0 {
+				t.Fatalf("the other request = %q, decided = %v", other, fw.decided)
+			}
+			r.clock.Advance(time.Second)
+			r.task(t, front.Task{Thread: "J1", Text: "yes, the second"})
+			if again != "Allowed once." {
+				t.Fatalf("asked about it = %q", again)
+			}
+		})
+	}
+}
+
+// TestQueueRescueRestart: a job whose rescue waited in line, or whose advice
+// was cut, when wisp stopped still tells the operator that it has no result.
+func TestQueueRescueRestart(t *testing.T) {
+	for _, cut := range []bool{false, true} {
+		t.Run(fmt.Sprintf("advice cut %v", cut), func(t *testing.T) {
+			st := &memStore{m: map[string]SessionView{}}
+			r := newRig(t, Config{Store: st, ParallelTurns: 1})
+			if cut { // the second start is the advisor's
+				advising := make(chan struct{})
+				r.eng.onStart = func(n int) {
+					if n == 2 {
+						close(advising)
+						<-r.sup.ctx.Done()
+					}
+				}
+				r.give(t, front.Task{Thread: "J1", New: true, Text: "what is the weather"})
+				<-advising
+			} else {
+				g := newGate(r)
+				r.give(t, front.Task{Thread: "J1", New: true, Text: "what is the weather"})
+				g.next(t)
+				r.give(t, front.Task{Thread: "J2", New: true, Text: "a long one"})
+				g.free <- struct{}{}
+				if th := g.next(t); th != "J2" {
+					t.Fatalf("%s runs, want J2", th)
+				}
+			}
+			if err := r.sup.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if v := st.get("J1"); !v.Owed || len(v.Pending) != 1 || v.Pending[0].Origin != OriginRescue {
+				t.Fatalf("saved = %+v", v)
+			}
+			again := newRig(t, Config{Store: st, ParallelTurns: 1})
+			again.quiet(t)
+			if !slices.ContainsFunc(again.Notes(), func(n front.Note) bool {
+				return n.Thread == "J1" && strings.Contains(n.Text, "stopped without a result")
+			}) {
+				t.Fatalf("notes = %+v", again.Notes())
+			}
+		})
+	}
+}
+
 // TestWorkersFull: a refused worker says how many run, the limit and what the
 // session can do.
 func TestWorkersFull(t *testing.T) {
@@ -395,9 +560,20 @@ func TestQueueStressClose(t *testing.T) {
 		}
 		again := newRig(t, Config{Store: st, ParallelTurns: 2})
 		again.quiet(t)
+		for range jobs { // sessions without the operator's words come one at a time
+			again.advance(t, retrySpacing)
+		}
 		for i := range jobs {
 			th := fmt.Sprint("J", i)
-			if v := saved[th]; len(v.Pending) > 0 && !strings.Contains(strings.Join(again.envelopes(th), ""), fmt.Sprintf("job [%d]</wake>", i)) {
+			v := saved[th]
+			if len(v.Pending) == 0 {
+				continue
+			}
+			want := fmt.Sprintf("job [%d]</wake>", i)
+			if !slices.ContainsFunc(v.Pending, func(w Wake) bool { return w.Origin == OriginFront }) {
+				want = `<wake origin="rescue"` // its turn ended before the close and had the words
+			}
+			if !strings.Contains(strings.Join(again.envelopes(th), ""), want) {
 				t.Fatalf("%s did not run again: %+v", th, v)
 			}
 		}

@@ -39,7 +39,10 @@ generated from Conventional Commits by the release workflow.
   4 brain turns per operator) and `wisp serve --max-workers` (`WISP_MAX_WORKERS`, 4 workers over all operators); 0 is no
   limit. Turns above the limit wait in line, as `queued` sessions, also across a restart. A worker above it is refused
   with an error that tells the brain what it can do. On Linux the kernel now kills a worker before wisp when memory
-  runs out.
+  runs out. Workers left running by a crash of wisp are ended at the next start.
+- A worker's permission request no longer runs out while its session waits for a turn or handles it: the 10 minutes start
+  after that, up to an hour after the request. The operator's words allow a request only when they were asked after the
+  session heard of it.
 
 ### Changed
 

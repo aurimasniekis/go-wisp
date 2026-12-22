@@ -169,6 +169,10 @@ type session struct {
 	reported map[string]bool
 	// answered is when the Front last brought the operator's words.
 	answered time.Time
+	// perms are the workers' permission requests a turn was told of, by
+	// "worker/request": when the session first asked the operator a question
+	// after that, zero before.
+	perms map[string]time.Time
 	// interrupted says shutting down cut its last turn.
 	interrupted bool
 	// inflight are the running turn's wakes, kept when the turn is cut so
@@ -281,7 +285,7 @@ func (s *Supervisor) restore() error {
 		ss := &session{thread: v.Thread, purpose: v.Purpose, origin: v.Origin, routine: v.Routine, started: v.Started,
 			state: v.State, subs: v.Subs, watches: v.Watches, timers: v.Timers, question: v.Question, claudeID: v.ClaudeID,
 			model: s.cfg.Model, summary: v.Summary, turns: v.Turns, notes: v.Notes, costUSD: v.CostUSD, lastErr: v.Error,
-			tries: v.Retries}
+			tries: v.Retries, owed: v.Owed}
 		switch {
 		case ss.state == StateQueued && ss.question != nil:
 			ss.state = StateWaiting
@@ -968,6 +972,9 @@ func (s *Supervisor) run(ss *session) {
 					ss.answered = w.At
 				}
 			}
+			if p, ok := w.Data["permission"].(string); ok && w.Origin == OriginWorker {
+				ss.told(w.Ref, p)
+			}
 		}
 		if q := ss.question; q != nil {
 			for _, w := range wakes {
@@ -1235,6 +1242,9 @@ type SessionView struct {
 	// the next one is due.
 	Retries int       `json:"retries,omitempty"`
 	RetryAt time.Time `json:"retry_at,omitzero"`
+	// Owed says the operator waits for an answer no note gave yet: a job that
+	// ends without one is rescued, or they are told, after a restart too.
+	Owed bool `json:"owed,omitempty"`
 }
 
 // Sessions returns every session, oldest first.
@@ -1282,7 +1292,7 @@ func (s *Supervisor) view(ss *session) SessionView {
 	if ss.interrupted || ss.starting {
 		v.Pending = slices.Clone(ss.inflight)
 	}
-	v.Retries, v.RetryAt = ss.tries, ss.retryAt
+	v.Retries, v.RetryAt, v.Owed = ss.tries, ss.retryAt, ss.owed
 	v.Pending = append(append(v.Pending, ss.unseen...), ss.queue...)
 	if len(v.Workers) == 0 && len(ss.stopped) > 0 {
 		v.Workers = slices.Clone(ss.stopped)

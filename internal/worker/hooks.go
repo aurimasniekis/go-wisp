@@ -104,7 +104,7 @@ func (m *Manager) serveHooks() error {
 	if err != nil {
 		return fmt.Errorf("worker: hooks: %w", err)
 	}
-	m.hooks = &hooks.Server{Logger: m.cfg.Log, PermissionTimeout: m.cfg.PermissionTimeout, Network: "unix", Address: sock}
+	m.hooks = &hooks.Server{Logger: m.cfg.Log, PermissionTimeout: m.cfg.PermissionLimit, Network: "unix", Address: sock}
 	m.hooks.OnHook(hooks.HookPermissionRequest, m.permission)
 	m.serveToolkit()
 	m.hooksDone = make(chan struct{})
@@ -134,15 +134,7 @@ func (m *Manager) permission(ctx context.Context, session string, in hooks.HookI
 	m.mu.Unlock()
 	m.emit(Event{Kind: EventPermission, Worker: snap, Permission: &r.Permission})
 
-	var d decision
-	select {
-	case d = <-r.ch:
-	case <-ctx.Done():
-		d.why = "nobody answered in time"
-		m.mu.Lock()
-		delete(j.pending, r.ID)
-		m.mu.Unlock()
-	}
+	d := m.decision(ctx, j, r)
 	var out hooks.HookOutput
 	switch {
 	case !d.allow:
@@ -170,6 +162,40 @@ func (m *Manager) permission(ctx context.Context, session string, in hooks.HookI
 	m.save(snap)
 	m.emit(Event{Kind: EventDecided, Worker: snap, Permission: &r.Permission, Allowed: d.allow})
 	return out, nil
+}
+
+// decision waits for the answer to r, Config.PermissionTimeout from when the
+// session was last busy (Spec.Busy): while it has a turn to run, the operator
+// may not have been asked yet, or their answer waits there. ctx ends after
+// Config.PermissionLimit whatever the session does, and without an answer the
+// request is denied.
+func (m *Manager) decision(ctx context.Context, j *job, r *request) decision {
+	tick := time.NewTicker(min(time.Second, max(m.cfg.PermissionTimeout/20, time.Millisecond)))
+	defer tick.Stop()
+	since := time.Now()
+	for {
+		select {
+		case d := <-r.ch:
+			return d
+		case <-ctx.Done():
+		case <-tick.C:
+			if j.busy != nil && j.busy() {
+				since = time.Now()
+				continue
+			}
+			if time.Since(since) < m.cfg.PermissionTimeout {
+				continue
+			}
+		}
+		m.mu.Lock()
+		_, open := j.pending[r.ID]
+		delete(j.pending, r.ID)
+		m.mu.Unlock()
+		if !open {
+			return <-r.ch // answered at the last moment
+		}
+		return decision{why: "nobody answered in time"}
+	}
 }
 
 // suggestions are the allow rules Claude Code offered with the request, or

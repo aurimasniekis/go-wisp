@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/aurimasniekis/go-x/herdr/core"
+	"github.com/aurimasniekis/go-x/herdr/core/coretest"
 )
 
 // TestMaxWorkers: at the limit a worker is refused, whoever asks and however
@@ -78,6 +79,27 @@ func TestMaxWorkersTogether(t *testing.T) {
 		if n := len(r.m.List("")); n != want {
 			t.Errorf("limit %d: %d workers run, want %d", limit, n, want)
 		}
+	}
+}
+
+// TestOpenEndsLeft: Open ends the workers' terminals that the core still has,
+// and no others; without that it fails, so the limit holds.
+func TestOpenEndsLeft(t *testing.T) {
+	fake := coretest.New(t)
+	left := fake.Add(core.Terminal{Name: "w-old", Labels: map[string]string{labelWorker: "w-old"}})
+	other := fake.Add(core.Terminal{Name: "shell"})
+	newRig(t, func(c *Config) { c.Core = fake.Client(t.Context()) })
+	if term, _ := fake.Terminal(left.Address); term.Live() {
+		t.Error("the worker left running was not ended")
+	}
+	if term, _ := fake.Terminal(other.Address); !term.Live() {
+		t.Error("another terminal was ended")
+	}
+
+	fake.FailNext("terminal.list", core.Error{Kind: core.KindUnavailable, Message: "no"})
+	if m, err := Open(t.Context(), Config{Dir: t.TempDir(), Hook: []string{"/bin/wisp"}, Core: fake.Client(t.Context())}); err == nil {
+		m.Close()
+		t.Error("opened without knowing which workers run")
 	}
 }
 

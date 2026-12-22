@@ -170,6 +170,11 @@ func (t *tools) ask(_ context.Context, in askIn) (any, error) {
 		return nil, t.refuse("ask", fmt.Errorf("already waiting for an answer to %q", q.Text))
 	}
 	t.ss.question = &Question{Text: n.Text, Urgency: n.Urgency, Default: n.Default, Asked: n.At, Expires: n.Expires, Note: n.ID}
+	for k, asked := range t.ss.perms {
+		if asked.IsZero() {
+			t.ss.perms[k] = n.At
+		}
+	}
 	t.s.mu.Unlock()
 	t.send(n)
 	t.s.wakeRun()
