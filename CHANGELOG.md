@@ -6,6 +6,11 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+### Fixed
+
+- A message to a brain session while Wisp shut down could empty what the session had waiting, so the work was
+  lost over the restart.
+
 ## [0.1.0] - 2026-12-22
 
 The first release of Wisp, a self-hosted personal assistant: one persona that its operator talks to in the web console,

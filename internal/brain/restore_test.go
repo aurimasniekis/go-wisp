@@ -2,10 +2,12 @@ package brain
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -185,6 +187,141 @@ func TestRestoreStuckTurn(t *testing.T) {
 	}
 	if s := r2.session(t, "th-3"); s.Interrupted || len(s.Pending) != 0 {
 		t.Errorf("after its turn: %+v", s)
+	}
+}
+
+// TestMessageWhileClosing: messages that arrive while Close runs are saved
+// with what already waited, and each is given once after the restart, to a
+// session whose turn was cut as to an idle one.
+func TestMessageWhileClosing(t *testing.T) {
+	st := &memStore{m: map[string]SessionView{}}
+	r := newRig(t, Config{Store: st, KeepWarm: true})
+	r.on("idle job", func(_ *testing.T, n int, _ string, call func(string, string, map[string]any) string) {
+		call("brain", "wake_at", map[string]any{"in_minutes": 60, "note": "later"})
+	})
+	r.task(t, front.Task{New: true, Thread: "th-idle", Text: "idle job"})
+	started := make(chan struct{})
+	r.eng.block = func(ctx context.Context, thread string) {
+		if thread == "th-cut" {
+			close(started)
+			<-ctx.Done()
+		}
+	}
+	if err := r.sup.Task(front.Task{New: true, Thread: "th-cut", Text: "slow job"}); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	if err := r.sup.Task(front.Task{Thread: "th-cut", Text: "sent before closing"}); err != nil {
+		t.Fatal(err)
+	}
+	// Close closes the idle conversation after it has cancelled the turns and
+	// before it saves: the moment the messages arrive.
+	r.eng.onClose = func(thread string) {
+		if thread != "th-idle" {
+			return
+		}
+		r.quiet(t) // the cut turn has wound down
+		for _, tk := range []front.Task{{Thread: "th-cut", Text: "sent to the cut session"}, {Thread: "th-idle", Text: "sent to the idle session"}} {
+			if err := r.sup.Task(tk); err != nil {
+				t.Error(err)
+			}
+		}
+		if err := r.sup.Wake(Wake{Thread: "th-cut", Text: "delivered by the API"}); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := r.sup.Close(); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{
+		"th-cut":  {"slow job", "sent before closing", "sent to the cut session", "delivered by the API"},
+		"th-idle": {"sent to the idle session"},
+	}
+	for thread, texts := range want {
+		var saved []string
+		for _, w := range st.get(thread).Pending {
+			saved = append(saved, w.Text)
+		}
+		if !slices.Equal(saved, texts) {
+			t.Errorf("%s saved %q, want %q", thread, saved, texts)
+		}
+	}
+
+	r2 := newRig(t, Config{Store: st})
+	r2.on("job", func(_ *testing.T, _ int, _ string, call func(string, string, map[string]any) string) {
+		call("brain", "note", map[string]any{"kind": "tell", "text": "Done."}) // else the session is rescued
+	})
+	r2.quiet(t)
+	r2.advance(t, retrySpacing) // the second session's turn may be spaced out
+	r2.eng.mu.Lock()
+	defer r2.eng.mu.Unlock()
+	for thread, texts := range want {
+		turns := r2.eng.turns[thread]
+		if len(turns) != 1 {
+			t.Errorf("%s: %d turns after the restart, want 1: %q", thread, len(turns), turns)
+			continue
+		}
+		// Only the wakes: a session's purpose is its first task's text.
+		_, wakes, _ := strings.Cut(turns[0], "<wakes>")
+		for _, text := range texts {
+			if n := strings.Count(wakes, ">"+text); n != 1 {
+				t.Errorf("%s: %q given %d times: %s", thread, text, n, turns[0])
+			}
+		}
+	}
+}
+
+// hookStore runs onSave before each save.
+type hookStore struct {
+	memStore
+	onSave atomic.Pointer[func()]
+}
+
+func (h *hookStore) Save(ctx context.Context, vs []SessionView) error {
+	if f := h.onSave.Load(); f != nil {
+		(*f)()
+	}
+	return h.memStore.Save(ctx, vs)
+}
+
+// TestMessageAfterLastSave: once Close has taken what it saves last, a task
+// or wake is refused, so its sender knows it was not taken.
+func TestMessageAfterLastSave(t *testing.T) {
+	st := &hookStore{memStore: memStore{m: map[string]SessionView{}}}
+	r := newRig(t, Config{Store: st})
+	r.task(t, front.Task{New: true, Thread: "th-1", Text: "job"})
+	send := func(when string) {
+		for name, err := range map[string]error{
+			"task":         r.sup.Task(front.Task{Thread: "th-1", Text: "late"}),
+			"new task":     r.sup.Task(front.Task{New: true, Thread: "th-new-" + when, Text: "late"}),
+			"thread wake":  r.sup.Wake(Wake{Thread: "th-1", Text: "late"}),
+			"subject wake": r.sup.Wake(Wake{Subject: "evt.late", Text: "late"}),
+		} {
+			if !errors.Is(err, ErrClosing) {
+				t.Errorf("%s %s the last save: %v, want ErrClosing", name, when, err)
+			}
+		}
+	}
+	during := false
+	hook := func() {
+		r.sup.mu.Lock()
+		last := r.sup.sealed
+		r.sup.mu.Unlock()
+		if last {
+			during = true
+			send("during")
+		}
+	}
+	st.onSave.Store(&hook) // the saver is already running
+	if err := r.sup.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !during {
+		t.Fatal("no last save")
+	}
+	send("after")
+	if got := r.sup.Sessions(); len(got) != 1 || len(got[0].Pending) != 0 {
+		t.Errorf("sessions after the refusals: %+v", got)
 	}
 }
 
