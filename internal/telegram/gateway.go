@@ -59,6 +59,22 @@ var (
 	ErrNotResolved  = errors.New("telegram: the operator's Telegram account is not known")
 )
 
+// errMaybeSent marks a failed delivery of which something may have gone out.
+var errMaybeSent = errors.New("telegram: part of it may have been sent")
+
+// NotSent says that a delivery that failed with err sent nothing: the
+// gateway gave up before TDLib was asked, or TDLib refused it. Any other error
+// may have come after the message was queued.
+func NotSent(err error) bool {
+	if errors.Is(err, errMaybeSent) {
+		return false
+	}
+	// 500 is also TDLib dropping what was waiting as it closes.
+	var refused *td.Error
+	return errors.Is(err, ErrNotResolved) || errors.Is(err, ErrNoVoiceNotes) || errors.Is(err, td.ErrNotSent) ||
+		errors.As(err, &refused) && refused.Code != 500
+}
+
 // GatewayConfig configures a Gateway.
 type GatewayConfig struct {
 	Settings   Settings
@@ -618,6 +634,9 @@ func (g *Gateway) send(ctx context.Context, op persona.Operator, source, turn, t
 	for i, part := range parts {
 		id, err := g.cfg.Client.SendText(ctx, user, part)
 		if err != nil {
+			if i > 0 {
+				err = fmt.Errorf("%w: %w", errMaybeSent, err)
+			}
 			return err
 		}
 		g.queued(id, queued{op: op.ID, turn: turn, source: source, kind: "text"})
@@ -703,10 +722,12 @@ func (g *Gateway) sendFiles(ctx context.Context, op persona.Operator, turn, text
 	if len(files) == 1 && len([]rune(text)) <= maxCaption {
 		caption, text = text, ""
 	}
+	maybe := false // something of it may have gone out
 	if strings.TrimSpace(text) != "" {
 		if err := g.send(ctx, op, SourceChat, turn, text); err != nil {
 			return err
 		}
+		maybe = true
 	}
 	var errs []error
 	for _, f := range files {
@@ -718,9 +739,11 @@ func (g *Gateway) sendFiles(ctx context.Context, op persona.Operator, turn, text
 		photo := a.Kind == "photo" && a.MIME != "image/gif" && a.Size <= maxPhoto
 		id, err := g.cfg.Client.SendFile(ctx, user, path, photo, caption)
 		if err != nil {
+			maybe = maybe || !NotSent(err)
 			errs = append(errs, fmt.Errorf("telegram: send %s: %w", a.Name, err))
 			continue
 		}
+		maybe = true
 		kind := "document"
 		if photo {
 			kind = "photo"
@@ -728,6 +751,9 @@ func (g *Gateway) sendFiles(ctx context.Context, op persona.Operator, turn, text
 		g.emit(op.ID, turn, SourceChat, "telegram.message", map[string]any{"direction": "out", "kind": kind, "message": id,
 			"attachment": a.ID, "size": a.Size, "chars": len([]rune(caption))})
 		caption = ""
+	}
+	if maybe && len(errs) > 0 {
+		errs = append(errs, errMaybeSent)
 	}
 	return errors.Join(errs...)
 }
