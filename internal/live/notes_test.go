@@ -29,8 +29,6 @@ var noteRef = regexp.MustCompile(`<note id="(n\d+)"[^>]*>(News[^<]*)</note>`)
 // is told.
 type teller struct {
 	hold chan struct{}
-	// deaf answers though the turn's context has ended.
-	deaf bool
 	// telling gets a value as a turn about news starts; cut counts those
 	// that ended untold.
 	telling chan struct{}
@@ -52,12 +50,8 @@ func (s *teller) Turn(ctx context.Context, env string) (front.Answer, error) {
 	}
 	s.telling <- struct{}{}
 	if s.hold != nil {
-		done := ctx.Done()
-		if s.deaf {
-			done = nil
-		}
 		select {
-		case <-done:
+		case <-ctx.Done():
 			s.cut.Add(1)
 			return front.Answer{}, ctx.Err()
 		case <-s.hold:
@@ -223,7 +217,7 @@ func toldOnce(t *testing.T, db *store.DB, p *post, want ...string) {
 	waitFor(t, "the news", func() bool { return len(p.news()) >= len(want) })
 	time.Sleep(300 * time.Millisecond)
 	w.stop(t)
-	w = startNews(t, db, p, fronts, nil)
+	startNews(t, db, p, fronts, nil)
 	time.Sleep(300 * time.Millisecond)
 	if news := p.news(); !slices.Equal(news, want) {
 		t.Errorf("told %q, want %q", news, want)
