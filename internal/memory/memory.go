@@ -228,7 +228,8 @@ func (b *claudeBackend) Dream(ctx context.Context, in *dreamer.Input) (*dreamer.
 	opts := []headless.Option{headless.WithModel(b.model), headless.WithLogger(b.cfg.Log),
 		headless.WithEnv("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"), headless.WithSettingsJSON(map[string]any{"autoMemoryEnabled": false})}
 	opts = append(append(opts, claudeauth.Options(auth)...), b.cfg.Options...)
-	return dreamer.Headless(headless.New(), dreamer.WithHeadlessOptions(opts...)).Dream(ctx, in)
+	out, err := dreamer.Headless(headless.New(), dreamer.WithHeadlessOptions(opts...)).Dream(ctx, in)
+	return out, claudeauth.Explain(err, claudeauth.MissingHost)
 }
 
 // Dream runs one dream for the operator now. It returns ErrBusy when one is

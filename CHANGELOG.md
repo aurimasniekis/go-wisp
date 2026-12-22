@@ -13,8 +13,9 @@ generated from Conventional Commits by the release workflow.
   The target `wisp-base` leaves Claude Code out (docs/container.md).
 - Images without Claude Code for public distribution: the brain's image has the target `brain-base`
   (`make brain-image BRAIN_IMAGE_TARGET=brain-base`), `deploy/` has Dockerfiles that add the pinned Claude Code to
-  either image by digest, `make image-sources` archives the source of both images' packages, and the brain's image
-  carries their licence texts. Without Claude Code, `wisp serve` warns at start and a chat message is answered with an
+  either image by digest, `make image-sources` builds a source image for each (the source of its packages, all but a few
+  large permissively licensed ones, and of NTgCalls, FFmpeg and GLib), and the brain's image without Claude Code carries
+  its packages' licence texts. Without Claude Code, `wisp serve` warns at start and a chat message is answered with an
   error that says how to add it.
 - `wisp serve --trusted-proxies` (`WISP_TRUSTED_PROXIES`): CIDR ranges of the reverse proxies in front of the console.
   From these, the client's address is read from `X-Forwarded-For`, so sign-in throttling, sessions, API tokens and

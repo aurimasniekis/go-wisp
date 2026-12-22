@@ -2,9 +2,11 @@
 # every tool and no permission prompts; the supervisor, the router and the
 # brain's tools stay in the wisp process. Build it with `make brain-image`.
 #
-#   brain-base     the image without Claude Code (--target brain-base)
-#   brain-sources  the source of its packages (--target brain-sources, make image-sources)
-#   brain          the image: brain-base and Claude Code
+#   brain-base     the image without Claude Code, with its packages' licence texts (--target brain-base), to publish
+#   brain-sources  the source of its packages, an image of its own (--target brain-sources, make image-sources)
+#   brain          the image for local use: brain-base without the licence texts, and with Claude Code
+#
+# Only brain-base and brain-sources fetch the sources, so only they need Alpine's source servers.
 #
 # Claude Code is pinned by version and SHA-256 (docs/dev/conventions.md, "Container images"); a mismatch fails the build.
 ARG CLAUDE_CODE_VERSION=2.1.352
@@ -32,14 +34,19 @@ FROM docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5
 RUN apk add --no-cache abuild git libarchive-tools spdx-licenses-text
 COPY --from=brain-packages /lib/apk/db/installed /tmp/installed
 COPY --chmod=0755 sources/alpine.sh /usr/local/bin/alpine-sources
-RUN alpine-sources /tmp/installed /out /licences
+COPY sources/skip.tsv /tmp/skip.tsv
+RUN alpine-sources /tmp/installed /out /licences /tmp/skip.tsv
 
 FROM scratch AS brain-sources
+ARG VERSION=dev
+LABEL org.opencontainers.image.title="wisp brain sources" \
+      org.opencontainers.image.description="Source of the packages in the brain's image of the same version" \
+      org.opencontainers.image.source="https://github.com/aurimasniekis/go-wisp" \
+      org.opencontainers.image.version="${VERSION}"
 COPY --from=brain-fetch /out/ /
 
-# ---- Without Claude Code ----
-FROM brain-packages AS brain-base
-COPY --from=brain-fetch /licences/ /usr/share/licenses/
+# ---- What brain-base and brain share ----
+FROM brain-packages AS brain-runtime
 LABEL org.opencontainers.image.source="https://github.com/aurimasniekis/go-wisp"
 USER brain
 WORKDIR /work
@@ -48,7 +55,11 @@ ENV PATH=/home/brain/.local/bin:$PATH \
     USE_BUILTIN_RIPGREP=0 \
     IS_SANDBOX=1
 
+# ---- Without Claude Code ----
+FROM brain-runtime AS brain-base
+COPY --from=brain-fetch /licences/ /usr/share/licenses/
+
 # ---- With Claude Code ----
-FROM brain-base AS brain
+FROM brain-runtime AS brain
 COPY --from=claude --chmod=0755 /claude /usr/local/bin/claude
 RUN claude --version

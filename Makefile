@@ -189,14 +189,15 @@ BRAIN_IMAGE_TARGET ?= brain
 brain-image:
 	docker build -f docker/brain.Dockerfile --target $(BRAIN_IMAGE_TARGET) -t $(BRAIN_IMAGE) docker
 
-# The source of the packages in both images, to publish beside them (docs/container.md). Run it on the builder that
-# built the images, right after them: the cached package layers are then the ones shipped.
-SOURCES_DIR ?= dist/sources
+# The source images of both images, to publish with them (docs/container.md): `make image` and `make brain-image` first,
+# on the same builder. It fails unless each lists exactly the packages of its image (IMAGE, BRAIN_IMAGE).
+SOURCE_IMAGE ?= $(IMAGE)-source
+BRAIN_SOURCE_IMAGE ?= $(BRAIN_IMAGE)-source
 image-sources:
-	@mkdir -p $(SOURCES_DIR)
-	docker build --platform linux/amd64 --target wisp-sources -o type=tar,dest=$(SOURCES_DIR)/wisp-sources.tar .
-	docker build --platform linux/amd64 -f docker/brain.Dockerfile --target brain-sources \
-		-o type=tar,dest=$(SOURCES_DIR)/wisp-brain-sources.tar docker
+	docker build --platform linux/amd64 --target wisp-sources --build-arg VERSION=$(VERSION) -t $(SOURCE_IMAGE) .
+	docker build --platform linux/amd64 -f docker/brain.Dockerfile --target brain-sources --build-arg VERSION=$(VERSION) \
+		-t $(BRAIN_SOURCE_IMAGE) docker
+	scripts/check-image-sources.sh $(IMAGE) $(SOURCE_IMAGE) $(BRAIN_IMAGE) $(BRAIN_SOURCE_IMAGE)
 
 # Local snapshot of the release archives in dist/ (never published). CI releases only from pushed v* tags.
 # The binaries embed the web UI, which GoReleaser builds first (make ui), so this needs Node and pnpm.

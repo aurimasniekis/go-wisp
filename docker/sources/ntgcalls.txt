@@ -1,0 +1,16 @@
+Source of NTgCalls, the shared library in wisp's image (LGPL-3.0), and of the two LGPL-2.1-or-later libraries it
+statically links, FFmpeg and GLib. The versions are those NTgCalls names in its version.properties and
+THIRD_PARTY_NOTICES.md; the image build checks them.
+
+ntgcalls-3.0.7.tar.gz         https://github.com/pytgcalls/ntgcalls, tag v3.0.7 (6cbf3c5404e00f72dcefb85c6b8fb856f7078557)
+ffmpeg-9.0.2.tar.xz           https://ffmpeg.org/releases/
+glib-2.90.1.tar.xz            https://download.gnome.org/sources/glib/2.90/
+build-ffmpeg.tar.gz           https://github.com/pytgcalls/ffmpeg at a5c91a77da6ee26c508a2ffc3e50c6f36f81e90e
+build-glib.tar.gz             https://github.com/pytgcalls/glib at d12e38f484b44f1e3427fdbe62ded50ab14ecd98 (tag v2.90.1)
+build-toolkit.tar.gz          https://github.com/pytgcalls/build-toolkit at f0ad2519c1df29cc0940dedf208441051239db0c
+
+NTgCalls names the versions of FFmpeg and GLib, but not the commits of the build scripts it used. Those above are the
+last ones before the 3.0.7 library was built. pytgcalls/ffmpeg moved its v9.0.2 tag afterwards, to a build with more
+codecs, so the tag is not the one to use. The build scripts load build-toolkit from its master branch.
+
+To replace the library, build NTgCalls from these sources and put libntgcalls.so in WISP_LIB_DIR.

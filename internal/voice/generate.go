@@ -280,7 +280,7 @@ func ClaudeWriter(model string, maxUSD float64, auth func() (settings.Auth, erro
 			cost = res.TotalCostUSD
 		}
 		if err != nil {
-			return "", cost, err
+			return "", cost, claudeauth.Explain(err, claudeauth.MissingHost)
 		}
 		return res.Result, cost, nil
 	}

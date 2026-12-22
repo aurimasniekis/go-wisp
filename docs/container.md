@@ -46,21 +46,42 @@ Then run `wisp:claude` where this page says `wisp:latest`, and set the setup's `
 
 ## Source and licences
 
-Both images hold GPL and LGPL software, among others. Their licence texts are in the images: in the brain's, under
-`/usr/share/licenses`, with the list of packages and versions in `PACKAGES.tsv`.
+Both images hold GPL and LGPL software, among others. Their licence texts are in the images: in the published brain
+image, under `/usr/share/licenses`, with the list of packages and versions in `PACKAGES.tsv`. (The local `brain` target
+leaves those texts out, so that it builds without Alpine's source servers.)
 
-Whoever publishes the images publishes the source of their packages with them:
+The source of each image is published as an image too: in the same registry repository, tagged `<version>-source`, and
+kept as long as the image. Whoever publishes the images publishes those with them:
 
 ```sh
-make image IMAGE_TARGET=wisp-base
-make brain-image BRAIN_IMAGE_TARGET=brain-base
-make image-sources   # dist/sources/wisp-sources.tar and wisp-brain-sources.tar
+make image IMAGE_TARGET=wisp-base IMAGE=<image>:<version>
+make brain-image BRAIN_IMAGE_TARGET=brain-base BRAIN_IMAGE=<brain-image>:<version>
+make image-sources IMAGE=<image>:<version> BRAIN_IMAGE=<brain-image>:<version>
 ```
 
-Run the three one after another on one builder: `image-sources` then lists the packages from the same cached layers that
-the images hold. Each archive has `PACKAGES.tsv` and, for every package, Debian's source package (`debian/`) or Alpine's
-build files and the upstream archives they name (`<package>-<version>/`). Together they are about 1 GB. The NTgCalls,
-TDLib and herdr-core binaries are not distribution packages and are not in them; [NOTICE](../NOTICE) names their sources.
+The last one builds `<image>:<version>-source` (target `wisp-sources`) and `<brain-image>:<version>-source` (target
+`brain-sources`), to push as they are. Run the three one after another on one builder: the source images then list the
+packages from the same cached layers that the images hold, and `image-sources` fails when a list differs from what is
+installed in its image.
+
+A source image holds only files. To read them:
+
+```sh
+id=$(docker create <image>:<version>-source none)
+docker cp "$id:/" ./sources && docker rm "$id"
+```
+
+- `PACKAGES.tsv` lists the image's packages with their versions.
+- `debian/` (wisp) has Debian's source packages; `<package>-<version>/` (the brain's) has Alpine's build files and the
+  upstream archives they name.
+- `SKIPPED.tsv` names the source packages left out, with the reason: `golang-1.24`, `llvm-toolchain-19`, `openssl` and
+  `rustc` from Debian, and `openssl` from Alpine. They are large and under permissive licences that ask for no source
+  (`docker/sources/skip.tsv`). The source of everything else is in.
+- `ntgcalls/` (wisp) has the source of NTgCalls and of the FFmpeg and GLib it statically links, with their build scripts;
+  its `README` names each one.
+
+The TDLib and herdr-core binaries and the other libraries in NTgCalls are permissively licensed, and their source is not
+in the source images; [NOTICE](../NOTICE) names where each comes from.
 
 ## Running it
 

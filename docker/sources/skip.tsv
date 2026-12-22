@@ -1,0 +1,8 @@
+# Source packages whose source is left out of the source images (docs/container.md, "Source and licences"): large, and
+# under permissive licences that ask for no source. Columns, tab separated: distribution, source package, reason.
+# Nothing else is left out. Before adding a line, check that no binary package built from it holds copyleft code.
+debian	golang-1.24	BSD-3-Clause: the Go standard library linked into other packages
+debian	llvm-toolchain-19	Apache-2.0 with LLVM exception, MIT, NCSA: libc++, libc++abi and libunwind
+debian	openssl	Apache-2.0: libssl and its legacy provider
+debian	rustc	MIT or Apache-2.0: the Rust standard library linked into other packages
+alpine	openssl	Apache-2.0: libcrypto and libssl

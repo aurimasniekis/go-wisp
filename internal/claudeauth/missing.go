@@ -7,17 +7,18 @@ import (
 	"github.com/aurimasniekis/go-x/claude/headless"
 )
 
-// What to tell the operator where there is no claude: wisp's public images
-// leave Claude Code out.
+// What to tell the operator where claude does not start: wisp's public images
+// leave Claude Code out. An exit status of 127 reads the same as a missing
+// executable, so the text names both.
 const (
-	MissingHost = "Claude Code is not installed: there is no claude executable on wisp's PATH. " +
+	MissingHost = "Claude Code is not installed or can't run: wisp found no working claude executable on its PATH. " +
 		"wisp's public image leaves it out: build one that adds it with deploy/wisp.Dockerfile (docs/container.md)"
-	MissingBrain = "Claude Code is not in the brain's image: build one that adds it with deploy/brain.Dockerfile " +
+	MissingBrain = "Claude Code is not installed or can't run in the brain's image: build one that adds it with deploy/brain.Dockerfile " +
 		"(docs/container.md) and set the setup's brain.image to it"
 )
 
 // Explain puts fix, MissingHost or MissingBrain, before an error that says
-// claude was not found; it returns any other error as it is.
+// claude was not found or exited with status 127; it returns any other error as it is.
 func Explain(err error, fix string) error {
 	if errors.Is(err, headless.ErrNotFound) {
 		return fmt.Errorf("%s: %w", fix, err)

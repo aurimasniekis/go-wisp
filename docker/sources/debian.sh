@@ -1,9 +1,9 @@
 #!/bin/sh
 # Downloads the source of every Debian package in an image (docs/container.md).
-# Usage: debian.sh <dpkg status file> <source directory>
+# Usage: debian.sh <dpkg status file> <source directory> <skip list>
 # Runs in the image's Debian base. A version the mirror no longer has comes from the snapshot the base was made from.
 set -eu
-status=$1 out=$2
+status=$1 out=$2 skip=$3
 
 mkdir -p /tmp/db "$out/debian"
 cp "$status" /tmp/db/status
@@ -34,7 +34,13 @@ cp /tmp/all.sources /etc/apt/sources.list.d/sources.sources
 apt-get update
 
 cd "$out/debian"
+printf 'source package\tversion\treason\n' >"$out/SKIPPED.tsv"
 while IFS='=' read -r source version; do
+  reason=$(awk -F'\t' -v s="$source" '$1=="debian" && $2==s {print $3}' "$skip")
+  if [ -n "$reason" ]; then
+    printf '%s\t%s\t%s\n' "$source" "$version" "$reason" >>"$out/SKIPPED.tsv"
+    continue
+  fi
   apt-get source --download-only --only-source "$source=$version"
   [ -f "${source}_${version#*:}.dsc" ] || { echo "no source for $source $version" >&2; exit 1; }
 done </tmp/sources

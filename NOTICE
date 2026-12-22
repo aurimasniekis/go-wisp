@@ -18,19 +18,21 @@ The container image (Dockerfile) also bundles the software below, unmodified. It
   statically links WebRTC, OpenH264, and FFmpeg and GLib (both LGPL-2.1-or-later), among others: ntgcalls/, whose
   THIRD_PARTY_NOTICES.md names each component's source and carries a notice about H.264 and HEVC patents. Source:
   https://github.com/pytgcalls/ntgcalls. The GPL-3.0 text, on which LGPL-3.0 builds, is in the image at
-  /usr/share/common-licenses/GPL-3.
+  /usr/share/common-licenses/GPL-3. The source of NTgCalls, FFmpeg and GLib in the versions it uses, with their build
+  scripts, is in the image's source image (ntgcalls/ there).
 - herdr-core (Apache-2.0) and what it includes: herdr-core/.
 - Debian packages, among them the Docker client (Apache-2.0), git (GPL-2.0), bash (GPL-3.0-or-later), curl, OpenSSL,
-  libc++, libunwind and tini, each under its own licences: /usr/share/doc/<package>/copyright. The source of the exact
-  versions in the image is wisp-sources.tar, built by the same Dockerfile (make image-sources) to be published with the
-  image; docs/container.md, "Source and licences".
+  libc++, libunwind and tini, each under its own licences: /usr/share/doc/<package>/copyright. Their source in the
+  exact versions in the image, except that of a few large permissively licensed packages (docker/sources/skip.tsv), is
+  published as an image in the same registry repository, tagged <version>-source and kept as long as the image. The same
+  Dockerfile builds it (make image-sources); docs/container.md, "Source and licences".
 
 The brain's image (docker/brain.Dockerfile, make brain-image) bundles Alpine Linux packages, among them musl (MIT),
 BusyBox (GPL-2.0-only), bash (GPL-3.0-or-later), git (GPL-2.0-only), curl (curl), jq (MIT), ripgrep (MIT or Unlicense),
 CA certificates (MPL-2.0 and MIT), and GCC's libgcc and libstdc++ (GPL-2.0-or-later and LGPL-2.1-or-later). In the
-image, /usr/share/licenses has each one's licence and copyright files from its source and the standard licence texts, and
-PACKAGES.tsv there lists the exact versions. Their source is wisp-brain-sources.tar (make image-sources), to be
-published with the image.
+published image, /usr/share/licenses has each one's licence and copyright files from its source and the standard licence
+texts, and PACKAGES.tsv there lists the exact versions. Their source, except OpenSSL's (Apache-2.0), is published in the
+same way, as that image's <version>-source (make image-sources).
 
 Claude Code is in no public image. It is © Anthropic PBC, all rights reserved, and not open source: use is subject to
 Anthropic's Commercial Terms of Service, https://www.anthropic.com/legal/commercial-terms. The local build targets wisp
