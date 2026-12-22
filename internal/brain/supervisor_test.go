@@ -38,6 +38,8 @@ type fakeEngine struct {
 	answers map[string]string
 	// errs fails the next brain turns, with no tools called.
 	errs int
+	// failAfter fails the running turn once its script has run.
+	failAfter bool
 	// startErrs fails the next starts, every one when negative.
 	startErrs int
 	// failStart, when set, says which other starts fail.
@@ -147,6 +149,13 @@ func (c *fakeConv) Turn(ctx context.Context, text string) (TurnResult, error) {
 	c.f.mu.Lock()
 	block := c.f.block
 	c.f.mu.Unlock()
+	c.f.mu.Lock()
+	failAfter := c.f.failAfter
+	c.f.failAfter = false
+	c.f.mu.Unlock()
+	if failAfter {
+		return res, errors.New("API overloaded")
+	}
 	if block != nil {
 		block(ctx, c.spec.Thread)
 		if ctx.Err() != nil {

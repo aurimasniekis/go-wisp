@@ -148,17 +148,25 @@ export function ChatDock() {
   }, [state.open])
   const files = useAttachments(operator, state.source)
   const drop = useDrop(files.add, !!operator)
+  // What to send, and to which chat, is passed with the click: mutationFn is replaced only in an effect, after the send
+  // button shows, and a send that waits for the network takes the newest one, whatever is picked by then.
   const send = useMutation({
-    mutationFn: async (t: string) =>
-      unwrap(await api.POST('/chat/{operator}/messages', { params: { path: { operator: operator! } }, body: { text: t, source: state.source, files: files.ids.length ? files.ids : undefined } })),
-    onSuccess: () => {
-      setText('')
-      files.clear()
+    mutationFn: async (m: { operator: string; source: Source; text: string; files: string[] }) =>
+      unwrap(await api.POST('/chat/{operator}/messages', { params: { path: { operator: m.operator } }, body: { text: m.text, source: m.source, files: m.files.length ? m.files : undefined } })),
+    onSuccess: (_, m) => {
+      if (isShown(m)) {
+        setText('')
+        files.clear()
+      } else {
+        // Another chat by now: its files and whatever was typed for it stay.
+        setText((t) => (t.trim() === m.text ? '' : t))
+      }
     },
   })
+  const isShown = (m: { operator: string; source: Source }) => m.operator === operator && m.source === state.source
   const waiting = msgs.length > 0 && msgs[msgs.length - 1].from === 'operator'
   const canSend = !!operator && (!!text.trim() || files.ids.length > 0) && !files.uploading && !send.isPending
-  const submit = () => canSend && send.mutate(text.trim())
+  const submit = () => canSend && send.mutate({ operator, source: state.source, text: text.trim(), files: files.ids })
   const resize = useResize(state, setState)
   const set = (patch: Partial<DockState>) => setState({ ...state, ...patch })
 
@@ -250,7 +258,7 @@ export function ChatDock() {
         <div ref={end} />
       </Box>
       <Box className={classes.composer}>
-        <ErrorAlert error={send.error} />
+        <ErrorAlert error={send.variables && isShown(send.variables) ? send.error : null} />
         <PendingChips items={files.items} onRemove={files.remove} />
         <Group gap={4} align="flex-end" wrap="nowrap">
           <AttachButton onFiles={files.add} disabled={!operator} />
