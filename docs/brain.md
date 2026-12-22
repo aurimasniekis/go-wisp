@@ -71,12 +71,17 @@ A session is one headless Claude Code conversation (go-x `claude/headless`) with
   can't be left open by mistake.
 
 **A start that fails** (Docker refuses, the process dies at once) is a failed turn: the session keeps what it
-holds, is rescued once, and then the operator is told the job stopped (below). The next wake starts it again,
-and gets the wakes no model saw (the last 20; none that the operator was already told did not get done).
+holds. When the operator is waiting for an answer, it is rescued once, and then they are told the job stopped
+(below); otherwise nobody is told. The next wake starts it again, and gets the wakes no model saw (the last 20;
+not the operator's own messages once they were told the job stopped). A routine run that never ran a turn ends
+instead (`brain.problem`, `brain.end` with outcome `failed`), and its wake is dropped.
 
-**A lost container.** When a start fails and the brain's container is gone (removed, or stopped), wisp starts a
-new one, once per lost container, and the start runs there. A conversation that did not survive it (no volume:
-`wisp chat`, the playground) is begun afresh.
+**A lost container.** When a start fails and the brain's container is gone (removed, or stopped and still stopped
+2 s later, so a restarting one is kept), wisp starts a new one, once per lost container, and the start runs there.
+
+**A lost conversation** (no volume: `wisp chat`, the playground) is begun afresh: the turn says that the earlier
+one is gone and to check what was done before repeating it, carries the memory block again, and a
+`brain.problem` is recorded.
 
 ### Stored state
 

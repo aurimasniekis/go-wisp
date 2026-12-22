@@ -32,12 +32,12 @@ type containerEngine struct {
 // replaceTimeout bounds starting a container that replaces a lost one.
 const replaceTimeout = time.Minute
 
-func newContainerEngine(ctx context.Context, run func(context.Context) (*hostexec.Host, error), engine func(*hostexec.Host) brain.Engine) (*containerEngine, error) {
+func newContainerEngine(ctx context.Context, log *slog.Logger, run func(context.Context) (*hostexec.Host, error), engine func(*hostexec.Host) brain.Engine) (*containerEngine, error) {
 	host, err := run(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return &containerEngine{run: run, engine: engine, log: slog.New(slog.DiscardHandler), host: host, eng: engine(host)}, nil
+	return &containerEngine{run: run, engine: engine, log: log, host: host, eng: engine(host)}, nil
 }
 
 // Start starts a session in the container. When that fails because the
@@ -96,13 +96,33 @@ func (e *containerEngine) Close() error {
 	return e.host.Close()
 }
 
+// restartWait is how long a stopped container has to run again, as one that
+// is being restarted does, before it counts as gone.
+var restartWait = 2 * time.Second // a variable for the tests
+
 // containerGone reports whether h's container no longer exists or has
-// stopped. When Docker can't say, it is not gone.
+// stopped and stays stopped. When Docker can't say, it is not gone.
 func containerGone(ctx context.Context, h *hostexec.Host) bool {
 	id := strings.TrimPrefix(h.String(), "docker:")
+	removed, stopped := inspectContainer(ctx, id)
+	if !stopped {
+		return removed
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(restartWait):
+	}
+	removed, stopped = inspectContainer(ctx, id)
+	return removed || stopped
+}
+
+// inspectContainer reports whether Docker says the container id does not
+// exist, or is not running.
+func inspectContainer(ctx context.Context, id string) (removed, stopped bool) {
 	out, err := exec.CommandContext(ctx, "docker", "container", "inspect", "--format", "{{.State.Running}}", id).Output() //nolint:gosec // fixed program; the id docker gave, no shell
 	if ee, ok := errors.AsType[*exec.ExitError](err); ok {
-		return strings.Contains(strings.ToLower(string(ee.Stderr)), "no such container")
+		return strings.Contains(strings.ToLower(string(ee.Stderr)), "no such container"), false
 	}
-	return err == nil && strings.TrimSpace(string(out)) == "false"
+	return false, err == nil && strings.TrimSpace(string(out)) == "false"
 }

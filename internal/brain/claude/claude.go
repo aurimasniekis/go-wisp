@@ -131,7 +131,11 @@ func (e *Engine) Start(ctx context.Context, spec brain.StartSpec) (brain.Convers
 		if spec.Resume != "" && resumeLost(err) {
 			e.cfg.Log.Warn("claude: the conversation to resume is gone, starting a new one", "thread", spec.Thread, "err", err)
 			spec.Resume = ""
-			return e.Start(ctx, spec)
+			conv, err := e.Start(ctx, spec)
+			if c, ok := conv.(*Conv); ok {
+				c.afresh = true
+			}
+			return conv, err
 		}
 		return nil, fmt.Errorf("claude: start: %w", err)
 	}
@@ -217,7 +221,11 @@ func safe(s string) string {
 type Conv struct {
 	s       *headless.Session
 	bridges []*mcpbridge.Bridge
+	afresh  bool
 }
+
+// Afresh implements brain.Afresher.
+func (c *Conv) Afresh() bool { return c.afresh }
 
 // Turn sends text and reads up to the turn's result.
 func (c *Conv) Turn(ctx context.Context, text string) (brain.TurnResult, error) {

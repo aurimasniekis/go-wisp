@@ -37,6 +37,12 @@ type Conversation interface {
 	Close() error
 }
 
+// Afresher is a Conversation that can say it was begun afresh: the one it was
+// to resume (StartSpec.Resume) is gone.
+type Afresher interface {
+	Afresh() bool
+}
+
 // ToolCall is one tool use in a turn.
 type ToolCall struct {
 	ID      string          `json:"id"`

@@ -187,11 +187,7 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	start := o.StartBrain
 	if start == nil {
 		start = func(ctx context.Context, d setup.Data, lookup Lookup) (brain.Engine, func() error, error) {
-			eng, stop, err := startContainer(ctx, d, lookup, o.SecretCheck, o.Volume)
-			if c, ok := eng.(*containerEngine); ok && o.Log != nil {
-				c.log = o.Log
-			}
-			return eng, stop, err
+			return startContainer(ctx, d, lookup, o.SecretCheck, o.Volume, o.Log)
 		}
 	}
 	eng, stop, err := start(ctx, d, o.Lookup)
@@ -504,11 +500,15 @@ func HostAuth(lookup Lookup, check SecretCheck, bare bool) func() (settings.Auth
 // function that removes the container. Everything the servers need is
 // resolved before the container starts.
 func StartContainer(ctx context.Context, d setup.Data, lookup Lookup, check SecretCheck) (brain.Engine, func() error, error) {
-	return startContainer(ctx, d, lookup, check, "")
+	return startContainer(ctx, d, lookup, check, "", nil)
 }
 
-// startContainer is StartContainer with /work on volume when it is set.
-func startContainer(ctx context.Context, d setup.Data, lookup Lookup, check SecretCheck, volume string) (brain.Engine, func() error, error) {
+// startContainer is StartContainer with /work on volume when it is set; log
+// (nil: none) gets the engine's warnings.
+func startContainer(ctx context.Context, d setup.Data, lookup Lookup, check SecretCheck, volume string, log *slog.Logger) (brain.Engine, func() error, error) {
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
 	st := d.Brain
 	if st.Image == "" {
 		return nil, nil, errors.New("the setup's brain section has no image (make brain-image builds one)")
@@ -525,10 +525,10 @@ func startContainer(ctx context.Context, d setup.Data, lookup Lookup, check Secr
 	if volume != "" {
 		opts = append(opts, hostexec.WithVolume(volume+":/work"))
 	}
-	eng, err := newContainerEngine(ctx, func(ctx context.Context) (*hostexec.Host, error) {
+	eng, err := newContainerEngine(ctx, log, func(ctx context.Context) (*hostexec.Host, error) {
 		return hostexec.StartContainer(ctx, hostexec.EngineDocker, st.Image, opts...)
 	}, func(host *hostexec.Host) brain.Engine {
-		return brainclaude.New(brainclaude.Config{Host: host, WorkRoot: "/work", Auth: auth, Profile: servers, MaxTurns: st.MaxTurns})
+		return brainclaude.New(brainclaude.Config{Host: host, WorkRoot: "/work", Auth: auth, Profile: servers, MaxTurns: st.MaxTurns, Log: log})
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("brain container: %w", err)

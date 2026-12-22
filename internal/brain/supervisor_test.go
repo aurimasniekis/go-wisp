@@ -38,6 +38,8 @@ type fakeEngine struct {
 	errs int
 	// startErrs fails the next starts, every one when negative.
 	startErrs int
+	// failStart, when set, says which other starts fail.
+	failStart func() bool
 	// onStart runs during the n-th start.
 	onStart func(n int)
 }
@@ -49,8 +51,9 @@ func (f *fakeEngine) Start(ctx context.Context, spec StartSpec) (Conversation, e
 	if f.startErrs > 0 {
 		f.startErrs--
 	}
-	n, hook := len(f.starts), f.onStart
+	n, hook, failStart := len(f.starts), f.onStart, f.failStart
 	f.mu.Unlock()
+	fail = fail || failStart != nil && failStart()
 	if hook != nil {
 		hook(n)
 	}

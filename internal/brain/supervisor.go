@@ -854,7 +854,9 @@ func (s *Supervisor) run(ss *session) {
 		ss.state = StateActive
 		for _, w := range wakes {
 			if w.Origin == OriginFront {
-				ss.answered = s.now()
+				// Owed again: a note of the turn before may have cleared
+				// it while this message waited.
+				ss.answered, ss.owed = s.now(), true
 			}
 		}
 		if q := ss.question; q != nil {
@@ -868,7 +870,6 @@ func (s *Supervisor) run(ss *session) {
 		}
 		text := s.envelope(ss, wakes)
 		s.mu.Unlock()
-		text = s.withMemory(ss, text)
 		s.turn(ss, wakes, text)
 		s.mu.Lock()
 		reason := ss.rescue
@@ -923,7 +924,22 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 		conv = c
 		s.mu.Lock()
 		ss.conv = conv
+		if a, ok := c.(Afresher); ok && a.Afresh() {
+			s.emit(ss, "brain.problem", map[string]any{"error": "the conversation to resume is gone, started a new one", "lost": resume})
+			ss.claudeID, resume = "", ""
+		}
+		fresh := ss.claudeID == ""
+		lost := fresh && ss.turns > 0
 		s.mu.Unlock()
+		if fresh {
+			ss.memRev = "" // a new conversation has not seen the memory block
+		}
+		text = s.withMemory(ss, text)
+		if lost {
+			text = lostConversation + text
+		}
+	} else {
+		text = s.withMemory(ss, text)
 	}
 	s.cfg.Sink.Emit(trace.Item{ID: turnID, TS: s.now(), Trace: s.cfg.Operator, Span: turnID, CausedBy: ids, Thread: ss.thread,
 		Actor: trace.Actor{Kind: trace.ActorBrain, Model: ss.model, Session: resume}, Type: "brain.turn",
@@ -990,6 +1006,10 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	}
 }
 
+// lostConversation goes before the envelope of a session that ran before and
+// has no conversation to resume.
+const lostConversation = "<notice>The earlier conversation of this session is gone. Check what was already done before you repeat it.</notice>\n"
+
 // flush hands the session's outbox to OnNote, outside the lock.
 func (s *Supervisor) flush(ss *session) {
 	s.mu.Lock()
@@ -1038,7 +1058,6 @@ const maxUnseen = 20
 // wake starts it again. The wakes are kept for that turn, as no model saw
 // them.
 func (s *Supervisor) startFailed(ss *session, wakes []Wake, caused []string, err error) {
-	ss.memRev = "" // the memory block went unread too
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ss.lastErr = err.Error()
@@ -1055,10 +1074,20 @@ func (s *Supervisor) startFailed(ss *session, wakes []Wake, caused []string, err
 	s.emit(ss, "brain.problem", map[string]any{"error": err.Error()}, caused...)
 	owed := ss.owed
 	s.needsRescue(ss, "failed: "+err.Error())
-	if owed && ss.rescue == "" {
+	if ss.rescue != "" {
+		return
+	}
+	if owed {
 		// The operator was told it didn't get done: a restart must not run
-		// it behind their back. They can ask again.
+		// their words behind their back. They can ask again.
+		ss.unseen = slices.DeleteFunc(ss.unseen, func(w Wake) bool { return w.Origin == OriginFront })
+	}
+	if ss.origin == OriginRoutine && ss.turns == 0 && len(ss.queue) == 0 {
+		// A routine run that never ran: it ends here, or every failed run
+		// would be kept and run at the next restart.
 		ss.unseen = nil
+		ss.finished, ss.summary, ss.outcome = true, "did not start", OutcomeFailed
+		s.endSession(ss)
 	}
 }
 
