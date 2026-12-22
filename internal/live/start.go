@@ -40,6 +40,7 @@ func (m *Manager) buildAll(d setup.Data) (failed map[string]error) {
 	}
 	done := make(chan struct{})
 	m.pass = done
+	before := time.Now()
 	m.failed, m.warned = map[string]string{}, map[string]time.Time{}
 	for _, o := range d.Operators {
 		if _, ok := m.runs[o.ID]; !ok {
@@ -78,7 +79,7 @@ func (m *Manager) buildAll(d setup.Data) (failed map[string]error) {
 		m.closeRun(r)
 	}
 	if len(late) > 0 {
-		go m.resume(m.ctx, late)
+		go m.resume(m.ctx, late, before)
 	}
 	return failed
 }
@@ -129,6 +130,7 @@ func (m *Manager) attempt(gen context.Context, operator string) (done bool) {
 	m.build.Lock()
 	var stale *run
 	var late bool
+	before := time.Now()
 	d, err := setup.Load(gen, m.cfg.DB)
 	if err == nil {
 		late, stale, err = m.startOne(gen, d, operator)
@@ -163,7 +165,7 @@ func (m *Manager) attempt(gen context.Context, operator string) (done bool) {
 		m.cfg.Started()
 	}
 	if late {
-		go m.resume(m.ctx, []string{operator})
+		go m.resume(m.ctx, []string{operator}, before)
 	}
 	return true
 }

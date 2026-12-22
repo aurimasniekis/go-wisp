@@ -183,6 +183,7 @@ func (m *Manager) Running() bool {
 // conversation tracker runs until ctx ends. A setup change made meanwhile
 // takes effect before it returns.
 func (m *Manager) Start(ctx context.Context) error {
+	before := time.Now()
 	d, failed, err := m.startFirst(ctx)
 	if err != nil {
 		return err
@@ -198,7 +199,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	}
 	// A change that came before there was a tracker waits for this.
 	m.rebuildIfChanged(ctx)
-	go m.resume(ctx, started)
+	go m.resume(ctx, started, before)
 	return errors.Join(errs...)
 }
 
