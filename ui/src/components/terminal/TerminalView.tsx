@@ -14,7 +14,7 @@ function useTerminal() {
   const box = useRef<HTMLDivElement>(null)
   const [term, setTerm] = useState<Terminal | null>(null)
   const [error, setError] = useState('')
-  // Keep the 200 columns inside the box: refit when the box or the terminal size changes.
+  // Keep the terminal's columns inside the box: refit when the box or the terminal size changes.
   useEffect(() => {
     if (!term || !box.current) return
     const el = box.current

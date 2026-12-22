@@ -135,7 +135,7 @@ type Task struct {
 	Text   string
 	// Said is what the operator wrote or said, word for word, when the task
 	// answers their message: Text is the Front's own words for it, which
-	// can lose a name ("ilunch" read as "lunch").
+	// can lose a name ("ybreakfast" read as "breakfast").
 	Said string
 }
 

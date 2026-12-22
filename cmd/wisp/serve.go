@@ -54,7 +54,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	uiDir := fs.String("ui-dir", "", "serve the web UI from this directory instead of the embedded build")
 	secretsDir := fs.String("secrets-dir", os.Getenv(EnvSecretsDir), "a folder of secret files, one per name (such as /run/secrets): ${NAME} reads the file NAME when no secret is stored ("+EnvSecretsDir+")")
 	withTerralink := fs.Bool("terralink", false, "serve the Terralink Link, for managing the configuration with Terraform")
-	withPlayground := fs.Bool("playground", true, "serve the playground, which runs operators' assistants on demand (real model calls)")
+	withPlayground := fs.Bool("playground", true, "serve a playground for every operator, started with wisp, to try the assistant with real model calls")
 	wf := workerFlags(fs)
 	libDir := libDirFlag(fs)
 	brainLimits := limitFlags(fs)
