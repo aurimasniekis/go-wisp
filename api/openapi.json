@@ -569,6 +569,14 @@
           "question": {
             "$ref": "#/components/schemas/BrainQuestion"
           },
+          "retries": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "retry_at": {
+            "format": "date-time",
+            "type": "string"
+          },
           "routine": {
             "type": "string"
           },

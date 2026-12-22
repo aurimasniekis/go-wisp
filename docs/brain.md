@@ -70,11 +70,27 @@ A session is one headless Claude Code conversation (go-x `claude/headless`) with
   drops them all. A turn that ends with nothing held and no question open also ends the session, so a job
   can't be left open by mistake.
 
-**A start that fails** (Docker refuses, the process dies at once) is a failed turn: the session keeps what it
-holds. When the operator is waiting for an answer, it is rescued once, and then they are told the job stopped
-(below); otherwise nobody is told. The next wake starts it again, and gets the wakes no model saw (the last 20;
-not the operator's own messages once they were told the job stopped). A routine run that never ran a turn ends
-instead (`brain.problem`, `brain.end` with outcome `failed`), and its wake is dropped.
+**A start that fails** (Docker refuses, the container is restarting, the process dies at once) is a failed
+turn: the session keeps what it holds. When the operator is waiting for an answer, it is rescued once, and then
+they are told the job stopped (below). The next turn gets the wakes no model saw (the last 20; not the
+operator's own messages once they were told the job stopped).
+
+**Retries.** Wakes that nobody is told about (a reminder, a worker's report, an expired question, an event, a
+routine run) are tried again 1, 5 and 15 minutes after the failure before. When the third retry fails too, the
+operator gets one note that says what was not done, and those wakes are dropped. A session that then has nothing
+to wait for (no subscription, watch, timer, worker, question or queued wake) ends with outcome `failed`; so a
+routine run ends, and the next one is on schedule. A session that still holds something keeps it, and a later
+wake gets its own retries.
+
+- A message on the thread (from the Front or the API) starts the session at once and stops its retries; if that
+  start fails too, they begin again. A session that ends is not retried.
+- Any other wake during a wait also starts the session, with the wakes kept so far. If that start fails, it
+  does not count, and the next retry stays when it was. A wake that joins late shares the retries that are left.
+- Retries of different sessions start at least 5 s apart, so sessions that failed together don't start all at
+  once.
+- The count and the time of the next retry are saved with the session, so they go on after a restart.
+
+**Reopened.** A finished or failed session that a message reopens loses its old summary and outcome.
 
 **A lost container.** When a start fails and the brain's container is gone (removed, or stopped and still stopped
 2 s later, so a restarting one is kept), wisp starts a new one, once per lost container, and the start runs there.
@@ -93,6 +109,8 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
 - Sessions come back `idle`, `waiting` or `done` as they were; the next wake resumes the conversation.
 - Timers and question expiries that fell due while wisp was down fire at once; cron routines start from now
   (missed runs are skipped).
+- Sessions with wakes to be given again start one at a time, 5 s apart, and a session that waits for a retry
+  goes on waiting until its time.
 - A session whose turn was cut by the shutdown, or whose workers stopped with it, is woken (origin
   `restart`) to check what was done or start new workers. A turn counts as cut when it ended with an error
   after wisp began stopping, when it was still running after the 5 s wisp waits for it, or when the session
@@ -467,7 +485,6 @@ Each live assistant (and each playground run with a brain) starts one container,
 shuts down (Ctrl-C or SIGTERM). Containers carry the label `wisp.brain.owner=<database path>`; a wisp starting
 removes the ones its database's earlier run left behind (a crash, a kill -9). Containers of another database's wisp
 are left alone.
-
 ## Workers
 
 With workers, a session **coordinates**: it calls the operator's services (MCP) itself and hands what they don't
