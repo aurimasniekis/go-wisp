@@ -174,15 +174,14 @@ companion is not part of it yet.
   are `brain.worker` items. Every terminal is recorded whole (go-x `term/recording`, 256 MiB cap) and served at
   `/api/v1/workers` (area `workers`): records, a live SSE stream and an asciicast v3 download. The console's
   Workers pages and conversations show the terminal with ghostty-web, live or replayed.
-- SSO sign-in configuration: `sso_provider` resources (OpenID Connect, client secrets as `${NAME}` secrets) and the `sign_in` settings (JIT account
-  rules, SSO second factor), in setup files, the console (Access → SSO providers, Settings → Sign-in) and
-  Terralink. A change rebuilds sign-in in place; an unusable configuration leaves SSO off, reported by the
-  `signin.sso` health check.
-- Sign-in: console accounts with passwords, TOTP and recovery codes, browser sessions with CSRF protection and
-  step-up, and `wisp_at_…` API tokens per account (go-x `auth/webapi` and `auth/sqlstore`). Every API request needs
-  a session or a token, `--dev` included; `wisp account add` makes the first account, `/api/v1/accounts` manages
-  them, and Terralink takes account tokens. `wisp serve`
-  needs a key-encryption key and takes `--public-url`.
+- SSO sign-in configuration: `sso_provider` resources (OpenID Connect, client secrets as `${NAME}` secrets) and the
+  `sign_in` settings (JIT account rules, SSO second factor), in setup files, the console (Access → SSO providers,
+  Settings → Sign-in) and Terralink. A change rebuilds sign-in in place; an unusable configuration leaves SSO off,
+  reported by the `signin.sso` health check.
+- Sign-in: console accounts with passwords, TOTP and recovery codes, browser sessions with CSRF protection and step-up,
+  and `wisp_at_…` API tokens per account (go-x `auth/webapi` and `auth/sqlstore`). Every API request needs a session or
+  a token, `--dev` included; `wisp account add` makes the first account, `/api/v1/accounts` manages them, and Terralink
+  takes account tokens. `wisp serve` needs a key-encryption key and takes `--public-url`.
 - Console sign-in: the sign-in page (password, authenticator or recovery code, SSO buttons), a session gate that
   returns to the page after sign-in, step-up for sensitive actions, and the account (password, authenticator app
   with QR code, sessions), API tokens and accounts pages. Deleting an account revokes its tokens; an account
@@ -215,9 +214,9 @@ companion is not part of it yet.
   and diff, write-only secrets, conversations with their items, feedback, and the change feed at `/api/v1/watch`),
   described in `api/openapi.json`, and the web UI. `wisp feedback list|show|resolve|ack` reads operators' feedback back, with
   the conversation it is about, to improve the prompts.
-- The playground's server side: `wisp serve` runs an operator's assistant on demand for the playground page,
-  with or without the brain, streams every turn's deliveries and tasks to the page, and flags its conversations
-  as playground ones. `wisp chat` and the playground take secrets from the secrets store, then the environment.
+- The playground's server side: `wisp serve` runs an assistant per operator for the playground page, with or without the
+  brain, streams every turn's deliveries and tasks to the page, and flags its conversations as playground ones. `wisp
+  chat` and the playground take secrets from the secrets store, then the environment.
 - The Front starts its session when the assistant starts, and replaces a session idle for `session_idle` (30
   minutes by default) with a fresh, warm one, so a message never waits for the CLI to start.
 - `wisp serve` keeps a playground running for every operator, with one Front session until **Clear playground**,
@@ -231,16 +230,17 @@ companion is not part of it yet.
 - The conversation page shows what the models were sent: the system prompt of each Front and brain session behind
   a toggle (the conversation API returns the Front sessions as `sessions`), with envelopes, outputs, tool calls and
   raw records highlighted by `@tanstack/highlight`.
-- The playground starts with the first message or call, records every input in its run so a page that comes back
-  shows the whole run, and edits the status as a JSON object.
+- The playground records every input in its run, so a page that comes back shows the whole run, and edits the status as
+  a JSON object.
 - Terraform through Terralink: `wisp serve --terralink` publishes the `wisp` Link, with a resource type per
   configuration kind (`id`, a JSON `document`, `position`, `revision`), prompts and write-only secrets, checked by
   the Terralink conformance suite. A resource's document must carry the resource's own id.
 - `operator.zone`: the operator's time zone; the Front and the brain show times in it.
-- The database is opened with go-x `sqlitedb` and migrated with go-x `sqlmigrate`.- The setup's `mcp` section: the operator's MCP servers, with secrets referred to as `${NAME}` and taken from
-  the secrets store, a secrets folder or wisp's environment, and per-server deny lists. Each launch
-  receives them through a go-x `claude/settings` profile, which now configures the whole brain launch (prompt,
-  skills, credential) in a config directory of its own.
+- The database is opened with go-x `sqlitedb` and migrated with go-x `sqlmigrate`.
+- The setup's `mcp` section: the operator's MCP servers, with secrets referred to as `${NAME}` and taken from the
+  secrets store, a secrets folder or wisp's environment, and per-server deny lists. Each launch receives them through a
+  go-x `claude/settings` profile, which now configures the whole brain launch (prompt, skills, credential) in a config
+  directory of its own.
 - The setup: sources, status, settings, the base personality, personas and operators as data, seeded
   once from a YAML file into SQLite (`wisp seed`, `wisp import`; `wisp.setup.example.yaml`).
 - Persona bundles with a neutral default persona ([docs/personas.md](docs/personas.md)).
@@ -255,6 +255,7 @@ companion is not part of it yet.
   source switcher (unread counts on the others), status, calls and brain controls. The change feed keeps open pages current and drives the live badge.
 - `wisp chat` to talk to the Front from the terminal, and `wisp items` to print what it did.
 - Repository bootstrap: toolchains, conventions, CI, Dependabot and the tag-gated release configuration.
+
 ### Changed
 
 - The brain's image pins its base image and Claude Code (version and SHA-256) instead of installing the latest one.
