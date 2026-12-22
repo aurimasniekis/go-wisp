@@ -3,6 +3,7 @@ package brain
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -22,9 +23,9 @@ type fakeWorkers struct {
 	decided []string
 	stopped []string
 	files   []worker.File
-	dir     string      // each worker's directory, when set
-	max     int         // how many may be started, when set
-	busy    func() bool // the last start's Spec.Busy
+	dir     string                               // each worker's directory, when set
+	max     int                                  // how many may be started, when set
+	busy    func(worker, permission string) bool // the last start's Spec.Busy
 }
 
 func newFakeWorkers() *fakeWorkers { return &fakeWorkers{ws: map[string]*worker.Info{}} }
@@ -71,7 +72,7 @@ func (f *fakeWorkers) Decide(id, perm string, allow, always bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.decided = append(f.decided, fmt.Sprintf("%s/%s allow=%v always=%v", id, perm, allow, always))
-	f.ws[id].Pending = nil
+	f.ws[id].Pending = slices.DeleteFunc(f.ws[id].Pending, func(p worker.Permission) bool { return p.ID == perm })
 	return nil
 }
 

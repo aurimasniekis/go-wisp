@@ -85,7 +85,7 @@ func (t *tools) startWorker(ctx context.Context, in startWorkerIn) (any, error) 
 		return nil, t.refuse("start_worker", err)
 	}
 	info, err := w.Start(ctx, worker.Spec{Operator: t.s.cfg.Operator, Thread: t.ss.thread, Goal: in.Goal, Files: files,
-		Busy: func() bool { return t.s.busy(t.ss) }})
+		Busy: func(worker, permission string) bool { return t.s.busy(t.ss, worker, permission) }})
 	if full := (*worker.FullError)(nil); errors.As(err, &full) {
 		return nil, t.refuse("start_worker", t.workersFull(full))
 	}
@@ -102,13 +102,47 @@ func (t *tools) startWorker(ctx context.Context, in startWorkerIn) (any, error) 
 		"next": "End your turn: you are woken when the worker ends a turn, waits on something or exits."}, nil
 }
 
-// busy reports whether ss has a turn that runs, waits in line or is to be
-// retried. A worker's permission request does not run out meanwhile: the
-// operator may not have been asked yet, or their answer waits for the turn.
-func (s *Supervisor) busy(ss *session) bool {
+// busy reports whether a worker's permission request is to wait: ss has a
+// turn that runs, waits in line or is to be retried, or a question open that
+// came before it could ask about the request. The request does not run out
+// meanwhile: the operator may not have been asked yet, or their answer waits
+// for the turn.
+func (s *Supervisor) busy(ss *session, id, permission string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !s.closed && !ss.finished && (ss.running || len(ss.queue) > 0 || len(ss.unseen) > 0)
+	if s.closed || ss.finished {
+		return false
+	}
+	if ss.running || len(ss.queue) > 0 || len(ss.unseen) > 0 {
+		return true
+	}
+	return ss.question != nil && ss.perms[id+"/"+permission].IsZero()
+}
+
+// waiting is a pending permission request the session knows of and has not
+// asked the operator about.
+type waiting struct {
+	id string // the worker's
+	p  worker.Permission
+}
+
+// unasked lists the waiting requests. s.mu is held.
+func (s *Supervisor) unasked(ss *session) []waiting {
+	var out []waiting
+	for _, k := range slices.Sorted(maps.Keys(ss.perms)) {
+		if !ss.perms[k].IsZero() {
+			continue
+		}
+		id, permission, _ := strings.Cut(k, "/")
+		in, err := s.cfg.Workers.Get(id)
+		if err != nil {
+			continue
+		}
+		if i := slices.IndexFunc(in.Pending, func(p worker.Permission) bool { return p.ID == permission }); i >= 0 {
+			out = append(out, waiting{id, in.Pending[i]})
+		}
+	}
+	return out
 }
 
 // told notes that the session knows of a worker's permission request, so a
@@ -308,6 +342,9 @@ func (s *Supervisor) onWorker(ev worker.Event) {
 		data["permission"] = ev.Permission
 		if ev.Kind == worker.EventDecided {
 			data["allowed"] = ev.Allowed
+			if ev.Why != "" {
+				data["why"] = ev.Why
+			}
 		}
 	case worker.EventFinished:
 		data["reason"] = in.Reason
@@ -351,6 +388,18 @@ func (s *Supervisor) onWorker(ev worker.Event) {
 		}
 	case worker.EventPermission:
 		text = fmt.Sprintf("Worker %s asks permission (request %s) for %s. Ask the operator in plain words what it wants to do and why (ask, urgency high, no default); when their answer wakes you, call decide_permission. No answer in time denies it.", in.ID, ev.Permission.ID, ev.Permission.Summary)
+	case worker.EventDecided:
+		// Only what nobody decided: the session hears why. A person at the
+		// terminal deals with a cut one, and the handback wakes the session.
+		if ev.Why == "" || ev.Cut && in.TakenBy != "" {
+			break
+		}
+		text = fmt.Sprintf("Worker %s's permission request %s (%s) was denied: %s. Nobody decided it, and an answer about it no longer counts.", in.ID, ev.Permission.ID, ev.Permission.Summary, ev.Why)
+		if ev.Cut {
+			text += " The worker may still be at its dialog, which can't be answered by typing, and hold its place: read its screen (worker_read), and if it waits there, stop it (worker_stop) and start another if the job is not done."
+		} else {
+			text += " The worker was told so and goes on without it: tell the operator if that matters to the job."
+		}
 	case worker.EventFinished:
 		text = fmt.Sprintf("Worker %s ended (%s). Check the result and tell the operator.", in.ID, in.Reason)
 	case worker.EventHandback:

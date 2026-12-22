@@ -288,7 +288,7 @@ func TestQueuePermissionTime(t *testing.T) {
 	r.task(t, front.Task{Thread: "J1", New: true, Text: "deploy the site"})
 	busy := func(want bool, when string) {
 		t.Helper()
-		if fw.busy() != want {
+		if fw.busy("w-1", "p1") != want {
 			t.Fatalf("%s: busy = %v", when, !want)
 		}
 	}

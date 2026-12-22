@@ -432,7 +432,7 @@ worker goal, no tool input or output.
 | `wake.unrouted` | a wake no session takes | origin, subject |
 | `note.created`, `ask.ended` | the brain tells or asks the operator | kind, urgency, via, files; outcome |
 | `tool.called` | a brain tool call | name, is_error |
-| `worker.<event>` | a worker starts, ends a turn, is blocked, asks permission, … | worker, phase, turn, blocked_on, reason, exit_code, permission, allowed |
+| `worker.<event>` | a worker starts, ends a turn, is blocked, asks permission, … | worker, phase, turn, blocked_on, reason, exit_code, permission, allowed, why |
 | `call.<state>` | a Telegram call rings, goes live, ends | call, direction, reason |
 | `file.received` | the operator sends a file | attachment, kind, mime, size |
 | `guard.applied`, `problem.reported` | a runtime rule acts; something fails | rule; area |
@@ -548,6 +548,7 @@ The brain's sessions stay headless; only workers are interactive.
   in a fresh empty directory, `<data>/work/<thread>/<worker>`: a worker clones or fetches what its job needs there
   (there are no configured repositories). The brain settings' `workers` section (rules and model) is read at each
   start, so a change in the console applies to the next worker. `wisp serve --workers=false` turns workers off.
+  A core that fails to start is tried once more a second later.
 - **How many.** At most `--max-workers` (`WISP_MAX_WORKERS`, default `4`; `0` is no limit) run at once, over all
   operators and the playground. Every worker that has not ended counts, also one that starts, is idle, waits for a person
   or is taken over: each holds its memory. At the limit `start_worker` starts nothing. Its error says how many run and
@@ -594,6 +595,12 @@ The brain's sessions stay headless; only workers are interactive.
   - The 10 minutes stand still while the session has a turn that runs, waits in line or is to be retried, and start
     again after it: the operator may not have been asked yet, or their answer is on its way to the worker. An hour
     after the request it is denied in any case.
+  - A session has one question open at a time, so a request that comes while another is open waits its turn: its time
+    stands still too. When that question is answered or given up, the turn's envelope lists the request to be asked
+    about now (`<permission>` under `<mine>`). The answer to the earlier question does not allow it.
+  - A request that wisp denies itself, because nobody decided it in time, wakes the session with the reason, which is
+    also logged and kept in the item (`why`). So does one whose hook was cut: the worker may then still be at Claude
+    Code's dialog, holding its place, and the session is told to look and to stop it.
   - `decide_permission` allows only when the operator's words came after the session, told of the request, asked them
     a question (`ask`). So words that answer an earlier request don't allow a later one, however long either waited in
     line. Which of the requests it knew of a question was about, only the session can tell. It may deny on its own.
