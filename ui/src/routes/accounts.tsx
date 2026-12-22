@@ -151,7 +151,9 @@ function AccountDetail({ id, onDeleted }: { id: string; onDeleted: () => void })
   const unlink = useMutation({
     mutationFn: (i: Schemas['AccountsIdentity']) =>
       withStepUp(async () => check(await api.DELETE('/accounts/{id}/identities', { params: { path: { id }, query: { issuer: i.issuer, subject: i.subject } } }))),
-    onSuccess: () => { notifyOk('Unlinked'); void refresh() },
+    onSuccess: () => notifyOk(me?.user?.id === id ? 'Unlinked; your other sessions ended' : 'Unlinked; their sessions ended'),
+    // Also after an error: the identity can be gone with the sessions left.
+    onSettled: () => void refresh(),
   })
   const remove = useMutation({
     mutationFn: () => withStepUp(async () => check(await api.DELETE('/accounts/{id}', { params: { path: { id } } }))),

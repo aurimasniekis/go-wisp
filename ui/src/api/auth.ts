@@ -32,6 +32,8 @@ export interface SessionInfo {
   current: boolean
   method: string
   provider?: string
+  /** The provider's label; absent when no configured provider matches. */
+  provider_label?: string
   created_at: string
   last_seen_at: string
   expires_at: string

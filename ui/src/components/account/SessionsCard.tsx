@@ -50,7 +50,7 @@ export function SessionsCard() {
                   <Tooltip label={s.user_agent || '—'} multiline maw={360}><Text size="sm">{browser(s.user_agent)}</Text></Tooltip>
                   {s.current && <Badge size="xs" variant="light" color="location">this browser</Badge>}
                 </Group>
-                <Text size="xs" c="dimmed">{[s.ip, s.provider ? `via ${s.provider}` : s.method].filter(Boolean).join(' · ')}</Text>
+                <Text size="xs" c="dimmed">{[s.ip, s.provider ? `via ${s.provider_label || s.provider}` : s.method].filter(Boolean).join(' · ')}</Text>
               </Table.Td>
               <Table.Td><Tooltip label={fmtDateTime(s.created_at)}><Text size="xs" c="dimmed">{fmtAgo(s.created_at)}</Text></Tooltip></Table.Td>
               <Table.Td><Tooltip label={fmtDateTime(s.last_seen_at)}><Text size="xs" c="dimmed">{fmtAgo(s.last_seen_at)}</Text></Tooltip></Table.Td>
