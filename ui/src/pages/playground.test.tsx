@@ -1,6 +1,7 @@
-import { fireEvent, screen, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { FakeEventSource, mockApi, renderAt, type Call } from '@/test/render'
+import { onlineManager } from '@tanstack/react-query'
+import { act, fireEvent, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { atFirstSight, FakeEventSource, mockApi, renderAt, type Call } from '@/test/render'
 
 const resource = (kind: string, id: string, doc: object) => ({ kind, id, doc, position: 0, revision: 1, created_at: '', updated_at: '' })
 
@@ -42,10 +43,25 @@ beforeEach(() => {
 
 afterEach(() => {
   Element.prototype.scrollIntoView = scrollIntoView
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
 describe('playground', () => {
+  it('clears only what was sent, keeping what was typed meanwhile', async () => {
+    onTestFinished(() => onlineManager.setOnline(true))
+    renderAt('/playground')
+    const chat = await screen.findByRole('region', { name: 'Source web_chat' })
+    const message = within(chat).getByLabelText('Message on web_chat')
+    act(() => onlineManager.setOnline(false))
+    fireEvent.change(message, { target: { value: 'hello' } })
+    fireEvent.click(within(chat).getByRole('button', { name: 'Send on web_chat' }))
+    fireEvent.change(message, { target: { value: 'hello again' } })
+    act(() => onlineManager.setOnline(true))
+    expect(await within(chat).findByText('You said: hello')).toBeInTheDocument()
+    expect(message).toHaveValue('again')
+  })
+
   it('shows one source at a time, warns about real calls, sends and follows the stream', async () => {
     renderAt('/playground')
     const chat = await screen.findByRole('region', { name: 'Source web_chat' })
@@ -87,6 +103,81 @@ describe('playground', () => {
     const call = await screen.findByRole('region', { name: 'Source phone_call' })
     expect(within(call).getByRole('button', { name: 'Start call' })).toBeInTheDocument()
     expect(within(call).getByLabelText('Message on phone_call')).toBeDisabled()
+  })
+
+  it('sends the file on screen with the message, even at the instant its upload ends', async () => {
+    let finishUpload = () => {}
+    vi.stubGlobal('XMLHttpRequest', class {
+      upload = {}
+      status = 201
+      response = { id: 'f-1', operator: 'me', kind: 'document', name: 'a.txt', mime: 'text/plain', size: 2048, at: '' }
+      onload: (() => void) | null = null
+      open() {}
+      send() { finishUpload = () => this.onload?.() }
+    })
+    renderAt('/playground')
+    const chat = await screen.findByRole('region', { name: 'Source web_chat' })
+    fireEvent.paste(within(chat).getByLabelText('Message on web_chat'), { clipboardData: { files: [new File(['a'], 'a.txt')] } })
+    expect(await within(chat).findByRole('progressbar', { name: 'Uploading a.txt' })).toBeInTheDocument()
+    expect(within(chat).getByRole('button', { name: 'Send on web_chat' })).toBeDisabled()
+    const clicked = atFirstSight(() => {
+      if (!within(chat).queryByText('2 KB')) return false
+      fireEvent.click(within(chat).getByRole('button', { name: 'Send on web_chat' }))
+      return true
+    })
+    finishUpload()
+    await clicked
+    await vi.waitFor(() => expect(calls.find((c) => c.path === '/playground/me/send')?.body).toEqual({ source: 'web_chat', text: '', files: ['f-1'] }))
+  })
+
+  it('opens the stream again when the browser gives up on it, and shows each event once', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    renderAt('/playground')
+    const chat = await screen.findByRole('region', { name: 'Source web_chat' })
+    const streams = () => FakeEventSource.instances.filter((e) => e.url.includes('/playground/'))
+    const reply = (seq: number, text: string) => ({ seq, at: '2026-01-01T10:01:00Z', kind: 'turn', cause: 'message', problems: [], tasks: [],
+      deliveries: [{ kind: 'reply', target: 'web_chat', text, note: false }] })
+    const first = streams()[0]
+    act(() => first.open())
+    act(() => first.emit('log', { start: 999 }))
+    act(() => first.emit('playground', reply(1000, 'Before.')))
+    act(() => {
+      first.readyState = FakeEventSource.CLOSED
+      first.onerror?.()
+    })
+    expect(screen.getByText('stream off')).toBeInTheDocument()
+    await act(() => vi.advanceTimersByTimeAsync(2_000))
+    expect(streams()).toHaveLength(2)
+    const next = streams()[1]
+    act(() => next.open())
+    act(() => next.emit('log', { start: 999 }))
+    act(() => next.emit('playground', reply(1000, 'Before.')))
+    act(() => next.emit('playground', reply(1001, 'Between.')))
+    expect(screen.getByText('stream live')).toBeInTheDocument()
+    expect(within(chat).getAllByText('Before.')).toHaveLength(1)
+    expect(within(chat).getByText('Between.')).toBeInTheDocument()
+
+    // wisp restarted: its playground is a new one, even with numbers the page has seen (its clock set back).
+    act(() => next.emit('log', { start: 400 }))
+    expect(within(chat).queryByText('Before.')).not.toBeInTheDocument()
+    expect(within(chat).queryByText('Between.')).not.toBeInTheDocument()
+    act(() => next.emit('playground', reply(1000, 'After.')))
+    expect(within(chat).getByText('After.')).toBeInTheDocument()
+  })
+
+  it('stops opening the stream when signed out', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    renderAt('/playground')
+    await screen.findByRole('region', { name: 'Source web_chat' })
+    const streams = () => FakeEventSource.instances.filter((e) => e.url.includes('/playground/'))
+    const es = streams()[0]
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 401, code: 'refused' }, { status: 401 })))
+    act(() => {
+      es.readyState = FakeEventSource.CLOSED
+      es.onerror?.()
+    })
+    await act(() => vi.advanceTimersByTimeAsync(120_000))
+    expect(streams()).toHaveLength(1)
   })
 
   it('shows the whole run again when the page comes back, from the stream', async () => {

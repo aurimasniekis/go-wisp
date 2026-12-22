@@ -80,6 +80,9 @@ type Service struct {
 	problems []string
 	resolved []string
 	startErr error
+	// claims outlive a gateway: a reload's new one must not take what the
+	// old one still handles.
+	claims claims
 }
 
 // NewService returns a Service; Start starts it.
@@ -158,7 +161,7 @@ func (s *Service) Start(ctx context.Context) error {
 		return nil
 	}
 	g := NewGateway(GatewayConfig{Settings: st, Client: sess.Client(), Calls: s.calls, Assistants: s.cfg.Assistants,
-		Voice: s.cfg.Voice, Attachments: s.cfg.Attachments, Outbox: filepath.Join(s.cfg.DataDir, "telegram", "outbox"), Log: s.cfg.Log})
+		Voice: s.cfg.Voice, Attachments: s.cfg.Attachments, claims: &s.claims, Outbox: filepath.Join(s.cfg.DataDir, "telegram", "outbox"), Log: s.cfg.Log})
 	gp.Store(g)
 	s.session, s.gateway = sess, g
 	return nil

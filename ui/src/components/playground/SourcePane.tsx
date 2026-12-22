@@ -8,7 +8,9 @@ import { AttachButton, filesClasses, MessageFiles, PendingChips, useDrop } from 
 import { pastedFiles, useAttachments } from '@/components/files/useAttachments'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { fmtTime } from '@/lib/format'
+import { unsent } from '@/lib/unsent'
 import { describe } from '@/lib/items'
+import type { Attachment } from '@/lib/upload'
 import { audioParts, sourceLabel, type PaneLine, type PaneStyle, type PgAction } from '@/lib/playground'
 import classes from './Pane.module.css'
 
@@ -101,17 +103,17 @@ export function SourcePane({ operator, source, summary, style, lines, live, busy
     end.current?.scrollIntoView?.({ block: 'nearest' })
   }, [lines.length])
 
+  // The files are passed with the click: mutationFn is replaced only in an effect, after the send button shows.
   const send = useMutation({
-    mutationFn: async (t: string) => {
+    mutationFn: async ({ text: t, sent }: { text: string; typed: string; sent: Attachment[]; chips: string[] }) => {
       await ensure()
-      const sent = files.items.flatMap((p) => (p.att ? [p.att] : []))
       dispatch({ type: 'sent', source, text: t, sttConf: speech ? conf : undefined, at: new Date().toISOString(), key: `m${Date.now()}`, files: sent.length ? sent : undefined })
       setBusy(true)
       return unwrap(await api.POST('/playground/{operator}/send', { params: { path: { operator } }, body: { source, text: t, stt_conf: speech ? conf : undefined, files: sent.length ? sent.map((a) => a.id) : undefined } }))
     },
-    onSuccess: (ev) => {
-      setText('')
-      files.clear()
+    onSuccess: (ev, m) => {
+      setText((t) => unsent(t, m.typed))
+      m.chips.forEach(files.remove)
       dispatch({ type: 'event', ev })
     },
     onSettled: () => setBusy(false),
@@ -129,7 +131,7 @@ export function SourcePane({ operator, source, summary, style, lines, live, busy
     onSettled: () => setBusy(false),
   })
   const canSend = (!!text.trim() || files.ids.length > 0) && !files.uploading && !busy && (style !== 'call' || live)
-  const submit = () => canSend && send.mutate(text.trim())
+  const submit = () => canSend && send.mutate({ text: text.trim(), typed: text, sent: files.items.flatMap((p) => (p.att ? [p.att] : [])), chips: files.items.filter((p) => p.att).map((p) => p.key) })
 
   return (
     <Card p="sm" className={`${classes.pane} ${classes[style] ?? ''} ${drop.over ? filesClasses.drop : ''}`} aria-label={`Source ${source}`} component="section" {...drop.props}>

@@ -8,13 +8,20 @@ import { DEFAULT_LABELS } from '@/lib/feedback'
 import { notifyOk } from '@/lib/notify'
 
 /** Leave feedback on a conversation or one of its items: a rating, labels and a comment (any one is enough). */
-export function FeedbackForm({ conversation, item, labels = DEFAULT_LABELS, onDone, autoFocus }: {
+export function FeedbackForm(props: Props) {
+  // One form per target: a draft does not carry over, and a send that waits for the network keeps its own.
+  return <Form key={`${props.conversation}:${props.item ?? ''}`} {...props} />
+}
+
+interface Props {
   conversation: string
   item?: string
   labels?: string[]
   onDone?: () => void
   autoFocus?: boolean
-}) {
+}
+
+function Form({ conversation, item, labels = DEFAULT_LABELS, onDone, autoFocus }: Props) {
   const qc = useQueryClient()
   const [rating, setRating] = useState<'' | 'good' | 'bad'>('')
   const [tags, setTags] = useState<string[]>([])

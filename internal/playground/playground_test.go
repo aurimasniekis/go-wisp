@@ -130,9 +130,10 @@ func TestPlayground(t *testing.T) {
 	}
 
 	// A setup change doesn't interrupt the session: the chat says so, once.
+	start := m.Since("me")
 	m.Changed("the setup changed")
 	m.Changed("the setup changed")
-	evs, _ = m.Events("me", 3)
+	evs, _ = m.Events("me", start+3)
 	if len(evs) != 1 || evs[0].Kind != "system" || evs[0].Cause != "setup" {
 		t.Errorf("after a change: %+v", evs)
 	}
@@ -145,7 +146,7 @@ func TestPlayground(t *testing.T) {
 		t.Fatal(err)
 	}
 	evs, _ = m.Events("me", 0)
-	if len(evs) != 1 || evs[0].Seq != 5 || evs[0].Cause != "clear" || len(evs[0].Conversations) != 1 {
+	if len(evs) != 1 || evs[0].Seq != start+5 || evs[0].Cause != "clear" || len(evs[0].Conversations) != 1 {
 		t.Errorf("after a clear: %+v", evs)
 	}
 	if l := m.List(); len(l) != 1 || l[0].Computed["activity"] != "driving" || l[0].States["car.driving"] != "true" || l[0].Changed != "" {
@@ -154,13 +155,13 @@ func TestPlayground(t *testing.T) {
 	if err := m.Stop("me"); err != nil {
 		t.Fatal(err)
 	}
-	if _, more := m.Events("me", 5); more == nil {
+	if _, more := m.Events("me", start+5); more == nil {
 		t.Error("a stopped run ended the operator's stream")
 	}
 	if err := m.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, more := m.Events("me", 5); more != nil {
+	if _, more := m.Events("me", start+5); more != nil {
 		t.Error("a closed manager still says more may come")
 	}
 	items.Close()

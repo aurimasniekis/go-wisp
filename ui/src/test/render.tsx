@@ -2,7 +2,7 @@ import { MantineProvider } from '@mantine/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
 import { render } from '@testing-library/react'
-import { vi } from 'vitest'
+import { onTestFinished, vi } from 'vitest'
 import type { Me } from '@/api/auth'
 import { routeTree } from '@/routeTree.gen'
 import { cssVariablesResolver, theme } from '@/theme/theme'
@@ -49,7 +49,7 @@ export const SIGNED_OUT: Me = { ...ADMIN_ME, authenticated: false, user: null, r
 
 /**
  * Stubs fetch with handlers keyed by "METHOD /path" (the path after /api/v1, without the query). A handler is a JSON
- * body, or a function of the call that returns one or a Response; anything unhandled answers 404 as a problem. GET
+ * body, or a function of the call that returns (or resolves to) one or a Response; anything unhandled answers 404 as a problem. GET
  * /auth/me answers ADMIN_ME unless a handler says otherwise. Returns the calls made.
  */
 export function mockApi(handlers: Record<string, Handler>): Call[] {
@@ -63,10 +63,34 @@ export function mockApi(handlers: Record<string, Handler>): Call[] {
     calls.push(call)
     const h = handlers[`${req.method} ${path}`] ?? (req.method === 'GET' && path === '/auth/me' ? ADMIN_ME : undefined)
     if (!h) return Response.json({ status: 404, title: 'Not Found', detail: `no mock for ${req.method} ${path}` }, { status: 404, headers: { 'Content-Type': 'application/problem+json' } })
-    const out = typeof h === 'function' ? (h as (c: Call) => unknown)(call) : h
+    const out = await (typeof h === 'function' ? (h as (c: Call) => unknown)(call) : h)
     return out instanceof Response ? out : Response.json(out ?? {})
   }))
   return calls
+}
+
+/**
+ * Runs `act` in the first DOM change after which it returns true: as soon as something is on screen, before React
+ * has run that render's effects (findBy and waitFor may run them first). What a click sends at that instant must
+ * already be what the page shows.
+ */
+export function atFirstSight(act: () => boolean): Promise<void> {
+  const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+  const before = env.IS_REACT_ACT_ENVIRONMENT
+  env.IS_REACT_ACT_ENVIRONMENT = false // as in waitFor: React schedules as it does in a browser
+  return new Promise((resolve) => {
+    const seen = new MutationObserver(() => {
+      if (!act()) return
+      stop()
+      resolve()
+    })
+    const stop = () => {
+      seen.disconnect()
+      env.IS_REACT_ACT_ENVIRONMENT = before
+    }
+    onTestFinished(stop) // a condition that never comes true must not reach the next test
+    seen.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true })
+  })
 }
 
 /** An EventSource the test drives: `emit` delivers a named event to the latest instance. */

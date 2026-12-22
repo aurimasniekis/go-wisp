@@ -1,4 +1,4 @@
-import { ActionIcon, Alert, Badge, Button, CloseButton, FileButton, Group, Modal, PasswordInput, Stack, Text, TextInput, Tooltip } from '@mantine/core'
+import { ActionIcon, Alert, Badge, Button, CloseButton, FileButton, Group, Loader, Modal, PasswordInput, Stack, Text, TextInput, Tooltip } from '@mantine/core'
 import { IconFileUpload, IconKey, IconLock, IconPencil, IconPlus, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
@@ -88,10 +88,27 @@ function SecretDialog({ dialog, onClose }: { dialog: Exclude<Dialog, { mode: 'de
   const [value, setValue] = useState('')
   // A value read from a file (a .creds file, a key): kept as it is, line breaks and all, which a one-line input can't.
   const [file, setFile] = useState<string | null>(null)
+  // While a picked file is read the value is not yet the file's, so nothing can be saved.
+  const [reading, setReading] = useState<string | null>(null)
+  const [readError, setReadError] = useState<string | null>(null)
   const load = async (f: File | null) => {
     if (!f) return
-    setValue(await f.text())
-    setFile(f.name)
+    setReadError(null)
+    setReading(f.name)
+    try {
+      const content = await f.text()
+      // An empty value keeps the stored one, so an empty file must not look taken.
+      if (!content) {
+        setReadError(`${f.name} is empty: nothing was loaded`)
+        return
+      }
+      setValue(content)
+      setFile(f.name)
+    } catch (err) {
+      setReadError(`Could not read ${f.name}: ${(err as Error).message}`)
+    } finally {
+      setReading(null)
+    }
   }
   const forget = () => {
     setValue('')
@@ -99,8 +116,11 @@ function SecretDialog({ dialog, onClose }: { dialog: Exclude<Dialog, { mode: 'de
   }
   const nameError = name && !SECRET_NAME.test(name) ? 'An environment variable name: letters, digits and _' : undefined
 
+  // The form is passed with the submit: mutationFn is replaced only in an effect, after a file's value shows.
   const save = useMutation({
-    mutationFn: async () => {
+    // The variables hold the value, so the mutation cache drops them soon after the dialog is gone (the default is 5 minutes).
+    gcTime: 1_000,
+    mutationFn: async ({ name, description, value }: { name: string; description: string; value: string }) => {
       const res = await api.PUT('/secrets/{name}', {
         params: { path: { name }, header: editing ? { 'If-Match': ifMatch(editing.revision) } : {} },
         // An empty value field on an edit keeps the stored value.
@@ -108,7 +128,7 @@ function SecretDialog({ dialog, onClose }: { dialog: Exclude<Dialog, { mode: 'de
       })
       return unwrap(res)
     },
-    onSuccess: (s) => {
+    onSuccess: (s, { value }) => {
       setValue('')
       notifyOk(editing ? (value ? `Rotated ${s.name} to v${s.version}` : `Saved ${s.name}`) : `Created ${s.name}`)
       void qc.invalidateQueries({ queryKey: keys.secrets })
@@ -119,18 +139,26 @@ function SecretDialog({ dialog, onClose }: { dialog: Exclude<Dialog, { mode: 'de
     forget()
     onClose()
   }
-  const ok = editing ? true : !!name && !nameError && !!value
+  const ok = !reading && (editing ? true : !!name && !nameError && !!value)
 
   return (
     <Modal opened={dialog !== null} onClose={close} title={editing ? <>Secret <Text span className="mono" fw={600}>{editing.name}</Text></> : 'New secret'}>
-      <form onSubmit={(e) => { e.preventDefault(); if (ok) save.mutate() }}>
+      <form onSubmit={(e) => { e.preventDefault(); if (ok) save.mutate({ name, description, value }) }}>
         <Stack gap="sm">
           {!editing && (
             <TextInput label="Name" required className="mono" value={name} error={nameError} autoFocus autoComplete="off"
               description="Refer to it as ${NAME} in an MCP server's definition." onChange={(e) => setName(e.currentTarget.value)} />
           )}
           <TextInput label="Description" value={description} maxLength={500} onChange={(e) => setDescription(e.currentTarget.value)} />
-          {file ? (
+          {reading ? (
+            <Stack gap={2}>
+              <Text size="sm" fw={500}>{editing ? 'New value' : 'Value'}</Text>
+              <Group gap="xs" wrap="nowrap" role="status">
+                <Loader size={14} />
+                <Text size="sm">Reading {reading}…</Text>
+              </Group>
+            </Stack>
+          ) : file ? (
             <Stack gap={2}>
               <Text size="sm" fw={500}>{editing ? 'New value' : 'Value'}</Text>
               <Group gap="xs" wrap="nowrap">
@@ -149,10 +177,12 @@ function SecretDialog({ dialog, onClose }: { dialog: Exclude<Dialog, { mode: 'de
                   const text = e.clipboardData.getData('text')
                   if (text.includes('\n')) {
                     e.preventDefault()
+                    setReadError(null)
                     setValue(text)
                     setFile('the clipboard')
                   }
                 }} />
+              {readError && <Text size="xs" c="urgent.5" role="alert">{readError}</Text>}
               <Group gap="xs" justify="space-between" align="flex-start" wrap="nowrap">
                 <Text size="xs" c="dimmed">
                   {editing ? `Leave empty to keep version ${editing.version}; a new value rotates it.` : 'Sealed on the server and never shown again.'}

@@ -235,6 +235,11 @@ func (c *Client) OpenPrivateChat(ctx context.Context, userID int64) error {
 	return c.do(ctx, map[string]any{"@type": "createPrivateChat", "user_id": userID, "force": false}, nil)
 }
 
+// GetMessage reads a message of a chat: TDLib's own copy, or the server's.
+func (c *Client) GetMessage(ctx context.Context, chatID, messageID int64) (json.RawMessage, error) {
+	return c.Call(ctx, map[string]any{"@type": "getMessage", "chat_id": chatID, "message_id": messageID})
+}
+
 // SendMessage sends a message with the given inputMessageContent. The
 // answer is the message as queued: its id is temporary until
 // updateMessageSendSucceeded.
