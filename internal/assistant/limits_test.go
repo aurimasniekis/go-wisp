@@ -71,7 +71,21 @@ func TestContainerRunArgs(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := calls(); !slices.Equal(got, tt.want) {
+			// The daemon is asked first, and each run has a label of its own.
+			got := calls()
+			probe := []string{"version", "--format", "{{.Server.Version}}"}
+			if len(got) < len(probe) || !slices.Equal(got[:len(probe)], probe) {
+				t.Fatalf("docker %q: no probe first", got)
+			}
+			got = got[len(probe):]
+			// What an earlier run left is removed next (sweep_test.go).
+			if len(got) > 0 && got[0] == "ps" {
+				got = got[max(slices.Index(got, "run"), 0):]
+			}
+			if i := slices.IndexFunc(got, func(a string) bool { return strings.HasPrefix(a, startLabel+"=") }); i > 0 {
+				got = slices.Delete(got, i-1, i+1)
+			}
+			if !slices.Equal(got, tt.want) {
 				t.Errorf("docker %q\nwant   %q", got, tt.want)
 			}
 			if err := stop(); err != nil {

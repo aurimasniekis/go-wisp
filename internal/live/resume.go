@@ -32,17 +32,18 @@ type pending struct {
 }
 
 // unanswered returns the operator messages and brain notes of the last
-// resumeWindow that no Front block answers (a block's re names them), in
+// resumeWindow, from before the start of the assistant (before: what came
+// since is its own to answer), that no Front block answers (a block's re names them), in
 // order, once each. A note the brain withdrew (asking for advice, the
 // brain.advice item's withdrawn) never went to the Front, and is not to. One the Front was given maxTries times already (it
 // failed each time) is left.
-func (m *Manager) unanswered(ctx context.Context, operator string, now time.Time) ([]pending, error) {
+func (m *Manager) unanswered(ctx context.Context, operator string, now, before time.Time) ([]pending, error) {
 	rows, err := m.cfg.DB.Read().QueryContext(ctx, `SELECT i.type, i.source, i.data,
 		(SELECT count(*) FROM items x WHERE x.trace = i.trace AND x.type = i.type
 			AND json_extract(x.data, '$.id') = COALESCE(json_extract(i.data, '$.id'), json_extract(i.data, '$.ID')))
 		FROM items i
 		LEFT JOIN conversations c ON c.id = i.conversation
-		WHERE i.trace = ? AND i.ts >= ? AND COALESCE(c.playground, 0) = 0
+		WHERE i.trace = ? AND i.ts >= ? AND i.ts < ? AND COALESCE(c.playground, 0) = 0
 		AND (i.type = 'operator.message' AND json_extract(i.data, '$.id') IS NOT NULL
 			OR i.type = 'brain.note' AND json_extract(i.data, '$.ID') IS NOT NULL)
 		AND NOT EXISTS (SELECT 1 FROM items b WHERE b.trace = i.trace AND b.type = 'front.block' AND b.ts >= i.ts
@@ -50,7 +51,7 @@ func (m *Manager) unanswered(ctx context.Context, operator string, now time.Time
 		AND NOT EXISTS (SELECT 1 FROM items w, json_each(w.data, '$.withdrawn') j
 			WHERE w.trace = i.trace AND w.type = 'brain.advice' AND w.ts >= i.ts
 			AND j.value = json_extract(i.data, '$.ID'))
-		ORDER BY i.id`, operator, now.Add(-resumeWindow).UnixMilli())
+		ORDER BY i.id`, operator, now.Add(-resumeWindow).UnixMilli(), before.UnixMilli())
 	if err != nil {
 		return nil, err
 	}
@@ -93,18 +94,13 @@ func (m *Manager) unanswered(ctx context.Context, operator string, now time.Time
 	return out, rows.Err()
 }
 
-// resume hands every running operator's unanswered messages and notes to
-// its Front again, once the gateways they need are back.
-func (m *Manager) resume(ctx context.Context) {
+// resume hands the operators' unanswered messages and notes to their Front
+// again, once the gateways they need are back; before is when the start of
+// their assistants began.
+func (m *Manager) resume(ctx context.Context, ops []string, before time.Time) {
 	now := time.Now()
-	m.mu.Lock()
-	ops := make([]string, 0, len(m.runs))
-	for id := range m.runs {
-		ops = append(ops, id)
-	}
-	m.mu.Unlock()
 	for _, op := range ops {
-		ps, err := m.unanswered(ctx, op, now)
+		ps, err := m.unanswered(ctx, op, now, before)
 		if err != nil {
 			m.cfg.Log.Warn("live: resume", "operator", op, "err", err)
 			continue

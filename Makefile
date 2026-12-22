@@ -25,7 +25,7 @@ HAS_COMPANION := $(wildcard companion/Cargo.toml)
 HAS_UI := $(wildcard ui/pnpm-lock.yaml)
 
 .PHONY: all tools build test test-go race vet lint golint lint-actions fmt fmt-check gen gen-check generate \
-	generate-check vuln leak-check companion-check ui-deps ui third-party-licenses ui-check test-companion test-ui check release-snapshot image brain-image \
+	generate-check vuln leak-check companion-check ui-deps ui go-licenses third-party-licenses ui-check test-companion test-ui check release-snapshot image brain-image \
 	image-sources clean serve serve-dev account
 
 all: build
@@ -148,9 +148,13 @@ ui-deps:
 ui: ui-deps
 	cd ui && $(PNPM) run build
 
-# The licence texts of what the UI embeds, which the release archives ship (.goreleaser.yml).
+# The licence texts of what the binary links and the UI embeds, which the release archives ship (.goreleaser.yml).
+# go-licenses is the Go half, which needs no Node; it fails on a module without a licence file.
 UI_LICENSES := third_party_licenses/npm.txt
-third-party-licenses: ui-deps
+go-licenses:
+	GO="$(GO)" sh scripts/go-licences.sh third_party_licenses
+
+third-party-licenses: go-licenses ui-deps
 	cd ui && node scripts/third-party-licences.mjs ../$(UI_LICENSES)
 
 ui-check:
@@ -173,7 +177,7 @@ endif
 
 # ---- The gate ----
 # Everything CI runs, in one command. Ordered to fail fast: the static checks first, then the tests and the build.
-check: fmt-check vet lint gen-check leak-check race vuln companion-check ui-check build
+check: fmt-check vet lint gen-check leak-check go-licenses race vuln companion-check ui-check build
 
 # ---- Release ----
 # wisp's container image (Dockerfile, docs/container.md). IMAGE_TARGET=wisp-base leaves Claude Code out.

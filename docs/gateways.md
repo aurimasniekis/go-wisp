@@ -16,6 +16,8 @@ setup, the Front, the brain and the hub, with deliveries routed to the gateways 
   one has a gateway.
 - Input from all gateways goes through the operator's assistant one turn at a time, as the Front requires.
 - A setup change rebuilds the live assistants when they are idle (no call in progress), like the playground's.
+- An assistant that fails to start (Docker isn't up yet, say) is tried again until it does
+  ([brain.md](brain.md), "When the assistant can't start").
 - Conversations are tracked as for the playground (`internal/conversation`), without the playground flag.
 
 ## Web chat

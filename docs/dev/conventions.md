@@ -241,9 +241,10 @@ brain's sandbox (`make brain-image`). Both need BuildKit, Docker's default build
 | herdr-core | `Dockerfile`; go-x `herdr/core` names the version it was checked against (`SchemaVersion`) | `https://releases.herdr.dev/core/<version>/manifest.json` |
 
 - **Debian and Alpine packages** are not pinned: a build takes the current ones, with their security fixes.
-- **Licences.** NOTICE lists what the images bundle; the build collects the texts and fails on a Go module without one.
-  `docker/licenses/` has those that no download carries. Public images hold no Claude Code (targets `wisp-base` and
-  `brain-base`), and are published with source images (`make image-sources`, `docker/sources/`), tagged
+- **Licences.** NOTICE lists what the images bundle; the build collects the texts and fails on a Go module without one
+  (`scripts/go-licences.sh`, which also makes the release archives' texts; its platform list follows
+  `.goreleaser.yml`). `docker/licenses/` has those that no download carries. Public images hold no Claude Code (targets
+  `wisp-base` and `brain-base`), and are published with source images (`make image-sources`, `docker/sources/`), tagged
   `<version>-source` in the same registry repository. They hold the source of every distribution package except those in
   `docker/sources/skip.tsv`: a short list of large, permissively licensed ones, not a list of the GPL ones, so that a
   new package is in by default. `brain-base` takes its packages' licence files from those sources, so it and

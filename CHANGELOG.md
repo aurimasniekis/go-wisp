@@ -8,6 +8,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Release archives carry the licence texts of Go and of every Go module in the binary (`third_party_licenses/go/`),
+  and Ghostty's include those of the code and data in its WebAssembly build. They include libopus's and json2yaml's,
+  whose code is in linked modules, and NOTICE says where to get the source of the MPL-2.0 module.
 - A container image for wisp (`Dockerfile`, `make image`; linux/amd64): the web UI, TDLib and NTgCalls, Claude Code,
   herdr-core for the workers and the Docker client, on Debian 13. It runs as an unprivileged user with a read-only root.
   The target `wisp-base` leaves Claude Code out (docs/container.md).
@@ -34,6 +37,14 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- With Telegram disabled, a setup or secret change made before the assistants had been started crashed wisp.
+- An assistant that failed to start, because wisp came up before Docker or Docker hung, stayed stopped until the
+  setup changed or wisp restarted: no chat, reminder or routine ran. It is now tried again with growing delays (3 s
+  up to 1 minute), the docker commands of a container's start and removal have time limits, so shutdown no longer
+  hangs on them, and the error carries Docker's own message. Containers that a killed wisp left are now removed
+  also when Docker was down as wisp started again.
+- Setup changes in quick succession could start an operator's assistant twice and leave one, with its brain
+  container, running.
 - A reminder, a finished worker's report, an expired question or a routine run was lost when the brain failed to
   start and nobody was waiting for an answer. Such starts are now tried again after 1, 5 and 15 minutes, across
   restarts; then one note says what was not done. Sessions that failed together, or that a restart wakes, start
