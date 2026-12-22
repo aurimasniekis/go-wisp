@@ -97,7 +97,7 @@ func TestContainerRunArgs(t *testing.T) {
 
 func TestContainerLimitsCheck(t *testing.T) {
 	valid := []ContainerLimits{
-		{}, {Memory: "6m"}, {Memory: "6291456"}, {Memory: "1G"}, {CPUs: "0.01"}, {CPUs: "1.5"}, {PIDs: "1"},
+		{}, {Memory: "6m"}, {Memory: "6291456"}, {Memory: "1G"}, {CPUs: "0.01"}, {CPUs: "1.5"}, {PIDs: "1"}, {Turns: "0"}, {Turns: "12"},
 		{Network: "bridge"}, {Network: "none"}, {Network: "brain_net-1.a"}, {Network: "hosts"},
 	}
 	for _, l := range valid {
@@ -110,6 +110,7 @@ func TestContainerLimitsCheck(t *testing.T) {
 			{Memory: "9999999999g"}, {Memory: "99999999999999999999"}},
 		"CPU limit":     {{CPUs: "0"}, {CPUs: "0.001"}, {CPUs: "-1"}, {CPUs: "two"}, {CPUs: "NaN"}, {CPUs: "Inf"}, {CPUs: "1e3"}, {CPUs: "1.0001"}},
 		"process limit": {{PIDs: "0"}, {PIDs: "-1"}, {PIDs: "1.5"}, {PIDs: "many"}},
+		"turn limit":    {{Turns: "-1"}, {Turns: "1.5"}, {Turns: "all"}},
 		"brain network": {{Network: "host"}, {Network: "HOST"}, {Network: "container:other"}, {Network: "-x"}, {Network: "a b"}},
 	}
 	for want, list := range invalid {
@@ -120,6 +121,11 @@ func TestContainerLimitsCheck(t *testing.T) {
 			if err := SetContainerLimits(l); err == nil {
 				t.Errorf("%+v was set", l)
 			}
+		}
+	}
+	for turns, want := range map[string]int{"": DefaultBrainTurns, "0": 0, "7": 7} {
+		if got := (ContainerLimits{Turns: turns}).turns(); got != want {
+			t.Errorf("turns %q = %d, want %d", turns, got, want)
 		}
 	}
 	if got := containerLimits(); got != (ContainerLimits{}) {

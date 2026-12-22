@@ -53,7 +53,10 @@ const (
 
 // Session states.
 const (
-	StateActive  = "active"
+	StateActive = "active"
+	// StateQueued is a turn that waits for others to end
+	// (Config.ParallelTurns).
+	StateQueued  = "queued"
 	StateIdle    = "idle"
 	StateWaiting = "waiting"
 	StateDone    = "done"

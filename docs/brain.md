@@ -60,8 +60,23 @@ A session is one headless Claude Code conversation (go-x `claude/headless`) with
   turn, so ten events cost one turn.
 - **No process between wakes.** The process ends after each turn, and the next wake resumes the
   conversation (`--resume`). State lives in the conversation and the database, not in a running process.
+- **Turns at once.** At most `--brain-parallel-turns` ([Sandbox](#sandbox)) sessions of an operator are in a turn.
+  The others wait in line, in the order they were woken, with state `queued`:
+  - Wakes that arrive meanwhile join the waiting turn. So does a message that calls the job off: the session reads it
+    together with the job.
+  - A session with more wakes after its turn goes to the end of the line. A session counts until its turn's process
+    has ended, and through the advice a rescue starts with. The rescue's own turn goes to the end of the line.
+  - The line holds up nothing else. The Front takes messages, timers and routines fire on time, and a start's
+    [retries](#sessions) are counted when it is tried. A question the operator answered does not expire while the answer
+    waits, and a worker's permission request does not run out ([Workers](#workers)).
+  - What waits is saved and comes again after a restart. The line is then made anew: the sessions with the operator's
+    message to be given again and one of the others, oldest first. The rest, such as those whose turn was cut after it
+    had begun, join later, one at a time ([Stored state](#stored-state)). A job that waited for its rescue still ends
+    with a result or with word to the operator that there is none.
+  - The [advisor](#advisor) runs beside the limit: the turn that asks it waits for it, and so may the Front.
 - **States:**
   - `active`: in a turn;
+  - `queued`: its turn waits in line;
   - `idle`: waits for wakes;
   - `waiting`: a question is open;
   - `done`;
@@ -168,12 +183,16 @@ as its default. An empty value means the default; an invalid one stops the comma
 
 | Flag | Variable | Default | Value |
 |---|---|---|---|
+| `--brain-parallel-turns` | `WISP_BRAIN_PARALLEL_TURNS` | `4` | Turns at once in a container; more wait ([Sessions](#sessions)). `0` is no limit. wisp keeps to it, not Docker. |
 | `--brain-memory` | `WISP_BRAIN_MEMORY` | `2g` | At least `6m`: bytes, or a number with `b`, `k`, `m` or `g`. No swap is added. |
 | `--brain-cpus` | `WISP_BRAIN_CPUS` | `2` (1 on a one-CPU machine) | CPUs, such as `1.5`. The default counts wisp's own CPUs, not a remote Docker daemon's. |
 | `--brain-pids` | `WISP_BRAIN_PIDS` | `512` | Processes and threads at once. |
 | `--brain-network` | `WISP_BRAIN_NETWORK` | Docker's default network | An existing Docker network. |
 
-The limits are per container, shared by the turns running in it. A claude that ends with exit status 137 was
+The limits are per container, shared by the turns running in it. Raise `--brain-parallel-turns` only with
+`--brain-memory`. A turn takes about 140 MB before the commands it runs, and it may have an advisor of the same size
+beside it. Four turns, each with its advisor, are 8 × 140 MB = 1.1 GB: about 0.4 GB of a 1.5 GB container, or 0.9 GB
+of the default 2 GB, is left for commands. A claude that ends with exit status 137 was
 killed, and the memory limit is a likely cause.
 
 **Network.** The default network usually reaches the local network and may reach services on the host. To keep
@@ -519,6 +538,20 @@ The brain's sessions stay headless; only workers are interactive.
   in a fresh empty directory, `<data>/work/<thread>/<worker>`: a worker clones or fetches what its job needs there
   (there are no configured repositories). The brain settings' `workers` section (rules and model) is read at each
   start, so a change in the console applies to the next worker. `wisp serve --workers=false` turns workers off.
+- **How many.** At most `--max-workers` (`WISP_MAX_WORKERS`, default `4`; `0` is no limit) run at once, over all
+  operators and the playground. Every worker that has not ended counts, also one that starts, is idle, waits for a person
+  or is taken over: each holds its memory. At the limit `start_worker` starts nothing. Its error says how many run and
+  what the limit is, names the session's own workers, and says what it can do: wait, stop one, try again later or do the
+  work itself. The console can't start workers.
+  - **After a restart** no worker is restored, and those that outlived a crash of wisp are ended before the first one
+    starts, so none can be above the limit. If they can't be ended, workers stay off, with a warning in the log. The
+    sessions whose workers stopped are woken to start new ones, and one that finds no room gets that error.
+  - **Memory.** A worker takes about 180 MB before any work, in wisp's own container. Of 3 GB, four take 0.7 GB. With
+    0.7 GB set aside for wisp, its Fronts and dreams (an estimate), about 1.6 GB is left: 400 MB for each worker's
+    commands, less what is in the container's tmpfs mounts.
+  - **When memory runs out** the kernel kills a worker, or the herdr core with all of them, before wisp: on Linux they run
+    with an `oom_score_adj` 500 above wisp's own. The Fronts don't. When the core was killed, every later
+    `start_worker` fails until wisp is restarted: nothing else starts the core again.
 - **MCP servers.** A worker gets the servers ticked **Workers** (`for: [workers]`), read at each start, and only
   those (strict). Their tools are allowed (`mcp__<server>`), but their deny lists; their secrets are staged for the
   launch like the hook token, never in the terminal's environment or a settings file. A server whose secret is not
@@ -547,14 +580,19 @@ The brain's sessions stay headless; only workers are interactive.
   become `brain.worker` items and wakes (origin `worker`) on the session that started the worker: a turn ended, a
   dialog waits, a permission is asked, the program ended. An end the session caused (`worker_stop`) wakes nobody.
   - A permission request wakes the session, which asks the operator a `high` question with no default. The hook
-    waits for `decide_permission` as long as a `high` question does (10 minutes); no answer means deny.
-  - `decide_permission` allows only after an answer from the operator came after the request; a session may
-    deny on its own.
+    waits 10 minutes for `decide_permission`; no answer means deny.
+  - The 10 minutes stand still while the session has a turn that runs, waits in line or is to be retried, and start
+    again after it: the operator may not have been asked yet, or their answer is on its way to the worker. An hour
+    after the request it is denied in any case.
+  - `decide_permission` allows only when the operator's words came after the session, told of the request, asked them
+    a question (`ask`). So words that answer an earlier request don't allow a later one, however long either waited in
+    line. Which of the requests it knew of a question was about, only the session can tell. It may deny on its own.
   - With `always`, the yes becomes a Claude Code session rule for the rest of the job: the rule Claude Code
     suggested with the request, or the tool with the exact command.
 - **Lifetime.** A live worker keeps its session open (a session ends by itself only with nothing to wait for).
   Finishing the session stops its workers, and so does shutting serve down. Each worker's description is kept in
-  `<data>/workers/<worker>/worker.json`; a worker a crashed serve left running is marked `lost` at the next start.
+  `<data>/workers/<worker>/worker.json`; a worker a crashed serve left running is ended and marked `lost` at the next
+  start.
 
 ### Recordings
 

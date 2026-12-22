@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -254,6 +255,72 @@ func TestPermissionTimesOutToDeny(t *testing.T) {
 	out, _ = r.m.permission(t.Context(), "w-nope", hooks.HookInput{ToolName: "Bash"})
 	if !strings.Contains(string(out.HookSpecific), `"deny"`) {
 		t.Fatalf("unknown = %s", out.HookSpecific)
+	}
+}
+
+// TestPermissionBusy: a request's time stands still while its session is busy,
+// starts again after that, and has an end whatever the session does.
+func TestPermissionBusy(t *testing.T) {
+	const wait = 100 * time.Millisecond
+	r := newRig(t, func(c *Config) { c.PermissionTimeout = wait })
+	if got := r.m.hooks.PermissionTimeout; got != DefaultPermissionLimit {
+		t.Fatalf("the hook waits %s", got)
+	}
+	var busy atomic.Bool
+	in, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "go", Busy: busy.Load})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := func(ctx context.Context) <-chan string {
+		done := make(chan string, 1)
+		go func() {
+			out, _ := r.m.permission(ctx, in.ID, hooks.HookInput{ToolName: "Bash", ToolInput: json.RawMessage(`{"command":"make"}`)})
+			done <- string(out.HookSpecific)
+		}()
+		return done
+	}
+	still := func(done <-chan string) {
+		t.Helper()
+		select {
+		case s := <-done:
+			t.Fatalf("answered while busy: %s", s)
+		case <-time.After(4 * wait):
+		}
+	}
+
+	busy.Store(true)
+	done := ask(t.Context())
+	still(done)
+	got, _ := r.m.Get(in.ID)
+	if len(got.Pending) != 1 {
+		t.Fatalf("pending = %+v", got.Pending)
+	}
+	if err := r.m.Decide(in.ID, got.Pending[0].ID, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if s := <-done; !strings.Contains(s, `"allow"`) {
+		t.Fatalf("answer = %s", s)
+	}
+
+	done = ask(t.Context())
+	still(done)
+	free := time.Now()
+	busy.Store(false)
+	if s := <-done; !strings.Contains(s, `"deny"`) || !strings.Contains(s, "nobody answered") {
+		t.Fatalf("answer = %s", s)
+	}
+	if d := time.Since(free); d < wait*8/10 {
+		t.Errorf("denied %s after the session was busy, want %s", d, wait)
+	}
+
+	busy.Store(true)
+	ctx, cancel := context.WithTimeout(t.Context(), wait)
+	defer cancel()
+	if s := <-ask(ctx); !strings.Contains(s, `"deny"`) {
+		t.Fatalf("at the limit = %s", s)
+	}
+	if got, _ := r.m.Get(in.ID); len(got.Pending) != 0 {
+		t.Fatalf("pending = %+v", got.Pending)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -66,10 +67,16 @@ func TestRealCore(t *testing.T) {
 	}
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
 	fake := filepath.Join(dir, "claude")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf 'fake claude started\\r\\n'\nsleep 1\nexit 0\n"), 0o700); err != nil { //nolint:gosec // a test script
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf 'fake claude started, oom %s\\r\\n' \"$(cat /proc/self/oom_score_adj)\"\nsleep 1\nexit 0\n"), 0o700); err != nil { //nolint:gosec // a test script
 		t.Fatal(err)
 	}
 	r := newRealRig(t, dir, fake)
+	// The kernel is to kill a worker before wisp.
+	want := "fake claude started"
+	if own, err := os.ReadFile("/proc/self/oom_score_adj"); err == nil {
+		n, _ := strconv.Atoi(strings.TrimSpace(string(own)))
+		want += ", oom " + strconv.Itoa(min(n+oomExtra, 1000))
+	}
 	in, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "hello"})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -87,8 +94,83 @@ func TestRealCore(t *testing.T) {
 		for _, rec := range res.Records {
 			out.Write(rec.Data)
 		}
-		return strings.Contains(out.String(), "fake claude started")
+		return strings.Contains(out.String(), want)
 	})
+}
+
+// TestRealCoreCrash: workers that outlived a wisp that was killed, with or
+// without its core, are ended before the next one starts any, so the limit
+// holds. WISP_TEST_HERDR=1 turns it on.
+func TestRealCoreCrash(t *testing.T) {
+	if os.Getenv("WISP_TEST_HERDR") != "1" {
+		t.Skip("set WISP_TEST_HERDR=1 to run against a real herdr core")
+	}
+	if _, err := exec.LookPath("hc"); err != nil {
+		t.Skip("no hc on PATH")
+	}
+	for _, coreToo := range []bool{false, true} {
+		t.Run("core killed "+strconv.FormatBool(coreToo), func(t *testing.T) {
+			dir, _ := filepath.EvalSymlinks(t.TempDir())
+			pids, fake := filepath.Join(dir, "pids"), filepath.Join(dir, "claude")
+			if err := os.WriteFile(fake, []byte("#!/bin/sh\necho $$ >> '"+pids+"'\nexec sleep 300\n"), 0o700); err != nil { //nolint:gosec // a test script
+				t.Fatal(err)
+			}
+			alive := func() (n, started int) {
+				b, _ := os.ReadFile(pids) //nolint:gosec // the test's own file
+				for _, f := range strings.Fields(string(b)) {
+					started++
+					// A dead one may stay a zombie, which has no command line.
+					if cmd, err := os.ReadFile("/proc/" + f + "/cmdline"); err == nil && len(cmd) > 0 {
+						n++
+					}
+				}
+				return n, started
+			}
+			start := func(m *Manager, want int) {
+				t.Helper()
+				for range 2 {
+					if _, err := m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "hello"}); err != nil {
+						t.Fatalf("Start: %v", err)
+					}
+				}
+				eventually(t, "the workers to run", func() bool { _, started := alive(); return started == want })
+			}
+			old := newRealRig(t, dir, fake).m
+			start(old, 2)
+			// The end of a killed wisp: nothing is stopped or told.
+			st, err := old.core.ServerStatus(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			old.cancel()
+			<-old.hooksDone
+			_ = old.core.Close()
+			if coreToo {
+				p, err := os.FindProcess(st.PID)
+				if err == nil {
+					err = p.Kill()
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				eventually(t, "the core to end", func() bool {
+					cmd, err := os.ReadFile("/proc/" + strconv.Itoa(st.PID) + "/cmdline")
+					return err != nil || len(cmd) == 0
+				})
+			}
+			if n, _ := alive(); n != 2 {
+				t.Fatalf("%d workers outlived the crash, want 2: the test shows nothing", n)
+			}
+			m := newRealRig(t, dir, fake).m
+			if n, _ := alive(); n != 0 {
+				t.Fatalf("%d old workers run after Open", n)
+			}
+			start(m, 4)
+			if n, _ := alive(); n != 2 {
+				t.Errorf("%d workers run, want 2", n)
+			}
+		})
+	}
 }
 
 // TestRealClaude runs Claude Code itself: WISP_TEST_CLAUDE=1 with

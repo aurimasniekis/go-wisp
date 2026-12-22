@@ -72,6 +72,9 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err := brainLimits(); err != nil {
 		return err
 	}
+	if _, err := wf.limit(); err != nil {
+		return err
+	}
 	if *publicURL == "" {
 		*publicURL = "http://" + *addr
 	}

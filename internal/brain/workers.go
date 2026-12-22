@@ -84,7 +84,11 @@ func (t *tools) startWorker(ctx context.Context, in startWorkerIn) (any, error) 
 	if err != nil {
 		return nil, t.refuse("start_worker", err)
 	}
-	info, err := w.Start(ctx, worker.Spec{Operator: t.s.cfg.Operator, Thread: t.ss.thread, Goal: in.Goal, Files: files})
+	info, err := w.Start(ctx, worker.Spec{Operator: t.s.cfg.Operator, Thread: t.ss.thread, Goal: in.Goal, Files: files,
+		Busy: func() bool { return t.s.busy(t.ss) }})
+	if full := (*worker.FullError)(nil); errors.As(err, &full) {
+		return nil, t.refuse("start_worker", t.workersFull(full))
+	}
 	if err != nil {
 		return nil, t.refuse("start_worker", err)
 	}
@@ -98,6 +102,39 @@ func (t *tools) startWorker(ctx context.Context, in startWorkerIn) (any, error) 
 		"next": "End your turn: you are woken when the worker ends a turn, waits on something or exits."}, nil
 }
 
+// busy reports whether ss has a turn that runs, waits in line or is to be
+// retried. A worker's permission request does not run out meanwhile: the
+// operator may not have been asked yet, or their answer waits for the turn.
+func (s *Supervisor) busy(ss *session) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.closed && !ss.finished && (ss.running || len(ss.queue) > 0 || len(ss.unseen) > 0)
+}
+
+// told notes that the session knows of a worker's permission request, so a
+// question it asks from now on may be about it. s.mu is held.
+func (ss *session) told(worker, permission string) {
+	if ss.perms == nil {
+		ss.perms = map[string]time.Time{}
+	}
+	k := worker + "/" + permission
+	if _, ok := ss.perms[k]; !ok {
+		ss.perms[k] = time.Time{}
+	}
+}
+
+// workersFull says what a session can do when no worker may be added.
+func (t *tools) workersFull(full *worker.FullError) error {
+	t.s.mu.Lock()
+	mine := t.ss.workerNames()
+	t.s.mu.Unlock()
+	what := "None of them is yours: set wake_at and try again then, or do the work yourself."
+	if mine != "" {
+		what = "Yours: " + mine + ". Wait for one (end your turn: you are woken when it ends its turn), stop one you no longer need (worker_stop) and start again, or do the work yourself."
+	}
+	return fmt.Errorf("no worker was started: %d run now, over all jobs, and at most %d may. %s", full.Running, full.Max, what)
+}
+
 type workerIn struct {
 	Worker string `json:"worker" jsonschema:"the worker id, w-..."`
 }
@@ -107,6 +144,11 @@ func (t *tools) workerStatus(_ context.Context, in workerIn) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	t.s.mu.Lock()
+	for _, p := range info.Pending {
+		t.ss.told(info.ID, p.ID)
+	}
+	t.s.mu.Unlock()
 	return workerView(info), nil
 }
 
@@ -203,9 +245,11 @@ func (t *tools) decidePermission(_ context.Context, in decideIn) (any, error) {
 	}
 	if in.Allow {
 		t.s.mu.Lock()
-		answered := t.ss.answered
+		answered, asked := t.ss.answered, t.ss.perms[in.Worker+"/"+in.Permission]
 		t.s.mu.Unlock()
-		if !answered.After(info.Pending[i].Asked) {
+		// Words that came before the session asked about this request answer
+		// something else, however long either waited in line.
+		if asked.IsZero() || !answered.After(asked) {
 			return nil, t.refuse("decide_permission", errors.New("allow needs the operator's answer: ask them first (urgency high, no default), then decide when the answer wakes you"))
 		}
 	}
@@ -306,8 +350,7 @@ func (s *Supervisor) onWorker(ev worker.Event) {
 			text = fmt.Sprintf("Worker %s waits on a %s dialog. Read its screen (worker_read) and answer it with worker_send, or ask the operator.", in.ID, in.Blocked)
 		}
 	case worker.EventPermission:
-		by := ev.Permission.Asked.Add(s.cfg.AskWait[UrgencyHigh]).In(s.cfg.Location).Format("15:04")
-		text = fmt.Sprintf("Worker %s asks permission (request %s) for %s. Ask the operator in plain words what it wants to do and why (ask, urgency high, no default); when their answer wakes you, call decide_permission. Nobody answering by %s denies it.", in.ID, ev.Permission.ID, ev.Permission.Summary, by)
+		text = fmt.Sprintf("Worker %s asks permission (request %s) for %s. Ask the operator in plain words what it wants to do and why (ask, urgency high, no default); when their answer wakes you, call decide_permission. No answer in time denies it.", in.ID, ev.Permission.ID, ev.Permission.Summary)
 	case worker.EventFinished:
 		text = fmt.Sprintf("Worker %s ended (%s). Check the result and tell the operator.", in.ID, in.Reason)
 	case worker.EventHandback:

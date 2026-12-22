@@ -283,8 +283,6 @@ func (s *Supervisor) rescueWake(ss *session, why string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.emit(ss, "brain.advice", data)
-	if s.closed {
-		return
-	}
+	// Once closed it starts no turn, but is saved and comes after the restart.
 	s.enqueue(ss, Wake{Origin: OriginRescue, Text: text}, "rescue")
 }

@@ -35,8 +35,12 @@ const (
 	DefaultCols              = 120
 	DefaultRows              = 40
 	DefaultPermissionTimeout = 10 * time.Minute
+	// DefaultPermissionLimit is Config.PermissionLimit's.
+	DefaultPermissionLimit   = time.Hour
 	DefaultMaxRecordingBytes = 256 << 20
 	DefaultStopGrace         = 10 * time.Second
+	// DefaultMaxWorkers is wisp serve's --max-workers.
+	DefaultMaxWorkers = 4
 )
 
 // Phases of a worker, as claude/interactive classifies them.
@@ -76,6 +80,17 @@ var (
 	ErrNotTaken = errors.New("worker: the terminal is not taken over by you")
 )
 
+// FullError refuses a worker when Config.MaxWorkers run.
+type FullError struct {
+	// Running counts the workers that hold memory, over all operators: every
+	// one not ended, idle and blocked ones and those starting included.
+	Running, Max int
+}
+
+func (e *FullError) Error() string {
+	return fmt.Sprintf("worker: %d workers run already, and the limit is %d", e.Running, e.Max)
+}
+
 // Spec starts a worker.
 type Spec struct {
 	Operator string
@@ -85,6 +100,11 @@ type Spec struct {
 	Goal string
 	// Files are copied into the directory's attachments/ folder.
 	Files []File
+	// Busy, when set, reports whether the brain session has a turn that runs
+	// or waits to run: a permission request's time stands still meanwhile, as
+	// the session may have to ask the operator, or hold their answer. It is
+	// called without the manager's lock.
+	Busy func() bool
 }
 
 // File is a file to give a worker: Path's contents as attachments/Name.
@@ -166,9 +186,16 @@ type Config struct {
 	// Rules, when set, gives more rules on each start (the brain settings'
 	// workers section), so a change applies to the next worker.
 	Rules func(ctx context.Context) (Rules, error)
+	// MaxWorkers is how many workers may run at once, over all operators;
+	// Start then refuses with a FullError. Zero means no limit.
+	MaxWorkers int
 	// PermissionTimeout is how long a permission request waits for an
-	// answer before it is denied; DefaultPermissionTimeout when zero.
+	// answer before it is denied, from when its session was last busy
+	// (Spec.Busy); DefaultPermissionTimeout when zero.
 	PermissionTimeout time.Duration
+	// PermissionLimit is how long a request waits at most, busy or not;
+	// DefaultPermissionLimit when zero, never less than PermissionTimeout.
+	PermissionLimit time.Duration
 	// MaxRecordingBytes caps one recording; DefaultMaxRecordingBytes when
 	// zero.
 	MaxRecordingBytes int64
@@ -196,6 +223,7 @@ type Manager struct {
 
 	mu        sync.Mutex
 	workers   map[string]*job
+	preparing int // workers being started that are not in workers yet
 	listeners map[string]map[int]func(Event)
 	nextL     int
 	closed    bool
@@ -212,6 +240,7 @@ type job struct {
 	info    Info
 	sess    *interactive.Session
 	cancel  context.CancelFunc
+	busy    func() bool // Spec.Busy
 	pending map[string]*request
 	seq     int
 	// stopping is set by Stop, so the end is reported as stopped.
@@ -237,8 +266,12 @@ type decision struct {
 
 var ids ulid.Generator
 
+// labelWorker labels a worker's terminal in the core with its id.
+const labelWorker = "wisp.worker"
+
 // Open starts the manager: the herdr core (unless Config.Core is set) and
-// the hooks socket. Workers a previous run left unfinished are marked lost.
+// the hooks socket. Workers a previous run left unfinished are marked lost,
+// and those still running are ended.
 func Open(ctx context.Context, cfg Config) (*Manager, error) {
 	if !filepath.IsAbs(cfg.Dir) {
 		return nil, fmt.Errorf("worker: dir %q is not absolute", cfg.Dir)
@@ -249,6 +282,10 @@ func Open(ctx context.Context, cfg Config) (*Manager, error) {
 	if cfg.PermissionTimeout <= 0 {
 		cfg.PermissionTimeout = DefaultPermissionTimeout
 	}
+	if cfg.PermissionLimit <= 0 {
+		cfg.PermissionLimit = DefaultPermissionLimit
+	}
+	cfg.PermissionLimit = max(cfg.PermissionLimit, cfg.PermissionTimeout)
 	if cfg.MaxRecordingBytes <= 0 {
 		cfg.MaxRecordingBytes = DefaultMaxRecordingBytes
 	}
@@ -282,6 +319,10 @@ func Open(ctx context.Context, cfg Config) (*Manager, error) {
 			return nil, err
 		}
 		m.core, m.stop = c, stop
+	}
+	if err := m.endLeft(ctx); err != nil {
+		m.Close()
+		return nil, err
 	}
 	if cfg.SecretsDir == "" {
 		cfg.SecretsDir = run
@@ -324,6 +365,45 @@ func (m *Manager) load() error {
 		m.workers[in.ID] = &job{info: in, pending: map[string]*request{}}
 	}
 	return nil
+}
+
+// leftTimeout bounds how long ending the workers of a crashed wisp may take.
+const leftTimeout = 30 * time.Second
+
+// endLeft ends the workers that a wisp that crashed left running in the core.
+// Nothing hears from them any more, and they would run beside the ones
+// Config.MaxWorkers counts.
+func (m *Manager) endLeft(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, leftTimeout)
+	defer cancel()
+	for {
+		ls, err := m.core.List(ctx, core.ListRequest{})
+		if err != nil {
+			return fmt.Errorf("worker: workers left running: %w", err)
+		}
+		var wg sync.WaitGroup
+		left := 0
+		for _, t := range ls.Terminals {
+			id, ours := t.Labels[labelWorker]
+			if !ours || !t.Live() {
+				continue
+			}
+			left++
+			wg.Go(func() {
+				_, err := m.core.Kill(ctx, t.Address)
+				m.cfg.Log.Warn("worker: ended a worker that a crash left running", "worker", id, "err", err)
+			})
+		}
+		if left == 0 {
+			return nil
+		}
+		wg.Wait()
+		select { // then look again: only the core's list says that they ended
+		case <-ctx.Done():
+			return fmt.Errorf("worker: %d workers left running did not end: %w", left, ctx.Err())
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 func (m *Manager) save(in Info) {
@@ -518,7 +598,29 @@ func (m *Manager) live(id string) (*job, error) {
 	return j, nil
 }
 
-// Start starts a worker on a goal.
+// reserve counts one more worker as being started, or refuses it: shut
+// down, or Config.MaxWorkers run.
+func (m *Manager) reserve() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return errors.New("worker: shut down")
+	}
+	n := m.preparing
+	for _, j := range m.workers {
+		if j.info.Live() {
+			n++
+		}
+	}
+	if m.cfg.MaxWorkers > 0 && n >= m.cfg.MaxWorkers {
+		return &FullError{Running: n, Max: m.cfg.MaxWorkers}
+	}
+	m.preparing++
+	return nil
+}
+
+// Start starts a worker on a goal. At Config.MaxWorkers it refuses with a
+// FullError.
 func (m *Manager) Start(ctx context.Context, spec Spec) (Info, error) {
 	if strings.TrimSpace(spec.Goal) == "" {
 		return Info{}, errors.New("worker: a worker needs a goal")
@@ -526,12 +628,17 @@ func (m *Manager) Start(ctx context.Context, spec Spec) (Info, error) {
 	if spec.Thread == "" || spec.Operator == "" {
 		return Info{}, errors.New("worker: a worker needs an operator and a thread")
 	}
-	m.mu.Lock()
-	closed := m.closed
-	m.mu.Unlock()
-	if closed {
-		return Info{}, errors.New("worker: shut down")
+	if err := m.reserve(); err != nil {
+		return Info{}, err
 	}
+	reserved := true
+	defer func() {
+		if reserved {
+			m.mu.Lock()
+			m.preparing--
+			m.mu.Unlock()
+		}
+	}()
 	now := m.cfg.Now().UTC()
 	id := "w-" + strings.ToLower(ids.NewAt(now).String())
 	dir := filepath.Join(m.cfg.Dir, "work", safe(spec.Thread), id)
@@ -560,13 +667,15 @@ func (m *Manager) Start(ctx context.Context, spec Spec) (Info, error) {
 	in := Info{ID: id, Operator: spec.Operator, Thread: spec.Thread, Goal: spec.Goal, Dir: real, Started: now,
 		Phase: PhaseStarting, Rules: rules}
 	jctx, cancel := context.WithCancel(m.ctx)
-	j := &job{info: in, cancel: cancel, pending: map[string]*request{}}
+	j := &job{info: in, cancel: cancel, busy: spec.Busy, pending: map[string]*request{}}
 	m.mu.Lock()
-	m.workers[id] = j
+	m.workers[id] = j // counts from here on
+	m.preparing--
+	reserved = false
 	m.mu.Unlock()
 	sess, err := m.cl.Start(ctx, interactive.Spec{Name: id, Cwd: real, Launch: launch, Prompt: spec.Goal, NoParent: true,
 		Size:   &core.Size{Cols: DefaultCols, Rows: DefaultRows},
-		Labels: map[string]string{"wisp.worker": id, "wisp.operator": spec.Operator, "wisp.thread": spec.Thread}})
+		Labels: map[string]string{labelWorker: id, "wisp.operator": spec.Operator, "wisp.thread": spec.Thread}})
 	if err != nil {
 		cancel()
 		m.hooks.Unregister(id)

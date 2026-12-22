@@ -113,7 +113,7 @@ func (c *fakeConv) Turn(ctx context.Context, text string) (TurnResult, error) {
 			return res, errors.New("API overloaded")
 		}
 	}
-	if sc == nil {
+	if c.clients["brain"] == nil {
 		return res, nil
 	}
 	call := func(server, tool string, args map[string]any) string {
@@ -139,7 +139,9 @@ func (c *fakeConv) Turn(ctx context.Context, text string) (TurnResult, error) {
 		}
 		return out
 	}
-	sc(c.f.t, n, text, call)
+	if sc != nil {
+		sc(c.f.t, n, text, call)
+	}
 	c.f.mu.Lock()
 	block := c.f.block
 	c.f.mu.Unlock()

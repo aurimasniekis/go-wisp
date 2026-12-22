@@ -557,6 +557,9 @@
           "origin": {
             "type": "string"
           },
+          "owed": {
+            "type": "boolean"
+          },
           "pending": {
             "items": {
               "$ref": "#/components/schemas/BrainWake"

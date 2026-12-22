@@ -1421,6 +1421,7 @@ export interface components {
             /** Format: int64 */
             notes: number;
             origin: string;
+            owed?: boolean;
             pending?: components["schemas"]["BrainWake"][];
             purpose: string;
             question?: components["schemas"]["BrainQuestion"];
