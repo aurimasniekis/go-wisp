@@ -513,23 +513,20 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 		return
 	}
 	m.changed = false
-	old := m.runs
-	m.runs, m.failed = map[string]*run{}, map[string]string{}
 	m.genStop() // the pending retries, and an attempt under way
-	m.dropFeeds()
 	m.mu.Unlock()
 	m.build.Lock()
 	defer m.build.Unlock()
-	// A pass that ran since may have started some.
+	// The runs are taken only now: whoever is starting assistants replaces
+	// those that are there, so none is started beside one still to be closed.
 	m.mu.Lock()
-	since := m.runs
-	m.runs = map[string]*run{}
+	m.genStop() // the retries of a pass that ran meanwhile
+	old := m.runs
+	m.runs, m.failed = map[string]*run{}, map[string]string{}
 	m.dropFeeds()
 	m.mu.Unlock()
-	for _, runs := range []map[string]*run{old, since} {
-		for _, r := range runs {
-			m.closeRun(r)
-		}
+	for _, r := range old {
+		m.closeRun(r)
 	}
 	d, err := setup.Load(ctx, m.cfg.DB)
 	if err != nil {

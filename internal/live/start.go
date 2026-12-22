@@ -135,10 +135,11 @@ func (m *Manager) attempt(gen context.Context, operator string) (done bool) {
 	} else {
 		err = fmt.Errorf("load the setup: %w", err)
 	}
-	m.build.Unlock()
+	// Before the unlock: the change that replaced it starts its own.
 	if stale != nil {
 		m.closeRun(stale)
 	}
+	m.build.Unlock()
 	if gen.Err() != nil {
 		return true
 	}
