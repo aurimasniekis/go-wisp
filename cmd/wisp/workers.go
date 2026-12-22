@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/aurimasniekis/go-wisp/internal/assistant"
 	"github.com/aurimasniekis/go-wisp/internal/brain"
@@ -17,11 +19,28 @@ import (
 
 // workerOpts are serve's worker flags.
 type workerOpts struct {
-	on *bool
+	on  *bool
+	max *string
+}
+
+// EnvMaxWorkers is the default of serve's --max-workers.
+const EnvMaxWorkers = "WISP_MAX_WORKERS"
+
+// limit is how many workers may run at once, 0 for no limit.
+func (o *workerOpts) limit() (int, error) {
+	if *o.max == "" {
+		return worker.DefaultMaxWorkers, nil
+	}
+	n, err := strconv.Atoi(*o.max)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("--max-workers (%s): %q: want a whole number, 0 for no limit", EnvMaxWorkers, *o.max)
+	}
+	return n, nil
 }
 
 func workerFlags(fs *flag.FlagSet) *workerOpts {
-	return &workerOpts{on: fs.Bool("workers", true, "give brain sessions workers: Claude Code in recorded herdr terminals (needs hc and herdr-core); their repositories and rules are the brain settings' workers section")}
+	return &workerOpts{on: fs.Bool("workers", true, "give brain sessions workers: Claude Code in recorded herdr terminals (needs hc and herdr-core); their repositories and rules are the brain settings' workers section"),
+		max: fs.String("max-workers", os.Getenv(EnvMaxWorkers), fmt.Sprintf("workers that may run at once, over all operators; a brain session is refused more, 0 is no limit (default %d) (%s)", worker.DefaultMaxWorkers, EnvMaxWorkers))}
 }
 
 // openWorkers starts the worker manager under dataDir, or returns nil
@@ -29,6 +48,10 @@ func workerFlags(fs *flag.FlagSet) *workerOpts {
 func openWorkers(ctx context.Context, o *workerOpts, conn *store.DB, dataDir string, access secretAccess, log *slog.Logger) (*worker.Manager, error) {
 	if !*o.on {
 		return nil, nil
+	}
+	limit, err := o.limit()
+	if err != nil {
+		return nil, err
 	}
 	dir, err := filepath.Abs(dataDir)
 	if err != nil {
@@ -41,7 +64,7 @@ func openWorkers(ctx context.Context, o *workerOpts, conn *store.DB, dataDir str
 	if err != nil {
 		return nil, err
 	}
-	m, err := worker.Open(ctx, access.workers(worker.Config{Dir: dir, Hook: []string{self}, Rules: workerRules(conn, access.lookup, log),
+	m, err := worker.Open(ctx, access.workers(worker.Config{Dir: dir, Hook: []string{self}, Rules: workerRules(conn, access.lookup, log), MaxWorkers: limit,
 		Log: log.With("component", "workers")}))
 	if err != nil {
 		log.Warn("brain workers are off: they did not start", "err", err)

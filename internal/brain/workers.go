@@ -85,6 +85,9 @@ func (t *tools) startWorker(ctx context.Context, in startWorkerIn) (any, error) 
 		return nil, t.refuse("start_worker", err)
 	}
 	info, err := w.Start(ctx, worker.Spec{Operator: t.s.cfg.Operator, Thread: t.ss.thread, Goal: in.Goal, Files: files})
+	if full := (*worker.FullError)(nil); errors.As(err, &full) {
+		return nil, t.refuse("start_worker", t.workersFull(full))
+	}
 	if err != nil {
 		return nil, t.refuse("start_worker", err)
 	}
@@ -96,6 +99,18 @@ func (t *tools) startWorker(ctx context.Context, in startWorkerIn) (any, error) 
 	t.s.mu.Unlock()
 	return map[string]any{"worker": info.ID, "phase": info.Phase,
 		"next": "End your turn: you are woken when the worker ends a turn, waits on something or exits."}, nil
+}
+
+// workersFull says what a session can do when no worker may be added.
+func (t *tools) workersFull(full *worker.FullError) error {
+	t.s.mu.Lock()
+	mine := t.ss.workerNames()
+	t.s.mu.Unlock()
+	what := "None of them is yours: set wake_at and try again then, or do the work yourself."
+	if mine != "" {
+		what = "Yours: " + mine + ". Wait for one (end your turn: you are woken when it ends its turn), stop one you no longer need (worker_stop) and start again, or do the work yourself."
+	}
+	return fmt.Errorf("no worker was started: %d run now, over all jobs, and at most %d may. %s", full.Running, full.Max, what)
 }
 
 type workerIn struct {

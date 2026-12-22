@@ -198,7 +198,8 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	}
 	h, err := hub.New(hub.Config{Front: fcfg, Deliver: o.Deliver, Log: o.Log,
 		Brain: brain.Config{Engine: eng, Model: d.Brain.Model, Location: loc, TurnTimeout: d.Brain.TurnTimeout,
-			AskWait: d.Brain.AskWait, Routines: d.Brain.Routines, Prompt: d.BrainPrompt, PromptRef: d.Prompts[prompts.Brain],
+			ParallelTurns: containerLimits().turns(),
+			AskWait:       d.Brain.AskWait, Routines: d.Brain.Routines, Prompt: d.BrainPrompt, PromptRef: d.Prompts[prompts.Brain],
 			Workers: o.Workers, Attachments: o.Attachments, Store: o.State, MCP: d.Brain.MCP, ServiceTools: o.ServiceTools, Memory: mem}})
 	if err != nil {
 		_ = stop()

@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -66,10 +67,16 @@ func TestRealCore(t *testing.T) {
 	}
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
 	fake := filepath.Join(dir, "claude")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf 'fake claude started\\r\\n'\nsleep 1\nexit 0\n"), 0o700); err != nil { //nolint:gosec // a test script
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf 'fake claude started, oom %s\\r\\n' \"$(cat /proc/self/oom_score_adj)\"\nsleep 1\nexit 0\n"), 0o700); err != nil { //nolint:gosec // a test script
 		t.Fatal(err)
 	}
 	r := newRealRig(t, dir, fake)
+	// The kernel is to kill a worker before wisp.
+	want := "fake claude started"
+	if own, err := os.ReadFile("/proc/self/oom_score_adj"); err == nil {
+		n, _ := strconv.Atoi(strings.TrimSpace(string(own)))
+		want += ", oom " + strconv.Itoa(min(n+oomExtra, 1000))
+	}
 	in, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "hello"})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -87,7 +94,7 @@ func TestRealCore(t *testing.T) {
 		for _, rec := range res.Records {
 			out.Write(rec.Data)
 		}
-		return strings.Contains(out.String(), "fake claude started")
+		return strings.Contains(out.String(), want)
 	})
 }
 

@@ -60,6 +60,9 @@ type Config struct {
 	AskWait map[string]time.Duration
 	// TurnTimeout bounds one turn; zero means 10 minutes.
 	TurnTimeout time.Duration
+	// ParallelTurns is how many sessions may be in a turn at once; the
+	// others wait in line. Zero means no limit.
+	ParallelTurns int
 	// Workers runs the sessions' workers; without it sessions have no
 	// worker tools.
 	Workers Workers
@@ -108,7 +111,10 @@ type Supervisor struct {
 	order    []string
 	routines []*routine
 	batch    int
-	active   int
+	// active counts the sessions in a turn; line are those whose turn waits
+	// for one of them to end (Config.ParallelTurns), first come first.
+	active int
+	line   []*session
 	// lastRetry is when a retry of a failed start last began.
 	lastRetry time.Time
 	idle      chan struct{}
@@ -145,10 +151,12 @@ type session struct {
 	conv                             Conversation
 	queue                            []Wake
 	running, finished, autoFinished  bool
-	summary, outcome                 string
-	turns, notes, seq                int
-	costUSD                          float64
-	lastErr                          string
+	// inLine says the session is in Supervisor.line.
+	inLine            bool
+	summary, outcome  string
+	turns, notes, seq int
+	costUSD           float64
+	lastErr           string
 	// span is the running turn's id: the span of the items it causes.
 	span string
 	// memRev is the memory revision the session last saw.
@@ -275,6 +283,10 @@ func (s *Supervisor) restore() error {
 			model: s.cfg.Model, summary: v.Summary, turns: v.Turns, notes: v.Notes, costUSD: v.CostUSD, lastErr: v.Error,
 			tries: v.Retries}
 		switch {
+		case ss.state == StateQueued && ss.question != nil:
+			ss.state = StateWaiting
+		case ss.state == StateQueued:
+			ss.state = StateIdle
 		case ss.state == StateActive || ss.state == StateWaiting && ss.question == nil:
 			// Active: wisp stopped without saving the end of its turn.
 			v.Interrupted = v.Interrupted || ss.state == StateActive
@@ -343,9 +355,9 @@ func (s *Supervisor) restore() error {
 			ss.unseen, ss.queue, ss.retryAt = append(ss.unseen, ss.queue...), nil, now
 		}
 	}
+	s.endBatch()
 	s.mu.Unlock()
 	go s.saver()
-	s.endBatch()
 	return nil
 }
 
@@ -674,7 +686,7 @@ func (s *Supervisor) Tick() {
 		if ss.state == StateDone || ss.state == StateFailed {
 			continue
 		}
-		if q := ss.question; q != nil && !q.Expires.After(now) {
+		if q := ss.question; q != nil && !q.Expires.After(now) && !ss.answerQueued() {
 			s.expire(ss, q)
 		}
 		var keep []Timer
@@ -722,6 +734,13 @@ func (s *Supervisor) expire(ss *session, q *Question) {
 		Data: map[string]any{"question": q.Text, "default": q.Default, "expired": true}}, "question expired")
 }
 
+// answerQueued reports whether the operator's words wait for the session's
+// next turn: its question is answered then, so it does not expire meanwhile.
+// s.mu is held.
+func (ss *session) answerQueued() bool {
+	return slices.ContainsFunc(ss.queue, func(w Wake) bool { return w.Origin == OriginFront })
+}
+
 // NextDue returns when the next timer, question expiry or cron routine is
 // due.
 func (s *Supervisor) NextDue() (time.Time, bool) {
@@ -740,7 +759,7 @@ func (s *Supervisor) NextDue() (time.Time, bool) {
 		for _, t := range ss.timers {
 			consider(t.At)
 		}
-		if ss.question != nil {
+		if ss.question != nil && !ss.answerQueued() {
 			consider(ss.question.Expires)
 		}
 		if !ss.retryAt.IsZero() {
@@ -775,6 +794,7 @@ func (s *Supervisor) endBatch() {
 	if s.batch > 0 {
 		return
 	}
+	s.fill()
 	for _, th := range s.order {
 		ss := s.sessions[th]
 		if len(ss.queue) > 0 && !ss.running {
@@ -862,24 +882,51 @@ func (s *Supervisor) enqueue(ss *session, w Wake, reason string) {
 	}
 }
 
-// launch starts ss's goroutine. s.mu is held.
+// launch puts ss in line for a turn, which starts at once when fewer than
+// Config.ParallelTurns run. s.mu is held.
 func (s *Supervisor) launch(ss *session) {
+	if ss.inLine {
+		return // its next turn takes what was queued since
+	}
 	if s.closed || ss.state == StateFailed || ss.state == StateDone {
 		ss.queue = nil
 		return
 	}
-	ss.running = true
-	if s.active == 0 {
-		s.idle = make(chan struct{})
+	s.wait(ss)
+}
+
+// wait puts ss at the end of the line and starts who may start. s.mu is
+// held.
+func (s *Supervisor) wait(ss *session) {
+	s.line, ss.inLine = append(s.line, ss), true
+	s.fill()
+	if ss.inLine {
+		ss.state = StateQueued
+		s.markDirty(ss)
 	}
-	s.active++
-	go s.run(ss)
+}
+
+// fill starts the first sessions in line, as many as may run. Once closed
+// it starts none: their wakes stay queued, and saved. s.mu is held.
+func (s *Supervisor) fill() {
+	for len(s.line) > 0 && !s.closed && s.batch == 0 && (s.cfg.ParallelTurns <= 0 || s.active < s.cfg.ParallelTurns) {
+		ss := s.line[0]
+		s.line = slices.Delete(s.line, 0, 1)
+		ss.inLine, ss.running = false, true
+		if s.idle == nil {
+			s.idle = make(chan struct{})
+		}
+		s.active++
+		go s.run(ss)
+	}
 }
 
 func (s *Supervisor) run(ss *session) {
-	for {
+	for ran := false; ; ran = true {
 		s.mu.Lock()
-		if len(ss.queue) == 0 || s.closed || ss.state == StateFailed {
+		// With others in line a session runs one turn, then goes behind them.
+		again := len(ss.queue) > 0 && !s.closed && ss.state != StateFailed
+		if !again || ran && len(s.line) > 0 {
 			ss.running = false
 			switch {
 			case ss.state == StateFailed:
@@ -893,8 +940,14 @@ func (s *Supervisor) run(ss *session) {
 			// Saved now: else a restart takes the turn for a cut one.
 			s.markDirty(ss)
 			s.active--
+			if again {
+				s.wait(ss)
+			} else {
+				s.fill()
+			}
 			if s.active == 0 {
 				close(s.idle)
+				s.idle = nil
 			}
 			s.mu.Unlock()
 			s.wakeRun()
@@ -908,8 +961,12 @@ func (s *Supervisor) run(ss *session) {
 		for _, w := range wakes {
 			if w.Origin == OriginFront {
 				// Owed again: a note of the turn before may have cleared
-				// it while this message waited.
-				ss.answered, ss.owed = s.now(), true
+				// it while this message waited. Answered when it came, not
+				// now: a permission asked while it waited is not answered.
+				ss.owed = true
+				if w.At.After(ss.answered) {
+					ss.answered = w.At
+				}
 			}
 		}
 		if q := ss.question; q != nil {

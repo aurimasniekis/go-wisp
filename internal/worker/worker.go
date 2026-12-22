@@ -37,6 +37,8 @@ const (
 	DefaultPermissionTimeout = 10 * time.Minute
 	DefaultMaxRecordingBytes = 256 << 20
 	DefaultStopGrace         = 10 * time.Second
+	// DefaultMaxWorkers is wisp serve's --max-workers.
+	DefaultMaxWorkers = 4
 )
 
 // Phases of a worker, as claude/interactive classifies them.
@@ -75,6 +77,17 @@ var (
 	// same person.
 	ErrNotTaken = errors.New("worker: the terminal is not taken over by you")
 )
+
+// FullError refuses a worker when Config.MaxWorkers run.
+type FullError struct {
+	// Running counts the workers that hold memory, over all operators: every
+	// one not ended, idle and blocked ones and those starting included.
+	Running, Max int
+}
+
+func (e *FullError) Error() string {
+	return fmt.Sprintf("worker: %d workers run already, and the limit is %d", e.Running, e.Max)
+}
 
 // Spec starts a worker.
 type Spec struct {
@@ -166,6 +179,9 @@ type Config struct {
 	// Rules, when set, gives more rules on each start (the brain settings'
 	// workers section), so a change applies to the next worker.
 	Rules func(ctx context.Context) (Rules, error)
+	// MaxWorkers is how many workers may run at once, over all operators;
+	// Start then refuses with a FullError. Zero means no limit.
+	MaxWorkers int
 	// PermissionTimeout is how long a permission request waits for an
 	// answer before it is denied; DefaultPermissionTimeout when zero.
 	PermissionTimeout time.Duration
@@ -196,6 +212,7 @@ type Manager struct {
 
 	mu        sync.Mutex
 	workers   map[string]*job
+	preparing int // workers being started that are not in workers yet
 	listeners map[string]map[int]func(Event)
 	nextL     int
 	closed    bool
@@ -518,7 +535,29 @@ func (m *Manager) live(id string) (*job, error) {
 	return j, nil
 }
 
-// Start starts a worker on a goal.
+// reserve counts one more worker as being started, or refuses it: shut
+// down, or Config.MaxWorkers run.
+func (m *Manager) reserve() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return errors.New("worker: shut down")
+	}
+	n := m.preparing
+	for _, j := range m.workers {
+		if j.info.Live() {
+			n++
+		}
+	}
+	if m.cfg.MaxWorkers > 0 && n >= m.cfg.MaxWorkers {
+		return &FullError{Running: n, Max: m.cfg.MaxWorkers}
+	}
+	m.preparing++
+	return nil
+}
+
+// Start starts a worker on a goal. At Config.MaxWorkers it refuses with a
+// FullError.
 func (m *Manager) Start(ctx context.Context, spec Spec) (Info, error) {
 	if strings.TrimSpace(spec.Goal) == "" {
 		return Info{}, errors.New("worker: a worker needs a goal")
@@ -526,12 +565,17 @@ func (m *Manager) Start(ctx context.Context, spec Spec) (Info, error) {
 	if spec.Thread == "" || spec.Operator == "" {
 		return Info{}, errors.New("worker: a worker needs an operator and a thread")
 	}
-	m.mu.Lock()
-	closed := m.closed
-	m.mu.Unlock()
-	if closed {
-		return Info{}, errors.New("worker: shut down")
+	if err := m.reserve(); err != nil {
+		return Info{}, err
 	}
+	reserved := true
+	defer func() {
+		if reserved {
+			m.mu.Lock()
+			m.preparing--
+			m.mu.Unlock()
+		}
+	}()
 	now := m.cfg.Now().UTC()
 	id := "w-" + strings.ToLower(ids.NewAt(now).String())
 	dir := filepath.Join(m.cfg.Dir, "work", safe(spec.Thread), id)
@@ -562,7 +606,9 @@ func (m *Manager) Start(ctx context.Context, spec Spec) (Info, error) {
 	jctx, cancel := context.WithCancel(m.ctx)
 	j := &job{info: in, cancel: cancel, pending: map[string]*request{}}
 	m.mu.Lock()
-	m.workers[id] = j
+	m.workers[id] = j // counts from here on
+	m.preparing--
+	reserved = false
 	m.mu.Unlock()
 	sess, err := m.cl.Start(ctx, interactive.Spec{Name: id, Cwd: real, Launch: launch, Prompt: spec.Goal, NoParent: true,
 		Size:   &core.Size{Cols: DefaultCols, Rows: DefaultRows},

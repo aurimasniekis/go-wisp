@@ -23,12 +23,17 @@ type fakeWorkers struct {
 	stopped []string
 	files   []worker.File
 	dir     string // each worker's directory, when set
+	max     int    // how many may be started, when set
 }
 
 func newFakeWorkers() *fakeWorkers { return &fakeWorkers{ws: map[string]*worker.Info{}} }
 
 func (f *fakeWorkers) Start(_ context.Context, spec worker.Spec) (worker.Info, error) {
 	f.mu.Lock()
+	if f.max > 0 && f.n >= f.max {
+		defer f.mu.Unlock()
+		return worker.Info{}, &worker.FullError{Running: f.n, Max: f.max}
+	}
 	f.n++
 	in := &worker.Info{ID: fmt.Sprintf("w-%d", f.n), Operator: spec.Operator, Thread: spec.Thread, Goal: spec.Goal, Phase: worker.PhaseStarting, Dir: f.dir}
 	f.files = append(f.files, spec.Files...)

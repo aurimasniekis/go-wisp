@@ -19,6 +19,8 @@ const (
 	DefaultBrainMemory = "2g"
 	DefaultBrainCPUs   = 2
 	DefaultBrainPIDs   = 512
+	// DefaultBrainTurns is how many turns run in a container at once.
+	DefaultBrainTurns = 4
 )
 
 // minMemory is the smallest memory limit Docker takes.
@@ -31,7 +33,7 @@ var (
 )
 
 // ContainerLimits bounds the brain's containers (docs/brain.md, "Sandbox").
-// An empty field takes its default; there is no way to lift a limit.
+// An empty field takes its default; only Turns can be lifted.
 type ContainerLimits struct {
 	// Memory is the memory limit, swap included: bytes, or a number with
 	// b, k, m or g, such as "512m".
@@ -40,6 +42,9 @@ type ContainerLimits struct {
 	CPUs string
 	// PIDs is how many processes and threads may run at once.
 	PIDs string
+	// Turns is how many brain turns may run in the container at once; the
+	// others wait. "0" is no limit. The brain keeps to it, not Docker.
+	Turns string
 	// Network is the Docker network to join; empty is Docker's default.
 	// The host's network and another container's are refused.
 	Network string
@@ -60,6 +65,11 @@ func (l ContainerLimits) Check() error {
 	if l.PIDs != "" {
 		if n, err := strconv.Atoi(l.PIDs); err != nil || n < 1 {
 			errs = append(errs, fmt.Errorf("brain process limit %q: want a whole number above 0", l.PIDs))
+		}
+	}
+	if l.Turns != "" {
+		if n, err := strconv.Atoi(l.Turns); err != nil || n < 0 {
+			errs = append(errs, fmt.Errorf("brain turn limit %q: want a whole number, 0 for no limit", l.Turns))
 		}
 	}
 	switch {
@@ -83,6 +93,14 @@ func validMemory(s string) bool {
 	}
 	shift := map[string]int{"k": 10, "m": 20, "g": 30}[strings.ToLower(m[2])]
 	return n <= math.MaxInt64>>shift && n<<shift >= minMemory
+}
+
+// turns is Turns, or its default, as a number.
+func (l ContainerLimits) turns() int {
+	if n, err := strconv.Atoi(l.Turns); err == nil {
+		return n
+	}
+	return DefaultBrainTurns
 }
 
 // startOptions are the options of a brain container's docker run: the

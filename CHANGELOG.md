@@ -29,6 +29,12 @@ generated from Conventional Commits by the release workflow.
   enforce the memory, CPU and process limits (docs/brain.md, "Sandbox"); `wisp serve` warns at start when it can't
   enforce the memory or process limit.
 
+- Limits on what runs at once, for hosts with little memory: `--brain-parallel-turns` (`WISP_BRAIN_PARALLEL_TURNS`,
+  4 brain turns per operator) and `wisp serve --max-workers` (`WISP_MAX_WORKERS`, 4 workers over all operators); 0 is no
+  limit. Turns above the limit wait in line, as `queued` sessions, also across a restart. A worker above it is refused
+  with an error that tells the brain what it can do. On Linux the kernel now kills a worker before wisp when memory
+  runs out.
+
 ### Changed
 
 - The brain's image pins its base image and Claude Code (version and SHA-256) instead of installing the latest one.

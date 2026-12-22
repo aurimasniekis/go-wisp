@@ -72,8 +72,13 @@ func startCore(ctx context.Context, dir, run string) (*core.Client, func(), erro
 	if err != nil {
 		return nil, nil, fmt.Errorf("worker: herdr: %w", err)
 	}
-	if _, err := cli.StartServer(ctx); err != nil {
+	st, err := cli.StartServer(ctx)
+	if err != nil {
 		return nil, nil, fmt.Errorf("worker: herdr: start the core (is herdr-core installed?): %w", err)
+	}
+	killFirst(st.PID)
+	for _, h := range st.Holders {
+		killFirst(h.PID)
 	}
 	c, err := home.Dial(ctx)
 	if err != nil {

@@ -18,6 +18,7 @@ const (
 	EnvBrainCPUs    = "WISP_BRAIN_CPUS"
 	EnvBrainPIDs    = "WISP_BRAIN_PIDS"
 	EnvBrainNetwork = "WISP_BRAIN_NETWORK"
+	EnvBrainTurns   = "WISP_BRAIN_PARALLEL_TURNS"
 )
 
 // limitFlags adds the flags that bound the brain's containers (docs/brain.md,
@@ -31,6 +32,7 @@ func limitFlags(fs *flag.FlagSet) func() error {
 	str(&l.Memory, "brain-memory", EnvBrainMemory, fmt.Sprintf("memory limit of a brain container, such as 512m or 4g (default %s)", assistant.DefaultBrainMemory))
 	str(&l.CPUs, "brain-cpus", EnvBrainCPUs, fmt.Sprintf("CPUs a brain container may use, such as 1.5 (default %d, or fewer if this machine has fewer)", assistant.DefaultBrainCPUs))
 	str(&l.PIDs, "brain-pids", EnvBrainPIDs, fmt.Sprintf("processes and threads a brain container may run (default %d)", assistant.DefaultBrainPIDs))
+	str(&l.Turns, "brain-parallel-turns", EnvBrainTurns, fmt.Sprintf("brain turns that may run at once in a brain container; the others wait, 0 is no limit (default %d)", assistant.DefaultBrainTurns))
 	str(&l.Network, "brain-network", EnvBrainNetwork, "Docker network of the brain containers; not host (default: Docker's default network)")
 	return func() error {
 		for _, f := range []struct {
@@ -40,6 +42,7 @@ func limitFlags(fs *flag.FlagSet) func() error {
 			{"--brain-memory", EnvBrainMemory, assistant.ContainerLimits{Memory: l.Memory}},
 			{"--brain-cpus", EnvBrainCPUs, assistant.ContainerLimits{CPUs: l.CPUs}},
 			{"--brain-pids", EnvBrainPIDs, assistant.ContainerLimits{PIDs: l.PIDs}},
+			{"--brain-parallel-turns", EnvBrainTurns, assistant.ContainerLimits{Turns: l.Turns}},
 			{"--brain-network", EnvBrainNetwork, assistant.ContainerLimits{Network: l.Network}},
 		} {
 			if err := f.only.Check(); err != nil {
