@@ -13,6 +13,7 @@
 !migrations/
 !personas/default/
 !scripts/go-licences.sh
+!scripts/go-licences/
 !ui/
 
 # Built inside the image, never copied from here.

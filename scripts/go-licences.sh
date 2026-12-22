@@ -2,8 +2,8 @@
 # Writes the licence texts of Go and of every module linked into the wisp binary, for any release platform and with or
 # without -tags embedui, to <output dir>/go/: the release archives and the image ship them.
 #   scripts/go-licences.sh <output dir>
-# It takes each module's licence, copying and notice files, and those in the folders of its linked packages. It fails
-# on a module without one.
+# It takes each module's licence, copying and notice files and LICENSES folders, and those in the folders of its linked
+# packages, and adds the texts kept in scripts/go-licences/. It fails on a module without a licence file of its own.
 set -eu
 
 [ $# -eq 1 ] || { echo "usage: go-licences.sh <output dir>" >&2; exit 2; }
@@ -16,6 +16,19 @@ out=$(cd "$1" && pwd)/go
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+
+# The list above must be what .goreleaser.yml builds. The image build has no .goreleaser.yml.
+if [ -f .goreleaser.yml ]; then
+  released=$(awk -F'[][]' '
+    /^    goos: \[/ { n = split($2, os, /, */) }
+    /^    goarch: \[/ { m = split($2, arch, /, */) }
+    /^      - goos:/ { sub(/.*: */, ""); o = $0 }
+    /^        goarch:/ { sub(/.*: */, ""); skip[o "/" $0] = 1 }
+    END { for (i = 1; i <= n; i++) for (j = 1; j <= m; j++) if (!((os[i] "/" arch[j]) in skip)) print os[i] "/" arch[j] }
+  ' .goreleaser.yml | LC_ALL=C sort)
+  [ "$released" = "$(printf '%s\n' $platforms | LC_ALL=C sort)" ] ||
+    { echo "go-licences: platforms differ from .goreleaser.yml's:" $released >&2; exit 1; }
+fi
 
 # One "module@version, module dir, package dir" line per linked package. -e, because -tags embedui doesn't load
 # completely before the UI is built (ui/dist); any other error fails below.
@@ -37,10 +50,21 @@ grep -v "^error$tab" "$tmp/list" | sed '/^$/d' | LC_ALL=C sort -u >"$tmp/package
 # copy_licences <dir> <destination> copies the licence files directly in dir.
 copy_licences() {
   for file in "$1"/*; do
+    name=$(basename "$file" | tr '[:upper:]' '[:lower:]')
+    if [ -d "$file" ]; then
+      case $name in
+        licenses | licences)
+          mkdir -p "$2"
+          cp -R "$file" "$2/"
+          chmod -R u+w,a+rX "$2/$(basename "$file")"
+          ;;
+      esac
+      continue
+    fi
     [ -f "$file" ] || continue
-    case $(basename "$file" | tr '[:upper:]' '[:lower:]') in
+    case $name in
       *.go) ;;
-      licen[cs]e* | copying* | notice*)
+      licen[cs]e* | copying* | notice* | third[-_]party[-_]notice* | thirdpartynotice*)
         mkdir -p "$2"
         cp -f "$file" "$2/"
         chmod 0644 "$2/$(basename "$file")"
@@ -69,4 +93,17 @@ for module in $modules; do
   [ -n "$(find "$out/$module" -maxdepth 1 -type f 2>/dev/null)" ] ||
     { echo "go-licences: no licence file in $module" >&2; exit 1; }
 done
+# The extra texts, after the check above: none of them stands in for a module's own licence.
+find scripts/go-licences -type f ! -name README.md >"$tmp/extras"
+while read -r extra; do
+  path=${extra#scripts/go-licences/}
+  path=${path%/*}
+  found=
+  for module in $modules; do
+    [ "${module%@*}" != "$path" ] || found=$module
+  done
+  [ -n "$found" ] || { echo "go-licences: $extra: $path is no longer linked" >&2; exit 1; }
+  cp -f "$extra" "$out/$found/"
+  chmod 0644 "$out/$found/${extra##*/}"
+done <"$tmp/extras"
 echo "$out: Go and $(echo "$modules" | wc -l | tr -d ' ') modules"

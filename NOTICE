@@ -9,6 +9,9 @@ third_party_licenses/ in each release archive (make third-party-licenses).
 
 The released binaries also include the Go standard library and Go modules. Their licence texts are in
 third_party_licenses/go/ in each release archive.
+github.com/aurimasniekis/terraform-provider-terralink/sdk, in the release archives and the container image, is under
+the Mozilla Public License 2.0. Its source, at the version named by its folder in third_party_licenses/go/, is at
+https://github.com/aurimasniekis/terraform-provider-terralink (tag sdk/<version>).
 
 The container image (Dockerfile) also bundles the software below, unmodified. Its licence texts are in the image, in
 /usr/share/doc/wisp/third_party_licenses/ unless another place is named.
