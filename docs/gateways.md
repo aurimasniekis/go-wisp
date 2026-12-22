@@ -208,7 +208,10 @@ The web chat, the API channel and the playground's written sources take files to
 (`POST /api/v1/attachments/{operator}?source=`, area `attachments`, write; the operator must exist), then named
 in the message's `files`. An upload's type comes from its bytes for images, audio, video and PDFs (the name and
 the declared type are hints), so only a real JPEG, PNG, GIF or WebP is a `photo`, shown inline and to the model;
-anything else is a `document`. The console shows a message's files: images as thumbnails that open full size,
+anything else is a `document`. The server caps every other request's body at 1 MiB and keeps short read and write
+times; the upload has its own (21 MiB, ten minutes for the body), and downloading a file, a stored audio or a
+recording's asciicast has ten minutes too. A reverse proxy with a lower body limit of its own refuses the upload
+first. The console shows a message's files: images as thumbnails that open full size,
 other files as downloads, on the chat, the playground and the conversation pages.
 
  The Front can't open files: it hands

@@ -113,6 +113,12 @@ func Config(version string) huma.Config {
 
 // Handler returns the API with its authentication, for mounting at Prefix.
 func Handler(d *Deps) (http.Handler, huma.API) {
+	mux, a := routes(d)
+	return d.Authenticate(d.scoped(routeTimes(mux))), a
+}
+
+// routes is the API without its authentication.
+func routes(d *Deps) (*http.ServeMux, huma.API) {
 	mux := http.NewServeMux()
 	a := humago.NewWithPrefix(mux, Prefix, Config(d.Version))
 	a.UseMiddleware(d.auditWrites)
@@ -124,7 +130,7 @@ func Handler(d *Deps) (http.Handler, huma.API) {
 	mux.HandleFunc("GET "+Prefix+"/audio/{id}", d.audio)
 	mux.HandleFunc("GET "+Prefix+"/workers/{id}/recording/stream", d.workerStream)
 	mux.HandleFunc("GET "+Prefix+"/workers/{id}/recording/asciicast", d.workerAsciicast)
-	return d.Authenticate(d.scoped(mux)), a
+	return mux, a
 }
 
 // Describe returns the API's OpenAPI description without serving it.
