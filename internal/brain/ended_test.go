@@ -262,24 +262,31 @@ func TestRestoreFailedSlowClose(t *testing.T) {
 }
 
 // TestWakesAfterFinish: what waits for a session that finished in the same
-// turn is dropped when it asked for it itself; a message is kept and reopens
-// it, with and without a restart.
+// turn is dropped, and recorded, when it asked for it itself; a message and a
+// question's expiry are kept and reopen it, with and without a restart.
 func TestWakesAfterFinish(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		arrive  func(r *rig) error
 		message string
+		ask     bool // a question runs out during the turn
+		dropped bool
 	}{
-		{name: "event", arrive: func(r *rig) error {
+		{name: "expired question", ask: true, message: "No answer by", arrive: func(r *rig) error {
+			r.clock.Advance(2 * time.Minute)
+			r.sup.Tick()
+			return nil
+		}},
+		{name: "event", dropped: true, arrive: func(r *rig) error {
 			r.sup.OnEvent(Event{Subject: "evt.x", At: r.clock.Now()})
 			return nil
 		}},
-		{name: "timer", arrive: func(r *rig) error {
+		{name: "timer", dropped: true, arrive: func(r *rig) error {
 			r.clock.Advance(time.Hour)
 			r.sup.Tick()
 			return nil
 		}},
-		{name: "message", message: "and the other one", arrive: func(r *rig) error {
+		{name: "message", message: "and the other one", dropped: true, arrive: func(r *rig) error {
 			r.sup.OnEvent(Event{Subject: "evt.x", At: r.clock.Now()})
 			return r.sup.Task(front.Task{Thread: "th-1", Text: "and the other one"})
 		}},
@@ -297,9 +304,17 @@ func TestWakesAfterFinish(t *testing.T) {
 						if strings.Contains(text, ">pay the bill</wake>") {
 							call("brain", "subscribe", map[string]any{"subject": "evt.x", "note": "x"})
 							call("brain", "wake_at", map[string]any{"in_minutes": 60, "note": "later"})
-							call("brain", "finish", map[string]any{"summary": "paid"})
-							if err := c.arrive(r); err != nil {
-								t.Error(err)
+							if c.ask {
+								call("brain", "ask", map[string]any{"question": "7 or 8 pm?", "default": "7 pm", "wait_minutes": 1})
+								if err := c.arrive(r); err != nil {
+									t.Error(err)
+								}
+								call("brain", "finish", map[string]any{"summary": "paid"})
+							} else {
+								call("brain", "finish", map[string]any{"summary": "paid"})
+								if err := c.arrive(r); err != nil {
+									t.Error(err)
+								}
 							}
 							if fails {
 								r.eng.mu.Lock()
@@ -327,6 +342,9 @@ func TestWakesAfterFinish(t *testing.T) {
 						last.on("pay the bill", script)
 					}
 					last.quiet(t)
+					if n := len(r.of("brain.dropped")); c.dropped != (n == 1) || n > 1 {
+						t.Errorf("brain.dropped: %d", n)
+					}
 					turns := last.envelopes("th-1")
 					if !restart {
 						turns = turns[1:]
@@ -352,6 +370,166 @@ func TestWakesAfterFinish(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// TestRestoreFailedAfterFinish: a turn that called finish and then failed,
+// leaving the operator without an answer, has its rescue given after a restart.
+func TestRestoreFailedAfterFinish(t *testing.T) {
+	st := &memStore{m: map[string]SessionView{}}
+	r := newRig(t, Config{Store: st})
+	r.on("pay the bill", func(_ *testing.T, _ int, text string, call func(string, string, map[string]any) string) {
+		if !strings.Contains(text, ">and the water bill</wake>") {
+			call("brain", "note", map[string]any{"kind": "tell", "text": "Paid."})
+			return
+		}
+		call("brain", "finish", map[string]any{"summary": "paid"})
+		r.eng.mu.Lock()
+		r.eng.failAfter = true
+		r.eng.mu.Unlock()
+	})
+	r.give(t, front.Task{New: true, Thread: "th-1", Text: "pay the bill"})
+	r.quiet(t)
+	begun := slowClose(t, r, "th-1", nil)
+	r.give(t, front.Task{Thread: "th-1", Text: "and the water bill"})
+	<-begun
+	if err := r.sup.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r2 := newRig(t, Config{Store: st})
+	r2.on("pay the bill", func(_ *testing.T, _ int, _ string, call func(string, string, map[string]any) string) {
+		call("brain", "note", map[string]any{"kind": "tell", "text": "I could not."})
+	})
+	r2.quiet(t)
+	if turns := r2.envelopes("th-1"); len(turns) != 1 || !strings.Contains(turns[0], "has heard nothing") {
+		t.Fatalf("after the restart: %q", turns)
+	}
+	if n := r2.Notes(); len(n) != 1 || n[0].Text != "I could not." {
+		t.Errorf("notes: %+v", n)
+	}
+}
+
+// TestStopAfterFinish: a turn that called finish and is running as wisp stops
+// is over when the operator is owed nothing: the job isn't done twice. One that
+// still owes an answer is cut and given again, and the operator told once.
+func TestStopAfterFinish(t *testing.T) {
+	const first, second = "pay the bill", "and the water bill"
+	for _, c := range []struct {
+		name    string
+		outlive bool // the turn takes longer than Close waits
+		// last is the running turn's wake: the first task, a follow-up, or the
+		// timer the follow-up's turn set.
+		last     string
+		followUp bool // a message waits behind the running turn
+		again    bool
+	}{
+		{name: "told", last: first},
+		{name: "told, outlives the wait", last: first, outlive: true},
+		{name: "told, a message waits", last: first, followUp: true},
+		{name: "told, a message waits, outlives the wait", last: first, followUp: true, outlive: true},
+		{name: "owed", last: second, again: true},
+		{name: "owed, outlives the wait", last: second, outlive: true, again: true},
+		{name: "owed since an earlier turn", last: "timer", again: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			st := &memStore{m: map[string]SessionView{}}
+			r := newRig(t, Config{Store: st})
+			running, release := make(chan struct{}), make(chan struct{})
+			var stop bool // the script of the running turn has run
+			r.on(first, func(_ *testing.T, _ int, text string, call func(string, string, map[string]any) string) {
+				_, wakes, _ := strings.Cut(text, "<wakes>")
+				switch {
+				case strings.Contains(wakes, ">"+second+"</wake>"):
+					if c.last == "timer" {
+						call("brain", "wake_at", map[string]any{"in_minutes": 1, "note": "later"})
+						return
+					}
+				case strings.Contains(wakes, ">"+first+"</wake>"):
+					call("brain", "note", map[string]any{"kind": "tell", "text": "Paid."})
+					if c.last != first {
+						call("brain", "wake_at", map[string]any{"in_minutes": 60, "note": "hold"})
+						return
+					}
+				}
+				call("brain", "finish", map[string]any{"summary": "paid"})
+				stop = true
+			})
+			if c.outlive {
+				old := restartWait
+				restartWait = 50 * time.Millisecond
+				t.Cleanup(func() { restartWait = old })
+			}
+			r.eng.block = func(ctx context.Context, _ string) {
+				if !stop {
+					return
+				}
+				close(running)
+				if c.outlive {
+					<-release
+					return
+				}
+				<-ctx.Done()
+			}
+			r.give(t, front.Task{New: true, Thread: "th-1", Text: first})
+			if c.last != first {
+				r.quiet(t)
+				r.give(t, front.Task{Thread: "th-1", Text: second})
+			}
+			if c.last == "timer" {
+				r.quiet(t)
+				r.clock.Advance(time.Minute)
+				r.sup.Tick()
+			}
+			<-running
+			if c.followUp {
+				r.give(t, front.Task{Thread: "th-1", Text: second})
+			}
+			if err := r.sup.Close(); err != nil {
+				t.Fatal(err)
+			}
+			v := st.get("th-1")
+			if c.outlive {
+				close(release)
+				r.quiet(t)
+			}
+			ended := 0
+			if !c.again {
+				ended = 1
+				if v.Interrupted || v.State == StateActive {
+					t.Errorf("saved as cut: %+v", v)
+				}
+			}
+			if n := len(r.of("brain.end")); n != ended {
+				t.Errorf("brain.end: %d, want %d", n, ended)
+			}
+			// The first turn's note is told, or recorded for the Front to get.
+			if n := len(r.of("brain.note")); n != 1 {
+				t.Errorf("brain.note: %d", n)
+			}
+
+			r2 := newRig(t, Config{Store: st})
+			r2.on(first, func(_ *testing.T, _ int, _ string, call func(string, string, map[string]any) string) {
+				call("brain", "note", map[string]any{"kind": "tell", "text": "Done."})
+			})
+			r2.quiet(t)
+			turns := r2.envelopes("th-1")
+			if !c.again && !c.followUp {
+				if len(turns) != 0 || len(r2.Notes()) != 0 {
+					t.Fatalf("after the restart: %q, notes %+v", turns, r2.Notes())
+				}
+				return
+			}
+			if len(turns) != 1 || len(r2.Notes()) != 1 || strings.Contains(turns[0], "cut short") != c.again {
+				t.Fatalf("after the restart: %q, notes %+v", turns, r2.Notes())
+			}
+			_, wakes, _ := strings.Cut(turns[0], "<wakes>")
+			if c.followUp && (strings.Contains(wakes, ">"+first+"</wake>") || strings.Count(wakes, ">"+second+"</wake>") != 1) {
+				t.Errorf("wakes: %s", wakes)
+			}
+			if c.again && c.last == second && strings.Count(wakes, ">"+second+"</wake>") != 1 {
+				t.Errorf("wakes: %s", wakes)
+			}
+		})
 	}
 }
 

@@ -85,8 +85,9 @@ A session is one headless Claude Code conversation (go-x `claude/headless`) with
   drops them all. A turn that ends with nothing held and no question open also ends the session, so a job
   can't be left open by mistake.
 - **After `finish`:** what still waits when the turn ends and the session asked for itself (a timer, an event,
-  a worker's report) is dropped, with or without a restart. A message of the Front or the API is kept and
-  reopens the session.
+  a worker's report) is dropped, with or without a restart, and recorded as `brain.dropped`. A message of the
+  Front or the API is kept and reopens the session, and so is a question that ran out in that turn, as the
+  operator was promised its default.
 
 **A start that fails** (Docker refuses, the container is restarting, the process dies at once) is a failed
 turn: the session keeps what it holds. When the operator is waiting for an answer, it is rescued once, and then
@@ -159,9 +160,12 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
 - A session whose turn was cut by the shutdown, or whose workers stopped with it, is woken (origin
   `restart`) to check what was done or start new workers. A turn counts as cut when it ended with an error
   after wisp began stopping, when it was still running after the 5 s wisp waits for it, or when the session
-  was saved active (wisp was killed). A turn that ended well, or failed by itself, is over even while its process
-  is still closing, and isn't given again; a failed one's rescue is saved first, and stays the session's only one
-  across the restart. The cut turn's wakes and the ones still queued are saved and come again
+  was saved active (wisp was killed). The first two don't count for a turn that had called `finish` and owes the
+  operator no answer (a message that only waits behind it doesn't count as owed): the job is over and isn't done
+  again. A note of it that the Front had not told yet is handed to the Front (below). One that still owes an
+  answer is cut, and its `finish` doesn't count. A turn that ended well, or failed by itself, is over even while
+  its process is still closing, and isn't given again. A failed one's rescue is saved first, also when the turn
+  had called `finish` (the session is then open again), and stays the session's only one across the restart. The cut turn's wakes and the ones still queued are saved and come again
   with the notice, under new ids (`data.again` names the first), so the task isn't lost and its reply still
   threads. After a kill in mid-turn, once its process had
   started, only the notice comes: the turn's words are left to Claude's own transcript.
@@ -462,6 +466,7 @@ Everything the brain does becomes an item in the same list as the Front's (see [
 | `brain.wake` | A wake arrives: origin, subject, text, data, note. |
 | `brain.route` | The router placed a wake: the session and the rule (thread, subscription, watch, routine, new). |
 | `brain.unrouted` | A wake no session or routine wanted, and why. |
+| `brain.dropped` | Queued wakes that get no turn, as their session had ended: their ids and why. |
 | `brain.turn` | A turn starts: the envelope. The span of everything below. |
 | `brain.thinking` | The model's thinking. |
 | `brain.tool_call` | A tool call: name, input, output (its first 64 KB) or error, when it was asked for (`at`) and how long its result took (`duration_ms`). |

@@ -134,7 +134,7 @@ func (t *tools) makeNote(kind, urgency, via, text string) (front.Note, error) {
 func (t *tools) send(n front.Note) {
 	t.s.mu.Lock()
 	t.ss.notes++
-	t.ss.owed = false
+	t.ss.owed, t.ss.unanswered = false, false
 	t.s.emit(t.ss, "brain.note", n)
 	t.ss.outbox = append(t.ss.outbox, n)
 	now := n.Kind == front.NoteAsk || n.Kind == front.NoteCall || n.Urgency == UrgencyHigh
