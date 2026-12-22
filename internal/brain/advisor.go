@@ -263,6 +263,13 @@ func (s *Supervisor) needsRescue(ss *session, why string) {
 	ss.outbox = append(ss.outbox, n)
 }
 
+const rescueAsk = "Do the job now, or tell the operator what happened with note; then finish."
+
+// rescueText is what a rescue wake says before any advice.
+func rescueText(why string) string {
+	return fmt.Sprintf("Your last turn %s. The operator asked for this and has heard nothing back.", why)
+}
+
 // rescueWake asks the advisor about a session that needs rescuing and
 // wakes it with the advice.
 func (s *Supervisor) rescueWake(ss *session, why string) {
@@ -272,16 +279,17 @@ func (s *Supervisor) rescueWake(ss *session, why string) {
 	problem := "the session's last turn " + why + "; the operator asked for this and has heard nothing"
 	advice, cost, err := s.advise(s.ctx, ss, stuckIn{Problem: problem})
 	data := map[string]any{"problem": problem, "cost_usd": cost, "rescue": true}
-	text := fmt.Sprintf("Your last turn %s. The operator asked for this and has heard nothing back.", why)
+	text := rescueText(why)
 	if err != nil {
 		data["error"] = err.Error()
 	} else {
 		data["advice"] = advice
 		text += "\n\nAdvice from a stronger model:\n" + advice
 	}
-	text += "\n\nDo the job now, or tell the operator what happened with note; then finish."
+	text += "\n\n" + rescueAsk
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	ss.rescue = ""
 	s.emit(ss, "brain.advice", data)
 	// Once closed it starts no turn, but is saved and comes after the restart.
 	s.enqueue(ss, Wake{Origin: OriginRescue, Text: text}, "rescue")
