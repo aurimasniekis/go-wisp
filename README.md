@@ -47,8 +47,8 @@ make serve                                   # the console on http://127.0.0.1:8
 
 ## Development
 
-You need Go 1.27.5, Python 3 for the leak check, Node 26 with pnpm 11 (through corepack, which you install with npm) for `ui/`, and, once
-that project exists, Rust stable for `companion/`.
+You need Go 1.27.5, Python 3 for the leak check, Node 26 with pnpm 11 (through corepack, which you install with npm) for
+`ui/`, and, once that project exists, Rust stable for `companion/`.
 
 ```sh
 make tools   # install the pinned linters into .bin/

@@ -32,7 +32,8 @@ To sign off commits you already made on a branch: `git rebase --signoff main`.
 - Rust stable with rustfmt and clippy, for `companion/` (pinned in `companion/rust-toolchain.toml`; rustup
   installs it on first use).
 - Node 26 (`ui/.node-version`) and pnpm 11 (`packageManager` in `ui/package.json`), for `ui/`. Node no longer
-  ships corepack, which provides that pnpm: run `npm install -g corepack && corepack enable`.
+  ships corepack, which provides that pnpm: run `npm install -g corepack && corepack enable` with the npm of a Node
+  you can write to (nvm or fnm); a system-wide install needs `sudo`.
 - `make tools` installs the pinned golangci-lint, govulncheck and actionlint into `.bin/`.
 
 ## Everyday commands

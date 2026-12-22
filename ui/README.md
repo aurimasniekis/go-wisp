@@ -5,7 +5,8 @@ The console's web UI (docs/console.md, "Web UI"). It is built with React 19, Vit
 UI in layout and code.
 
 Node 26 (`.node-version`) and pnpm (`packageManager` in `package.json`) are pinned. Corepack provides that pnpm, and
-Node no longer ships it: run `npm install -g corepack && corepack enable`.
+Node no longer ships it: run `npm install -g corepack && corepack enable` with the npm of a Node you can write to
+(nvm or fnm); a system-wide install needs `sudo`.
 
 ## Develop
 
