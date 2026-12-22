@@ -127,7 +127,9 @@ func TestRestoreInterrupted(t *testing.T) {
 	r2.eng.mu.Lock()
 	turns := slices.Clone(r2.eng.turns["th-2"])
 	r2.eng.mu.Unlock()
-	if len(turns) != 1 || !strings.Contains(turns[0], "cut short") || !strings.Contains(turns[0], `origin="restart"`) {
+	// Given again, so not rescued as well.
+	if len(turns) != 1 || !strings.Contains(turns[0], "cut short") || !strings.Contains(turns[0], `origin="restart"`) ||
+		strings.Contains(turns[0], `origin="rescue"`) {
 		t.Fatalf("restart wake: %q", turns)
 	}
 	if r2.session(t, "th-2").Interrupted {

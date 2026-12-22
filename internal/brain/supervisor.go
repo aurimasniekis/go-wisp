@@ -207,6 +207,8 @@ type session struct {
 	owed    bool
 	rescue  string
 	rescued int
+	// rescueID is the id of the wake that rescue becomes.
+	rescueID string
 	// history is the session's record for the advisor, under hmu (emit runs
 	// with and without s.mu).
 	hmu     sync.Mutex
@@ -293,6 +295,10 @@ func (s *Supervisor) restore() error {
 			state: v.State, subs: v.Subs, watches: v.Watches, timers: v.Timers, question: v.Question, claudeID: v.ClaudeID,
 			model: s.cfg.Model, summary: v.Summary, turns: v.Turns, notes: v.Notes, costUSD: v.CostUSD, lastErr: v.Error,
 			tries: v.Retries, owed: v.Owed}
+		// A rescue that waits is the session's one, after a restart too.
+		if slices.ContainsFunc(v.Pending, func(w Wake) bool { return w.Origin == OriginRescue }) {
+			ss.rescued = MaxRescue
+		}
 		switch {
 		case ss.state == StateQueued && ss.question != nil:
 			ss.state = StateWaiting
@@ -888,14 +894,13 @@ func (s *Supervisor) enqueue(ss *session, w Wake, reason string) {
 		w.At = s.now()
 	}
 	w.Thread = ss.thread
-	if (ss.state == StateDone || ss.state == StateFailed) && (w.Origin == OriginFront || w.Origin == OriginAPI) {
+	if (ss.state == StateDone || ss.state == StateFailed) && isMessage(w) {
 		// A finished or failed thread stays addressable: the operator
 		// following up, or an outside system delivering what the session
 		// waited for, reopens it.
-		ss.state, ss.finished, ss.autoFinished = StateIdle, false, false
-		ss.summary, ss.outcome = "", ""
+		ss.reopen()
 	}
-	if reason == "thread" && (w.Origin == OriginFront || w.Origin == OriginAPI) {
+	if reason == "thread" && isMessage(w) {
 		// A message starts the session: its retries stop, and begin again
 		// if this start fails too.
 		ss.tries, ss.retryAt = 0, time.Time{}
@@ -1122,15 +1127,24 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 		s.mu.Lock()
 		ss.lastErr = err.Error()
 		ss.conv = nil
+		// Decided before the close, as after a turn that ended well: a turn
+		// that fails as wisp stops is cut and given again, any other failed by
+		// itself and has its rescue saved.
 		ss.interrupted = s.closed
-		s.mu.Unlock()
 		s.emit(ss, "brain.problem", map[string]any{"error": err.Error()})
-		_ = conv.Close()
-		s.mu.Lock()
-		if !s.closed && s.ctx.Err() == nil {
-			s.needsRescue(ss, "failed: "+err.Error())
+		if ss.finished { // it called finish before it failed
+			s.endSession(ss)
+			s.dropAsked(ss)
 		}
+		if !ss.interrupted {
+			s.needsRescue(ss, "failed: "+err.Error())
+			ss.span, ss.inflight = "", nil
+			ss.settle()
+		}
+		s.markDirty(ss)
 		s.mu.Unlock()
+		s.flush(ss)
+		_ = conv.Close()
 		return
 	}
 	s.mu.Lock()
@@ -1148,6 +1162,7 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	closeIt := ss.finished || !s.cfg.KeepWarm
 	if ss.finished {
 		s.endSession(ss)
+		s.dropAsked(ss)
 	}
 	if closeIt {
 		ss.conv = nil
@@ -1207,6 +1222,25 @@ func (s *Supervisor) drop(ss *session) {
 	}
 	ss.subs, ss.watches, ss.timers, ss.question = nil, nil, nil, nil
 	s.stopWorkers(ss)
+}
+
+// dropAsked drops what waits for a session that finished in this turn and that
+// it asked for itself (a timer, an event, a worker's report). A message of the
+// Front or the API is kept, and reopens the session. s.mu is held.
+func (s *Supervisor) dropAsked(ss *session) {
+	ss.queue = slices.DeleteFunc(ss.queue, func(w Wake) bool { return !isMessage(w) })
+	if len(ss.queue) > 0 {
+		ss.reopen()
+	}
+}
+
+// isMessage says w was sent to the session: by the Front or through the API.
+func isMessage(w Wake) bool { return w.Origin == OriginFront || w.Origin == OriginAPI }
+
+// reopen makes a finished or failed session an idle one.
+func (ss *session) reopen() {
+	ss.state, ss.finished, ss.autoFinished = StateIdle, false, false
+	ss.summary, ss.outcome = "", ""
 }
 
 // maxUnseen bounds the wakes kept from turns that failed to start.
@@ -1335,7 +1369,7 @@ func (s *Supervisor) view(ss *session) SessionView {
 	v.Pending = append(append(v.Pending, ss.unseen...), ss.queue...)
 	if ss.rescue != "" {
 		// Not queued yet: a restart is to rescue it all the same.
-		v.Pending = append(v.Pending, Wake{Origin: OriginRescue, Thread: ss.thread, Text: rescueText(ss.rescue) + "\n\n" + rescueAsk})
+		v.Pending = append(v.Pending, Wake{ID: ss.rescueID, Origin: OriginRescue, Thread: ss.thread, Text: rescueText(ss.rescue) + "\n\n" + rescueAsk})
 	}
 	if len(v.Workers) == 0 && len(ss.stopped) > 0 {
 		v.Workers = slices.Clone(ss.stopped)

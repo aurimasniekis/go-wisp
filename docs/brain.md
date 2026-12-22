@@ -84,6 +84,9 @@ A session is one headless Claude Code conversation (go-x `claude/headless`) with
 - **Holds:** a session holds subscriptions, watches, timers, workers and at most one open question. `finish`
   drops them all. A turn that ends with nothing held and no question open also ends the session, so a job
   can't be left open by mistake.
+- **After `finish`:** what still waits when the turn ends and the session asked for itself (a timer, an event,
+  a worker's report) is dropped, with or without a restart. A message of the Front or the API is kept and
+  reopens the session.
 
 **A start that fails** (Docker refuses, the container is restarting, the process dies at once) is a failed
 turn: the session keeps what it holds. When the operator is waiting for an answer, it is rescued once, and then
@@ -156,10 +159,12 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
 - A session whose turn was cut by the shutdown, or whose workers stopped with it, is woken (origin
   `restart`) to check what was done or start new workers. A turn counts as cut when it ended with an error
   after wisp began stopping, when it was still running after the 5 s wisp waits for it, or when the session
-  was saved active (wisp was killed). A turn that ended well is over, even while its process is still closing, and
-  isn't given again. The cut turn's wakes and the ones still queued are saved and come again
+  was saved active (wisp was killed). A turn that ended well, or failed by itself, is over even while its process
+  is still closing, and isn't given again; a failed one's rescue is saved first, and stays the session's only one
+  across the restart. The cut turn's wakes and the ones still queued are saved and come again
   with the notice, under new ids (`data.again` names the first), so the task isn't lost and its reply still
-  threads.
+  threads. After a kill in mid-turn, once its process had
+  started, only the notice comes: the turn's words are left to Claude's own transcript.
 - A task or wake that arrives while wisp is closing is saved with what waits and given after the restart. One
   that arrives once the sessions are saved for the last time is refused, so its sender knows it was not taken.
 - **The Front too:** an operator message or a brain note of the last 15 minutes that no Front block answers
