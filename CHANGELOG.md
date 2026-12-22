@@ -8,6 +8,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Release archives carry the licence texts of Go and of every Go module in the binary (`third_party_licenses/go/`),
+  and Ghostty's include those of the code and data in its WebAssembly build. They include libopus's and json2yaml's,
+  whose code is in linked modules, and NOTICE says where to get the source of the MPL-2.0 module.
 - A container image for wisp (`Dockerfile`, `make image`; linux/amd64): the web UI, TDLib and NTgCalls, Claude Code,
   herdr-core for the workers and the Docker client, on Debian 13. It runs as an unprivileged user with a read-only root.
   The target `wisp-base` leaves Claude Code out (docs/container.md).

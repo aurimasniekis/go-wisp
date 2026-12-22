@@ -44,7 +44,7 @@ entries.push(entry('vite', manifest(vite).version, 'MIT', [viteLicence]))
 const rolldown = realpathSync(join(dirname(vite), 'rolldown'))
 entries.push(entry('rolldown', manifest(rolldown).version, 'MIT', [read(join(rolldown, 'LICENSE'))]))
 if (entries.some((e) => e.name === 'ghostty-web')) {
-  entries.push(entry('ghostty (compiled into ghostty-web)', '', 'MIT', [read(vendored('ghostty'))]))
+  entries.push(entry('ghostty (compiled into ghostty-web)', '', 'MIT and Unicode-3.0', [read(vendored('ghostty'))]))
 }
 
 entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))

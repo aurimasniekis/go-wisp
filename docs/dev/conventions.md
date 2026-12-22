@@ -240,8 +240,9 @@ brain's sandbox (`make brain-image`). Both need BuildKit, Docker's default build
 | herdr-core | `Dockerfile`; go-x `herdr/core` names the version it was checked against (`SchemaVersion`) | `https://releases.herdr.dev/core/<version>/manifest.json` |
 
 - **Debian and Alpine packages** are not pinned: a build takes the current ones, with their security fixes.
-- **Licences.** NOTICE lists what the image bundles; the build collects the texts and fails on a Go module without one.
-  `docker/licenses/` has those that no download carries.
+- **Licences.** NOTICE lists what the image bundles; the build collects the texts and fails on a Go module without one
+  (`scripts/go-licences.sh`, which also makes the release archives' texts; its platform list follows
+  `.goreleaser.yml`). `docker/licenses/` has those that no download carries.
 - **amd64 only.** The arm64 builds of the native libraries are not checked in a container. The brain's image also
   builds for arm64.
 

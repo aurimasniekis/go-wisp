@@ -37,17 +37,8 @@ RUN go mod download && go mod verify
 COPY . .
 COPY --from=web /src/ui/dist/ ui/dist/
 RUN go build -tags embedui -trimpath -buildvcs=false -ldflags "-s -w -X main.version=${VERSION}" -o /out/wisp ./cmd/wisp
-# The licences of Go and of every module in the binary; one without a licence file fails the build.
-RUN set -eu; \
-    install -D -m 0644 "$(go env GOROOT)/LICENSE" /out/licenses/go/LICENSE; \
-    go list -tags embedui -deps -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}} {{.Dir}}{{end}}{{end}}' ./cmd/wisp \
-      | sort -u > /tmp/modules; \
-    while read -r module dir; do \
-      mkdir -p "/out/licenses/go/$module"; \
-      find "$dir" -maxdepth 1 -type f \( -iname 'licen[cs]e*' -o -iname 'copying*' -o -iname 'notice*' \) \
-        -exec install -m 0644 -t "/out/licenses/go/$module" {} +; \
-      [ -n "$(ls "/out/licenses/go/$module")" ] || { echo "no licence file in $module" >&2; exit 1; }; \
-    done < /tmp/modules
+# The licences of Go and of every module in the binary, as in the release archives.
+RUN sh scripts/go-licences.sh /out/licenses
 # TDLib and NTgCalls: the versions and SHA-256s compiled into wisp (internal/telegram/libs). They are installed
 # private to their owner; the container's user must read them.
 RUN /out/wisp telegram libs install --lib-dir /out/lib && chmod 0755 /out/lib && chmod 0644 /out/lib/*
