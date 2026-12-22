@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
@@ -23,8 +25,12 @@ import (
 // what brings the message back to the web chat after a restart.
 const itemRedirect = "gateway.redirect"
 
-// restoreLimit bounds the redirected messages read back at a start.
-const restoreLimit = 2000
+// A start reads back each operator's redirected messages of the last
+// restoreAge, up to restoreLimit of them (what the web chat keeps).
+const (
+	restoreAge   = 7 * 24 * time.Hour
+	restoreLimit = 500
+)
 
 var errNoAccount = errors.New("the channel has no account to call from")
 
@@ -43,7 +49,10 @@ type Fallback struct {
 	// Calls are the sources that are calls: they are not redirected, their
 	// failure leaves the text to the source's companion.
 	Calls []string
-	Web   *webchat.Gateway
+	// NotSent says that an error of the channel's gateway means nothing was
+	// sent; nil: no error is known to.
+	NotSent func(error) bool
+	Web     *webchat.Gateway
 	// Record keeps the item of a redirected delivery (Manager.Emit).
 	Record func(trace.Item)
 }
@@ -61,20 +70,44 @@ func (f *Fallback) account(operator string) (Gateway, bool) {
 	return f.Account(operator)
 }
 
-// Deliver sends d on the channel, or shows it in the web chat.
+// Deliver sends d on the channel, or shows it in the web chat. A send that
+// fails as the account goes away is shown there too.
 func (f *Fallback) Deliver(ctx context.Context, op persona.Operator, d front.Delivery, turn string) error {
-	if g, ok := f.account(op.ID); ok {
-		return g.Deliver(ctx, op, d, turn)
+	call := slices.Contains(f.Calls, d.Target)
+	g, ok := f.account(op.ID)
+	if !ok {
+		if call {
+			return fmt.Errorf("%w (%s)", errNoAccount, f.Of)
+		}
+		f.redirect(op.ID, d, turn, d.Text, nil)
+		return nil
 	}
-	if slices.Contains(f.Calls, d.Target) {
-		return fmt.Errorf("%w (%s)", errNoAccount, f.Of)
+	err := g.Deliver(ctx, op, d, turn)
+	if err == nil || call {
+		return err
 	}
-	now := time.Now()
-	r := redirected{ID: trace.NewID(now), Channel: f.Of, Target: d.Target, Kind: d.Kind, Re: d.Re, Text: d.Text, Files: d.Files}
-	f.Record(trace.Item{ID: r.ID, TS: now, Trace: op.ID, Span: turn, Source: d.Target,
-		Actor: trace.Actor{Kind: trace.ActorRuntime, ID: "live"}, Type: itemRedirect, Data: r})
-	r.show(f.Web, op.ID, now)
+	if _, ok := f.account(op.ID); ok {
+		return err
+	}
+	text := d.Text
+	if f.NotSent == nil || !f.NotSent(err) {
+		text = strings.TrimSpace(text + "\n\n(This may also have arrived on " + strings.ToUpper(f.Of[:1]) + f.Of[1:] + ".)")
+	}
+	f.redirect(op.ID, d, turn, text, err)
 	return nil
+}
+
+// redirect shows d in the web chat as text, and records it; failed is the
+// error of the send that was tried first.
+func (f *Fallback) redirect(operator string, d front.Delivery, turn, text string, failed error) {
+	now := time.Now()
+	r := redirected{ID: trace.NewID(now), Channel: f.Of, Target: d.Target, Kind: d.Kind, Re: d.Re, Text: text, Files: d.Files}
+	if failed != nil {
+		r.Error = failed.Error()
+	}
+	f.Record(trace.Item{ID: r.ID, TS: now, Trace: operator, Span: turn, Source: d.Target,
+		Actor: trace.Actor{Kind: trace.ActorRuntime, ID: "live"}, Type: itemRedirect, Data: r})
+	r.show(f.Web, operator, now)
 }
 
 // Hangup ends a call on the channel's own gateway.
@@ -96,6 +129,8 @@ type redirected struct {
 	Re      string                  `json:"re,omitempty"`
 	Text    string                  `json:"text"`
 	Files   []attachment.Attachment `json:"files,omitempty"`
+	// Error is why the send on the channel failed, when one was tried.
+	Error string `json:"error,omitempty"`
 }
 
 func (r redirected) show(web *webchat.Gateway, operator string, at time.Time) {
@@ -103,26 +138,33 @@ func (r redirected) show(web *webchat.Gateway, operator string, at time.Time) {
 		For: r.Channel, Files: r.Files}, at)
 }
 
-// Restore puts the redirected messages back into the web chat, whose log
-// does not outlive wisp. Call it once, before anything is delivered.
-func Restore(ctx context.Context, db *store.DB, web *webchat.Gateway) error {
-	rows, err := db.Read().QueryContext(ctx, `SELECT trace, ts, data FROM
-		(SELECT id, trace, ts, data FROM items WHERE type = ? ORDER BY id DESC LIMIT ?) ORDER BY id`, itemRedirect, restoreLimit)
+// Restore puts the recent redirected messages back into the web chat, whose
+// log does not outlive wisp. A message that can't be read is left out with a
+// warning. Call it once, before anything is delivered.
+func Restore(ctx context.Context, db *store.DB, web *webchat.Gateway, log *slog.Logger) error {
+	rows, err := db.Read().QueryContext(ctx, `SELECT id, trace, ts, data FROM
+		(SELECT id, trace, ts, data, row_number() OVER (PARTITION BY trace ORDER BY id DESC) AS newest
+			FROM items WHERE type = ? AND ts >= ?)
+		WHERE newest <= ? ORDER BY id`, itemRedirect, time.Now().Add(-restoreAge).UnixMilli(), restoreLimit)
 	if err != nil {
 		return fmt.Errorf("live: restore the web chat: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var operator, data string
+		var id, operator, data string
 		var ts int64
-		if err := rows.Scan(&operator, &ts, &data); err != nil {
+		if err := rows.Scan(&id, &operator, &ts, &data); err != nil {
 			return fmt.Errorf("live: restore the web chat: %w", err)
 		}
 		var r redirected
 		if err := json.Unmarshal([]byte(data), &r); err != nil {
-			return fmt.Errorf("live: restore the web chat: %w", err)
+			log.Warn("live: restore the web chat: a message is left out", "item", id, "operator", operator, "err", err)
+			continue
 		}
 		r.show(web, operator, time.UnixMilli(ts))
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("live: restore the web chat: %w", err)
+	}
+	return nil
 }

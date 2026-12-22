@@ -35,6 +35,10 @@ func (e *Error) Error() string { return fmt.Sprintf("td: %s (%d)", e.Message, e.
 // ErrClosed means the client was closed before the answer came.
 var ErrClosed = errors.New("td: client closed")
 
+// ErrNotSent is ErrClosed for a request that never left: the client was
+// closed already.
+var ErrNotSent = fmt.Errorf("%w before the request was sent", ErrClosed)
+
 // ErrRunning means the process already runs a client over the real TDLib.
 var ErrRunning = errors.New("td: a TDLib client already runs in this process")
 
@@ -127,7 +131,7 @@ func (c *Client) Call(ctx context.Context, req any) (json.RawMessage, error) {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		return nil, ErrClosed
+		return nil, ErrNotSent
 	}
 	c.pending[extra] = ch
 	c.mu.Unlock()

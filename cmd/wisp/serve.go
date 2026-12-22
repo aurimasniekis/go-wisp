@@ -173,7 +173,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	}
 	d.Chats = map[string]*webchat.Gateway{webchat.Source: webchat.New("web"), webchat.APISource: webchat.New("api")}
 	// Before anything can be delivered: what went to the web chat earlier.
-	if err := live.Restore(ctx, conn, d.Chats[webchat.Source]); err != nil {
+	if err := live.Restore(ctx, conn, d.Chats[webchat.Source], log); err != nil {
 		log.Warn("web chat", "err", err)
 	}
 	tg, lm, stopTelegram := startTelegram(ctx, access, telegramParts{DB: conn, DataDir: dataDir, LibDir: *libDir,
