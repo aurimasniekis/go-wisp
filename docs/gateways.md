@@ -75,7 +75,9 @@ reloads. An old `/chat` link opens it.
   They reach the assistant as Telegram's do ([Files](#files)).
 - Wisp keeps the last 500 lines per operator in memory; the conversations keep everything, as for any source.
   Lines meant for another channel also [come back after a restart](#when-a-channel-has-no-gateway).
-- A turn that fails adds a system line saying so.
+- A turn that fails is answered like any other, with the persona's line saying why
+  ([front.md](front.md#the-turn-loop)). A system line, "That did not reach the assistant.", comes only when there is
+  no such answer; neither carries the error's text, which goes to the log.
 - Area `chat`: operators read and write the chats of the operators they see; the first message starts the live
   assistants if Telegram hasn't.
 
@@ -210,7 +212,10 @@ The web chat, the API channel and the playground's written sources take files to
 (`POST /api/v1/attachments/{operator}?source=`, area `attachments`, write; the operator must exist), then named
 in the message's `files`. An upload's type comes from its bytes for images, audio, video and PDFs (the name and
 the declared type are hints), so only a real JPEG, PNG, GIF or WebP is a `photo`, shown inline and to the model;
-anything else is a `document`. The console shows a message's files: images as thumbnails that open full size,
+anything else is a `document`. The server caps every other request's body at 1 MiB and keeps short read and write
+times; the upload has its own (21 MiB, ten minutes for the body), and downloading a file, a stored audio or a
+recording's asciicast has ten minutes too. A reverse proxy with a lower body limit of its own refuses the upload
+first. The console shows a message's files: images as thumbnails that open full size,
 other files as downloads, on the chat, the playground and the conversation pages.
 
  The Front can't open files: it hands

@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/aurimasniekis/go-wisp/internal/claudefail"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
@@ -244,7 +245,7 @@ const MaxRescue = 1
 // operator without an answer: once, it is woken again with the advisor's
 // advice; after that the operator is told it stopped. A session the
 // operator is not waiting on needs nothing. s.mu is held.
-func (s *Supervisor) needsRescue(ss *session, why string) {
+func (s *Supervisor) needsRescue(ss *session, why string, err error) {
 	if !ss.turnOwes {
 		return
 	}
@@ -257,8 +258,14 @@ func (s *Supervisor) needsRescue(ss *session, why string) {
 	// A message of theirs that waits for its turn is still owed an answer.
 	ss.owed = slices.ContainsFunc(ss.queue, func(w Wake) bool { return w.Origin == OriginFront })
 	now := s.now()
+	// The Front passes a note on as it is when it can't say it itself, so it
+	// reads for the operator too, with no error text.
+	said := "ended without saying anything, with nothing left to wait for"
+	if err != nil {
+		said = "failed, because " + claudefail.Reason(err, now, s.cfg.Location)
+	}
 	n := front.Note{ID: trace.NewID(now), Thread: ss.thread, Kind: front.NoteTell, Urgency: UrgencyNormal, At: now,
-		Text: fmt.Sprintf("This job stopped without a result: its last turn %s. The job was: %s. Tell the operator it didn't get done and why, briefly; they can ask again.", why, clip(ss.purpose, 300))}
+		Text: fmt.Sprintf("This job stopped without a result: its last turn %s. The job was: %s. It isn't finished, and part of it may already be done: check before asking for it again.", said, clip(ss.purpose, 300))}
 	ss.notes++
 	s.emit(ss, "brain.note", n)
 	ss.outbox = append(ss.outbox, n)
@@ -269,6 +276,15 @@ const rescueAsk = "Do the job now, or tell the operator what happened with note;
 // rescueText is what a rescue wake says before any advice.
 func rescueText(why string) string {
 	return fmt.Sprintf("Your last turn %s. The operator asked for this and has heard nothing back.", why)
+}
+
+// givenAgain says the rescue turn has the words of the turn that failed. s.mu
+// is held.
+func (ss *session) givenAgain() string {
+	if !slices.ContainsFunc(ss.unseen, func(w Wake) bool { return w.heard }) {
+		return ""
+	}
+	return "\n\nWhat the operator wrote in that turn is given again here, in the wakes marked again. Check what was already done before you repeat it."
 }
 
 // rescueWake asks the advisor about a session that needs rescuing and
@@ -287,6 +303,7 @@ func (s *Supervisor) rescueWake(ss *session, why string) {
 	text += "\n\n" + rescueAsk
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	text += ss.givenAgain()
 	ss.rescue = ""
 	s.emit(ss, "brain.advice", data)
 	// Once closed it starts no turn, but is saved and comes after the restart.

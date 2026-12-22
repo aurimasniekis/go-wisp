@@ -74,7 +74,7 @@ func TestStartKeepsFailing(t *testing.T) {
 		t.Fatalf("%d starts, want 2 (the task, its rescue)", n)
 	}
 	notes := r.Notes()
-	if len(notes) != 1 || !strings.Contains(notes[0].Text, "stopped without a result") || !strings.Contains(notes[0].Text, "no such container") {
+	if len(notes) != 1 || !strings.Contains(notes[0].Text, "stopped without a result") || !strings.Contains(notes[0].Text, "because something went wrong") {
 		t.Fatalf("notes = %+v", notes)
 	}
 	if s := r.session(t, "J1"); s.State != StateIdle || s.Error == "" || len(s.Pending) != 0 {

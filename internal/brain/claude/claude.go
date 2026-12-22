@@ -32,6 +32,7 @@ import (
 
 	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/claudeauth"
+	"github.com/aurimasniekis/go-wisp/internal/claudefail"
 )
 
 // Config configures the engine.
@@ -115,6 +116,13 @@ func (e *Engine) Start(ctx context.Context, spec brain.StartSpec) (brain.Convers
 		for k, v := range env {
 			opts = append(opts, headless.WithEnv(k, v))
 		}
+	}
+	if spec.Compacting != nil {
+		// claude waits for the hook's answer before it compacts.
+		opts = append(opts, headless.WithHook(headless.HookPreCompact, "", func(context.Context, headless.HookInput) (headless.HookOutput, error) {
+			spec.Compacting()
+			return headless.HookOutput{}, nil
+		}))
 	}
 	var bridges []*mcpbridge.Bridge
 	for name, srv := range spec.Servers {
@@ -227,6 +235,7 @@ type Conv struct {
 	s       *headless.Session
 	bridges []*mcpbridge.Bridge
 	afresh  bool
+	watch   claudefail.Watch
 }
 
 // Afresh implements brain.Afresher.
@@ -241,11 +250,13 @@ func (c *Conv) Turn(ctx context.Context, text string) (brain.TurnResult, error) 
 	}
 	calls := map[string]int{}
 	var texts []string
+	c.watch.Begin()
 	for m, err := range c.s.Turn(ctx) {
 		if err != nil {
 			res.Duration = time.Since(t0)
-			return res, fmt.Errorf("claude: turn: %w", killed(err))
+			return res, c.watch.Fail(fmt.Errorf("claude: turn: %w", killed(err)))
 		}
+		c.watch.See(m)
 		switch m := m.(type) {
 		case *headless.SystemInit:
 			res.Model = m.Model
@@ -281,7 +292,7 @@ func (c *Conv) Turn(ctx context.Context, text string) (brain.TurnResult, error) 
 			res.Text = strings.Join(texts, "\n")
 			res.SessionID = c.s.SessionID()
 			if m.IsError {
-				return res, fmt.Errorf("claude: turn: %w", m.Err())
+				return res, c.watch.Fail(fmt.Errorf("claude: turn: %w", m.Err()))
 			}
 		}
 	}
