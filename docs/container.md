@@ -28,6 +28,23 @@ Claude Code is not open source, and its terms are Anthropic's, so the public ima
 Without it the console runs, but nothing that needs the model does: `wisp serve` warns at start, and a message gets an
 error that says Claude Code is missing.
 
+## Published images
+
+A `v*` tag publishes the two images without Claude Code to Docker Hub, linux/amd64 only:
+
+| Image | Built from |
+|---|---|
+| [`aurimasniekis/wisp`](https://hub.docker.com/r/aurimasniekis/wisp) | `Dockerfile`, target `wisp-base` |
+| [`aurimasniekis/wisp-brain`](https://hub.docker.com/r/aurimasniekis/wisp-brain) | `docker/brain.Dockerfile`, target `brain-base` |
+
+The tag `v0.1.2` gives each the tags `0.1.2` and `0.1.2-source` (its [source](#source-and-licences)). The highest release
+of a minor line also gets `0.1`, and the highest release of all `latest`. A prerelease such as `v0.2.0-rc.1` gets only its
+own two tags. Version and source tags are never replaced.
+
+Each version tag is an index with build provenance. Its digest, which is what to deploy by, is in the summary of the
+release workflow's run. The images are public as soon as the workflow pushes them, while the GitHub release is still a
+draft.
+
 ## Adding Claude Code
 
 Whoever runs wisp adds Claude Code in images of their own. `deploy/wisp.Dockerfile` and `deploy/brain.Dockerfile` do
@@ -51,7 +68,7 @@ image, under `/usr/share/licenses`, with the list of packages and versions in `P
 leaves those texts out, so that it builds without Alpine's source servers.)
 
 The source of each image is published as an image too: in the same registry repository, tagged `<version>-source`, and
-kept as long as the image. Whoever publishes the images publishes those with them:
+kept as long as the image. The release workflow does that with `scripts/publish-images.sh`; to build them yourself:
 
 ```sh
 make image IMAGE_TARGET=wisp-base IMAGE=<image>:<version>
@@ -76,7 +93,8 @@ docker cp "$id:/" ./sources && docker rm "$id"
   upstream archives they name.
 - `SKIPPED.tsv` names the source packages left out, with the reason: `golang-1.24`, `llvm-toolchain-19`, `openssl` and
   `rustc` from Debian, and `openssl` from Alpine. They are large and under permissive licences that ask for no source
-  (`docker/sources/skip.tsv`). The source of everything else is in.
+  (`docker/sources/skip.tsv`). No other source package is left out. Permissively licensed code linked into other packages
+  (for example the Rust crates in `sqv` and `ripgrep`) is not listed, and its source may not be in.
 - `ntgcalls/` (wisp) has the source of NTgCalls and of the FFmpeg and GLib it statically links, with their build scripts;
   its `README` names each one.
 

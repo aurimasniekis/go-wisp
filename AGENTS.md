@@ -96,7 +96,8 @@ are uncommitted.
 - The version is injected at build time with `-X main.version=…` (`make build`, GoReleaser).
 - Workflows pin every action by full commit SHA with a `# vX.Y.Z` comment, start from
   `permissions: contents: read` and check out with `persist-credentials: false`.
-- Releases: GoReleaser on `v*` tags only, as a draft GitHub release. Never create, move or delete tags.
+- Releases: on `v*` tags only. GoReleaser makes a draft GitHub release; the images go to Docker Hub
+  (`scripts/publish-images.sh`). Never create, move or delete tags.
 - `CHANGELOG.md` follows Keep a Changelog; add user-visible changes under **Unreleased**.
 - Docs: plain, precise English. Every command and configuration key shown must exist.
 
