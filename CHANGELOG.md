@@ -6,6 +6,11 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+### Fixed
+
+- A sign-in request that is cancelled or times out is no longer reported as a server error, and a late request with a
+  replaced session cookie no longer signs the browser out.
+
 ## [0.1.0] - 2026-12-22
 
 The first release of Wisp, a self-hosted personal assistant: one persona that its operator talks to in the web console,

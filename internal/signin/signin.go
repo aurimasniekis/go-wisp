@@ -30,6 +30,7 @@ import (
 	"github.com/aurimasniekis/go-x/httpmw"
 	"github.com/aurimasniekis/go-x/keyring"
 	"github.com/aurimasniekis/go-x/ratelimit"
+	"github.com/aurimasniekis/go-x/ulid"
 
 	"github.com/aurimasniekis/go-wisp/internal/accounts"
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
@@ -98,12 +99,16 @@ func New(ctx context.Context, cfg Config) (*Service, error) {
 	if s.rbac, err = rbac.New(ctx, accounts.Policy, s.Accounts, rbac.WithLogger(cfg.Log)); err != nil {
 		return nil, fmt.Errorf("signin: rbac: %w", err)
 	}
+	// Session and token IDs keep the form 0.1.0 stored, a bare lowercase
+	// ULID; newer go-x modules would add a prefix.
+	ids := ulid.NewGenerator(ulid.WithClock(cfg.Now))
+	newID := func() string { return strings.ToLower(ids.New().String()) }
 	if s.sessions, err = session.NewManager(sqlstore.Sessions(cfg.DB.DB), session.WithHasher(cfg.Keyring.Hasher(secrets.PurposeSession)),
-		session.WithClock(cfg.Now)); err != nil {
+		session.WithClock(cfg.Now), session.WithIDFunc(newID)); err != nil {
 		return nil, fmt.Errorf("signin: sessions: %w", err)
 	}
 	if s.tokens, err = token.NewManager[webapi.TokenScope](TokenFormat, sqlstore.Tokens[webapi.TokenScope](cfg.DB.DB),
-		token.WithHasher(cfg.Keyring.Hasher(secrets.PurposeToken)), token.WithClock(cfg.Now)); err != nil {
+		token.WithHasher(cfg.Keyring.Hasher(secrets.PurposeToken)), token.WithClock(cfg.Now), token.WithIDFunc(newID)); err != nil {
 		return nil, fmt.Errorf("signin: tokens: %w", err)
 	}
 	s.backoff = ratelimit.NewBackoff(sqlstore.Backoff(cfg.DB.DB), ratelimit.WithClock(cfg.Now))
