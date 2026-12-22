@@ -48,6 +48,8 @@ export function describe(it: Item): { title: string; text?: string; lang?: CodeL
       return { title: `Telegram: kept a ${str(d.kind)}, ${str(d.name)} (${fmtBytes(d.size)})`, text: str(d.attachment) }
     case 'telegram.ignored':
       return { title: `Telegram: ignored a ${str(d.kind) || 'message'} from user ${str(d.user)}`, text: str(d.why) }
+    case 'gateway.inbox':
+      return { title: d.done ? 'Telegram: done with a received message' : `Telegram: a ${str(d.kind) || 'received'} message is waiting to be taken in` }
     case 'gateway.redirect':
       return { title: `Shown in the web chat, meant for ${str(d.target)}`, text: str(d.text) }
     case 'telegram.problem':

@@ -24,6 +24,11 @@ type Client interface {
 	SendCallSignalingData(ctx context.Context, callID int32, data []byte) error
 	// Download fetches a file whole and returns its path on disk.
 	Download(ctx context.Context, fileID int32) (string, error)
+	// Account is the user id of wisp's own account; 0 while it isn't known.
+	Account() int64
+	// Message reads a message of a private chat again, as an update holds
+	// it.
+	Message(ctx context.Context, userID, messageID int64) (json.RawMessage, error)
 	// SendVoiceNote sends an Ogg Opus file as a voice note, with plain
 	// text as its caption, and returns the message's id.
 	SendVoiceNote(ctx context.Context, userID int64, v td.VoiceNote, caption string) (int64, error)
@@ -111,6 +116,13 @@ func (t *tdClient) SendFile(ctx context.Context, userID int64, path string, phot
 	}
 	m, err := t.c.SendFile(ctx, userID, f)
 	return m.ID, err
+}
+
+func (t *tdClient) Message(ctx context.Context, userID, messageID int64) (json.RawMessage, error) {
+	if err := t.c.OpenPrivateChat(ctx, userID); err != nil {
+		return nil, err
+	}
+	return t.c.GetMessage(ctx, userID, messageID)
 }
 
 func (t *tdClient) Download(ctx context.Context, fileID int32) (string, error) {

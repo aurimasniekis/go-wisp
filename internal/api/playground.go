@@ -213,7 +213,9 @@ func turnErr(err error) error {
 }
 
 // playgroundEvents streams a playground's events as Server-Sent Events,
-// after the after query parameter or Last-Event-ID.
+// after the after query parameter or Last-Event-ID. It says first which log it
+// serves ("log", with where its numbers start): a page that sees another one
+// drops what it shows, which was a wisp before a restart.
 func (d *Deps) playgroundEvents(w http.ResponseWriter, r *http.Request) {
 	if d.Playground == nil {
 		writeProblem(w, r, errNoPlayground)
@@ -239,6 +241,13 @@ func (d *Deps) playgroundEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	hb := time.NewTicker(20 * time.Second)
 	defer hb.Stop()
+	// No id: the event must not move the position a reconnect resumes after. A shut down playground has no log, and
+	// naming none would empty the page.
+	if start := d.Playground.Since(operator); start != 0 {
+		if err := sw.Event("log", "", map[string]int64{"start": start}); err != nil {
+			return
+		}
+	}
 	for {
 		evs, more := d.Playground.Events(operator, after)
 		for _, ev := range evs {

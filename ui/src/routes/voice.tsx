@@ -194,8 +194,8 @@ function StockLines({ all, categories, onPick }: { all: Line[]; categories: Sche
   const [count, setCount] = useState<number>(5)
   const [result, setResult] = useState<Generated | null>(null)
   const gen = useMutation({
-    mutationFn: async () => unwrap(await api.POST('/voice/lines/generate', { body: { category: category ?? '', count } })),
-    onSuccess: (r) => {
+    mutationFn: async (body: { category: string; count: number }) => unwrap(await api.POST('/voice/lines/generate', { body })),
+    onSuccess: (r, { category }) => {
       setResult(r)
       const made = r.lines.filter((l) => l.line).length
       notifyOk(`Made ${made} ${category} line${made === 1 ? '' : 's'}`)
@@ -222,7 +222,7 @@ function StockLines({ all, categories, onPick }: { all: Line[]; categories: Sche
       <Group align="flex-end">
         <Select label="Category" data={categories.map((c) => c.name)} value={category} onChange={setCategory} w={160} allowDeselect={false} />
         <NumberInput label="How many" min={1} max={50} value={count} onChange={(v) => setCount(typeof v === 'number' ? v : 5)} w={110} />
-        <Button leftSection={<IconSparkles size={14} />} disabled={!category} loading={gen.isPending} onClick={() => gen.mutate()}>Write and record</Button>
+        <Button leftSection={<IconSparkles size={14} />} disabled={!category} loading={gen.isPending} onClick={() => gen.mutate({ category: category ?? '', count })}>Write and record</Button>
       </Group>
       {about && <Text size="xs" c="dimmed" mt={4}>{about}</Text>}
       <ErrorAlert error={gen.error} />
