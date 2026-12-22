@@ -209,15 +209,21 @@ func TestWaitingNotTakenIn(t *testing.T) {
 		{"older than a day", func(f *fixture) { f.a.expired = true }, nil},
 		{"deleted", func(f *fixture) { f.client.history = nil }, nil},
 		{"another account wrote it", func(f *fixture) {
-			for _, it := range f.a.itemsOf("gateway.inbox") {
-				data(it)["user"] = stranger
+			for _, it := range f.a.items {
+				if it.Type == "gateway.inbox" {
+					data(it)["user"] = stranger
+				}
 			}
 		}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, vs, files, held := waitingFile(t)
 			f.stop(t, held)
+			f.a.mu.Lock()
+			f.client.mu.Lock()
 			tc.since(f)
+			f.client.mu.Unlock()
+			f.a.mu.Unlock()
 			f.restart(t, vs, files)
 			eventually(t, "it closed", func() bool {
 				w, _ := f.a.Waiting(t.Context(), "me")
@@ -240,8 +246,12 @@ func TestWaitingNotTakenIn(t *testing.T) {
 func TestWaitingRefusedByAClosingGateway(t *testing.T) {
 	f := newGateway(t, nil)
 	late := message(51, map[string]any{"@type": "messageText", "text": map[string]any{"text": "one more"}})
+	f.client.mu.Lock()
 	f.client.history = map[int64]td.Update{51: late}
+	f.client.mu.Unlock()
+	f.a.mu.Lock()
 	f.a.lag = 200 * time.Millisecond
+	f.a.mu.Unlock()
 	f.g.Close()
 	f.reload(t, nil, nil)
 	f.g.Handle(t.Context(), late)
@@ -275,7 +285,9 @@ func fill(g *Gateway) func() {
 func TestWaitingFullInbox(t *testing.T) {
 	f := newGateway(t, nil)
 	m := message(52, map[string]any{"@type": "messageText", "text": map[string]any{"text": "busy"}})
+	f.client.mu.Lock()
 	f.client.history = map[int64]td.Update{52: m}
+	f.client.mu.Unlock()
 	time.Sleep(100 * time.Millisecond) // the first look is over
 	drain := fill(f.g)
 	f.g.Handle(t.Context(), m)
@@ -294,7 +306,9 @@ func TestWaitingFullInbox(t *testing.T) {
 func TestWaitingAskRefused(t *testing.T) {
 	f, _, _, held := waitingFile(t)
 	f.stop(t, held)
+	f.a.mu.Lock()
 	f.a.stale = true
+	f.a.mu.Unlock()
 	g := NewGateway(GatewayConfig{Client: f.client, Assistants: f.a})
 	t.Cleanup(g.Close)
 	drain := fill(g)
@@ -339,9 +353,12 @@ func TestWaitingOtherAccount(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f, vs, files, held := waitingFile(t)
 			f.stop(t, held)
-			for _, it := range f.a.itemsOf("gateway.inbox") {
+			items := f.a.itemsOf("gateway.inbox")
+			f.a.mu.Lock()
+			for _, it := range items {
 				data(it)["account"] = tc.before
 			}
+			f.a.mu.Unlock()
 			f.client.mu.Lock()
 			f.client.account = tc.after
 			f.client.mu.Unlock()
@@ -364,7 +381,9 @@ func TestWaitingOtherAccount(t *testing.T) {
 func TestWaitingNothingToTake(t *testing.T) {
 	f, vs, files, held := waitingFile(t)
 	f.stop(t, held)
+	f.client.mu.Lock()
 	f.client.history[31] = message(31, map[string]any{"@type": "messageExpiredDocument"})
+	f.client.mu.Unlock()
 	f.restart(t, vs, files)
 	eventually(t, "it closed", func() bool {
 		w, _ := f.a.Waiting(t.Context(), "me")
