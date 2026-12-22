@@ -1,4 +1,4 @@
-import { createTheme, type CSSVariablesResolver, type MantineColorsTuple } from '@mantine/core'
+import { createTheme, v8CssVariablesResolver, type CSSVariablesResolver, type MantineColorsTuple } from '@mantine/core'
 import { accentFg, dark, light } from './palette'
 
 // Ten-step tuples. indigo is go-orbit's primary (#6366F1 at 5; #5F62E7, its solid fill for white text, at 6); the
@@ -29,6 +29,8 @@ export const theme = createTheme({
   fontSizes: { xs: '12px', sm: '13px', md: '14px', lg: '16px', xl: '20px' },
   spacing: { xs: '6px', sm: '8px', md: '12px', lg: '16px', xl: '24px' },
   cursorType: 'pointer',
+  // Mantine 9 made the medium weight 600; labels and titles here are 500. global.css keeps the 600 ones.
+  fontWeights: { medium: '500' },
   components: {
     // Descriptions go under the field, so inputs in one row stay aligned with or without one.
     InputWrapper: { defaultProps: { inputWrapperOrder: ['label', 'input', 'description', 'error'] } },
@@ -76,28 +78,36 @@ function darkLightVariants(): Record<string, string> {
   return vars
 }
 
-/** The exact surfaces and text colors of both schemes as CSS variables. */
-export const cssVariablesResolver: CSSVariablesResolver = () => ({
-  variables: { '--wisp-mono': 'var(--mantine-font-family-monospace)' },
-  light: {
-    '--mantine-color-body': light.canvas,
-    '--mantine-color-text': light.text,
-    '--mantine-color-dimmed': light.muted,
-    '--mantine-color-default-border': light.border,
-    '--mantine-color-anchor': indigo[PRIMARY_SHADE.light],
-    '--wisp-surface': light.surface,
-    '--wisp-sidebar': light.sidebar,
-    '--wisp-elevated': light.elevated,
-  },
-  dark: {
-    '--mantine-color-body': dark.canvas,
-    '--mantine-color-text': dark.text,
-    '--mantine-color-dimmed': dark.muted,
-    '--mantine-color-default-border': dark.border,
-    '--mantine-color-anchor': accentFg.indigo,
-    '--wisp-surface': dark.surface,
-    '--wisp-sidebar': dark.sidebar,
-    '--wisp-elevated': dark.elevated,
-    ...darkLightVariants(),
-  },
-})
+/**
+ * The exact surfaces and text colors of both schemes as CSS variables, over Mantine 8's color variables: Mantine 9 draws
+ * the `light` variants in solid shades instead of washes.
+ */
+export const cssVariablesResolver: CSSVariablesResolver = (t) => {
+  const v8 = v8CssVariablesResolver(t)
+  return {
+    variables: { ...v8.variables, '--wisp-mono': 'var(--mantine-font-family-monospace)' },
+    light: {
+      ...v8.light,
+      '--mantine-color-body': light.canvas,
+      '--mantine-color-text': light.text,
+      '--mantine-color-dimmed': light.muted,
+      '--mantine-color-default-border': light.border,
+      '--mantine-color-anchor': indigo[PRIMARY_SHADE.light],
+      '--wisp-surface': light.surface,
+      '--wisp-sidebar': light.sidebar,
+      '--wisp-elevated': light.elevated,
+    },
+    dark: {
+      ...v8.dark,
+      '--mantine-color-body': dark.canvas,
+      '--mantine-color-text': dark.text,
+      '--mantine-color-dimmed': dark.muted,
+      '--mantine-color-default-border': dark.border,
+      '--mantine-color-anchor': accentFg.indigo,
+      '--wisp-surface': dark.surface,
+      '--wisp-sidebar': dark.sidebar,
+      '--wisp-elevated': dark.elevated,
+      ...darkLightVariants(),
+    },
+  }
+}

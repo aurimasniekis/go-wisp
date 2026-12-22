@@ -37,7 +37,7 @@ export function DreamsTab({ operator, dream, onDream }: { operator: string; drea
   }
   const picked = dream ?? dreams.data[0].id
   return (
-    <Grid gutter="lg">
+    <Grid gap="lg">
       <Grid.Col span={{ base: 12, md: 5 }}>
         <Table highlightOnHover verticalSpacing={6} fz="sm">
           <Table.Thead>
@@ -188,7 +188,7 @@ function OpCard({ op, why, evidence, operator }: { op: Op; why?: string; evidenc
           <UnstyledButton onClick={() => setOpen((o) => !o)} mt={6} aria-expanded={open}>
             <Group gap={4}>{open ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}<Text size="xs" c="dimmed">The note it writes</Text></Group>
           </UnstyledButton>
-          <Collapse in={open}><CodeView code={op.content} lang="markdown" mah={360} /></Collapse>
+          <Collapse expanded={open}><CodeView code={op.content} lang="markdown" mah={360} /></Collapse>
         </>
       )}
     </Card>

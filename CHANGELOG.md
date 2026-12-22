@@ -6,6 +6,10 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+### Changed
+
+- The web UI is built on Mantine 9 and current dependencies; it looks and works as before.
+
 ## [0.1.0] - 2026-12-22
 
 The first release of Wisp, a self-hosted personal assistant: one persona that its operator talks to in the web console,

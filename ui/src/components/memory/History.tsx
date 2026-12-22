@@ -56,7 +56,7 @@ function RevisionCard({ operator, rev, latest }: { operator: string; rev: Schema
             disabled={changes.length === 0}>Undo</Button>
         </Group>
       </Group>
-      <Collapse in={open}>
+      <Collapse expanded={open}>
         <Stack gap="sm" mt="sm">
           {changes.map((c) => (
             <div key={c.path}>
