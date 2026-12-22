@@ -24,6 +24,7 @@ function holdUploads() {
     onerror: (() => void) | null = null
     onabort: (() => void) | null = null
     open(_m: string, url: string) { this.url = url }
+    setRequestHeader() {}
     abort() { this.onabort?.() }
     send(body: FormData) {
       sent.push({ url: this.url, body })
