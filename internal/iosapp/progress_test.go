@@ -375,8 +375,10 @@ func TestProgressAndOtherChannels(t *testing.T) {
 	w.opened(t)
 	tap := w.gw.Items(w.items)
 	at := time.Now()
+	// It has its answer, or the assistant's start would give it to the Front.
 	tap.Emit(said(at, "telegram_chat", "tg-1", "hello"))
-	waitFor(t, "the first row", func() bool { return len(w.rows(t)) == 1 })
+	tap.Emit(block(at, "telegram_chat", "t1", "tg-1", "Hi."))
+	waitFor(t, "their rows", func() bool { return len(w.rows(t)) == 2 })
 	w.quiet(t)
 
 	sent := w.send(t, 1, "mine", 0)
@@ -388,7 +390,6 @@ func TestProgressAndOtherChannels(t *testing.T) {
 			ref = r.Ref
 		}
 	}
-	tap.Emit(block(at, "telegram_chat", "t1", "tg-1", "Hi."))
 	tap.Emit(block(at, "telegram_chat", "t2", ref, "Sent there, as you asked."))
 	tap.Emit(item(at, "gateway.untaken", "web_chat", "", object{"id": "w-1", "text": "lost", "at": at, "line": "Not now."}))
 	waitFor(t, "their rows", func() bool { return len(w.rows(t)) == 6 })
