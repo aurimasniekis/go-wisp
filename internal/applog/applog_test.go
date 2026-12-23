@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -345,6 +346,129 @@ func TestClock(t *testing.T) {
 	c.add(-61 * time.Second)
 	if ahead, err := l.Ahead(t.Context()); err != nil || !ahead["alice"].Equal(newest) {
 		t.Errorf("ahead after the clock was set back: %v, %v", ahead, err)
+	}
+}
+
+// At is held at the newest row's time, so ages are measured by StoredAt.
+func TestStoredAt(t *testing.T) {
+	t.Parallel()
+	l, c := newLog(t)
+	now := c.now()
+	const year = 365 * 24 * time.Hour
+	c.add(year) // the clock is wrong for one message
+	wrong := l.mustInsert(t, "alice", answer("a year ahead"))[0]
+	c.add(-year)
+	said := answer("said elsewhere a minute ago")
+	said.At = now.Add(-time.Minute)
+	for _, r := range append(l.mustInsert(t, "alice", answer("corrected")), l.mustInsert(t, "alice", said)...) {
+		if !r.At.Equal(wrong.At) || !r.StoredAt.Equal(now) {
+			t.Errorf("%s: at %v, stored at %v; want %v and %v", r.Text, r.At, r.StoredAt, wrong.At, now)
+		}
+	}
+	p := newPhone()
+	p.catchUp(t, l, "alice", 10)
+	if !p.rows[1].StoredAt.Equal(now.Add(year)) || !p.rows[2].StoredAt.Equal(now) {
+		t.Errorf("read back: %v and %v", p.rows[1].StoredAt, p.rows[2].StoredAt)
+	}
+}
+
+// Only a change the app can see raises rev and gives an event.
+func TestChange(t *testing.T) {
+	t.Parallel()
+	l, _ := newLog(t)
+	l.mustSend(t, "alice", 1)
+	p := newPhone()
+	p.catchUp(t, l, "alice", 10)
+	written := p.rows[1].Written
+	change := func(fn func(*Row)) (events []Event, row Row) {
+		t.Helper()
+		l.mustWrite(t, "alice", func(tx *Tx) error { return tx.Change(1, fn) })
+		events = l.mustAfter(t, "alice", p.cursor, 10).Events
+		p.catchUp(t, l, "alice", 10)
+		l.mustWrite(t, "alice", func(tx *Tx) (err error) {
+			row, err = loadRow(tx.ctx, tx.tx, "alice", 1)
+			return err
+		})
+		return events, row
+	}
+	for name, fn := range map[string]func(*Row){
+		"a fixed field":                 func(r *Row) { r.Re, r.ReplyTo, r.StoredAt = "m1", 9, time.Time{} },
+		"the same time in another zone": func(r *Row) { r.Written = r.Written.In(time.FixedZone("east", 3600)) },
+	} {
+		if events, r := change(fn); len(events) != 0 || r.Rev != 1 || r.Re != "" {
+			t.Errorf("%s: %d events, row %+v", name, len(events), r)
+		}
+	}
+	events, r := change(func(r *Row) { r.Ref, r.Written, r.Tries = "m1", written.Add(-time.Second), 1 })
+	if len(events) != 0 || r.Rev != 1 || r.Ref != "m1" || !r.Written.Equal(written.Add(-time.Second)) || r.Tries != 1 {
+		t.Errorf("what the app isn't shown: %d events, row %+v", len(events), r)
+	}
+	events, r = change(func(r *Row) { r.State, r.Tries = StateTaken, 2 })
+	if len(events) != 1 || r.Rev != 2 || r.State != StateTaken || r.Tries != 2 {
+		t.Errorf("the state: %d events, row %+v", len(events), r)
+	}
+}
+
+// A later version's events don't end the stream of an earlier one.
+func TestUnknownEventType(t *testing.T) {
+	t.Parallel()
+	l, _ := newLog(t)
+	l.mustSend(t, "alice", 1)
+	later := func() {
+		t.Helper()
+		l.mustWrite(t, "alice", func(tx *Tx) error { return tx.event("chat", 2) })
+	}
+	later()
+	l.mustSend(t, "alice", 2)
+	later()
+	newest, err := l.Cursor(t.Context(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, limit := range []int{1, 10} {
+		p := newPhone()
+		p.catchUp(t, l, "alice", limit)
+		if len(p.rows) != 2 || p.cursor != newest {
+			t.Errorf("limit %d: rows %+v, cursor %s; want 2 rows and %s", limit, p.rows, p.cursor, newest)
+		}
+	}
+}
+
+// The lookups that would else read all of an operator's rows use their index.
+func TestLookupsUseIndexes(t *testing.T) {
+	t.Parallel()
+	l, _ := newLog(t)
+	const rows = `SELECT id FROM app_messages WHERE operator = ? AND `
+	for _, tt := range []struct{ index, query string }{
+		{"app_messages_unread", unreadQuery},
+		{"app_messages_ref", rows + `ref = ? AND ref <> ''`},
+		{"app_messages_delivery", rows + `turn = ? AND n = ? AND part = ? AND turn <> ''`},
+		{"app_messages_file", rows + `file = ? AND file <> ''`},
+		{"app_messages_re", rows + `re = ? AND re <> ''`},
+		{"app_messages_open", `SELECT MIN(id) FROM app_messages WHERE operator = ? AND state IN ('queued', 'taken')`},
+		{"app_files_picture", `SELECT file FROM app_files WHERE operator = ? AND picture = ? AND picture <> ''`},
+		{"app_files_unsent", `SELECT file FROM app_files WHERE operator = ? AND sent_at IS NULL AND gone_at IS NULL AND picture = '' ORDER BY created_at`},
+	} {
+		args := make([]any, strings.Count(tt.query, "?"))
+		plan := ""
+		res, err := l.db.Read().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+tt.query, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for res.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := res.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan += detail + "; "
+		}
+		if err := errors.Join(res.Err(), res.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(plan+" ", "INDEX "+tt.index+" ") {
+			t.Errorf("%s isn't used: %s", tt.index, plan)
+		}
 	}
 }
 

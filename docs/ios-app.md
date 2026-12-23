@@ -866,12 +866,12 @@ New tables, in one migration. Times are Unix milliseconds, tables are `STRICT`:
 |---|---|---|
 | `app_operators` | `next_id`, `last_at`, `next_chat`, `removed_to`, `pruned_to` (the newest `seq` of the operator's that was pruned), `opened_at` (the first snapshot), `follow_from` and `followed` ([rows from other channels](#rows-from-other-channels)) | operator |
 | `app_chats` | kind, title, `rev` (raised in the transaction of every change of `read_up_to`, `taken_up_to` or `unread`, also when only `unread` changes: a new answer, or unread rows removed by retention), `read_up_to`, `taken_up_to` | operator, id |
-| `app_messages` | The rows, with `via` (empty for the app's own), `rev` (raised in the transaction of every change to the row, `gone` included), `file`, `ref` (the Front's message id; for a row that is no message and no delivery, the item it came from; indexed with the operator), `written` (the time the Front gets), `state`, `tries`, and for deliveries `re` (the Front's id of the message or note it answers), `turn`, `n` (the delivery's number in its turn) and `part` (the row's number in its delivery: the pieces of a long text first, then a row per further file). `reply_to` is the row's id that the app is shown, on a system row the row it is about. Unique: operator, `turn`, `n`, `part` | operator, id |
-| `app_groups` | size, first id, time | operator, key |
+| `app_messages` | The rows, with `stored_at` ([Ids and time](#ids-and-time)), `via` (empty for the app's own), `rev` (raised in the transaction of every change to the row that the app sees, `gone` included), `file`, `ref` (the Front's message id; for a row that is no message and no delivery, the item it came from; indexed with the operator), `written` (the time the Front gets), `state`, `tries`, and for deliveries `re` (the Front's id of the message or note it answers), `turn`, `n` (the delivery's number in its turn) and `part` (the row's number in its delivery: the pieces of a long text first, then a row per further file). `reply_to` is the row's id that the app is shown, on a system row the row it is about. Unique: operator, `turn`, `n`, `part` | operator, id |
+| `app_groups` | size, first id, time, `stored_at` of the first row, and `used`: the indexes a row was stored for, one bit each. An index stays used when its row got another id, and when the row is gone | operator, key |
 | `app_sends` | client id → the first answer | operator, client id |
 | `app_files` | Attachment data as shown, when it was first sent, when it went. A thumbnail has a record of its own that names its picture and goes with it. Which rows show it is said by the rows | operator, file |
 | `app_events` | `seq` (`AUTOINCREMENT`), a random `nonce`, time, type, and the *id* of what changed | seq; index on operator, seq |
-| `app_jobs` | brain thread → the row and chat it was asked in, and `asked_out` ([deadlines](#answers-stay-in-the-app)) | operator, thread |
+| `app_jobs` | brain thread → the source, row and chat it was asked in (the source says the form of the answer, also when the row is gone), and `asked_out` ([deadlines](#answers-stay-in-the-app)) | operator, thread |
 
 ### Ids and time
 
@@ -884,6 +884,10 @@ now.
 - **A clock set back** holds `at` still until the clock catches up. A clock that jumped far ahead by mistake pins it
   there, and the server reports a problem when `last_at` is more than a minute ahead. The order of rows matters more
   than such a time.
+- **`stored_at`** is the server's clock when a row was stored, unchanged, also for a row from another channel. `at`
+  can be far ahead of it, so what asks how long ago something was goes by `stored_at`: the 24 hours a row stays
+  `queued` and the 24 hours whose [gaps are closed after a restart](#after-a-restart), a group's waits and its 10
+  minutes (`app_groups`), and [retention](#retention). The app isn't shown it.
 - **A group** reserves its ids at its first row and shares that row's time. Otherwise index 1 arriving first would
   sort before the caption, and a late row with a reserved low id and its own later time would break the rule.
 
@@ -934,7 +938,7 @@ upload uses a connection of its own with `synchronous=FULL`**: a second go-x `sq
   A transaction on one must never wait for the other, so sends are accepted outside any other transaction.
 - Files are flushed to disk, with their folder, before their record is inserted.
 - What the other connection loses in a power cut comes again: an answer that was lost leaves its row unfinished, so
-  the Front gets it once more, and the phone's cursor is then `cursor_unknown`.
+  the Front gets it once more, and a cursor that was lost with it is then `cursor_unknown` ([but see](#known-limits)).
 
 *Rejected:* `FULL` for all. It is one line less code, but each batch of trace items and each change of a brain session
 would wait for the disk, for a promise only the app's sends make.
@@ -1281,8 +1285,8 @@ like others. The app's extra data is in `app_files`.
 
 ### Retention
 
-The log follows `conversations.keep`: not set, everything stays. Set, the hourly job removes rows older than it, with
-their files and the operator's voice messages.
+The log follows `conversations.keep`: not set, everything stays. Set, the hourly job removes rows older than it
+(by `stored_at`), with their files and the operator's voice messages.
 
 - Rows go **oldest first and without gaps**, up to the first one that isn't finished. One `removed` event says up to
   which id, and the app deletes its copies. Rows from other channels go by the same rule and in the same order.
@@ -1404,6 +1408,8 @@ audio are generated.
   epoch in `GET /app` and in the answer to a send would fix it later. In the same way, a cursor that such a restore lost
   is taken for an expired one once the new events with its number are pruned, 30 days later at the earliest unless there
   are over 100,000.
+- A power cut can also give an id again with other content: when the phone had stored a row that the server then lost,
+  but not yet the cursor after it, its cursor is still known and nothing tells it of the loss.
 
 ## Building it
 
@@ -1411,7 +1417,7 @@ One pull request per line. Each keeps main working on its own.
 
 | # | What | Needs | Take care |
 |---|---|---|---|
-| 1 | The log: tables, ids, events, cursors, client ids, the `FULL` connection. **Built,** without a caller: the first of 3 to 6a that needs it opens it in `wisp serve`, runs `PruneEvents` every hour and shows `Ahead` on the Health page | | The columns for 11 from the start: `via`, `opened_at`, `follow_from`, `followed`. `rev` on rows and chats; `0-0`, and "oldest" per operator, as in [Events and cursors](#events-and-cursors) |
+| 1 | The log: tables, ids, events, cursors, client ids, the `FULL` connection. **Built,** without a caller: the first of 3 to 6a that needs it opens it in `wisp serve`, runs `PruneEvents` every hour and shows `Ahead` on the Health page | | The columns for 11 from the start: `via`, `opened_at`, `follow_from`, `followed`. `rev` on rows and chats; `0-0`, and `pruned_to` per operator, as in [Events and cursors](#events-and-cursors) |
 | 2 | The `app` area and `GET /app` | | No sources yet. `features` starts empty: 6a, 6b, 8, 9 and 11 each add their names. `problems`. The text on the API tokens page: the area also reads what is said on Telegram and in the web chat. A removed operator answers 404: look in the setup, not only at the account's links |
 | 3 | Snapshot, history, read state | 1, 2 | `removed_up_to`. The first snapshot sets `opened_at`. `unread` leaves out rows with `via`, and `taken_up_to` stops before a `queued` row |
 | 4 | The event stream | 1, 2 | `sse.Guard` does the check of a credential. The guard also looks for the operator in the setup |

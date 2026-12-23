@@ -186,7 +186,7 @@ func read(ctx context.Context, tx *store.Tx, operator string, from Cursor, seq i
 		case eventRemoved:
 			e.UpTo = e.ref
 		default:
-			return Page{}, fmt.Errorf("event %s has the unknown type %q", e.Cursor, e.Type)
+			continue // a later version's, after a downgrade
 		}
 		p.Events = append(p.Events, e.Event)
 	}

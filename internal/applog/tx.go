@@ -54,12 +54,13 @@ type Row struct {
 	Progress         string
 
 	// What the app isn't shown.
-	Ref     string    // the Front's message id, or the item the row was made from
-	Written time.Time // the time the Front gets
-	Tries   int
-	Re      string // a delivery: the Front's id of the message or note it answers
-	Turn    string // a delivery: its Front turn, its number there and the row's number in it
-	N, Part int
+	StoredAt time.Time // the clock when it was stored, set by the log; At can be ahead of it
+	Ref      string    // the Front's message id, or the item the row was made from
+	Written  time.Time // the time the Front gets
+	Tries    int
+	Re       string // a delivery: the Front's id of the message or note it answers
+	Turn     string // a delivery: its Front turn, its number there and the row's number in it
+	N, Part  int
 }
 
 // Group joins rows that belong together.
@@ -146,7 +147,7 @@ func (t *Tx) Insert(rows ...Row) ([]Row, error) {
 	out := slices.Clone(rows)
 	for i := range out {
 		r := &out[i]
-		r.ID, r.Rev, r.At = next+int64(i), 1, fromMillis(at)
+		r.ID, r.Rev, r.At, r.StoredAt = next+int64(i), 1, fromMillis(at), fromMillis(now)
 		if r.Kind == "" {
 			r.Kind = KindMessage
 		}
@@ -154,8 +155,8 @@ func (t *Tx) Insert(rows ...Row) ([]Row, error) {
 			return nil, err
 		}
 		if _, err := t.tx.ExecContext(t.ctx, `INSERT INTO app_messages (operator, `+rowColumns+`)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			t.operator, r.ID, r.Chat, r.Kind, r.Rev, at, r.From, r.Via, r.ClientID, orNull(r.ReplyTo), r.Text, r.Format,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			t.operator, r.ID, r.Chat, r.Kind, r.Rev, at, now, r.From, r.Via, r.ClientID, orNull(r.ReplyTo), r.Text, r.Format,
 			r.Group.Key, r.Group.Index, r.Group.Size, r.File, r.Transcript, r.TranscriptReason, r.State, r.Progress,
 			r.Ref, millis(r.Written), r.Tries, r.Re, r.Turn, r.N, r.Part); err != nil {
 			return nil, err
@@ -171,7 +172,8 @@ func (t *Tx) Insert(rows ...Row) ([]Row, error) {
 
 // Change lets fn change a row's text, format, file, transcript, state,
 // progress, ref, written time and tries. The rest of a row is fixed, and
-// changes to it are not stored. A row that fn leaves as it was gives no event.
+// changes to it are not stored. Ref, written time and tries aren't shown to the
+// app: a change of only these raises no rev and gives no event.
 func (t *Tx) Change(id int64, fn func(*Row)) error {
 	old, err := loadRow(t.ctx, t.tx, t.operator, id)
 	if err != nil {
@@ -179,8 +181,14 @@ func (t *Tx) Change(id int64, fn func(*Row)) error {
 	}
 	r := old
 	fn(&r)
-	if r == old {
+	switch {
+	case r.shown() != old.shown():
+	case r.Ref == old.Ref && r.Written.Equal(old.Written) && r.Tries == old.Tries:
 		return nil
+	default:
+		_, err := t.tx.ExecContext(t.ctx, `UPDATE app_messages SET ref = ?, written = ?, tries = ? WHERE operator = ? AND id = ?`,
+			r.Ref, millis(r.Written), r.Tries, t.operator, id)
+		return err
 	}
 	if err := t.touch(old.Chat); err != nil {
 		return err
@@ -192,6 +200,11 @@ func (t *Tx) Change(id int64, fn func(*Row)) error {
 		return err
 	}
 	return t.event(eventMessage, id)
+}
+
+// shown is what of a row the app sees and Change can change.
+func (r Row) shown() [7]string {
+	return [7]string{r.Text, r.Format, r.File, r.Transcript, r.TranscriptReason, r.State, r.Progress}
 }
 
 // touch notes a chat's read state before the first change in it.
@@ -228,7 +241,7 @@ func (t *Tx) settle() error {
 }
 
 // rowColumns are the columns scanRow reads, in its order.
-const rowColumns = `id, chat, kind, rev, at, sender, via, client_id, reply_to, text, format,
+const rowColumns = `id, chat, kind, rev, at, stored_at, sender, via, client_id, reply_to, text, format,
 	group_key, group_index, group_size, file, transcript, transcript_reason, state, progress,
 	ref, written, tries, re, turn, n, part`
 
@@ -242,20 +255,25 @@ func loadRow(ctx context.Context, tx *store.Tx, operator string, id int64) (Row,
 
 func scanRow(row interface{ Scan(...any) error }) (Row, error) {
 	var r Row
-	var at int64
+	var at, storedAt int64
 	var replyTo, written sql.NullInt64
-	err := row.Scan(&r.ID, &r.Chat, &r.Kind, &r.Rev, &at, &r.From, &r.Via, &r.ClientID, &replyTo, &r.Text, &r.Format,
+	err := row.Scan(&r.ID, &r.Chat, &r.Kind, &r.Rev, &at, &storedAt, &r.From, &r.Via, &r.ClientID, &replyTo, &r.Text, &r.Format,
 		&r.Group.Key, &r.Group.Index, &r.Group.Size, &r.File, &r.Transcript, &r.TranscriptReason, &r.State, &r.Progress,
 		&r.Ref, &written, &r.Tries, &r.Re, &r.Turn, &r.N, &r.Part)
 	if err != nil {
 		return Row{}, err
 	}
-	r.At, r.ReplyTo = fromMillis(at), replyTo.Int64
+	r.At, r.StoredAt, r.ReplyTo = fromMillis(at), fromMillis(storedAt), replyTo.Int64
 	if written.Valid {
 		r.Written = fromMillis(written.Int64)
 	}
 	return r, nil
 }
+
+// unreadQuery repeats the condition of app_messages_unread, or SQLite reads
+// every row after the marker.
+const unreadQuery = `SELECT COUNT(*) FILTER (WHERE group_key = '') + COUNT(DISTINCT NULLIF(group_key, ''))
+	FROM app_messages WHERE operator = ? AND chat = ? AND id > ? AND kind = 'message' AND sender = 'assistant' AND via = ''`
 
 func loadChat(ctx context.Context, tx *store.Tx, operator string, id int64) (Chat, error) {
 	c := Chat{ID: id}
@@ -267,9 +285,7 @@ func loadChat(ctx context.Context, tx *store.Tx, operator string, id int64) (Cha
 	if err != nil {
 		return Chat{}, err
 	}
-	err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FILTER (WHERE group_key = '') + COUNT(DISTINCT NULLIF(group_key, ''))
-		FROM app_messages WHERE operator = ? AND chat = ? AND id > ? AND kind = 'message' AND sender = 'assistant' AND via = ''`,
-		operator, id, c.ReadUpTo).Scan(&c.Unread)
+	err = tx.QueryRowContext(ctx, unreadQuery, operator, id, c.ReadUpTo).Scan(&c.Unread)
 	return c, err
 }
 

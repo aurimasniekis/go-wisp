@@ -1,6 +1,11 @@
 -- The iOS app's log (docs/ios-app.md, "The log"): one row per message or
 -- attachment, the events its phones resume from, and the answers to its
 -- sends. Times are Unix milliseconds. An empty text or a NULL is "none".
+--
+-- Many indexes here are partial. SQLite uses one only when the query repeats
+-- its condition, written the same way: "operator = ? AND ref = ?" does not use
+-- app_messages_ref, with "AND ref <> ''" it does. A bound parameter doesn't
+-- prove a condition. Check a new lookup's query plan.
 
 CREATE TABLE app_operators (
     operator    TEXT    NOT NULL PRIMARY KEY,
@@ -31,8 +36,9 @@ CREATE TABLE app_messages (
     chat              INTEGER NOT NULL,
     kind              TEXT    NOT NULL,             -- message
     rev               INTEGER NOT NULL DEFAULT 1,
-    at                INTEGER NOT NULL,
-    sender            TEXT    NOT NULL CHECK (sender IN ('operator', 'assistant', 'system')),
+    at                INTEGER NOT NULL,             -- held no earlier than the row before it
+    stored_at         INTEGER NOT NULL,             -- the clock when it was stored, for ages
+    sender            TEXT    NOT NULL,             -- operator, assistant, system
     via               TEXT    NOT NULL DEFAULT '',  -- telegram, web; empty: said in the app
     client_id         INTEGER,
     reply_to          INTEGER,                      -- a row's id, which may be gone
@@ -59,14 +65,23 @@ CREATE TABLE app_messages (
 CREATE INDEX app_messages_chat ON app_messages (operator, chat, id);
 CREATE INDEX app_messages_ref ON app_messages (operator, ref) WHERE ref <> '';
 CREATE UNIQUE INDEX app_messages_delivery ON app_messages (operator, turn, n, part) WHERE turn <> '';
+CREATE INDEX app_messages_file ON app_messages (operator, file) WHERE file <> '';
+CREATE INDEX app_messages_re ON app_messages (operator, re) WHERE re <> '';
+CREATE INDEX app_messages_open ON app_messages (operator, id) WHERE state IN ('queued', 'taken');
+-- The unread count runs in every write that touches a chat.
+CREATE INDEX app_messages_unread ON app_messages (operator, chat, id, group_key)
+    WHERE kind = 'message' AND sender = 'assistant' AND via = '';
 
--- A group's ids and time are reserved by its first row. Kept for good.
+-- A group's ids and time are reserved by its first row. Kept for good: a row
+-- that is late has another id, and after retention the rows are gone.
 CREATE TABLE app_groups (
-    operator TEXT    NOT NULL,
-    key      TEXT    NOT NULL,
-    size     INTEGER NOT NULL,
-    first_id INTEGER NOT NULL,
-    at       INTEGER NOT NULL,
+    operator  TEXT    NOT NULL,
+    key       TEXT    NOT NULL,
+    size      INTEGER NOT NULL,
+    first_id  INTEGER NOT NULL,
+    at        INTEGER NOT NULL,
+    stored_at INTEGER NOT NULL,            -- the clock when the first row was stored
+    used      INTEGER NOT NULL DEFAULT 0,  -- the indexes a row was stored for, one bit each
     PRIMARY KEY (operator, key)
 ) STRICT;
 
@@ -104,7 +119,8 @@ CREATE TABLE app_files (
 ) STRICT;
 
 CREATE INDEX app_files_picture ON app_files (operator, picture) WHERE picture <> '';
-CREATE INDEX app_files_unsent ON app_files (operator, created_at) WHERE sent_at IS NULL AND gone_at IS NULL;
+-- Uploads nothing has sent. A thumbnail goes with its picture.
+CREATE INDEX app_files_unsent ON app_files (operator, created_at) WHERE sent_at IS NULL AND gone_at IS NULL AND picture = '';
 
 -- What changed, in the order it was committed. An event names what changed,
 -- never its text. seq is never given out twice within one database; the nonce
@@ -120,10 +136,11 @@ CREATE TABLE app_events (
 
 CREATE INDEX app_events_operator ON app_events (operator, seq);
 
--- The home of a brain job: the row and chat it was asked in. Kept for good.
+-- The home of a brain job: the source, row and chat it was asked in. Kept for good.
 CREATE TABLE app_jobs (
     operator  TEXT    NOT NULL,
     thread    TEXT    NOT NULL,
+    source    TEXT    NOT NULL,            -- answered there, in the same form (text or voice)
     message   INTEGER NOT NULL,
     chat      INTEGER NOT NULL,
     asked_out INTEGER NOT NULL DEFAULT 0,  -- its open question was asked outside the app too
