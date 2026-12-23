@@ -25,7 +25,7 @@ It has three parts:
 - The app also shows what is said on Telegram and in the web chat. It only shows it: nothing is sent to the app instead
   of there, and what is said in the app isn't shown there.
 - On request it also gets the inner traffic: what the Front and the brain say to each other, sessions, tool calls, workers
-  and their terminals. That needs a permission of its own, and an app that doesn't ask notices nothing.
+  and their terminals. The token for the chat opens it all, and an app that doesn't ask notices nothing.
 
 ## Words
 
@@ -48,7 +48,7 @@ It has three parts:
 - **Credential:** `Authorization: Bearer wisp_at_…` on every request, downloads and the stream included. Never in a
   URL.
 - **Permission:** the area `app`: `app:read` for `GET`, `app:write` for the rest. The operator role gets both.
-  [Inner traffic](#inner-traffic) needs `app_inner:read` besides.
+  `app:read` opens [inner traffic](#inner-traffic) too, workers' terminals included.
 - **Operator:** a request names it by its id in the path: `/app/{operator}/…`. An operator the account isn't linked to
   answers 404, as one that doesn't exist does.
 - **Times** are RFC 3339 in UTC with milliseconds: `2030-01-02T10:00:00.000Z`. Cut them to whole seconds to sort.
@@ -105,7 +105,6 @@ Errors are `application/problem+json`, as in the rest of the API:
 |---|---|---|---|
 | 401 | `unauthenticated` | The token is missing, wrong, expired or revoked, or its account is gone | Signs out and wipes |
 | 403 | `forbidden` | The token is valid but lacks the `app` area | Asks for a new token, keeps its data |
-| 403 | `inner_forbidden` | The token lacks the area `app_inner` | Goes on without inner traffic, and says that a new token is needed for it |
 | 404 | `not_found` | No such operator or chat for this account | Reads `GET /app` again, see [Operators](#operators) |
 | 404 | `file_unknown` | The server doesn't know this file id. A malformed id and another operator's file get the same | On a send: uploads the file again. On a download: repeats with backoff |
 | 404 | `call_unknown` | The operator has no `tool_call` row with this id | Doesn't repeat |
@@ -180,7 +179,7 @@ something is held back. Once the code is gone, it goes on by itself, with the sa
                "terminal"],
   "server": {"id": "s-01j00000000000000000000000", "version": "0.3.0", "time": "2030-01-02T10:00:00.000Z"},
   "account": {"id": "01j00000000000000000000001", "name": "alice", "display_name": "Alice", "role": "operator"},
-  "credential": {"kind": "token", "expires_at": "2030-12-31T00:00:00.000Z", "areas": ["app", "app_inner"]},
+  "credential": {"kind": "token", "expires_at": "2030-12-31T00:00:00.000Z"},
   "operators": [{"id": "alice", "name": "Alice", "assistant": {"name": "Wisp"}, "problems": []}],
   "limits": {"file_bytes": 20971520, "group_files": 10, "text_chars": 8000, "voice_seconds": 600,
              "unsent_files": 100, "unsent_bytes": 1073741824, "unsent_days": 7, "streams": 16, "terminals": 4}
@@ -197,8 +196,6 @@ something is held back. Once the code is gone, it goes on by itself, with the sa
 - `problems` has `not_set_up` or `files_missing` while they last, see [Needs a repair](#needs-a-repair). Often empty.
 - `credential.expires_at` is absent when the credential doesn't expire. Tokens last a year at most.
 - `credential.kind` is `token` for an API token and `session` for a browser session, which the app doesn't use. A session has no `expires_at`.
-- `credential.areas` are those of `app` and `app_inner` that the credential may read. `features` is about the server, this
-  is about the token: the app needs both for [inner traffic](#inner-traffic). It comes with the feature `inner`.
 - `features` lists only what this server has. Until a part of [Building it](#building-it) lands, its names are missing; the example above shows all of them.
 
 ### Operators
@@ -430,7 +427,8 @@ storing it is harmless. It can be higher than that of the last event the app rec
   So the row a progress is about is always there first.
   The same holds for `ready`: every event stored before it is sent has been sent.
 - **How long:** stored events are kept 30 days, at most 100,000 per operator (those of inner rows not counted);
-  the newest always stays. After `cursor_expired`, delete the local rows up to `removed_up_to`, take in what the snapshot has, and treat older local
+  the newest always stays. It can be an inner row's, which a stream without `inner=true` doesn't see: what that means
+  for a phone that shows the chat only is under [Known limits](#known-limits). After `cursor_expired`, delete the local rows up to `removed_up_to`, take in what the snapshot has, and treat older local
   rows as possibly outdated until history has brought them again.
 - **Alive:** a comment line comes every 15 seconds, whatever else is sent. After 45 seconds without a byte, reconnect.
 - **Several streams** can be open, one per device, 16 for an operator. The 17th is served, and the server ends an
@@ -945,9 +943,10 @@ it both are as if the rows didn't exist, so an app that doesn't know them, or do
 The [snapshot](#snapshot) never has them: its `messages` are the chat's, whatever the operator's detail level. A value
 other than `true` or `false` is a 422.
 
-**It needs the area `app_inner`** beside `app`. Tool calls and terminals can show secrets, files and other people's
-data, and a token for `app` was issued for the chat. `credential.areas` in `GET /app` says what the token has. Without
-the area, `inner=true` and the routes below answer 403 `inner_forbidden`; the chat works as before.
+**`app:read` is enough for it,** as for the chat, and `features` alone says whether it is there. So every token with the
+area `app` opens what the brain's tools were given and answered and what the workers' terminals show, with the secrets,
+files and other people's data in them. That holds for tokens issued before the server had this, too, see
+[Permission and scoping](#permission-and-scoping).
 
 | The app wants | It asks |
 |---|---|
@@ -1023,15 +1022,17 @@ The text has at most 16,000 code points; a longer one is cut (`text_cut`).
   |---|---|
   | `queued` | It has work and no turn yet |
   | `working` | A turn runs |
-  | `waiting` | No turn runs, and it goes on when what it waits for comes. `waits_for` lists that: `worker`, `answer` (the operator's), `timer`, `event`, `retry` (a start that failed). It is empty when wisp just restarted |
+  | `waiting` | No turn runs, and it goes on when what it waits for comes. `waits_for` lists that: `worker`, `answer` (the operator's), `timer`, `event`, `retry` (a start that failed). Each is there once, in this order, also after a restart. Absent when only a message can wake the job |
   | `ended` | It is over. There is a `session_end` |
 
 - **`session_end`** comes when the session is over, not when it stops to wait. `text` is its summary, if it gave one,
   at most 2000 code points. `outcome` is `done` or `failed`.
 - **The numbers** are of the whole job: `turns`, `tools` (calls), `workers` it started, `active_ms` (the time its
   turns took, without the waits; the whole time is `at` minus `started_at`), and `cost_usd`, the brain's own, without
-  its workers and its advisor. `cost_usd` is left out when it isn't known. `tools`, `workers` and `active_ms` count
-  what has rows.
+  its workers and its advisor. `tools`, `workers` and `active_ms` count what has rows,
+  so `workers` is there only with the feature `workers`.
+- **What isn't known is left out.** That can be `outcome`, `turns`, `cost_usd` and the summary, when a stop or a failed
+  write lost the job's end and the server found out at its next start. `at` is then the time of that start.
 - **A job can go on after its end,** when the operator comes back to it. The `session_start` row then says `working`
   again, and another `session_end` follows, with new totals.
 
@@ -1092,10 +1093,10 @@ With the feature `workers`. One row per worker, stored where the worker was star
 | `goal` | Its first message, at most 2000 code points |
 | `state` | `running`, `waiting`, `finished` (it reported its result, or its program ended well), `stopped` (ended by the brain, by the end of its job or with wisp, before it had a result) or `failed` (its program ended with an error or was killed) |
 | `waits_for` | With `waiting`: `brain` (its turn is over and the brain says what is next), `permission`, `answer` (it asked a question), `dialog` (another one of its program's) or `sign_in` (it can't sign in, and the brain stops it) |
-| `wants` | With `permission` and `answer`: what it asks, at most 300 code points. The oldest, when it asks for several permissions |
+| `wants` | With `permission` and `answer`: what it asks, at most 300 code points, [masked](#what-is-masked). When it asks for several permissions it is the oldest one still open, so once that is decided the next one shows |
 | `taken_over` | `true` while a person has its terminal, in the console |
 | `turns` | Turns it has ended |
-| `started_at`, `ended_at` | `ended_at` once it is over. For a worker that ended with wisp itself it is when wisp was back |
+| `started_at`, `ended_at` | `ended_at` once it is over. For a worker that ended with wisp itself it can be when wisp was back |
 | `report` | Its result, or its last word on how it goes, at most 2000 code points |
 
 - **The row never moves:** `id` and `at` stay those of the start.
@@ -1123,7 +1124,7 @@ data: {"position":1890420,"data":"G1sySBtbMTsxSA…"}
 
 | Event | `data` |
 |---|---|
-| `start` | Always first. With `reset` `true` the app empties its terminal, sizes it to `cols` by `rows`, writes `prelude` (it restores modes that output before `position` had set; absent when there are none) and goes on from `position`. With `reset` `false` it goes on with what it has: `position` is its `from`. `live` says whether the worker still runs |
+| `start` | Always the first event. With `reset` `true` the app empties its terminal, sizes it to `cols` by `rows`, writes `prelude` (it restores modes that output before `position` had set; absent when there are none) and goes on from `position`. With `reset` `false` it goes on with what it has: `position` is its `from`. `live` says whether the worker still runs |
 | `output` | `data`: the next bytes, at most 64 KiB, as standard base64. `position` is the one after them: store it with the bytes |
 | `size` | `cols`, `rows`: the terminal has another size from here on |
 | `gap` | Some output here may be missing. The program's next full redraw puts it right |
@@ -1137,7 +1138,8 @@ data: {"position":1890420,"data":"G1sySBtbMTsxSA…"}
   counts first.
 - **What is before the tail** isn't sent on this route. The console has it.
 - **Finished workers** answer the same way: `start`, the output, `end`.
-- A comment line comes every 15 seconds. After 45 seconds without a byte, reconnect.
+- A comment line comes every 15 seconds, before `start` too: a long recording takes a while to read. After 45 seconds
+  without a byte, reconnect.
 - **The reasons of `end`:** `ended` (the worker is over, and all of it was sent) and `full` (the recording reached its
   limit of 256 MiB as stored, so nothing after this was kept, although the worker may go on): don't reconnect.
   `unauthenticated`, `forbidden`, `error`, `closing` and `replaced` are as on [the event stream](#events).
@@ -1152,15 +1154,16 @@ data: {"position":1890420,"data":"G1sySBtbMTsxSA…"}
 
 ### What is masked
 
-Before a tool call's `input`, `error` or `output` leaves for the app, the server replaces by `[REDACTED]`:
+Before a tool call's `input`, `error` or `output`, or a worker's `wants`, leaves for the app, the server replaces by
+`[REDACTED]`:
 
 - values under a key that names a secret, such as `password`, `api_key`, `authorization` or one that ends in `token`;
 - in every text: what follows `Bearer`, a password in a URL, `token=…` and its like, JSON Web Tokens, private keys,
   and API keys with a well-known beginning.
 
 **This is a safety net and no promise.** A secret of another shape, or the contents of a private file, come through.
-The words of the Front, the brain and a worker aren't masked, and a terminal can't be: its bytes would no longer be
-what the program wrote. What protects them is the area `app_inner`.
+The words of the Front and the brain, and a worker's goal and report, aren't masked, and a terminal can't be: its bytes
+would no longer be what the program wrote. What protects them is the token: revoke it when a phone is lost.
 
 # The server
 
@@ -1228,26 +1231,35 @@ wouldn't last).
 - **A removed operator** also answers 404. `Access.Sees` looks only at the account's links, which stay when an operator
   is removed, and an administrator passes always. So the app's routes and the stream's guard also look in the setup.
 - A token holds the permissions chosen when it was issued. **One issued before this change lacks `app` and gets 403**,
-  so the app needs a new token. It is best issued for the area `app` alone: a lost phone then opens nothing else.
+  so the app needs a new token. It is best issued for the area `app` alone. A lost phone still opens all that the app
+  can show: the chat, the other channels, and with [inner traffic](#inner-traffic) the tools' inputs and outputs and the
+  workers' terminals. So its token has to be revoked at once, on the API tokens page.
 - The first snapshot sets `opened_at`, also with a token that has only `app:read`.
 - **Token and CSRF:** a request with an `Authorization` header goes through go-x `webapi.Bearer` instead of the
   session middleware. That reads no cookie and checks neither origin nor `X-CSRF-Token`: a browser never adds the
   header by itself, so another site can't make one send it. If a cookie comes along it is ignored. A request without
   the header is a browser session's and needs `X-CSRF-Token` on every write, as everywhere; nothing is exempt for the
   app's routes.
-- **Inner traffic has an area of its own, `app_inner`,** with `app_inner:read` in the operator role. A route's area is
-  the first part of its path, so these routes need `app:read` as before, and their handlers ask for `app_inner:read`
-  besides: history and stream when `inner=true` is sent, the details and the terminal always. The stream's guard
-  checks both.
-  - **A token issued before it exists doesn't have it,** as it holds the permissions chosen when it was issued. Its
-    chat works on, and inner traffic needs a new token for both areas. Only an administrator's token for everything
-    has it at once.
+- **Inner traffic is in the area `app` too.** `app:read` opens history and stream with `inner=true`, a call's details
+  and the terminal. No handler asks for more, and the operator role stays as it is. All these routes are under
+  `/app/{operator}/`, so they are scoped like the others.
+  - **Tokens issued earlier get it with the update, without anyone doing anything:** a token holds the permission
+    `app:read`, not what that opened when it was issued. Tool calls come with part 12 of [Building it](#building-it),
+    terminals with part 13. The API tokens page named only the chat, Telegram and the web chat when those tokens were
+    issued. So each part's changelog entry says it under "Upgrading", as something to do:
+    - 12: "**Every API token with the area `app` now also reads what the brain's tools were given and answered**, with
+      any secrets in it that Wisp doesn't recognise. That includes the tokens you have. Revoke those that shouldn't."
+    - 13: "**Every API token with the area `app` now also shows the workers' terminals**, in which nothing is masked.
+      That includes the tokens you have. Revoke those that shouldn't."
+  - **The API tokens page** says what the area opens. Part 12 makes its text "iOS app (its chat, what is said on Telegram
+    and in the web chat, and what the brain's tools were given and answered, secrets included)", part 13 "iOS app (its
+    chat, what is said on Telegram and in the web chat, what the brain's tools were given and answered, and the workers'
+    terminals, secrets included)". The table of roles in [console.md](console.md) says the same with each.
   - **The console** asks `workers:read` for recordings and `conversations:read` or `brain:read` for tool calls. A
-    phone's token shouldn't have those: they open every route of the area, and the words of all conversations.
+    phone's token needs none of them: they open every route of their area, and the words of all conversations.
   - **Every id is looked up with the operator of the path:** a tool call by operator and row id, its item by `trace`,
     a worker by its operator. Another operator's id answers as one that doesn't exist.
-  - The API tokens page says what the area shows: what the brain's tools were given and answered, and the workers'
-    terminals, secrets included.
+  - *Rejected:* an area of its own for inner traffic. Every phone would need a new token before it could show any of it.
 - Sends and uploads are recorded in the audit log by operation, without text, like the other writes. "Read up to"
   isn't: it comes with every glance at the phone.
 - With [rows from other channels](#rows-from-other-channels), the area `app` also reads what was said on Telegram and
@@ -1310,7 +1322,8 @@ the commit, open streams are woken; they always read from the database, so a los
   other events. A `seq` that is gone and not above **this operator's** `pruned_to` is `cursor_expired` (`seq` is shared
   by all operators); any other mismatch is `cursor_unknown`. The oldest event still kept wouldn't do in place of
   `pruned_to`: after a restored backup it can be newer than a cursor that was lost, not pruned. The newest event is
-  never pruned, so a phone that is up to date can always resume, however quiet it was.
+  never pruned, so a phone that is up to date can always resume, however quiet it was. The exception is a phone that
+  shows the chat only while inner rows go on, see [Known limits](#known-limits).
 - **Pruning** stops at the first event that is young enough, also when the clock was set back and older ones follow, so
   that no phone misses one in the middle.
 - **An empty log has the cursor `0-0`.** It resumes from the start for as long as nothing of this operator's was
@@ -1714,12 +1727,11 @@ to the log, and none of them knows whether it works.
 | `brain.note`, the brain's own (the Front writes one of the same type for each note it was given, which is skipped) | `brain_reply` |
 | `brain.advice` with `withdrawn` | `note.withdrawn` on those rows |
 | `brain.session` | `session_start` |
-| `brain.wake`, `brain.turn`, `brain.paused` (new), `brain.restored`, `brain.end` | `state` and `waits_for` of `session_start` |
+| `brain.wake`, `brain.turn`, `brain.paused` (new), `brain.restored`, `brain.end` | `state` and `waits_for` of `session_start`, see [below](#what-sets-a-state) |
 | `brain.turn_end` | Its duration, added to `active_ms` |
 | `brain.end` | `session_end` |
 | `brain.tool_call` | `tool_call` |
-| `brain.worker` | `worker`: `started` makes the row, the rest change it |
-| `brain.restored` with `workers` | Those workers' rows, if still open: `stopped`, or `finished` with a result |
+| `brain.worker` | `worker`: `started` makes the row, the rest change it, see [below](#what-sets-a-state) |
 
 **What the items don't say today,** and the smallest change that gives it:
 
@@ -1727,14 +1739,19 @@ to the log, and none of them knows whether it works.
 |---|---|
 | **A tool call when it ends.** The engine returns all calls of a turn with its result, and the supervisor writes them then: after the turn's notes, all with one time, and a kill loses them all | `brain.Conversation.Turn` gets a function that it calls with each call as its result arrives, and the supervisor writes the item there. At the turn's end it writes only the calls without a result. The number of items stays the same |
 | Whether a call without output had ended | `unfinished` in `brain.ToolCall` |
-| **A session that rests.** A turn's end is an item, what the session then waits for isn't | `brain.paused`, written when a turn is over, the session isn't, and no wake is queued: `waits_for`, from what the session holds |
+| **A session that rests.** A turn's end is an item, what the session then waits for isn't | `brain.paused` with `waits_for`. `Supervisor.run` writes it where it stops with nothing queued, unless the session is done or wisp is closing. So it also comes after a start that failed, where no turn ran, with `retry` |
+| **What a session waits for after a restart.** `brain.restored` has its state only | `waits_for` in `brain.restored`, by the same function. The item is written once the session has its holds, its question and its retry back; the retry is set after it today |
 | How long a job worked, and how many calls and workers it had. `brain.end` has the turns and the cost | Nothing in the brain: the log counts them as it makes the rows |
-| **A worker that goes on.** There is an event when a turn ends and when it waits on a dialog, none when it works again | The worker event `working`, when the phase becomes working after another. It wakes nobody |
-| The end of a worker that a stop of wisp ended. The brain no longer listens then | Nothing: `brain.restored` names them at the next start |
+| **A worker that goes on.** There is an event when a turn ends and when it waits on a dialog, none when it works again | The worker event `working`, when the phase becomes working after another. It wakes nobody and is an item only: `pulsefeed.FromItem` leaves it out, so there is no `worker.working` on Pulse |
+| **What a worker's other permission requests ask.** Each item names its own request only, so when the oldest is decided nothing says what the next one wants | `pending` in every `brain.worker` item: `id` and `summary` of each open request, oldest first, from `worker.Info.Pending`. Left out when there is none. Pulse doesn't get it: `FromItem` picks its fields by name |
+| The end of a worker that a stop of wisp ended. The brain no longer listens then | Nothing: it is found [at the next start](#at-a-start) |
 | Where a task was said | `source` in the data of the `task` block's item: the message's |
 
 **Storage.** `app_messages` gets `job` and `inner`, the JSON of the kind's own object. `ref` is the item's id, for a
-worker the worker's. A new table, with `inner_from` on `app_operators`, holds what outlives the rows:
+`brain_reply` the note's (`ID` in the item, which is what `brain.advice` names in `withdrawn`), for a worker the
+worker's. `inner` can also hold what the app isn't sent: `result`, that a worker has reported one. Rows are looked up by
+`ref` together with their kind, and the lookups of the chat's rows get `kind = 'message'`. A new table, with
+`inner_from` on `app_operators`, holds what outlives the rows:
 
 | Table | Holds | Key |
 |---|---|---|
@@ -1742,12 +1759,20 @@ worker the worker's. A new table, with `inner_from` on `app_operators`, holds wh
 
 - **Once per item:** the rows, the counts and the position are stored in one transaction, and an item whose `ref` has
   a row is skipped, so that reading items again, which the follower does by design, counts nothing twice.
-  `brain.turn_end` has no row: `app_threads` keeps the id of the last one it counted. In the same way a session's and a worker's row keep the id of the newest item that changed them (a column `changed_by`), and an older one read again changes nothing. A change never brings back a row
-  that retention has removed.
+  `brain.turn_end` has no row: `app_threads` keeps the id of the last one it counted. In the same way a session's and a
+  worker's row keep the `ts` and id of the newest item that changed them (a column `changed_by`), and one that is older
+  by `ts`, then id, changes nothing. The id alone wouldn't do: a `brain.turn` gets its id before its process starts, so a
+  wake that comes during the start has a newer one, and the row would say `queued` for the whole turn. A change never
+  brings back a row that retention has removed.
 - **Only known jobs:** items of a thread that isn't in `app_threads` are skipped. A `task` or a `brain.session` puts
   it there. That leaves out what was asked through the channel `api`: its task block says so, and a `brain.session`
   with the origin `front` and no task row before it is skipped with it. The playground is told apart as for other
-  channels. Unlike there, a live source counts: a job asked in a call has rows, though the call's words have none.
+  channels.
+- **A task that comes late:** the Front's items can be written after the job's `brain.session`, when their first try
+  failed. An item that is skipped because its job isn't known is therefore not noted as done (`reading.seen`). The late
+  task makes the follower read again from the task on, as late items do today, and in the order of their ids the job's
+  items then follow it and get their rows.
+- **A live source counts,** unlike for other channels: a job asked in a call has rows, though the call's words have none.
 - **The output stays in the item.** The row says that there is one, and [the details](#a-calls-details) read it by
   `ref` and the operator. An item is deleted no earlier than the row that was made of it: both go by
   `conversations.keep`, and a conversation counts from its end. If it is missing all the same (restored or repaired by
@@ -1756,6 +1781,8 @@ worker the worker's. A new table, with `inner_from` on `app_operators`, holds wh
 **When it begins.** The first history or stream request with `inner=true` sets `inner_from` to the time now. Items
 before it give no inner rows. So an operator who never looks costs nothing, and the 24 hours a start reads again can't
 put old calls below newer messages. It isn't taken back: rows go on when nobody looks.
+Part 13 needs the same for workers, or its first start would give those of the last 24 hours rows below newer messages:
+its migration sets `workers_from` to `followed`, and older `brain.worker` items give no rows.
 
 **Order.** The items' order gives it: a call's item is written when it ends, the note after it, and the Front's block
 after that. For rows of other channels that is all, as one follower makes them. The app's own answers are stored by
@@ -1770,9 +1797,11 @@ to the operator's own message waits for nothing.
   left out for good, which is logged and shown on the Health page (`app_log.inner`). In every other case the follower
   waits and tries again as today, inner rows included.
 - **A locked database** delays them like the other rows: the position hasn't moved, so nothing is lost. An item whose
-  own write failed is lost, as today for the console, and has no row: a missing tool call, never a missing message.
+  own write failed is lost, as today for the console: never a message, but a tool call that is missing, or a change of
+  state. A row whose change was lost is right again with the job's next item, or [at the next start](#at-a-start).
 - **A kill** between item and row is closed at the next start, from the position. A kill during a turn loses the calls
-  that hadn't ended. A session left `working` becomes `waiting` with `brain.restored`, when its assistant starts.
+  that hadn't ended. A session left `working` becomes `waiting` with `brain.restored`, when its assistant starts, and
+  `queued` right after it when its turn is given again.
 
 **What it costs.** Each inner row is two inserts (row and event), a rewrite an update and an insert, all on the
 ordinary connection (`synchronous=NORMAL`): none of them waits for the disk. A job with 3 turns, 30 calls, 2 notes and
@@ -1789,6 +1818,10 @@ a worker that changes 8 times:
 - **Coalescing:** an inner item wakes the follower after half a second, an item of the chat at once, and one pass
   takes all there is, 50 items to a transaction. A row that several items of a pass change is written once. That is
   the limit of two changes a second for a worker, and it holds for sessions too.
+- **The brain's own saves** come on top. Every item of a session marks it as changed and wakes the saver. Today a turn's
+  calls are written at once and cost a save or two; spread over the turn, 30 calls can mean up to 30
+  saves of the session, each a transaction of its own. Part 12 counts them in its measurement. If they matter, a
+  `brain.tool_call` needn't mark the session: nothing that is saved changes with it.
 - **The `FULL` connection** isn't used, but isn't free of them either: a send that is accepted waits for a transaction
   that runs, and its flush also writes the pages that inner rows left in the log file, about 5 KB each at most for a
   call. Part 12 measures both, with a job writing: the time of a send must not grow by more than 20 ms at the 95th
@@ -1801,14 +1834,17 @@ a worker that changes 8 times:
 - A stream with it skips an event when the same page has a later one for the same row.
 - **The limit of 100,000 counts the chat's events only,** and 400,000 counts all, so that a busy brain can't expire
   the cursor of a phone that was away a week. Pruning stays oldest first and without gaps.
-- An older build ignores the type, so a downgrade works. Its history shows the rows' kinds, which the app ignores.
+- **There is no way back to an older build** but the backup from before the update: part 12 changes the database, and an
+  older wisp refuses to start with it. Its changelog entry says so under "Upgrading", as 0.2.0's did.
 
 **Pages** without `inner=true` are read with the condition `kind = 'message'` in the query, by a partial index on it,
 never by dropping rows afterwards: `limit` and `has_more` are exact and no page is short. The snapshot does the same.
 
-**What is masked** is masked in `internal/iosapp`, with go-x `redact`: the row's `input` and `error` before they are
-stored, so the log never has them, and the details' `input` and `output` as they are sent. Masking comes before
-cutting, so that a cut can't hide a secret's shape. **The items are not masked, today or by this:** the console shows
+**What is masked** is masked in `internal/iosapp`, with go-x `redact`: a call's `input` and `error` and a worker's
+`wants` before they are stored, so the log never has them, and the details' `input` and `output` as they are sent.
+Masking comes before cutting, so that a cut can't hide a secret's shape. A permission's summary is the raw command or
+input, already cut at 300 characters by `worker.summarize`: one that ends in `…` loses its last word before it is
+masked, as that may be half a secret. **The items are not masked, today or by this:** the console shows
 a tool's input and output as they were, and the input whole, whatever its size.
 
 *Rejected:*
@@ -1821,6 +1857,61 @@ a tool's input and output as they were, and the input whole, whatever its size.
   calls and 2 messages;
 - a history of inner rows alone: the app would match two lists by id to know what it has. A merged page says it by
   itself.
+
+#### What sets a state
+
+A change that leaves the row as it was writes nothing. **A session's,** from the items of its thread:
+
+| Item | `state` |
+|---|---|
+| `brain.session` | `queued` |
+| `brain.wake` | `queued`. While `working`, nothing: the turn goes on. While `ended`, only with the `origin` `front` or `api`, as only a message opens a job again |
+| `brain.turn` | `working`, also after `ended` |
+| `brain.paused`, `brain.restored` | `waiting`, with `waits_for`. A `brain.restored` whose `state` is `done` changes nothing |
+| `brain.end` | `ended`, and the `session_end` row |
+
+A turn's end alone changes nothing: `brain.paused`, `brain.end` or the next `brain.turn` follows. A session that has
+more work and waits in line for its next turn says `working` until then. `waits_for` is made from what the session
+holds: `worker` (its live workers), `answer` (its question), `timer`, `event` (subscriptions and watches), `retry`
+(`retryAt`), each once, and it is left out when it would be empty.
+
+**A worker's,** from `brain.worker`. The first line that fits counts:
+
+| The item | `state` | `waits_for`, `wants` |
+|---|---|---|
+| any, when the row is over | as it was | |
+| `finished` | `finished` when the row has `result`; else `stopped` with the `reason` `stopped`; else `finished` with the `exit_code` 0; else `failed` | |
+| any with `pending` | `waiting` | `permission`, the first one's `summary` |
+| `started`, `working`, `decided` | `running` | |
+| `report` of the kind `question` | `waiting` | `answer`, the question |
+| `turn` | `waiting` | as they were when it waits for `answer`, else `brain` |
+| `blocked` | `waiting` | `sign_in` when `blocked_on` is `auth`, else `dialog` |
+| the rest | as it was | as they were |
+
+Besides, a `report` of the kind `result` or `progress` sets `report`, and `result` with the first. `takeover` sets
+`taken_over`, `handback` and the end take it away. `turns` is the item's `turn`.
+
+#### At a start
+
+A lost item can have been a job's or a worker's last one, and then nothing would ever correct its row:
+- the write of `brain.end` failed. The session is done, so no `brain.restored` follows;
+- a job ended and wisp stopped before the job's worker had. The session had let go of the worker, so nothing names it.
+
+So each start compares, once per operator, after the first read that took in all items. It looks at the `session_start`
+rows that aren't `ended` and the `worker` rows that aren't over, when their `changed_by` is older than this run of wisp:
+
+| Row | Compared with | What it becomes |
+|---|---|---|
+| `session_start` | The job's session in `brain_sessions` | `done` or `failed` there, or not there at all: `ended`, with a `session_end`. Anything else: nothing, as `brain.restored` comes when the assistant starts |
+| `worker` | `worker.Manager.Get` | No worker outlives the wisp that started it, so each is over: `finished` when the row has `result`, else `stopped`. `ended_at` is the manager's, or now when it doesn't know the worker or there is no manager |
+
+- **The sessions are read in `Gateway.Start`,** before an assistant can run and change them. When that fails, no
+  session is closed at this start.
+- **The `session_end`** has `summary`, `turns` and `cost_usd` from the stored session, if it is there, and the counts
+  from `app_threads`. `outcome` isn't stored, so it is left out. The row has no `ref`.
+- **It is a transaction of its own.** When it fails it is tried again with the next pass, and holds up no other row.
+- **A job that goes on after all** (the operator writes to it) opens again with its `brain.wake`, as after any end.
+- A worker that failed, and whose `finished` was lost, says `stopped`.
 
 ### The worker's terminal
 
@@ -1837,9 +1928,11 @@ app's counts bytes.
 - **A full recording:** its `trunc` record isn't given to live viewers today. `worker.Manager` says whether a
   recording is full, and the stream asks with each heartbeat; a stored one has the record.
 - **Reading costs:** a start and a resume decompress the recording from its beginning. At most two do so at a time in
-  the whole server; others wait, and get 503 `unavailable` after 10 seconds.
-- **The guard, the write limits and the end** are the event stream's: the same checks every 5 seconds, with
-  `app_inner` among them, 30 seconds for a write, 1 second at a stop. The places are counted by the same code, in a
+  the whole server; others wait, and get 503 `unavailable` after 10 seconds. That wait comes before the answer's
+  headers. After them the comment lines begin at once and go on while the recording is read, before `start`: otherwise
+  the app would give up on a very large one after 45 seconds, each time anew.
+- **The guard, the write limits and the end** are the event stream's: the same checks of `app:read` and the operator
+  every 5 seconds, 30 seconds for a write, 1 second at a stop. The places are counted by the same code, in a
   list of their own.
 - **A slow phone** misses records of the hub, and gets them from the recording. When more than 1048576 bytes are
   missing, a new `start` with `reset` comes in the same stream.
@@ -2116,7 +2209,8 @@ audio are generated.
   but not yet the cursor after it, its cursor is still known and nothing tells it of the loss.
 - Inner traffic: a subagent's calls and the calls a worker makes have no rows. A call that ran when wisp was killed
   has none either. A secret that has no known shape isn't masked. The costs of workers and of the brain's advisor
-  aren't in `cost_usd`.
+  aren't in `cost_usd`. A session's or worker's row whose last change couldn't be written stays wrong until the job goes
+  on or wisp starts again.
 - A phone that shows the chat only and was away for over 30 days, or while more than 400,000 events of all kinds came,
   starts with a new snapshot.
 - A power cut can also lose the last moves of a read marker. The phone may then show an older or newer count until the
@@ -2140,8 +2234,8 @@ One pull request per line. Each keeps main working on its own.
 | 9 | Voice messages both ways, and the rule in [voice.md](voice.md). **Built.** `voice` is in `features`. `transcribing` progress came with 8 | 6b | At most two are decoded at a time |
 | 10 | The whole path as one test, and the walk-through run for real. **Built** | 1 to 9 | The walk-through's web chat step needs 11 and is run with it |
 | 11 | `other_channels`: rows from Telegram and the web chat, and the rule in [voice.md](voice.md) for Telegram's voice notes. **Built.** `other_channels` is in `features` | 4, 6b, 7, 9 | Nothing on the way of a Telegram or web chat message but saving a voice note. The fields `said` and `files` of `operator.message`, `attachment` and `n` of `telegram.message`, the three new items; `gateway.companion` carries `copy`, and a marked one is skipped. Late items, repeats after a restart, the playground. Its changelog entry repeats that a token for `app` now reads Telegram and the web chat. Nothing before it waits for it |
-| 12 | `inner`: tasks, brain replies, sessions and tool calls, with everything they stand on. The items: a tool call written when it ends, `brain.paused`, `unfinished`, `source` on a task. The migration, the follower, masking, the event type and its limits. `inner=true` on history and the stream, a call's details, the area `app_inner` with its checkbox on the API tokens page, `credential.areas`. `inner` is in `features` | 11 | Large, and the hard one: it touches the brain's turn, the log and the follower at once. The app can show the brain's work with it. Without `inner=true` every answer is byte for byte what it was, with inner rows in the database too. The measurements under [Inner rows](#inner-rows) are in the pull request |
-| 13 | `workers` and `terminal`: the worker event `working`, the worker's row, its end after a restart, and the terminal's stream on code shared with the console's | 12 | Medium: the terminal is a new route on recordings that exist. The console's recording page works as before. The bytes a phone puts together from a stream broken at any place are those of the recording |
+| 12 | `inner`: tasks, brain replies, sessions and tool calls, with everything they stand on. The items: a tool call written when it ends, `brain.paused`, `waits_for` in `brain.restored`, `unfinished`, `source` on a task. The migration, the follower, masking, the event type and its limits, sessions compared [at a start](#at-a-start). `inner=true` on history and the stream, a call's details, the text on the API tokens page. `inner` is in `features` | 11 | Large, and the hard one: it touches the brain's turn, the log and the follower at once. The app can show the brain's work with it. Without `inner=true` every answer but `GET /app` is byte for byte what it was, with inner rows in the database too. The measurements under [Inner rows](#inner-rows) are in the pull request. Its changelog entry says under "Upgrading" that [existing tokens read tool calls](#permission-and-scoping), and that the database changes |
+| 13 | `workers` and `terminal`: the worker event `working`, kept off Pulse, and `pending` in the items; the worker's row, compared [at a start](#at-a-start) too; the terminal's stream on code shared with the console's; the text on the API tokens page | 12 | Medium: the terminal is a new route on recordings that exist. The console's recording page works as before. The bytes a phone puts together from a stream broken at any place are those of the recording. Its changelog entry says under "Upgrading" that [existing tokens show the terminals](#permission-and-scoping), and that the database changes |
 
 12 and 13 are [inner traffic](#inner-traffic), the first part of milestone 2. Each is complete with its tests, the
 documents it changes ([brain.md](brain.md), [console.md](console.md)) and a step in the walk-through. A name is in `features` from the part that brings it.
@@ -2173,9 +2267,16 @@ What the details of the contract also ask of the parts, each with a test:
   transcript is pending or failed, and never a `detected_mime`.
 - **12:** the rows of a job in the order they happened, with a call before the reply it led to, live and in history.
   Reading items again changes no count. A page of only calls, and a page without them among a thousand calls: `limit`
-  and `has_more` are exact. A token with `app` alone gets 403 `inner_forbidden`, and an open stream with `inner=true`
-  ends `forbidden` when the area is taken away. Another operator's call is `call_unknown`.
-- **13:** many changes in one second give few events, and the last state always comes. A finished worker, a full
+  and `has_more` are exact. A token issued with `app:read` before the update reads inner rows and a call's details, one
+  without the area gets 403 `forbidden`, and a stream with `inner=true` ends when its token is revoked. Another
+  operator's call is `call_unknown`. A session that waits for a timer still says so after a restart, one whose start
+  failed says `retry`. A `brain.end` that couldn't be written: the row is `ended` after the next start, with one
+  `session_end`. A note withdrawn by the brain is marked. A task written after its job's items still gives the job all
+  its rows.
+- **13:** many changes in one second give few events, and the last state always comes. Two permissions asked at once: the
+  second one's `wants` shows when the first is decided. A secret in a command isn't in `wants`, also when the summary
+  was cut in the middle of it. `working` is an item and nothing on Pulse. A worker that outlived its session at a stop
+  is over after the next start. A finished worker, a full
   recording, a deleted one, a resize between two reads, a hole in the sequence numbers. A fifth terminal ends another
   terminal and no event stream.
 
