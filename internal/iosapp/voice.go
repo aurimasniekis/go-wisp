@@ -53,12 +53,16 @@ const (
 // whatever turn runs.
 func (o *dispatcher) listen() {
 	type end struct {
-		id    int64
-		later bool
+		id             int64
+		later, missing bool
+		at             time.Time // when the try began
 	}
 	running := map[int64]bool{}
 	// first is when each voice message that isn't through was first tried.
 	first := map[int64]time.Time{}
+	// gone is since when the file store has been missing: what waits counts
+	// from then, so that the waits don't add up.
+	var gone time.Time
 	over := make(chan end, hearing)
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -75,6 +79,9 @@ func (o *dispatcher) listen() {
 		case len(rows) > 0 && o.g.cfg.Voice != nil && o.g.cfg.Voice.Get() == nil:
 			again = time.After(o.g.cfg.Poll) // the voice settings aren't loaded yet
 		default:
+			if len(rows) == 0 && len(running) == 0 {
+				gone = time.Time{}
+			}
 			for _, r := range rows {
 				if len(running) < hearing && !running[r.ID] {
 					running[r.ID] = true
@@ -83,7 +90,14 @@ func (o *dispatcher) listen() {
 						since = time.Now()
 						first[r.ID] = since
 					}
-					wg.Go(func() { over <- end{r.ID, o.transcribe(r, since)} })
+					if !gone.IsZero() && gone.Before(since) {
+						since = gone
+					}
+					wg.Go(func() {
+						e := end{id: r.ID, at: time.Now()}
+						e.later, e.missing = o.transcribe(r, since)
+						over <- e
+					})
 				}
 			}
 		}
@@ -92,6 +106,12 @@ func (o *dispatcher) listen() {
 		case <-changed:
 		case e := <-over:
 			delete(running, e.id)
+			switch {
+			case !e.missing:
+				gone = time.Time{}
+			case gone.IsZero() || e.at.Before(gone):
+				gone = e.at
+			}
 			if !e.later {
 				delete(first, e.id)
 			}
@@ -107,19 +127,21 @@ type heard struct{ text, reason string }
 var errLater = errors.New("iosapp: try the transcript later")
 
 // transcribe gets the words of a voice message and stores them. It says
-// whether it is to be tried again, which it is until LaterLimit after since. A
-// stop leaves the row as it is, and the next start does it again.
-func (o *dispatcher) transcribe(row applog.Row, since time.Time) (later bool) {
+// whether it is to be tried again, which it is until LaterLimit after since,
+// and whether it found the file store missing. A stop leaves the row as it is,
+// and the next start does it again.
+func (o *dispatcher) transcribe(row applog.Row, since time.Time) (later, missing bool) {
 	ctx := o.g.ctx
 	h, err := o.hear(ctx, row)
 	if ctx.Err() != nil {
-		return false
+		return false, false
 	}
+	missing = errors.Is(err, appfiles.ErrMissing)
 	if err != nil {
 		o.g.log.Warn("iosapp: a voice message can't be transcribed now", "operator", o.operator, "row", row.ID, "err", err)
 		if time.Since(since) < o.g.cfg.LaterLimit {
 			o.pause(o.g.cfg.Retry)
-			return true
+			return true, missing
 		}
 		h = heard{reason: applog.ReasonUnavailable}
 	}
@@ -140,11 +162,11 @@ func (o *dispatcher) transcribe(row applog.Row, since time.Time) (later bool) {
 			})
 		})
 		if err == nil || errors.Is(err, applog.ErrNoRow) {
-			return false
+			return false, missing
 		}
 		o.g.log.Warn("iosapp: a transcript couldn't be stored; trying again", "operator", o.operator, "row", row.ID, "err", err)
 		if !o.pause(o.g.cfg.Retry) {
-			return false
+			return false, missing
 		}
 	}
 }

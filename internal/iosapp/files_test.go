@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -412,5 +413,26 @@ func TestDeliveryCut(t *testing.T) {
 	if len(rows) != 3 || rows[0].Attachment == nil || rows[0].Attachment.ID != d.Files[0].ID ||
 		rows[1].Attachment == nil || rows[1].Attachment.ID != d.Files[1].ID || rows[2].Text != "after" {
 		t.Errorf("rows %+v", rows)
+	}
+}
+
+// While the store can't be marked, an answer's files go as lines of its text,
+// and no record is stored.
+func TestDeliveryFilesUnmarked(t *testing.T) {
+	t.Parallel()
+	w := run(t, seeded(t), &model{say: answerAll}, options{held: true})
+	a := w.made(t, "c.txt", []byte("made"))
+	// A link into a folder that isn't there: no marker can be made.
+	if err := os.Symlink(filepath.Join(t.TempDir(), "no", "file"), w.files.Marker()); err != nil {
+		t.Fatal(err)
+	}
+	w.deliver(t, "turn-1", front.Delivery{Kind: front.KindSend, Target: front.SourceApp, Re: "n-1", Text: "Here it is.", N: 1,
+		Files: []attachment.Attachment{a}})
+	rows := w.rows(t)
+	if len(rows) != 1 || rows[0].File != "" || rows[0].Text != "Here it is.\n\n"+a.Line() {
+		t.Errorf("rows: %+v", rows)
+	}
+	if has, err := w.app.HasFiles(t.Context()); err != nil || has {
+		t.Errorf("a file record: %v %v", has, err)
 	}
 }

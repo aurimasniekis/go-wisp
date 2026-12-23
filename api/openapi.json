@@ -1207,6 +1207,12 @@
           "note": {
             "type": "string"
           },
+          "reminded": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "reminders": {
             "items": {
               "type": "string"

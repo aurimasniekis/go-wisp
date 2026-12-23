@@ -125,6 +125,9 @@ type Note struct {
 	// Outside says that it goes outside the iOS app too when its job has a home
 	// there, as a question does.
 	Outside bool `json:",omitempty"`
+	// Reminds is the id of the question's note, when the note says that the
+	// question is still open: a reply to this one answers that one.
+	Reminds string `json:",omitempty"`
 	// Expired says that the question ran out unanswered. Config.FindNote sets
 	// it; it is not part of the note as stored.
 	Expired bool `json:"-"`

@@ -162,6 +162,9 @@ type appStreams struct {
 	// rechecked runs in a check after the credential held, before the account
 	// is read (tests).
 	rechecked func()
+	// refused runs in a check that refuses, before its second look at the
+	// credential (tests).
+	refused func()
 }
 
 // appPlace is one open stream's place.
@@ -505,6 +508,9 @@ func (d *Deps) appStreamAllowed(r *http.Request, operator string) func(context.C
 		defer cancel()
 		perm := rbac.Permission{Object: "app", Action: "read"}
 		forbidden := func() error {
+			if d.appStreams.refused != nil {
+				d.appStreams.refused()
+			}
 			if _, err := d.SignIn.Recheck(r.WithContext(ctx), perm); apperr.CodeOf(err) == apperr.CodeUnauthenticated {
 				return sse.ErrUnauthenticated
 			}

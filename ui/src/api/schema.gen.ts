@@ -1798,6 +1798,7 @@ export interface components {
             /** Format: date-time */
             expires: string;
             note: string;
+            reminded?: string[];
             reminders?: string[];
             seen?: {
                 [key: string]: string;

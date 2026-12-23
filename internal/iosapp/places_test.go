@@ -65,6 +65,42 @@ func TestYesInTheOldHome(t *testing.T) {
 	decided(t, f, "p1 true", "p2 true")
 }
 
+// TestReplyKeepsTheJob: words on Telegram came before the question did, so they
+// left it open. A reply there to the question, or to the note that says that it
+// is still open, answers it and leaves the job in the app.
+func TestReplyKeepsTheJob(t *testing.T) {
+	t.Parallel()
+	for _, to := range []string{"question", "reminder"} {
+		t.Run(to, func(t *testing.T) {
+			t.Parallel()
+			w := run(t, seeded(t), passing(), options{brain: asking(30), held: true})
+			tg := &hooked{}
+			w.startWith(t, tg)
+			w.send(t, 1, "new clean-up", 0)
+			waitFor(t, "the question", func() bool {
+				return slices.Contains(w.told(t), "Delete it?") && slices.Contains(tg.sent(), "Delete it?")
+			})
+			reply := w.sessions()[0].Question.Note
+			if _, err := w.lm.Message(context.Background(), "me", front.Msg{ID: "tg-1", Source: "telegram_chat", Text: "hurry", At: time.Now().Add(-time.Minute)}); err != nil {
+				t.Fatal(err)
+			}
+			reminded(t, "Delete it?", tg.sent)
+			reminded(t, "Delete it?", func() []string { return w.told(t) })
+			if to == "reminder" {
+				rows := w.rows(t)
+				reply = rows[slices.IndexFunc(rows, func(r applog.Row) bool { return strings.HasPrefix(r.Text, "still open") })].Re
+			}
+			time.Sleep(second)
+			w.on(t, "telegram_chat", "tg-2", "yes", reply)
+			waitFor(t, "the answer", func() bool { return w.open() == "" })
+			// The job's home is set before the brain gets the answer.
+			if home, err := w.gw.Home(t.Context(), "me", w.sessions()[0].Thread); err != nil || home != front.SourceApp {
+				t.Errorf("the job moved: home %q, %v", home, err)
+			}
+		})
+	}
+}
+
 // twoJobs is a brain whose jobs each ask one question and then are done, and a
 // Front that hands "forb …" to the second job.
 func twoJobs() (*jobBrain, *model) {
