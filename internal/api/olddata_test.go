@@ -52,3 +52,31 @@ func TestOperatorOldData(t *testing.T) {
 		t.Errorf("not an id: %v", got)
 	}
 }
+
+// An operator's account doesn't see what is kept under an id: the check is configuration.
+func TestOldDataNeedsConfiguration(t *testing.T) {
+	t.Parallel()
+	c := newServer(t)
+	ctx := t.Context()
+	acc, err := c.sign.Accounts.Create(ctx, "olive", "Olive", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.sign.Accounts.SetAccess(ctx, acc.ID, "operator", []string{"me"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.sign.Grants(ctx); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := c.sign.IssueToken(ctx, acc.ID, "olive", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := *c
+	o.token = tok
+	for _, id := range []string{"old", "me"} {
+		if st, _, body := o.do("GET", "/config/operator/"+id+"/old-data", nil); st != http.StatusForbidden || body["code"] != "forbidden" {
+			t.Errorf("%s: %d %v, want 403 forbidden", id, st, body)
+		}
+	}
+}
