@@ -1172,7 +1172,7 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	}
 	if err != nil {
 		ss.lastErr = err.Error()
-		ss.conv = nil
+		ss.endProcess()
 		// Decided before the close, as after a turn that ended well: a turn
 		// that fails as wisp stops is cut and given again, unless it finished
 		// and owes no answer; any other failed by itself and has its rescue
@@ -1196,11 +1196,9 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 			// finished: that must not be done twice.
 			if words := operators(wakes); ss.rescue != "" && !finished {
 				for i := range words {
-					words[i].heard = true
+					words[i].Heard = true
 				}
 				ss.unseen = append(words, ss.unseen...)
-			} else {
-				ss.lose(words)
 			}
 			ss.span, ss.inflight = "", nil
 			ss.settle()
@@ -1222,13 +1220,15 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 			ss.finished, ss.autoFinished = true, true
 		}
 	}
-	closeIt := ss.finished || !s.cfg.KeepWarm
+	// With their newer words waiting, the process that got a yes reads them
+	// and decides: it is the only one that may.
+	closeIt := ss.finished || !s.cfg.KeepWarm && !s.deciding(ss)
 	if ss.finished {
 		s.endSession(ss)
 		s.dropAsked(ss)
 	}
 	if closeIt {
-		ss.conv = nil
+		ss.endProcess()
 	}
 	// The turn is over, however long its process takes to close: a shutdown
 	// meanwhile must not save it as cut, to be run again.
@@ -1360,11 +1360,13 @@ func (s *Supervisor) startFailed(ss *session, wakes []Wake, caused []string, err
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ss.lastErr = err.Error()
-	ss.starting = false
 	if s.closed {
-		ss.interrupted = true // saved as inflight, given again after a restart
+		// Saved as inflight, given again after a restart. It stays marked as
+		// starting: no model had these wakes.
+		ss.interrupted = true
 		return
 	}
+	ss.starting = false
 	for _, w := range wakes {
 		if w.Origin != OriginRescue { // its advice is about one failure
 			ss.unseen = append(ss.unseen, w)
@@ -1482,6 +1484,11 @@ func (s *Supervisor) view(ss *session) SessionView {
 		ClaudeID: ss.claudeID, Error: ss.lastErr, Workers: slices.Sorted(maps.Keys(ss.workers)), Interrupted: ss.interrupted}
 	if ss.interrupted || ss.starting {
 		v.Pending = slices.Clone(ss.inflight)
+	}
+	if !ss.starting { // a turn had them: cut, they are given as such
+		for i := range v.Pending {
+			v.Pending[i].Heard = true
+		}
 	}
 	v.Retries, v.RetryAt, v.Owed, v.GivenUp = ss.tries, ss.retryAt, ss.owed, ss.givenUp
 	v.Unshown = slices.Clone(ss.unshown)

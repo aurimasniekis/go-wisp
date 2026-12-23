@@ -25,7 +25,7 @@ type permission struct {
 	// before, so it is to be asked about once more.
 	late bool
 	// lost says late is because words of theirs may be lost to the session:
-	// with a turn that failed, or with its earlier conversation.
+	// with its earlier process or conversation, or a turn that failed.
 	lost bool
 }
 
@@ -114,6 +114,27 @@ func (ss *session) lose(wakes []Wake) {
 	}
 }
 
+// newerWords says words of the operator wait for the session's next turn.
+// s.mu is held.
+func (ss *session) newerWords() bool {
+	return slices.ContainsFunc(ss.queue, func(w Wake) bool { return w.Origin == OriginFront && w.Said != "" })
+}
+
+// endProcess forgets the session's process, and with it every yes. The next
+// one resumes a transcript that claude can fail to write while it reports a
+// good turn, so it may lack their last words. s.mu is held.
+func (ss *session) endProcess() {
+	ss.conv = nil
+	ss.takeBack()
+}
+
+// deciding says the process has to stay after its turn: a yes waits only for
+// it to read their newer words. s.mu is held.
+func (s *Supervisor) deciding(ss *session) bool {
+	return !s.closed && ss.newerWords() &&
+		slices.ContainsFunc(s.pending(ss), func(w waiting) bool { return ss.perms[w.name()].answered })
+}
+
 // takeBack takes every yes back, as the session may no longer have all the
 // operator wrote: they may have said no, so it asks once more. s.mu is held.
 func (ss *session) takeBack() {
@@ -168,7 +189,7 @@ func howToAsk(name string) string {
 func (ss *session) notAnswered(name string) string {
 	p, q := ss.perms[name], ss.question
 	switch {
-	case p.answered && slices.ContainsFunc(ss.queue, func(w Wake) bool { return w.Origin == OriginFront && w.Said != "" }):
+	case p.answered && ss.newerWords():
 		return "a newer message of theirs waits for you and may change it. End your turn: that message wakes you, decide then"
 	case p.answered:
 		return ""
@@ -177,7 +198,7 @@ func (ss *session) notAnswered(name string) string {
 	case q != nil:
 		return fmt.Sprintf("your open question is not about this request. End your turn; once that question is closed, ask about this one (%s)", howToAsk(name))
 	case p.lost:
-		return fmt.Sprintf("something they wrote was lost to you (with a turn that failed, or with your earlier conversation), and may have taken their yes back. Ask about this request once more (%s); their next words count", howToAsk(name))
+		return fmt.Sprintf("their yes no longer counts, as you may lack something they wrote after it, which may take it back: a yes lasts only while the process that got it runs, and a failed turn or a lost or compacted conversation ends it too. Ask about this request once more (%s); their next words count", howToAsk(name))
 	case p.late:
 		return fmt.Sprintf("their last words came after a question of yours was given up or closed without an answer, and may answer that one. Ask about this request once more (%s); their next words count", howToAsk(name))
 	case p.asked:

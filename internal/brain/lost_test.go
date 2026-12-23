@@ -14,6 +14,8 @@ const (
 	refusal = "no, never"
 	// givenAgainSaid is what a rescue says when it has the words again.
 	givenAgainSaid = "is given again here"
+	// noLonger is what refuses a yes that was taken back.
+	noLonger = "no longer counts"
 )
 
 // lostRig is a job whose session asked about p1, and about p2 too when two,
@@ -29,9 +31,14 @@ type lostRig struct {
 
 func newLostRig(t *testing.T, requests ...string) *lostRig {
 	t.Helper()
+	return newLostRigWith(t, Config{}, requests...)
+}
+
+func newLostRigWith(t *testing.T, cfg Config, requests ...string) *lostRig {
+	t.Helper()
 	l := &lostRig{}
 	asked := false
-	l.rig, l.fw = deployRig(t, Config{}, func(text string, call callFunc) {
+	l.rig, l.fw = deployRig(t, cfg, func(text string, call callFunc) {
 		if !asked {
 			asked = !strings.HasPrefix(askAbout(call, "It wants to deploy. Go ahead?", requests...), "ERROR")
 			return
@@ -79,7 +86,7 @@ func (l *lostRig) refused(t *testing.T) {
 		t.Fatal("no turn tried")
 	}
 	for _, out := range l.got {
-		if !strings.Contains(out, "was lost") {
+		if !strings.Contains(out, noLonger) {
 			t.Errorf("decide_permission = %q", out)
 		}
 	}
@@ -187,7 +194,7 @@ func TestLostWordsAllowNothing(t *testing.T) {
 			}
 			l.outside(t)
 			l.refused(t)
-			if strings.Contains(env, refusal) || !strings.Contains(env, `request="p1"`) || !strings.Contains(env, "was lost") {
+			if strings.Contains(env, refusal) || !strings.Contains(env, `request="p1"`) || !strings.Contains(env, noLonger) {
 				t.Errorf("envelope = %q", env)
 			}
 
@@ -376,7 +383,7 @@ func TestLostConversationTakesTheYesBack(t *testing.T) {
 			l.say, l.turns, l.got = say, nil, nil
 			l.outside(t)
 			l.refused(t)
-			if len(l.turns) != 1 || !strings.Contains(l.turns[0], `request="p1"`) || !strings.Contains(l.turns[0], "was lost") {
+			if len(l.turns) != 1 || !strings.Contains(l.turns[0], `request="p1"`) || !strings.Contains(l.turns[0], noLonger) {
 				t.Errorf("turns = %q", l.turns)
 			}
 		})
