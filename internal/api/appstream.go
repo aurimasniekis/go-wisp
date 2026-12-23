@@ -425,7 +425,8 @@ func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string
 						}
 					}
 				}
-				if sent.last.ID != "" {
+				// While its row is being stored there is nothing to repeat.
+				if sent.last.ID != "" && !read.progress.Ending {
 					due = time.After(time.Until(sent.at.Add(repeat)))
 				}
 			}

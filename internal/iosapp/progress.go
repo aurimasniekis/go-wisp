@@ -336,7 +336,7 @@ func (p *progress) claim(ref, note string) string {
 	defer p.mu.Unlock()
 	p.drain()
 	s := p.open
-	if s == nil {
+	if s == nil || s.claimed { // another row is ending it
 		return ""
 	}
 	if s.thread == "" {
