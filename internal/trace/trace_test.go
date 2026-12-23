@@ -3,6 +3,7 @@ package trace_test
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -100,5 +101,33 @@ func TestFlushLeavesTheRetry(t *testing.T) {
 			t.Fatal("the item is still unwritten")
 		}
 		sink.Flush()
+	}
+}
+
+// TestKeptLimit: 256 items wait for another write; of more the oldest are lost.
+func TestKeptLimit(t *testing.T) {
+	t.Parallel()
+	sink, db := refusing(t, time.Hour) // a try in between would change their order
+	var ids []string
+	for range 300 {
+		id := trace.NewID(time.Now())
+		ids = append(ids, id)
+		sink.Emit(trace.Item{ID: id, TS: time.Now(), Trace: "op", Type: "brain.wake"})
+	}
+	sink.Flush()
+	if _, err := db.Write().ExecContext(t.Context(), `DROP TRIGGER refuse`); err != nil {
+		t.Fatal(err)
+	}
+	sink.Close()
+	items, err := trace.List(t.Context(), db, trace.Query{Limit: len(ids)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, it := range items {
+		got = append(got, it.ID)
+	}
+	if !slices.Equal(got, ids[len(ids)-256:]) {
+		t.Errorf("%d items stored, want the newest 256", len(got))
 	}
 }
