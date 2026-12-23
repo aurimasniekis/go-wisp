@@ -21,4 +21,18 @@ describe('a new operator', () => {
     fireEvent.change(id, { target: { value: 'k' } })
     expect(screen.queryByText('This id already has data')).toBeNull()
   })
+
+  it('says so when the check for old data fails', async () => {
+    mockApi({
+      'GET /config/operator': { items: [] },
+      'GET /feedback': { items: [] },
+      'GET /config/operator/kim/old-data': () => Response.json({ status: 500, title: 'Internal Server Error' }, { status: 500, headers: { 'Content-Type': 'application/problem+json' } }),
+    })
+    renderAt('/operators')
+    fireEvent.click(await screen.findByRole('button', { name: 'New operator' }))
+    const id = await screen.findByLabelText(/^Id/)
+    fireEvent.change(id, { target: { value: 'kim' } })
+    expect(await screen.findByText("Couldn't check whether this id already has data.")).toBeInTheDocument()
+    expect(screen.queryByText('This id already has data')).toBeNull()
+  })
 })
