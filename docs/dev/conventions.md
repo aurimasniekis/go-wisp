@@ -262,7 +262,7 @@ brain's sandbox (`make brain-image`). Both need BuildKit, Docker's default build
 The release workflow's `images` job runs `scripts/publish-images.sh`: `build`, the login, then `push`. The build runs
 before the login. From the login step on, the registry token is in the runner's Docker configuration, where every later
 step can read it. The job runs in the `docker-hub` environment, which the repository's administrator limits to `v*` tags
-and gives `DOCKERHUB_TOKEN`; a repository secret of that name works too.
+and gives `DOCKERHUB_TOKEN`.
 
 - **What is checked** before anything is pushed: each source image lists the packages of its image, and no layer of the
   four holds Claude Code, by its names or by the checksums the Dockerfiles pin (`scripts/check-no-claude.py`).
