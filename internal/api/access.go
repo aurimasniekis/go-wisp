@@ -58,8 +58,9 @@ func (d *Deps) seeConversation(ctx context.Context, id string) (conversation.Con
 	return c, nil
 }
 
-// scoped refuses requests under /playground/{operator}/ and /workers/{id}
-// for operators the caller may not see. It runs after Authenticate.
+// scoped refuses requests under /playground/{operator}/, /chat/{operator}/,
+// /attachments/{operator}/, /app/{operator}/ and /workers/{id} for operators
+// the caller may not see. It runs after Authenticate.
 func (d *Deps) scoped(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		operator, what, id, ok := d.operatorOf(r.URL.EscapedPath())

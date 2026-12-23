@@ -1,7 +1,7 @@
 # The iOS app: source and API
 
-**Status: design. Built so far: the log in the database (`internal/applog`), which nothing uses yet, and the `app`
-permission area with `GET /app`.** This document is the contract for the iOS app and the design of the server side
+**Status: design. Built so far: the log in the database (`internal/applog`), the `app` permission area with
+`GET /app`, and the snapshot, history and read state. Nothing writes rows yet.** This document is the contract for the iOS app and the design of the server side
 behind it. Milestone 1 (chat with voice messages, images and files) is specified in full. For the milestones after it
 (topics and inner traffic, audio calls, a System tab) it only says what milestone 1 leaves room for.
 
@@ -1476,9 +1476,9 @@ One pull request per line. Each keeps main working on its own.
 
 | # | What | Needs | Take care |
 |---|---|---|---|
-| 1 | The log: tables, ids, events, cursors, client ids, the `FULL` connection. **Built,** without a caller: the first of 3 to 6a that needs it opens it in `wisp serve`, runs `PruneEvents` every hour and shows `Ahead` on the Health page | | The columns for 11 from the start: `via`, `opened_at`, `follow_from`, `followed`. `rev` on rows and chats; `0-0`, and `pruned_to` per operator, as in [Events and cursors](#events-and-cursors) |
+| 1 | The log: tables, ids, events, cursors, client ids, the `FULL` connection. **Built.** `wisp serve` opens it (part 3), runs `PruneEvents` at its start and every hour, and shows `Ahead` and the health of the log's own connection on the Health page | | The columns for 11 from the start: `via`, `opened_at`, `follow_from`, `followed`. `rev` on rows and chats; `0-0`, and `pruned_to` per operator, as in [Events and cursors](#events-and-cursors) |
 | 2 | The `app` area and `GET /app`. **Built** | | No sources yet. `features` starts empty: 6a, 6b, 8, 9 and 11 each add their names. `problems`. The text on the API tokens page: the area also reads what is said on Telegram and in the web chat. A removed operator answers 404: look in the setup, not only at the account's links |
-| 3 | Snapshot, history, read state | 1, 2 | `removed_up_to`. The first snapshot sets `opened_at`. `unread` leaves out rows with `via`, and `taken_up_to` stops before a `queued` row |
+| 3 | Snapshot, history, read state. **Built** | 1, 2 | `removed_up_to`. The first snapshot sets `opened_at`. `unread` leaves out rows with `via`, and `taken_up_to` stops before a `queued` row |
 | 4 | The event stream | 1, 2 | `sse.Guard` does the check of a credential. The guard also looks for the operator in the setup |
 | 5 | Files: upload, download, retention | 1, 2 | The check route, metadata that never refuses, the 60 seconds (`httpmw.ReadProgress`), the orientation reader. The marker file, `code` in the outer 413, reserving `Content-Length`, several rows per file. Uploads answer 503 without `ios_client`, which comes in 6a: the tests add it to their setup |
 | 6a | Text, answers and restarts, with the sources, their gateway and the guard | 1, 2 | States only move forward; `taken` comes from `front.turn`; `live` must let a turn cut by a stop be told from a failed one; the whole answer in one transaction, whose write reports an error, with `n` on the deliveries of every channel; `Ensure` at the start, and what [gateways.md](gateways.md) says about it. Answers over 16,000 code points are cut into messages. Until 7 no note has a home, and until 9 a spoken answer is stored as text |

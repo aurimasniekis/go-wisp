@@ -161,6 +161,58 @@
         ],
         "type": "object"
       },
+      "AppChat": {
+        "additionalProperties": false,
+        "properties": {
+          "has_more": {
+            "description": "Whether history has older rows",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "quick; later versions add others",
+            "type": "string"
+          },
+          "messages": {
+            "description": "The newest rows, oldest first",
+            "items": {
+              "$ref": "#/components/schemas/AppRow"
+            },
+            "type": "array"
+          },
+          "read_up_to": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "rev": {
+            "description": "Of read_up_to, taken_up_to and unread",
+            "format": "int64",
+            "type": "integer"
+          },
+          "taken_up_to": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "unread": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "rev",
+          "read_up_to",
+          "taken_up_to",
+          "unread",
+          "messages",
+          "has_more"
+        ],
+        "type": "object"
+      },
       "AppCredential": {
         "additionalProperties": false,
         "properties": {
@@ -174,6 +226,58 @@
         },
         "required": [
           "kind"
+        ],
+        "type": "object"
+      },
+      "AppGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "key": {
+            "type": "string"
+          },
+          "size": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "index",
+          "size"
+        ],
+        "type": "object"
+      },
+      "AppHistory": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/AppHistory.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "has_more": {
+            "description": "Whether there are older rows",
+            "type": "boolean"
+          },
+          "messages": {
+            "description": "Oldest first",
+            "items": {
+              "$ref": "#/components/schemas/AppRow"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "messages",
+          "has_more"
         ],
         "type": "object"
       },
@@ -308,6 +412,141 @@
         ],
         "type": "object"
       },
+      "AppRead": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/AppRead.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "up_to": {
+            "description": "The id of the newest row that was read",
+            "format": "int64",
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "up_to"
+        ],
+        "type": "object"
+      },
+      "AppReadState": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/AppReadState.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "chat": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "read_up_to": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "rev": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "taken_up_to": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "unread": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "chat",
+          "rev",
+          "read_up_to",
+          "taken_up_to",
+          "unread"
+        ],
+        "type": "object"
+      },
+      "AppRow": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "chat": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "format": {
+            "description": "plain or markdown; there exactly when text is",
+            "type": "string"
+          },
+          "from": {
+            "description": "operator, assistant or system",
+            "type": "string"
+          },
+          "group": {
+            "$ref": "#/components/schemas/AppGroup"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "message; later versions add others",
+            "type": "string"
+          },
+          "progress": {
+            "type": "string"
+          },
+          "reply_to": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "rev": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "description": "On the operator's rows: queued, taken, done or failed",
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "transcript": {
+            "$ref": "#/components/schemas/AppTranscript"
+          },
+          "via": {
+            "description": "The channel it was said on, when that isn't the app",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "rev",
+          "kind",
+          "chat",
+          "at",
+          "from"
+        ],
+        "type": "object"
+      },
       "AppServer": {
         "additionalProperties": false,
         "properties": {
@@ -325,6 +564,57 @@
           "id",
           "version",
           "time"
+        ],
+        "type": "object"
+      },
+      "AppSnapshot": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/AppSnapshot.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "chats": {
+            "items": {
+              "$ref": "#/components/schemas/AppChat"
+            },
+            "type": "array"
+          },
+          "cursor": {
+            "description": "Where to open the event stream",
+            "type": "string"
+          },
+          "removed_up_to": {
+            "description": "The server no longer has rows with this id or a lower one",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cursor",
+          "removed_up_to",
+          "chats"
+        ],
+        "type": "object"
+      },
+      "AppTranscript": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "state": {
+            "description": "pending, done or failed",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
         ],
         "type": "object"
       },
@@ -5793,6 +6083,195 @@
           }
         },
         "summary": "The iOS app's contract: the caller, its operators and limits",
+        "tags": [
+          "App"
+        ]
+      }
+    },
+    "/app/{operator}/chats/{chat}/messages": {
+      "get": {
+        "operationId": "list-app-messages",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "chat",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only rows with a lower id; without it, the newest",
+            "explode": false,
+            "in": "query",
+            "name": "before",
+            "schema": {
+              "description": "Only rows with a lower id; without it, the newest",
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppHistory"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "A page of a chat's rows for the iOS app, backwards from before",
+        "tags": [
+          "App"
+        ]
+      }
+    },
+    "/app/{operator}/chats/{chat}/read": {
+      "post": {
+        "operationId": "read-app-chat",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "chat",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppRead"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppReadState"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Move a chat's read marker forward",
+        "tags": [
+          "App"
+        ]
+      }
+    },
+    "/app/{operator}/snapshot": {
+      "get": {
+        "operationId": "get-app-snapshot",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many of each chat's newest rows",
+            "explode": false,
+            "in": "query",
+            "name": "messages",
+            "schema": {
+              "default": 50,
+              "description": "How many of each chat's newest rows",
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppSnapshot"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "The iOS app's chats with their newest rows, and the cursor to follow from",
         "tags": [
           "App"
         ]

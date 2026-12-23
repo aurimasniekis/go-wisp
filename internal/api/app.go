@@ -20,8 +20,9 @@ import (
 )
 
 // The iOS app's routes under /app (docs/ios-app.md). This file holds GET /app,
-// the app's operator scoping and the server's id for the app. The rest comes
-// with the parts listed under "Building it".
+// the app's operator scoping and the server's id for the app; applog.go holds
+// the routes that read the log. The rest comes with the parts listed under
+// "Building it".
 
 // appContract is the version of the app's contract. It rises only with an
 // incompatible change (docs/ios-app.md, "Versions").

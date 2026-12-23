@@ -20,8 +20,9 @@ import (
 var errNoAudit = apperr.New(apperr.CodeUnavailable, "the audit log is off on this server")
 
 // unaudited are writes too frequent to record one by one: keystrokes into
-// a taken-over terminal (the takeover and handback are recorded).
-var unaudited = map[string]bool{"worker-input": true}
+// a taken-over terminal (the takeover and handback are recorded), and the iOS
+// app's read marker, which comes with every glance at the phone.
+var unaudited = map[string]bool{"worker-input": true, "read-app-chat": true}
 
 // auditWrites records every API request but GET and HEAD, as
 // "api.<operation id>", once it is answered.

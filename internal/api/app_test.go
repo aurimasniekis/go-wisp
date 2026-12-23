@@ -251,6 +251,7 @@ func TestAppEncodedOperator(t *testing.T) {
 		{"app, encoded dots", "/app/%2E%2E/x", ".."},
 		{"app, double encoding", "/app/me%252Fabe/x", "me%2Fabe"},
 		{"app, encoded area", "/%61pp/other/x", "other"},
+		{"playground, encoded slash", "/playground/me%2Fother/prompts", "me/other"},
 		{"chat, encoded slash", "/chat/me%2Fother/messages", "me/other"},
 		{"chat, encoded dot", "/chat/me%2E/messages", "me."},
 		{"chat, double encoding", "/chat/me%252Fother/messages", "me%2Fother"},

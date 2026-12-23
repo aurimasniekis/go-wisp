@@ -612,6 +612,8 @@ The UI uses go-spaceman's stack with go-orbit's colours.
 |---|---|---|
 | `db` | yes | the database answers |
 | `data.writable`, `data.disk` | yes | the data directory is writable, with 10 GB free |
+| `app_log.db` | no | the iOS app's log can use its own handle on the database (`degraded`, `failed`) |
+| `app_log.clock` | no | no row of that log is dated more than a minute ahead of the clock (`ahead`, with the operator and the time) ([ios-app.md](ios-app.md#ids-and-time)) |
 | `voice.tts`, `voice.stt` | no | the provider's health from `speech.Resilient` (healthy, on the fallback, down), and `off` when voice is not configured |
 | `telegram` | no | the account's state: degraded unless off or logged in, and `not_started` while its start is tried again ([gateways.md](gateways.md)) |
 | `signin.sso` | no | the stored SSO configuration is in use (degraded when it can't be, with the reason) |
