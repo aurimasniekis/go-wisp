@@ -117,7 +117,7 @@ func Handler(d *Deps) (http.Handler, huma.API) {
 		d.Log = slog.New(slog.DiscardHandler)
 	}
 	mux, a := routes(d)
-	return d.Authenticate(d.scoped(routeTimes(mux))), a
+	return d.Authenticate(d.scoped(d.admitUploads(routeTimes(mux)))), a
 }
 
 // routes is the API without its authentication.

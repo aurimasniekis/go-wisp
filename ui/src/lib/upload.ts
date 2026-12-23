@@ -19,31 +19,69 @@ export function humanSize(n: number) {
   return `${n} B`
 }
 
+/** The most uploads one tab sends at once: the server refuses a seventh of an account, and there may be two tabs. */
+export const MAX_SENDING = 3
+
+// The uploads waiting for their turn, over every pane of the page.
+const waiting: (() => void)[] = []
+let sending = 0
+
+function sendWaiting() {
+  while (sending < MAX_SENDING && waiting.length > 0) {
+    sending++
+    waiting.shift()!()
+  }
+}
+
 /**
  * Uploads one file (POST /attachments/{operator}, multipart) with progress: fetch has no upload progress, so this is
- * an XMLHttpRequest. The promise rejects with the problem's detail when the server refuses it.
+ * an XMLHttpRequest. It waits while MAX_SENDING others are on their way. The promise rejects with the problem's detail
+ * when the server refuses it.
  */
 export function uploadFile(operator: string, file: File, source: string, onProgress: (fraction: number) => void) {
   const xhr = new XMLHttpRequest()
+  let start = () => {}
+  let cancel = () => {}
   const done = new Promise<Attachment>((resolve, reject) => {
-    xhr.open('POST', `${API_PREFIX}/attachments/${encodeURIComponent(operator)}?source=${encodeURIComponent(source)}`)
-    // Outside the API client, so its CSRF header is set here: sign-in refuses an upload without it.
-    const csrf = csrfToken()
-    if (csrf) xhr.setRequestHeader(CSRF_HEADER, csrf)
-    xhr.responseType = 'json'
-    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total)
-    xhr.onload = () => {
-      if (xhr.status === 201) return resolve(xhr.response as Attachment)
-      const p = xhr.response as { detail?: string; title?: string } | null
-      reject(new Error(p?.detail || p?.title || `upload failed (${xhr.status})`))
+    const over = () => {
+      sending--
+      sendWaiting()
     }
-    xhr.onerror = () => reject(new Error('upload failed: the server did not answer'))
-    xhr.onabort = () => reject(new Error('upload cancelled'))
-    const form = new FormData()
-    form.append('file', file, file.name)
-    xhr.send(form)
+    start = () => {
+      xhr.open('POST', `${API_PREFIX}/attachments/${encodeURIComponent(operator)}?source=${encodeURIComponent(source)}`)
+      // Outside the API client, so its CSRF header is set here: sign-in refuses an upload without it.
+      const csrf = csrfToken()
+      if (csrf) xhr.setRequestHeader(CSRF_HEADER, csrf)
+      xhr.responseType = 'json'
+      xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total)
+      xhr.onload = () => {
+        over()
+        if (xhr.status === 201) return resolve(xhr.response as Attachment)
+        const p = xhr.response as { detail?: string; title?: string } | null
+        reject(new Error(p?.detail || p?.title || `upload failed (${xhr.status})`))
+      }
+      xhr.onerror = () => {
+        over()
+        reject(new Error('upload failed: the server did not answer'))
+      }
+      xhr.onabort = () => {
+        over()
+        reject(new Error('upload cancelled'))
+      }
+      const form = new FormData()
+      form.append('file', file, file.name)
+      xhr.send(form)
+    }
+    cancel = () => {
+      const i = waiting.indexOf(start)
+      if (i < 0) return xhr.abort()
+      waiting.splice(i, 1)
+      reject(new Error('upload cancelled'))
+    }
   })
-  return { done, abort: () => xhr.abort() }
+  waiting.push(start)
+  sendWaiting()
+  return { done, abort: () => cancel() }
 }
 
 /** The file lines a message's text carries, as the Front sees them: [photo f-…: name, 120 KB]. */

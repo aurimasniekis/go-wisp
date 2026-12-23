@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/aurimasniekis/go-x/httpmw"
 	"github.com/danielgtaylor/huma/v2"
 
@@ -31,11 +32,13 @@ var (
 	downloadLimits = limits{write: 10 * time.Minute}
 )
 
+const uploadPattern = "POST " + Prefix + "/attachments/{operator}"
+
 // routeLimits are the routes with limits of their own, by their ServeMux
 // pattern. A route that takes a large body is added here, and its operation
 // is registered through limited.
 var routeLimits = map[string]limits{
-	"POST " + Prefix + "/attachments/{operator}":          uploadLimits,
+	uploadPattern: uploadLimits,
 	"GET " + Prefix + "/attachments/{operator}/{id}":      downloadLimits,
 	"GET " + Prefix + "/audio/{id}":                       downloadLimits,
 	"GET " + Prefix + "/workers/{id}/recording/asciicast": downloadLimits,
@@ -72,7 +75,7 @@ func LimitBodies(usual int64) func(http.Handler) http.Handler {
 		own := map[string]http.Handler{}
 		for p, l := range routeLimits {
 			if l.body > 0 {
-				own[p] = httpmw.LimitBody(l.body, tooLarge(l.tooLarge))(next)
+				own[p] = unsizedTooLarge(l.tooLarge, httpmw.LimitBody(l.body, tooLarge(l.tooLarge))(next))
 			}
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -95,6 +98,45 @@ func tooLarge(detail string) httpmw.ErrorFunc {
 	}
 }
 
+// unsizedTooLarge gives a request without a Content-Length the same words as
+// one with it. Its length is found out only by reading, and Huma's answer to
+// that names the body's limit, which is more than a file may be.
+func unsizedTooLarge(detail string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength < 0 {
+			w = &reworded413{ResponseWriter: w, r: r, detail: detail}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// reworded413 replaces the body of a 413 answer.
+type reworded413 struct {
+	http.ResponseWriter
+	r        *http.Request
+	detail   string
+	replaced bool
+}
+
+func (w *reworded413) WriteHeader(status int) {
+	if status != http.StatusRequestEntityTooLarge {
+		w.ResponseWriter.WriteHeader(status)
+		return
+	}
+	w.replaced = true
+	writeProblem(w.ResponseWriter, w.r, apperr.New(apperr.CodeTooLarge, "%s", w.detail))
+}
+
+func (w *reworded413) Write(b []byte) (int, error) {
+	if w.replaced {
+		return len(b), nil
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// Unwrap lets http.ResponseController reach the connection.
+func (w *reworded413) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 // routeTimes replaces the server's read and write timeouts on the routes
 // with times of their own. It goes inside authentication, so only a signed-in
 // caller can hold a connection for longer.
@@ -109,11 +151,14 @@ func routeTimes(next http.Handler) http.Handler {
 		if l.write > 0 {
 			_ = rc.SetWriteDeadline(time.Now().Add(l.write))
 		}
-		next.ServeHTTP(w, r)
 		// net/http removes a multipart form's temporary files only from the
 		// request it made itself, and the middleware hands on copies of it.
-		if r.MultipartForm != nil {
-			_ = r.MultipartForm.RemoveAll()
-		}
+		// Deferred: a panic must not leave them.
+		defer func() {
+			if r.MultipartForm != nil {
+				_ = r.MultipartForm.RemoveAll()
+			}
+		}()
+		next.ServeHTTP(w, r)
 	})
 }
