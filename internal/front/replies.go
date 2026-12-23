@@ -22,8 +22,9 @@ func excerpt(s string) string {
 	return strings.TrimSpace(string([]rune(s)[:replyExcerpt])) + "…"
 }
 
-// replyTo is what the envelope shows of a message's ReplyTo; nil when the message is not a reply. A note that can't be looked up is
-// unknown, never no reply.
+// replyTo is what the envelope shows of a message's ReplyTo; nil when the
+// message is not a reply. A note that can't be looked up is unknown, never no
+// reply.
 func (f *Front) replyTo(ctx context.Context, id string) *envReply {
 	if id == "" {
 		return nil

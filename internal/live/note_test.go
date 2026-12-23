@@ -224,3 +224,37 @@ func TestReplyAfterRestart(t *testing.T) {
 		}
 	}
 }
+
+// TestFindNoteTwoEnds: a question with two ends, in either order, is expired
+// when one of them is expired.
+func TestFindNoteTwoEnds(t *testing.T) {
+	ctx := t.Context()
+	db := startDB(t, "me")
+	m := live.New(live.Config{DB: db})
+	now := time.Now()
+	past := now.Add(-time.Hour)
+	put := func(typ string, data any) {
+		if err := trace.Insert(ctx, db, trace.Item{ID: trace.NewID(now), TS: now, Trace: "me", Type: typ, Data: data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		ends []string
+	}{
+		{"answered, then expired", []string{"answered", "expired"}},
+		{"expired, then answered", []string{"expired", "answered"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := "two-ends-" + strings.ReplaceAll(tc.name, " ", "-")
+			put("brain.note", front.Note{ID: id, Thread: "job-a", Kind: front.NoteAsk, Text: "Which milk?", At: past, Expires: past})
+			for _, outcome := range tc.ends {
+				put("brain.ask_end", map[string]any{"note": id, "outcome": outcome})
+			}
+			n, err := m.FindNote(ctx, "me", id)
+			if err != nil || !n.Expired {
+				t.Errorf("FindNote = %+v, %v; want Expired", n, err)
+			}
+		})
+	}
+}
