@@ -450,26 +450,33 @@ func TestLookupsUseIndexes(t *testing.T) {
 		{"app_files_unsent", `SELECT file FROM app_files WHERE operator = ? AND sent_at IS NULL AND gone_at IS NULL AND picture = '' ORDER BY created_at`},
 	} {
 		args := make([]any, strings.Count(tt.query, "?"))
-		plan := ""
-		res, err := l.db.Read().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+tt.query, args...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for res.Next() {
-			var id, parent, unused int
-			var detail string
-			if err := res.Scan(&id, &parent, &unused, &detail); err != nil {
-				t.Fatal(err)
-			}
-			plan += detail + "; "
-		}
-		if err := errors.Join(res.Err(), res.Close()); err != nil {
-			t.Fatal(err)
-		}
+		plan := queryPlan(t, l.db, tt.query, args)
 		if !strings.Contains(plan+" ", "INDEX "+tt.index+" ") {
 			t.Errorf("%s isn't used: %s", tt.index, plan)
 		}
 	}
+}
+
+// queryPlan returns how SQLite would run a query.
+func queryPlan(t *testing.T, db *store.DB, query string, args []any) (plan string) {
+	t.Helper()
+	res, err := db.Read().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Close()
+	for res.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := res.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan += detail + "; "
+	}
+	if err := res.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return plan
 }
 
 func TestIDsRunOut(t *testing.T) {
