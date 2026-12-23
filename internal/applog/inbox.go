@@ -125,14 +125,17 @@ func (l *Log) Row(ctx context.Context, operator string, id int64) (r Row, err er
 
 // refQuery, deliveredQuery and answeredQuery repeat their indexes' conditions.
 // refQuery names its index, since the ORDER BY makes the primary key look good.
+// Rows of other channels answer and ask nothing here: only what was said in the
+// app is the app's to give, and an answer elsewhere is none in the app.
 const (
 	refQuery = `SELECT ` + rowColumns + ` FROM app_messages INDEXED BY app_messages_ref
-		WHERE operator = ? AND ref = ? AND ref <> '' ORDER BY id LIMIT 1`
+		WHERE operator = ? AND ref = ? AND ref <> '' AND via = '' ORDER BY id LIMIT 1`
 	deliveredQuery = `SELECT EXISTS (SELECT 1 FROM app_messages WHERE operator = ? AND turn = ? AND turn <> '' AND n = ?)`
-	answeredQuery  = `SELECT EXISTS (SELECT 1 FROM app_messages WHERE operator = ? AND re = ? AND re <> '' AND turn <> ?)`
+	answeredQuery  = `SELECT EXISTS (SELECT 1 FROM app_messages WHERE operator = ? AND re = ? AND re <> '' AND turn <> ? AND via = '')`
 )
 
-// ByRef returns the row the Front knows as ref; ErrNoRow when there is none.
+// ByRef returns the row from the app that the Front knows as ref; ErrNoRow when
+// there is none.
 func (t *Tx) ByRef(ref string) (Row, error) {
 	r, err := scanRow(t.tx.QueryRowContext(t.ctx, refQuery, t.operator, ref))
 	return r, noRow(err)

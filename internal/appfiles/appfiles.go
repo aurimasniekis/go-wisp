@@ -47,6 +47,8 @@ const (
 	diskReserve = uint64(1) << 30
 	// What a crash leaves is swept once it is this old.
 	sweepAfter = time.Hour
+	// rowWait is how long a voice note kept for a row waits for it.
+	rowWait = 24 * time.Hour
 	// marker tells the store from an empty folder where it should be.
 	marker = ".app"
 )
@@ -55,6 +57,8 @@ const (
 const (
 	Source      = "ios_client"
 	VoiceSource = "ios_client_voice"
+	// TelegramVoice is of the voice notes kept for a row of the log.
+	TelegramVoice = "telegram_voice"
 )
 
 var (
@@ -494,7 +498,8 @@ func (f *Files) Tidy(ctx context.Context) error {
 }
 
 // sweep deletes what is at least an hour old of: half-written uploads, the
-// bytes of files marked gone, and files of an app source without a record.
+// bytes of files marked gone, and files of an app source without a record. A
+// voice note of Telegram waits a day for its row, and for the items to be read.
 func (f *Files) sweep(ctx context.Context) error {
 	operators, err := os.ReadDir(f.store.Dir)
 	if err != nil {
@@ -538,7 +543,19 @@ func (f *Files) sweepOne(ctx context.Context, operator string, e os.DirEntry, ol
 		}
 	case errors.Is(err, applog.ErrNoFile):
 		a, err := f.store.Get(operator, e.Name())
-		if err == nil && (a.Source == Source || a.Source == VoiceSource) && a.At.Before(old) {
+		if err != nil {
+			return nil //nolint:nilerr // not a file of ours
+		}
+		swept := (a.Source == Source || a.Source == VoiceSource) && a.At.Before(old)
+		if a.Source == TelegramVoice && a.At.Before(f.now().Add(-rowWait)) {
+			// Its row can still come while the items are behind.
+			to, err := f.log.FollowedTo(ctx, operator)
+			if err != nil {
+				return err
+			}
+			swept = to.After(a.At)
+		}
+		if swept {
 			f.remove(operator, []string{a.ID})
 		}
 	default:

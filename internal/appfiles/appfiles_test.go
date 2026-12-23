@@ -26,6 +26,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/migrations"
 )
 
@@ -525,6 +526,72 @@ func TestTidy(t *testing.T) {
 	}
 	if left := r.left(t); len(left) != 1 || left[0] != sent.ID {
 		t.Errorf("after pruning: %v, want the sent file", left)
+	}
+}
+
+// A voice note of Telegram that waits for its row is swept once it is a day old
+// and the items of its time were read; with a row it stays. None is kept while
+// the disk is nearly full.
+func TestTelegramVoice(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	if _, err := r.log.Snapshot(t.Context(), "alice", 1); err != nil {
+		t.Fatal(err)
+	}
+	keep := func() applog.File {
+		t.Helper()
+		f, err := r.KeepVoice(t.Context(), "alice", "tg-1", []byte("OggS"), 3, "not a waveform")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.Kind != KindVoice || f.Waveform != "" || f.Duration.Int64 != 3 {
+			t.Errorf("kept %+v", f)
+		}
+		return f
+	}
+	shown, orphan := keep(), keep()
+	if err := r.log.Write(t.Context(), "alice", func(tx *applog.Tx) error {
+		if err := tx.ShowFile(shown); err != nil {
+			return err
+		}
+		_, err := tx.Insert(applog.Row{Chat: applog.QuickChat, From: applog.FromOperator, Via: "telegram", File: shown.ID, State: applog.StateDone})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	left := func(step string, want bool) {
+		t.Helper()
+		if err := r.Tidy(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.store.Get("alice", orphan.ID); (err == nil) != want {
+			t.Errorf("%s: %v", step, err)
+		}
+		if _, err := r.store.Get("alice", shown.ID); err != nil {
+			t.Errorf("%s: the one with a row: %v", step, err)
+		}
+	}
+	follow := func() {
+		t.Helper()
+		if err := r.log.Follow(t.Context(), "alice", trace.NewID(r.now()), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.pass(23 * time.Hour)
+	follow()
+	left("a young one", true)
+	r.pass(2 * time.Hour)
+	left("a day old", false)
+
+	orphan = keep()
+	r.pass(48 * time.Hour)
+	left("while the items are behind", true)
+	follow()
+	left("once they are read", false)
+
+	r.disk = 1<<30 - 1
+	if _, err := r.KeepVoice(t.Context(), "alice", "tg-2", []byte("OggS"), 3, ""); !errors.Is(err, ErrDiskFull) {
+		t.Errorf("on a full disk: %v", err)
 	}
 }
 

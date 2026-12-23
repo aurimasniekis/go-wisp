@@ -98,7 +98,8 @@ was made. `GET /api/v1/audio/{id}` serves it with ranges (area `audio`), so the 
 | What the persona says (text to speech) | Yes | The voice-line store: for voice lines while they exist, and for conversation items for the conversation retention. Unreferenced audio is collected by the CAS garbage collector |
 | A voice message the operator sends in the iOS app | Yes, for that operator: the app shows and plays it | A file of the app's log, as long as a row shows it; one uploaded and not sent, until the unsent limit ([ios-app.md](ios-app.md#retention)) |
 | A spoken answer to the iOS app | Yes, for that operator | The same, beside its voice line |
-| The operator's voice notes on Telegram, and call audio | No | Transcribed and not kept; the item has the text only |
+| Voice notes on Telegram, both ways, of an operator who uses the iOS app | Yes | A file of the app's log, deleted with its message there ([ios-app.md](ios-app.md#rows-from-other-channels)). Not kept with less than 1 GiB free |
+| Other operators' voice notes on Telegram, and all call audio | No | Transcribed and not kept; the item has the text only |
 
 ## Items
 
@@ -165,7 +166,7 @@ Ogg Opus is go-x `oggopus` (pure Go, no cgo).
 
 - **In:** the note is downloaded (up to 20 MiB, 10 minutes of audio), decoded to 16 kHz mono PCM and transcribed
   with the `Transcriber` (the fallback taking over); the transcript is a message on `telegram_voice`. The audio is
-  not kept. A note that can't be opened, or has no words, gets a short line in the chat; with speech to text off
+  kept only for the iOS app, as above. A note that can't be opened, or has no words, gets a short line in the chat; with speech to text off
   or down, the `stt_down` line.
 - **The iOS app** sends and gets voice messages on `ios_client_voice` as files of its log, not live
   ([ios-app.md](ios-app.md#voice-messages)). It decodes, transcribes and speaks as below, with its own lines and limits.

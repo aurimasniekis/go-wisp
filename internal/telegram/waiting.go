@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/telegram/td"
@@ -186,17 +187,17 @@ func (g *Gateway) done(k claim) {
 	g.emit(k.operator, "", SourceChat, itemInbox, map[string]any{"message": k.message, "account": k.account, "done": true})
 }
 
-// kept is the line of the file of a message read again, when it was saved
+// kept is the file of a message read again and its line, when it was saved
 // before the stop.
-func (g *Gateway) kept(op persona.Operator, again *front.Waiting) (string, bool) {
+func (g *Gateway) kept(op persona.Operator, again *front.Waiting) (attachment.Attachment, string, bool) {
 	if again == nil || again.Attachment == "" {
-		return "", false
+		return attachment.Attachment{}, "", false
 	}
 	a, err := g.cfg.Attachments.Get(op.ID, again.Attachment)
 	if err != nil {
-		return "", false
+		return attachment.Attachment{}, "", false
 	}
-	return a.Line(), true
+	return a, a.Line(), true
 }
 
 // recoverAll reads every operator's waiting messages again, on its own, as it

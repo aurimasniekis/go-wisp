@@ -15,6 +15,7 @@ import (
 
 	"github.com/aurimasniekis/go-wisp/internal/appfiles"
 	"github.com/aurimasniekis/go-wisp/internal/applog"
+	"github.com/aurimasniekis/go-wisp/internal/iosapp"
 )
 
 // keepAppLog prunes the events of the iOS app's log, at once and then every
@@ -51,6 +52,17 @@ func appFilesCheck(files *appfiles.Files) health.Check {
 			return health.Degrade("files_missing", fmt.Errorf("the file store is missing: %s is not there", files.Marker()))
 		case err != nil:
 			return health.Degrade("unknown", err)
+		}
+		return nil
+	}}
+}
+
+// followCheck says when what is said on Telegram and in the web chat doesn't
+// reach the app's log. It comes later, once the log can be written again.
+func followCheck(app *iosapp.Gateway) health.Check {
+	return health.Check{Name: "app_log.other_channels", Func: func(context.Context) error {
+		if err := app.FollowProblem(); err != nil {
+			return health.Degrade("behind", fmt.Errorf("messages of other channels aren't shown in the iOS app for now: %w", err))
 		}
 		return nil
 	}}

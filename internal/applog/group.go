@@ -125,9 +125,9 @@ func (l *Log) Gather(ctx context.Context, operator, key string) (g Gathered, err
 
 // refRowsQuery repeats the condition of app_messages_ref.
 const refRowsQuery = `SELECT ` + rowColumns + ` FROM app_messages INDEXED BY app_messages_ref
-	WHERE operator = ? AND ref = ? AND ref <> '' ORDER BY id`
+	WHERE operator = ? AND ref = ? AND ref <> '' AND via = '' ORDER BY id`
 
-// AllByRef returns the rows the Front knows as ref, by id: the rows of a group
+// AllByRef returns the app's rows the Front knows as ref, by id: the rows of a group
 // that were one message to it.
 func (l *Log) AllByRef(ctx context.Context, operator, ref string) (rows []Row, err error) {
 	err = l.db.ReadTx(ctx, "applog.refs", func(tx *store.Tx) error {

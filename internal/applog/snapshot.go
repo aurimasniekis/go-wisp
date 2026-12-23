@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
 
 // Snapshot is what a phone starts from: everything in it is of one moment, so
@@ -67,7 +68,8 @@ func (l *Log) Snapshot(ctx context.Context, operator string, n int) (Snapshot, e
 	return s, nil
 }
 
-// opened sets the time of the operator's first snapshot, once.
+// opened sets the time of the operator's first snapshot, once, and that what is
+// said on other channels is followed from then on.
 func (l *Log) opened(ctx context.Context, operator string) error {
 	var at sql.NullInt64
 	err := l.db.Read().QueryRowContext(ctx, `SELECT opened_at FROM app_operators WHERE operator = ?`, operator).Scan(&at)
@@ -78,9 +80,11 @@ func (l *Log) opened(ctx context.Context, operator string) error {
 		return nil
 	}
 	return l.Write(ctx, operator, func(t *Tx) error {
-		_, err := t.tx.ExecContext(t.ctx, `UPDATE app_operators SET opened_at = ? WHERE operator = ? AND opened_at IS NULL`,
-			t.now.UnixMilli(), t.operator)
-		return err
+		if _, err := t.tx.ExecContext(t.ctx, `UPDATE app_operators SET opened_at = ? WHERE operator = ? AND opened_at IS NULL`,
+			t.now.UnixMilli(), t.operator); err != nil {
+			return err
+		}
+		return begin(t.ctx, t.tx, trace.NewID(t.now))
 	})
 }
 

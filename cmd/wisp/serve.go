@@ -200,7 +200,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Files: d.Attachments, Items: metrics.Items(liveItems), Flush: liveItems.Flush, Unwritten: liveItems.Unwritten, ServiceTools: serviceTools(d.MCP), Bus: bus, Memory: d.Memory, Chats: d.Chats, App: d.IOSApp, Log: log})
 	defer stopTelegram()
 	d.Telegram, d.Live = tg, lm
-	if err := hl.Checker.Add(telegramCheck(tg), assistantsCheck(lm), mcpCheck(d.MCP), ssoCheck(d.SignIn)); err != nil {
+	if err := hl.Checker.Add(telegramCheck(tg), assistantsCheck(lm), followCheck(d.IOSApp), mcpCheck(d.MCP), ssoCheck(d.SignIn)); err != nil {
 		return err
 	}
 	go keepMCP(ctx, d.MCP, bus, log)

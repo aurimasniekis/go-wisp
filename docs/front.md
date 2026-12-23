@@ -364,7 +364,7 @@ The Front hands each item to a sink as it happens and does not wait on it. The S
 | Type | When |
 |---|---|
 | `front.session` | A session starts: model, the prompt's stored version (`front@3`), its hash, the rendered prompt, session id. |
-| `operator.message`, `brain.note` | An item arrives in a turn. |
+| `operator.message`, `brain.note` | An item arrives in a turn. A message with files that are kept has `files`, and `said`: its text without the lines that name them. |
 | `operator.status`, `source.status` | The status or a live source changes. |
 | `front.turn` | A turn starts: the envelope. The span of everything below. |
 | `front.thinking` | The model's thinking, when it thinks. |
