@@ -564,6 +564,9 @@ docker run --rm -i --user 0 --network none -v wisp_data:/v --entrypoint sh wisp:
 and the same for each `wisp-brain-<operator>` (`docker volume create` it first). Test a restore on a daemon of its own,
 with Telegram turned off (step 6 above) before the first start.
 
+Restore the database and `attachments/` together, from the same copy. At its start wisp deletes files of the iOS app that
+the database has no record of, so before you try an older database on a newer folder, copy the folder.
+
 **The iOS app's files** are in `attachments/` in the data folder, with a file `.app` that says the folder is there. When
 the database has files of the app and `.app` is missing, as with a volume that isn't mounted, the app's uploads and
 downloads answer `files_missing` and the Health page names the file. If you restored without the data folder and accept

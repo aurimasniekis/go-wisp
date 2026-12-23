@@ -3,6 +3,7 @@ package applog
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -159,6 +160,32 @@ func TestRemoveBefore(t *testing.T) {
 	}
 }
 
+// What was removed before an error is returned, so that its bytes are deleted
+// and it is counted.
+func TestRemoveBeforeAfterError(t *testing.T) {
+	t.Parallel()
+	l, c := newLog(t)
+	addFile(t, l, "f-one")
+	rows := []Row{fileRow("f-one")}
+	for range removeBatch {
+		rows = append(rows, answer("x"))
+	}
+	l.mustInsert(t, "alice", rows...)
+	// The second batch fails.
+	if _, err := l.db.Write().ExecContext(t.Context(), fmt.Sprintf(`CREATE TRIGGER fail BEFORE DELETE ON app_messages
+		WHEN OLD.id > %d BEGIN SELECT RAISE(ABORT, 'no'); END`, removeBatch)); err != nil {
+		t.Fatal(err)
+	}
+	c.add(10 * time.Hour)
+	got, err := l.RemoveBefore(t.Context(), c.now().Add(-time.Hour))
+	if err == nil {
+		t.Fatal("no error")
+	}
+	if len(got) != 1 || got[0].Rows != removeBatch || !slices.Equal(got[0].Files, []string{"f-one"}) {
+		t.Errorf("removed %+v", got)
+	}
+}
+
 // Rows go oldest first and without gaps: an unfinished one holds back all after
 // it, and one stamped ahead of the clock is as old as the next that isn't.
 func TestRemoveBeforeStops(t *testing.T) {
@@ -233,7 +260,7 @@ func TestFileLookupsUseIndexes(t *testing.T) {
 		args         []any
 	}{
 		"unsent":           {unsentQuery, "app_files_unsent", []any{"alice"}},
-		"unsent operators": {unsentOperatorsQuery, "app_files_unsent", []any{0}},
+		"unsent operators": {unsentOperatorsQuery, "app_files_unsent", []any{0, 0}},
 		"a file's rows":    {fileRowsQuery, "app_messages_file", []any{"alice", "f-x"}},
 		"thumbnails":       {thumbnailsQuery, "app_files_picture", []any{"alice", "f-x"}},
 	} {

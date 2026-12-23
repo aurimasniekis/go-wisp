@@ -5,8 +5,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"net/http/cookiejar"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,19 +20,24 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/appfiles"
 	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
+	"github.com/aurimasniekis/go-wisp/internal/auditlog"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 )
 
 // appFilesServer is a server with the app's files. The app's source, which
 // comes with its gateway, is added to its setup unless bare.
-func appFilesServer(t *testing.T, bare bool) (*client, *applog.Log, *attachment.Store) {
+func appFilesServer(t *testing.T, bare bool, mod ...func(*api.Deps, *appfiles.Options)) (*client, *applog.Log, *attachment.Store) {
 	t.Helper()
 	var l *applog.Log
 	files := attachment.New(filepath.Join(t.TempDir(), "attachments"))
 	c := newServerWith(t, func(d *api.Deps) {
 		l = d.AppLog
-		d.Attachments, d.AppFiles = files, appfiles.New(d.AppLog, files, appfiles.Options{})
+		var o appfiles.Options
+		for _, m := range mod {
+			m(d, &o)
+		}
+		d.Attachments, d.AppFiles = files, appfiles.New(d.AppLog, files, o)
 	})
 	if !bare {
 		sd, err := setup.Load(t.Context(), c.db)
@@ -167,6 +174,88 @@ func TestAppFilesTooManyUnsent(t *testing.T) {
 	if st != 429 || body["code"] != "rate_limited" || h.Get("Retry-After") != "60" {
 		t.Errorf("check: %d %v %v", st, h, body)
 	}
+}
+
+// An operator who is removed while the body comes in gets no file stored.
+func TestAppUploadOperatorRemoved(t *testing.T) {
+	t.Parallel()
+	var remove func()
+	c, l, files := appFilesServer(t, false, func(_ *api.Deps, o *appfiles.Options) {
+		// The disk is asked once the operator was checked and the room is
+		// made, before the body is read.
+		o.Free = func(string) (uint64, error) {
+			remove()
+			return math.MaxUint64, nil
+		}
+	})
+	operators := func(ids ...string) {
+		sd, err := setup.Load(t.Context(), c.db)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		first := sd.Operators[0]
+		sd.Operators = nil
+		for _, id := range ids {
+			o := first
+			o.ID = id
+			sd.Operators = append(sd.Operators, o)
+		}
+		if err := setup.Save(t.Context(), setup.NewStores(c.db), sd, "test"); err != nil {
+			t.Error(err)
+		}
+	}
+	operators("me", "leaver")
+	remove = func() { operators("me") }
+	st, _, body := appUploadFile(c, "leaver", "text/plain", aDocument, "x")
+	if st != 404 || body["code"] != "not_found" {
+		t.Errorf("upload: %d %v", st, body)
+	}
+	if u, err := l.Unsent(t.Context(), "leaver"); err != nil || len(u) != 0 {
+		t.Errorf("records: %v %v", u, err)
+	}
+	if left, err := os.ReadDir(filepath.Join(files.Dir, "leaver")); err != nil || len(left) != 0 {
+		t.Errorf("files: %v %v", left, err)
+	}
+}
+
+func TestAppUploadPanicAudit(t *testing.T) {
+	t.Parallel()
+	var log *auditlog.Log
+	c, _, _ := appFilesServer(t, false, func(d *api.Deps, o *appfiles.Options) {
+		var err error
+		if log, err = auditlog.Open(t.Context(), d.DB, nil); err != nil {
+			t.Fatal(err)
+		}
+		d.Audit = log
+		o.Free = func(string) (uint64, error) { panic("test: the disk can't be asked") }
+	})
+	req, err := http.NewRequestWithContext(t.Context(), "POST", c.srv.URL+api.Prefix+"/app/me/files", strings.NewReader("x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("X-Wisp-File", appHeader(aDocument))
+	// The connection breaks or answers 500.
+	if res, err := http.DefaultClient.Do(req); err == nil {
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusInternalServerError {
+			t.Errorf("answered %d", res.StatusCode)
+		}
+	}
+	// The event is written as the handler unwinds, maybe after the answer.
+	for range 100 {
+		_, _, l := c.do("GET", "/audit", nil)
+		if items, _ := l["items"].([]any); len(items) > 0 {
+			e := items[0].(map[string]any)
+			if e["action"] != "api.upload-app-file" || e["outcome"] == "success" {
+				t.Errorf("audit: %v", e)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("no audit event")
 }
 
 // Every file route repeats the app area's scope: another operator, a removed

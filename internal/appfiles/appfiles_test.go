@@ -528,6 +528,60 @@ func TestTidy(t *testing.T) {
 	}
 }
 
+// A clock that was ahead and is set right doesn't leave files that neither
+// Tidy nor a later upload can delete. A small step back deletes nothing.
+func TestAheadOfTheClock(t *testing.T) {
+	t.Parallel()
+	const year = 365 * 24 * time.Hour
+	t.Run("small step", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		var first applog.File
+		for i := range UnsentFiles {
+			f := r.mustSave(t, document("a"), "text/plain", []byte("x"))
+			if i == 0 {
+				first = f
+			}
+		}
+		r.pass(-aheadBy)
+		if err := r.Tidy(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Admit(t.Context(), "alice", 1); !errors.Is(err, ErrTooMany) {
+			t.Errorf("made room: %v", err)
+		}
+		if rec, err := r.log.File(t.Context(), "alice", first.ID); err != nil || rec.Gone() {
+			t.Errorf("deleted: %+v %v", rec, err)
+		}
+	})
+	t.Run("room", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.pass(year)
+		for range UnsentFiles {
+			r.mustSave(t, document("a"), "text/plain", []byte("x"))
+		}
+		r.pass(-year)
+		r.mustSave(t, document("a"), "text/plain", []byte("x"))
+		if n := len(r.left(t)); n != UnsentFiles {
+			t.Errorf("%d folders", n)
+		}
+	})
+	t.Run("tidy", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.pass(year)
+		f := r.mustSave(t, document("a"), "text/plain", []byte("x"))
+		r.pass(-year)
+		if err := r.Tidy(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if rec, err := r.log.File(t.Context(), "alice", f.ID); err != nil || !rec.Gone() {
+			t.Errorf("not deleted: %+v %v", rec, err)
+		}
+	})
+}
+
 func TestOpen(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
