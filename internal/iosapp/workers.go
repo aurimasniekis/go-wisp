@@ -216,6 +216,37 @@ func endWorker(tx *applog.Tx, row int64, by string, ended time.Time) error {
 	return err
 }
 
+// endLostWorkers ends the open rows of workers that are over although no item
+// said so, as when a setup change came between a worker's end and its item. One
+// that ended only now is left for that item.
+func (f *follower) endLostWorkers(ctx context.Context, operator string) error {
+	if f.g.cfg.Workers == nil {
+		return nil
+	}
+	now := time.Now()
+	open, err := f.g.cfg.App.OpenWorkers(ctx, operator, applog.Stamp(now, ""))
+	if err != nil {
+		return err
+	}
+	for _, row := range open {
+		ended := now
+		info, err := f.g.cfg.Workers.Get(row.Ref)
+		switch {
+		case errors.Is(err, worker.ErrNotFound):
+		case err != nil || info.Ended == nil || now.Sub(*info.Ended) < f.g.cfg.LostWorkers:
+			continue
+		default:
+			ended = *info.Ended
+		}
+		if err := f.g.cfg.App.Write(ctx, operator, func(tx *applog.Tx) error {
+			return endWorker(tx, row.ID, applog.Stamp(now, ""), ended)
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // compareWorkers ends the rows of the workers of earlier runs: no worker
 // outlives the wisp that started it.
 func (f *follower) compareWorkers(ctx context.Context, operator string) error {

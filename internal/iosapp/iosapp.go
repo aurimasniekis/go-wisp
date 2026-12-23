@@ -62,8 +62,13 @@ type Config struct {
 	// get no transcript and answers are texts.
 	Voice *voice.Holder
 	// Workers are the brain's workers, asked at a start how those of the last
-	// run ended; nil without them.
+	// run ended, and now and then whether those of this run still go on; nil
+	// without them.
 	Workers Workers
+	// LostWorkers is how often the open rows of workers are compared with
+	// Workers, and how long one has to be over before its row is ended without
+	// an item; a minute when zero (tests set it).
+	LostWorkers time.Duration
 	// HearLimit and SpeakLimit bound all of a transcript and of making a
 	// spoken answer; 2 minutes when zero (tests set them).
 	HearLimit, SpeakLimit time.Duration
@@ -126,6 +131,9 @@ func New(cfg Config) *Gateway {
 	}
 	if cfg.Retry == 0 {
 		cfg.Retry = time.Minute
+	}
+	if cfg.LostWorkers == 0 {
+		cfg.LostWorkers = time.Minute
 	}
 	if cfg.Poll == 0 {
 		cfg.Poll = 2 * time.Second

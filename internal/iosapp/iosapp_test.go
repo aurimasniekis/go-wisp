@@ -230,6 +230,9 @@ type options struct {
 	// brain is the brain's engine; idleBrain when nil.
 	brain   brain.Engine
 	workers brain.Workers
+	// manager is the gateway's Workers, and lost its LostWorkers.
+	manager iosapp.Workers
+	lost    time.Duration
 	// homes, when set, is called before homes are written; its error is theirs.
 	homes func(tasks []front.Task) error
 	// idle and most are how long a group waits for its rows.
@@ -282,7 +285,8 @@ func run(t *testing.T, db *store.DB, m *model, o options) *wisp {
 	w.gw = iosapp.New(iosapp.Config{DB: db, App: app, Files: w.files, Flush: w.items.Flush, Retry: cmp.Or(o.retry, 20*time.Millisecond),
 		Poll: 10 * time.Millisecond, GroupIdle: o.idle, GroupMax: o.most,
 		Voice: o.speech, HearLimit: o.hear, SpeakLimit: o.speak,
-		LaterLimit: o.later, ConversationWait: o.convWait, SlowFollow: o.slow})
+		LaterLimit: o.later, ConversationWait: o.convWait, SlowFollow: o.slow,
+		Workers: o.manager, LostWorkers: o.lost})
 	docker := func() error {
 		if o.down != nil && o.down.Load() {
 			return fmt.Errorf("%w: Cannot connect to the Docker daemon", assistant.ErrDockerUnavailable)

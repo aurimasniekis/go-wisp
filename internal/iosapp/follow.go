@@ -122,6 +122,8 @@ type reading struct {
 	next   time.Time
 	// compared says that the sessions' rows were compared with the brain's.
 	compared bool
+	// swept is when the workers' rows were last compared with their manager.
+	swept time.Time
 }
 
 func newFollower(g *Gateway) *follower {
@@ -406,6 +408,15 @@ func (f *follower) read(ctx context.Context, d setup.Data, l applog.Following, r
 		}
 	}
 	r.compared = true
+	// After the items, so that a worker's end that was written is seen first.
+	if l.Inner != "" && time.Since(r.swept) >= f.g.cfg.LostWorkers {
+		if !r.swept.IsZero() {
+			if err := f.endLostWorkers(ctx, l.Operator); err != nil {
+				f.g.log.Warn("iosapp: workers that ended aren't closed in the app's log; trying again", "operator", l.Operator, "err", err)
+			}
+		}
+		r.swept = time.Now()
+	}
 	return false, nil
 }
 

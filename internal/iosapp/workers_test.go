@@ -2,11 +2,13 @@ package iosapp_test
 
 import (
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
+	"github.com/aurimasniekis/go-wisp/internal/worker"
 )
 
 // workerEvent is a brain.worker item of the job j1's worker w-1.
@@ -274,6 +276,35 @@ func TestWorkersOfARestoredSession(t *testing.T) {
 			}
 		})
 	}
+}
+
+// manager says of a worker when it ended, if it did.
+type manager struct{ ended atomic.Pointer[time.Time] }
+
+func (m *manager) Get(id string) (worker.Info, error) {
+	return worker.Info{ID: id, Ended: m.ended.Load()}, nil
+}
+
+// TestLostWorkers: the row of a worker whose end no item told is ended while
+// wisp runs, once the manager has had it over for a while.
+func TestLostWorkers(t *testing.T) {
+	t.Parallel()
+	db := seeded(t)
+	innerLog(t, db, time.Now().Add(-time.Minute))
+	stillThere(t, db, "j1")
+	m := &manager{}
+	w := run(t, db, &model{}, options{manager: m, lost: 100 * time.Millisecond})
+	insert(t, db, tasked(time.Now(), "telegram_chat", "tg-1", "Plant.", true), workerEvent(time.Now(), "started", nil))
+	w.workerIs(t, "running", func(r applog.InnerWorker) bool { return r.State == applog.WorkerRunning })
+	// One that only ends in an hour, as the manager's clock has it, is left
+	// for its item.
+	later := time.Now().Add(time.Hour)
+	m.ended.Store(&later)
+	time.Sleep(300 * time.Millisecond)
+	w.workerIs(t, "not over for long enough", func(r applog.InnerWorker) bool { return r.State == applog.WorkerRunning })
+	ended := time.Now().Add(-time.Second)
+	m.ended.Store(&ended)
+	w.workerIs(t, "stopped", func(r applog.InnerWorker) bool { return r.State == applog.WorkerStopped && r.EndedAt != "" })
 }
 
 // TestSetupChangeEndsWorkers: a setup change replaces the assistant, whose
