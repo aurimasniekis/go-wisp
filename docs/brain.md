@@ -521,14 +521,15 @@ Everything the brain does becomes an item in the same list as the Front's (see [
 | `brain.dropped` | Wakes that get no turn: their ids and why. Their session had ended; or its start failed, and the operator was told that the job stopped (their own messages) or more than 20 others waited (the oldest of those). A task it names isn't given again after a restart ([ios-app.md](ios-app.md#after-a-restart)). |
 | `brain.turn` | A turn starts: the envelope. The span of everything below. |
 | `brain.thinking` | The model's thinking. |
-| `brain.tool_call` | A tool call: name, input, output (its first 64 KB) or error, when it was asked for (`at`) and how long its result took (`duration_ms`). |
+| `brain.tool_call` | A tool call, written when its result comes: name, input, output (its first 64 KB) or error, when it was asked for (`at`) and how long its result took (`duration_ms`). A call that has no result when its turn ends is written then, as `unfinished`. |
 | `brain.turn_end` | The turn's result: duration, process start, steps, tokens, cost, and any error. |
 | `brain.turn_failed` | A turn, or its start, failed and has been seen to: `retry` says that the session is tried again at once. |
 | `brain.note` | A note handed to the Front, questions included. |
 | `brain.ask_end` | A question closed: `answered`, `expired` (with the default applied, if any) or `dropped`. |
 | `brain.hold` | A subscription, watch or timer was added, fired, cancelled or dropped. |
 | `brain.end` | The session ended: summary, outcome (`failed` when it says so), whether it ended by itself, turns, cost. |
-| `brain.restored` | A stored session came back after a restart: its state, and whether its last turn was cut or its workers stopped. |
+| `brain.paused` | The session rests, with nothing queued: `waits_for` lists what wakes it again, in this order: `worker`, `answer` (to its question), `timer`, `event` (its subscriptions and watches), `retry` (a start that failed). It is left out when only a message does. |
+| `brain.restored` | A stored session came back after a restart: its state, what it waits for (`waits_for`, as in `brain.paused`), and whether its last turn was cut or its workers stopped. |
 | `brain.problem` | Something failed: a turn error, a refused tool call, MCP servers that did not connect. |
 | `brain.remember` | The session called `remember`: the fact, evidence for the next dream ([Memory](memory.md)). |
 | `brain.advice` | The session called `stuck`: the problem, the advice or why there is none, the cost, the notes withdrawn. |
