@@ -271,7 +271,7 @@ func (o *dispatcher) speak(d delivery) (*spoken, error) {
 	}
 	done := make(chan *spoken, 1)
 	if svc := o.speechService(); svc != nil && svc.CanSpeak() && ctx.Err() == nil {
-		var sink trace.Sink = trace.Discard
+		sink := trace.Discard
 		if o.a != nil {
 			sink = o.sink()
 		}
