@@ -28,8 +28,9 @@ export function TwoFactorCard() {
   // Recovery codes are shown only here: without the card, say what to do.
   const showCodes = (c: string[], lost: string) => (gone.current ? notifyLost(lost) : setCodes(c))
 
-  const enroll = useMutation({ mutationFn: () => withStepUp(() => auth.enroll()), onSuccess: (e) => { setEnrollment(e); setCode('') } })
+  const enroll = useMutation({ gcTime: 1_000 /* the answer holds the TOTP secret */, mutationFn: () => withStepUp(() => auth.enroll()), onSuccess: (e) => { setEnrollment(e); setCode('') } })
   const confirm = useMutation({
+    gcTime: 1_000, // the answer holds the recovery codes
     mutationFn: (entered: { code: string }) => withStepUp(() => auth.confirm(entered.code)),
     onSettled: (_data, _error, entered) => { entered.code = '' },
     onSuccess: (c) => {
@@ -40,6 +41,7 @@ export function TwoFactorCard() {
     },
   })
   const regenerate = useMutation({
+    gcTime: 1_000, // the answer holds the recovery codes
     mutationFn: () => withStepUp(() => auth.newRecoveryCodes()),
     onSuccess: (c) => showCodes(c.recovery_codes, 'New recovery codes were made but not shown, and the old ones no longer work: make new recovery codes on your account page.'),
   })
