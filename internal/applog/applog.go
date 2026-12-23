@@ -1,0 +1,196 @@
+// Package applog is the iOS app's log (docs/ios-app.md, "The log"): per
+// operator one row per message or attachment, with ids and times that only
+// rise, and the events a phone resumes from after it was away.
+//
+// Whoever changes a row or a chat's read state writes the event in the same
+// transaction, so an event exists exactly when its change does.
+package applog
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"math"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/aurimasniekis/go-wisp/internal/store"
+)
+
+// QuickChat is the chat with the Front. Every operator has it.
+const QuickChat = 1
+
+// maxID is the highest id a row can have: the app keeps ids in 32 bits.
+const maxID = math.MaxInt32
+
+// Events are kept this long, and at most so many per operator. The newest
+// always stays.
+const (
+	eventsFor = 30 * 24 * time.Hour
+	eventsMax = 100_000
+)
+
+var (
+	// ErrCursorExpired says that events after the cursor were pruned.
+	ErrCursorExpired = errors.New("applog: the events after this cursor are gone")
+	// ErrCursorUnknown says that this database never gave the cursor to this
+	// operator: it is made up, another operator's, or from before a backup was
+	// restored.
+	ErrCursorUnknown = errors.New("applog: unknown cursor")
+	// ErrNoChat says that the operator has no such chat.
+	ErrNoChat = errors.New("applog: no such chat")
+	// ErrNoRow says that the operator has no such row, or no longer.
+	ErrNoRow = errors.New("applog: no such row")
+	// ErrFull says that the operator's ids are used up.
+	ErrFull = errors.New("applog: no ids left")
+)
+
+// Log is the log of all operators.
+type Log struct {
+	db *store.DB
+	// accept is a second handle on the same file whose commits are on disk
+	// when they return. Only what the app is told to forget goes through it. A
+	// transaction on one handle must never wait for one on the other.
+	accept *store.DB
+	now    func() time.Time
+
+	keep  time.Duration
+	most  int
+	batch int // events pruned in one transaction
+
+	mu   sync.Mutex
+	wake map[string]chan struct{}
+}
+
+// Options configures Open.
+type Options struct {
+	// Now replaces time.Now (tests).
+	Now func() time.Time
+}
+
+// Open opens the log in db, whose migrations have run. Close it before db.
+func Open(ctx context.Context, db *store.DB, o Options) (*Log, error) {
+	accept, err := store.Open(ctx, store.Options{Path: db.Path(), Durable: true})
+	if err != nil {
+		return nil, fmt.Errorf("applog: %w", err)
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	return &Log{db: db, accept: accept, now: o.Now, keep: eventsFor, most: eventsMax, batch: 1000,
+		wake: map[string]chan struct{}{}}, nil
+}
+
+// Close closes the log's own handle, not the database it was opened with.
+func (l *Log) Close() error { return l.accept.Close() }
+
+// Changed returns a channel that is closed at the operator's next change. Take
+// it before reading, so that no change falls in between.
+func (l *Log) Changed(operator string) <-chan struct{} {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	ch, ok := l.wake[operator]
+	if !ok {
+		ch = make(chan struct{})
+		l.wake[operator] = ch
+	}
+	return ch
+}
+
+func (l *Log) changed(operator string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if ch, ok := l.wake[operator]; ok {
+		close(ch)
+		delete(l.wake, operator)
+	}
+}
+
+// Ahead returns the operators whose newest row is more than a minute ahead of
+// the clock, with its time: the clock was wrong once, and new rows get that
+// time until the clock has caught up.
+func (l *Log) Ahead(ctx context.Context) (map[string]time.Time, error) {
+	rows, err := l.db.Read().QueryContext(ctx, `SELECT operator, last_at FROM app_operators WHERE last_at > ?`,
+		l.now().Add(time.Minute).UnixMilli())
+	if err != nil {
+		return nil, fmt.Errorf("applog: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]time.Time{}
+	for rows.Next() {
+		var operator string
+		var at int64
+		if err := rows.Scan(&operator, &at); err != nil {
+			return nil, fmt.Errorf("applog: %w", err)
+		}
+		out[operator] = fromMillis(at)
+	}
+	return out, rows.Err()
+}
+
+// Send is a message from the app, checked by the caller.
+type Send struct {
+	// ClientID is the number the app gave the send, see ParseClientID.
+	ClientID int64
+	Chat     int64
+	// Written is the time the Front gets.
+	Written time.Time
+	Text    string
+	Format  string
+	ReplyTo int64 // 0: none
+}
+
+// Accepted is the answer to a send, the same for every repeat of it.
+type Accepted struct {
+	ID       int64
+	Chat     int64
+	At       time.Time
+	ClientID int64
+}
+
+// Accept stores a send and returns its answer. It is on disk by then, so the
+// app may forget its copy. A client id that was accepted before stores
+// nothing, whatever else the send says, and gives the first answer again.
+func (l *Log) Accept(ctx context.Context, operator string, s Send) (a Accepted, repeat bool, err error) {
+	err = l.write(ctx, l.accept, "applog.accept", operator, func(t *Tx) error {
+		var at int64
+		a, repeat = Accepted{ClientID: s.ClientID}, false
+		err := t.tx.QueryRowContext(ctx, `SELECT id, chat, at FROM app_sends WHERE operator = ? AND client_id = ?`,
+			operator, s.ClientID).Scan(&a.ID, &a.Chat, &at)
+		if err == nil {
+			a.At, repeat = fromMillis(at), true
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		rows, err := t.Insert(Row{Chat: s.Chat, From: FromOperator, ClientID: sql.NullInt64{Int64: s.ClientID, Valid: true},
+			ReplyTo: s.ReplyTo, Text: s.Text, Format: s.Format, State: StateQueued, Written: s.Written})
+		if err != nil {
+			return err
+		}
+		a.ID, a.Chat, a.At = rows[0].ID, rows[0].Chat, rows[0].At
+		_, err = t.tx.ExecContext(ctx, `INSERT INTO app_sends (operator, client_id, id, chat, at) VALUES (?, ?, ?, ?, ?)`,
+			operator, s.ClientID, a.ID, a.Chat, a.At.UnixMilli())
+		return err
+	})
+	if err != nil {
+		return Accepted{}, false, err
+	}
+	return a, repeat, nil
+}
+
+// ParseClientID reads a client id: a signed 64-bit integer in decimal, written
+// the one way that has no plus sign and no leading zeros.
+func ParseClientID(s string) (int64, bool) {
+	n, err := strconv.ParseInt(s, 10, 64)
+	return n, err == nil && strconv.FormatInt(n, 10) == s
+}
+
+func millis(t time.Time) sql.NullInt64 {
+	return sql.NullInt64{Int64: t.UnixMilli(), Valid: !t.IsZero()}
+}
+
+func fromMillis(ms int64) time.Time { return time.UnixMilli(ms).UTC() }
