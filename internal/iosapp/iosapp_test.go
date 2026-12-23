@@ -218,7 +218,7 @@ func run(t *testing.T, db *store.DB, m *model, o options) *wisp {
 	}
 	w := &wisp{app: app, items: trace.NewDBSink(db, nil), tg: &telegram{}}
 	w.gw = iosapp.New(iosapp.Config{DB: db, App: app, Flush: w.items.Flush, Retry: 20 * time.Millisecond, Poll: 10 * time.Millisecond})
-	w.lm = live.New(live.Config{DB: db, Items: w.gw.Items(writes{w.items, o.at, &w.refuse}), Flush: w.items.Flush,
+	w.lm = live.New(live.Config{DB: db, Items: w.gw.Items(writes{w.items, o.at, &w.refuse}), Flush: w.items.Flush, Unwritten: w.items.Unwritten,
 		Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {
 			o.FrontStart = func(ctx context.Context, _, _ string) (front.Session, error) { return m, ctx.Err() }
 			o.StartBrain = func(context.Context, setup.Data, assistant.Lookup) (brain.Engine, func() error, error) {

@@ -391,3 +391,138 @@ func TestOldButAnswered(t *testing.T) {
 		})
 	}
 }
+
+// TestItemNotWritten: the item that says a follow-up had its turn, or was
+// dropped, can't be written at first. Until it is, the task isn't given again,
+// and after a restart it isn't either.
+func TestItemNotWritten(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		typ   string
+		down  bool // no job starts
+		turns int
+	}{
+		{"brain.turn", false, 1},
+		{"brain.dropped", true, 0},
+	} {
+		t.Run(tc.typ, func(t *testing.T) {
+			t.Parallel()
+			db := seeded(t)
+			say := func(id, text string) string {
+				thread := ""
+				if strings.Contains(text, "delete") {
+					thread = ` thread="t1"`
+				}
+				return fmt.Sprintf(`<reply to="ios_client" re=%[1]q>On it.</reply><task re=%[1]q%[2]s>Task: %[3]s.</task>`, id, thread, text)
+			}
+			b := &tellingBrain{}
+			w := run(t, db, &model{say: say}, options{brain: b})
+			ended := func(turns int) {
+				t.Helper()
+				waitFor(t, "end of the job", func() bool {
+					s := w.sessions()
+					return len(s) == 1 && s[0].State == brain.StateDone && s[0].Turns == turns
+				})
+			}
+			w.send(t, 1, "first", 0)
+			w.settled(t)
+			ended(1)
+			w.items.Flush()
+			if _, err := db.Write().ExecContext(t.Context(), fmt.Sprintf(
+				"CREATE TRIGGER refuse BEFORE INSERT ON items WHEN NEW.type = '%s' BEGIN SELECT RAISE(ABORT, 'no'); END", tc.typ)); err != nil {
+				t.Fatal(err)
+			}
+			b.down.Store(tc.down)
+			w.send(t, 2, "delete it", 0)
+			w.settled(t)
+			if !tc.down {
+				ended(2)
+			}
+			waitFor(t, "failed write", func() bool { w.items.Flush(); return w.items.Unwritten() })
+			var ref string
+			if err := db.Read().QueryRowContext(t.Context(), "SELECT ref FROM app_messages WHERE text = 'delete it'").Scan(&ref); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.lm.GiveTask(t.Context(), "me", front.Task{Re: ref, Thread: w.sessions()[0].Thread, Text: "Task: delete it."}); err == nil {
+				t.Error("GiveTask decided without the item")
+			}
+			if _, err := db.Write().ExecContext(t.Context(), "DROP TRIGGER refuse"); err != nil {
+				t.Fatal(err)
+			}
+			w.stop(t)
+			if got := b.turns("Task: delete it"); got != tc.turns {
+				t.Fatalf("%d turns before the restart, want %d", got, tc.turns)
+			}
+
+			b = &tellingBrain{}
+			w = run(t, db, &model{say: echo}, options{brain: b})
+			w.send(t, 3, "hello", 0)
+			w.settled(t) // the tasks of before are looked at first
+			time.Sleep(200 * time.Millisecond)
+			if got := b.turns("Task: delete it"); got != 0 {
+				t.Errorf("%d turns after the restart", got)
+			}
+		})
+	}
+}
+
+// TestAnsweredWithShortKeep: wisp is killed with the answer written, and starts
+// again when conversations.keep is over but the message is still there: the
+// answer comes without a second turn, also when only its row is left. The task
+// is too old to be given.
+func TestAnsweredWithShortKeep(t *testing.T) {
+	t.Parallel()
+	for _, step := range []string{"answer written", "after delivery 1"} {
+		t.Run(step, func(t *testing.T) {
+			t.Parallel()
+			db := seeded(t)
+			d, err := setup.Load(t.Context(), db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.Conversations.Keep = time.Hour
+			if err := setup.Save(t.Context(), setup.NewStores(db), d, "test"); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "killed.db")
+			var once sync.Once
+			w := run(t, db, &model{say: func(id, _ string) string {
+				return fmt.Sprintf(`<reply to="ios_client" re=%[1]q>One.</reply><task re=%[1]q>Look it up.</task>`, id)
+			}}, options{at: func(s string) {
+				if s == step {
+					once.Do(func() {
+						if err := db.Snapshot(context.Background(), path); err != nil {
+							t.Error(err)
+						}
+					})
+				}
+			}})
+			w.send(t, 1, "hello", 0)
+			w.settled(t)
+			w.stop(t)
+
+			db = openDB(t, path)
+			q, args := "DELETE FROM items", []any(nil)
+			if step == "answer written" {
+				// Ids begin with their time, in ten characters.
+				q, args = "UPDATE items SET id = ? || substr(id, 11)", []any{trace.NewID(time.Now().Add(-2 * time.Hour))[:10]}
+			}
+			if _, err := db.Write().ExecContext(t.Context(), q, args...); err != nil {
+				t.Fatal(err)
+			}
+			m := &model{say: echo}
+			w = run(t, db, m, options{now: func() time.Time { return time.Now().Add(2 * time.Hour) }})
+			w.settled(t)
+			if n := m.turns.Load(); n != 0 {
+				t.Errorf("%d more turns", n)
+			}
+			if got := w.told(t); !slices.Equal(got, []string{"One."}) || w.rows(t)[0].State != applog.StateDone {
+				t.Errorf("told %q, the message is %s", got, w.rows(t)[0].State)
+			}
+			// Later the job may have been saved before the kill.
+			if n := w.jobs(); n != 0 && step == "answer written" {
+				t.Errorf("%d jobs", n)
+			}
+		})
+	}
+}

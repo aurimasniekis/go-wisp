@@ -11,7 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aurimasniekis/go-x/ulid"
@@ -138,6 +140,33 @@ type DBSink struct {
 	// mu keeps Close from closing ch under an Emit.
 	mu     sync.RWMutex
 	closed bool
+	// kept are the items to write again, only run touches them; unwritten says
+	// that there are any.
+	kept      []keptItem
+	unwritten atomic.Bool
+}
+
+// keptItem is an item whose write failed, as insertItem's values.
+type keptItem struct {
+	id, typ string
+	args    []any
+}
+
+const (
+	// maxKept bounds the items to write again; the oldest are lost first.
+	maxKept = 256
+	// retryEvery is how long an idle sink waits before it tries them again.
+	retryEvery = 5 * time.Second
+)
+
+// decides says whether a restart goes by items of this type to tell what the
+// brain already has (live.Manager.GiveTask): one lost would run a job twice.
+func decides(typ string) bool {
+	switch typ {
+	case "brain.wake", "brain.turn", "brain.dropped", "brain.unrouted":
+		return true
+	}
+	return false
 }
 
 // NewDBSink starts a sink writing to db. Close flushes it.
@@ -218,7 +247,12 @@ func insertAll(ctx context.Context, db *store.DB, items []Item) error {
 	})
 }
 
-// Flush waits until the items emitted before it are written.
+// Unwritten says whether items that tell what the brain already has still wait
+// for another try, after a write that failed.
+func (s *DBSink) Unwritten() bool { return s.unwritten.Load() }
+
+// Flush waits until the items emitted before it are written, or their write
+// has failed.
 func (s *DBSink) Flush() {
 	written := make(chan struct{})
 	s.mu.RLock()
@@ -240,7 +274,8 @@ type queued struct {
 	written chan struct{}
 }
 
-// Close writes the queued items and stops the sink.
+// Close writes the queued items, tries once more those whose write failed, and
+// stops the sink.
 func (s *DBSink) Close() {
 	s.mu.Lock()
 	s.closed = true
@@ -251,23 +286,82 @@ func (s *DBSink) Close() {
 
 func (s *DBSink) run() {
 	defer close(s.done)
-	for q := range s.ch {
-		if q.written != nil {
-			close(q.written)
-			continue
+	for {
+		var idle <-chan time.Time
+		if len(s.kept) > 0 {
+			idle = time.After(retryEvery)
 		}
-		if b := q.batch; b != nil {
-			if b.err = insertAll(context.Background(), s.db, b.items); b.err != nil {
-				s.log.Error("trace.write: a batch", "items", len(b.items), "err", b.err)
+		select {
+		case q, ok := <-s.ch:
+			if !ok {
+				s.writeKept()
+				for _, k := range s.kept {
+					s.log.Error("trace.write: lost", "id", k.id, "type", k.typ)
+				}
+				return
 			}
-			close(b.tried)
-			continue
-		}
-		it := q.item
-		if err := Insert(context.Background(), s.db, it); err != nil {
-			s.log.Error("trace.write", "id", it.ID, "type", it.Type, "err", err)
+			// A try can last as long as the database is locked, so while there
+			// is something else to write the kept ones wait for its success.
+			if s.write(q) {
+				s.writeKept()
+			}
+		case <-idle:
+			s.writeKept()
 		}
 	}
+}
+
+// write does what q asks for, and says whether it wrote something.
+func (s *DBSink) write(q queued) bool {
+	if q.written != nil {
+		close(q.written)
+		return false
+	}
+	if b := q.batch; b != nil {
+		err := insertAll(context.Background(), s.db, b.items)
+		if b.err = err; err != nil {
+			s.log.Error("trace.write: a batch", "items", len(b.items), "err", err)
+		}
+		close(b.tried)
+		return err == nil
+	}
+	it := q.item
+	args, err := it.values()
+	if err == nil {
+		if _, err = s.db.Write().ExecContext(context.Background(), insertItem, args...); err != nil && decides(it.Type) {
+			s.keep(keptItem{it.ID, it.Type, args})
+		}
+	}
+	if err != nil {
+		s.log.Error("trace.write", "id", it.ID, "type", it.Type, "err", err)
+	}
+	return err == nil
+}
+
+// keep keeps an item for another try.
+func (s *DBSink) keep(k keptItem) {
+	if len(s.kept) == maxKept {
+		s.log.Error("trace.write: lost, too many wait", "id", s.kept[0].id, "type", s.kept[0].typ)
+		s.kept = slices.Delete(s.kept, 0, 1)
+	}
+	s.kept = append(s.kept, k)
+	s.unwritten.Store(true)
+}
+
+// writeKept tries the kept items again, up to the first that fails: that one
+// goes last, so that it can't stand in the way of the others.
+func (s *DBSink) writeKept() {
+	for len(s.kept) > 0 {
+		k := s.kept[0]
+		s.kept = slices.Delete(s.kept, 0, 1)
+		// The try before may have been stored though it failed.
+		if _, err := s.db.Write().ExecContext(context.Background(), insertItem+" ON CONFLICT (id) DO NOTHING", k.args...); err != nil {
+			s.log.Warn("trace.write: again", "id", k.id, "type", k.typ, "err", err)
+			s.kept = append(s.kept, k)
+			return
+		}
+	}
+	s.unwritten.Store(false)
 }
 
 const insertItem = `INSERT INTO items (id, ts, trace, span, parent, caused_by, actor, type, source, thread, conversation, data)

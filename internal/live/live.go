@@ -56,8 +56,11 @@ type Config struct {
 	Items trace.Sink
 	// Flush, when set, waits until the items emitted so far are written to
 	// DB: what the Front has answered is read from there.
-	Flush  func()
-	Lookup assistant.Lookup
+	Flush func()
+	// Unwritten, when set, says that items which tell what the brain already
+	// has couldn't be written yet (trace.DBSink): GiveTask waits for them.
+	Unwritten func() bool
+	Lookup    assistant.Lookup
 	// SecretCheck goes to the assistants with Lookup.
 	SecretCheck assistant.SecretCheck
 	// Start replaces assistant.Start (tests).
