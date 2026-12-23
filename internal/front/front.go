@@ -329,9 +329,9 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 	if len(in.Msgs)+len(in.Notes) == 0 {
 		return Output{}, nil
 	}
-	// One limit for all the tries from here: see messageLimit. The starts
-	// need not take mctx: the one after a first try has at least startLimit
-	// of it left.
+	// One limit for all the tries from here: see messageLimit. The starts run
+	// under ctx, each with its own startLimit. Ending a hung process is not
+	// counted in messageLimit either: it can add about 30 seconds to it.
 	mctx, cancel := context.WithTimeoutCause(ctx, messageLimit, errOutOfTime)
 	defer cancel()
 	if err := f.ensureSession(ctx); err != nil {

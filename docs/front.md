@@ -79,7 +79,8 @@ into the next one. Each turn runs these steps:
        advice. A first try has its own limits in full. What follows gets only the time that is left: at least 4
        of the 10 minutes when the session was already running, at least 2 when it was not. A turn still running
        when they are up is cut as above; advice still running is given up, and what is unanswered gets the
-       fallback for refused answers.
+       fallback for refused answers. Ending a hung process is not counted in the 10 minutes: it can add about
+       30 seconds more.
      - The 10 minutes start with the turn. A message that waits behind another turn is not counted until its
        own turn starts.
      - A first turn that is cut counts as a failed session and is sent once more to a fresh one. A start, a format
