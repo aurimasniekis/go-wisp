@@ -674,7 +674,8 @@ The brain's sessions stay headless; only workers are interactive.
       they were asked or by a task without words of theirs. So the first words written after they were asked it allow
       nothing, also when there were several such questions, when the Front passes one on only after it was closed, or
       when wisp restarted in between. If a question about a request was open, the session asks it once more, and the
-      words after that count.
+      words after that count. A reply to the open question is not such words: it says what it answers, so it counts at
+      once, and the next words without a reply may still be the late answer: they take back a yes not yet used.
     - **A reply answers only what it replies to.** A message sent as a reply (Telegram's reply) answers a question
       only when the message replied to carried that question and it is still the open one. A reply to anything else (an
       older question, another job's, a message of the assistant's that was no note, their own message, one wisp no
@@ -693,6 +694,10 @@ The brain's sessions stay headless; only workers are interactive.
       is marked as a reply to something else, and it still answers nothing. It is the same message when it has the same
       id from the gateway, replies to the same, and has the same words and time. Another message with equal words is a
       reply like any other.
+    - Words can also arrive out of order. Once a reply that doesn't answer the open question has reached the job, words
+      written no later than it answer no question about a request: that reply may be their "no" to them. The question
+      stays open, and words written after the reply answer it. `decide_permission` tells the session, so that it can ask
+      them to answer again. A restart forgets this: it ends the workers and their requests with them.
     - Nothing is allowed while a newer message of the operator waits for the session: it may take the yes back. The
       session reads it first, then decides.
     - A yes counts only while the process that got it runs. Claude Code can fail to write its transcript and still

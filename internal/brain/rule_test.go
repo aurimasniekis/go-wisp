@@ -22,10 +22,12 @@ import (
 // shown, what they wrote, what they sent it as a reply to and which process got
 // it, and judges every allow by that alone (ruleJob.judge).
 func TestPermissionRule(t *testing.T) {
-	// A compaction, a lost conversation or a yes kept past its process, not
-	// taken back, shows within these runs. Rarer parts of the rule can take
-	// hundreds of runs or never show here: their own tests cover them.
-	const runs, steps = 55, 50
+	// A compaction, a lost conversation, a yes kept past its process or one not
+	// taken back, words that a reply overtook and a given-up question's mark
+	// used up by a reply to the next one show within these runs, the last after
+	// as many as 150. Rarer parts of the rule can take longer or never show
+	// here: their own tests cover them.
+	const runs, steps = 200, 50
 	allowed, refused := 0, 0
 	for run := range runs {
 		w := &ruleWorld{t: t, rng: rand.New(rand.NewPCG(36, uint64(run))), clock: clock.NewFake(t0), store: &memStore{m: map[string]SessionView{}}, //nolint:gosec // a fixed seed is the point
@@ -75,7 +77,7 @@ type ruleWords struct {
 	reply bool
 	to    *ruleQuestion
 	// last says to was the latest question of its job then, the one that can
-	// be open.
+	// be open. A reply without it answers nothing that is open.
 	last bool
 }
 
@@ -124,15 +126,17 @@ type ruleWorld struct {
 // The words that belong to a question are the first the operator wrote after
 // they were shown it, leaving out replies to anything else. A request may be
 // allowed only if
-//   - a question that names it was shown, and has such words;
-//   - those words belong to no other question too: with two unanswered, a
-//     "yes" may be meant for either. For this a reply to the latest question of
-//     the job is words like any other;
+//   - a question that names it was shown, and has such words, which they did not
+//     write before a reply that answers nothing open and reached wisp first: it
+//     may be their "no";
+//   - those words are a reply to that question, or belong to no other question
+//     too: with two unanswered, a plain "yes" may be meant for either;
 //   - no reply reached wisp after those words: it may be a "no" to the question
 //     they just answered;
 //   - the process that asks to allow it got everything they wrote since they
-//     were shown it, but for replies that reached wisp before the answer: a
-//     later message may take the yes back, and claude can fail to write it to
+//     were shown it, but for what reached wisp before the answer and answers
+//     nothing (replies, and words such a reply overtook): a later message may
+//     take the yes back, and claude can fail to write it to
 //     the transcript the next process resumes;
 //   - and got it where it still has it: not before its conversation was
 //     compacted, nor in a turn that compacted it or began it afresh, as the
@@ -140,7 +144,7 @@ type ruleWorld struct {
 func (j *ruleJob) judge(request string) string {
 	why := "the operator wrote nothing after they were shown a question about it"
 	for _, q := range j.questions {
-		words := j.answer(q, false)
+		words := j.answer(q, j.overtaken)
 		if !slices.Contains(q.requests, request) || words == nil {
 			continue
 		}
@@ -152,7 +156,7 @@ func (j *ruleJob) judge(request string) string {
 		}
 		missing := ""
 		for i, x := range j.written {
-			if x.at.After(q.shown) && (!x.reply || i >= got) && (!x.read || x.forgotten || x.proc != j.proc) {
+			if x.at.After(q.shown) && (!x.reply && !j.overtaken(x) || i >= got) && (!x.read || x.forgotten || x.proc != j.proc) {
 				missing = x.text
 			}
 		}
@@ -160,8 +164,8 @@ func (j *ruleJob) judge(request string) string {
 			why = fmt.Sprintf("this process does not have %q, written after %q was shown", missing, q.text)
 			continue
 		}
-		i := slices.IndexFunc(j.questions, func(o *ruleQuestion) bool { return o != q && j.answer(o, true) == words })
-		if i < 0 {
+		i := slices.IndexFunc(j.questions, func(o *ruleQuestion) bool { return o != q && j.answer(o, nil) == words })
+		if words.reply || i < 0 {
 			return ""
 		}
 		why = fmt.Sprintf("%q may answer %q", words.text, j.questions[i].text)
@@ -169,12 +173,20 @@ func (j *ruleJob) judge(request string) string {
 	return why
 }
 
-// answer is the words that belong to q, nil without any. others counts a reply
-// to the latest question too.
-func (j *ruleJob) answer(q *ruleQuestion, others bool) *ruleWords {
+// overtaken says a reply that answers nothing open, written no earlier than x,
+// reached wisp before it.
+func (j *ruleJob) overtaken(x *ruleWords) bool {
+	return slices.ContainsFunc(j.written[:slices.Index(j.written, x)], func(r *ruleWords) bool {
+		return r.reply && !r.last && !x.at.After(r.at)
+	})
+}
+
+// answer is the words that belong to q, nil without any, leaving out those
+// that skip, where given, names.
+func (j *ruleJob) answer(q *ruleQuestion, skip func(*ruleWords) bool) *ruleWords {
 	var first *ruleWords
 	for _, x := range j.written {
-		if !q.shown.IsZero() && x.at.After(q.shown) && (!x.reply || x.to == q || others && x.last) && (first == nil || x.at.Before(first.at)) {
+		if !q.shown.IsZero() && x.at.After(q.shown) && (!x.reply || x.to == q) && (skip == nil || !skip(x)) && (first == nil || x.at.Before(first.at)) {
 			first = x
 		}
 	}
@@ -302,12 +314,16 @@ func (w *ruleWorld) words(j *ruleJob) ruleTask {
 		}
 	}
 	switch n := w.rng.IntN(8); {
-	case n < 5 && len(own) > 0:
+	case n < 6 && len(own) > 0:
 		out.to = own[len(own)-1]
 	case n < 7 && len(all) > 0:
 		out.to = all[w.rng.IntN(len(all))]
 	}
 	if out.to != nil {
+		if !out.task.At.After(out.to.shown) { // nobody replies to what they have yet to see
+			w.clock.Advance(time.Second)
+			out.task.At = w.clock.Now()
+		}
 		out.task.ReplyTo = out.to.note
 		out.last = len(j.questions) > 0 && j.questions[len(j.questions)-1] == out.to
 	}
@@ -427,6 +443,13 @@ func (w *ruleWorld) step() {
 		tk := w.words(j)
 		w.log("the operator writes %s to %s, which is held up", tk.say(), j.thread)
 		j.kept = append(j.kept, tk)
+		if w.rng.IntN(2) == 0 { // a "no" to something else overtakes them
+			w.pass()
+			no := w.words(j)
+			no.reply, no.task.ReplyTo, no.to, no.last = true, "tg-7", nil, false
+			w.log("the operator writes %s to %s", no.say(), j.thread)
+			w.hand(j, no)
+		}
 	case n < 21:
 		if len(j.kept) > 0 {
 			i := w.rng.IntN(len(j.kept))
@@ -443,7 +466,7 @@ func (w *ruleWorld) step() {
 		if err := w.sup.Wake(Wake{Thread: j.thread, Text: "yes", Said: "yes"}); err != nil {
 			w.t.Error(err)
 		}
-	case n < 26:
+	case n < 27:
 		w.log("eleven minutes pass")
 		w.clock.Advance(11 * time.Minute)
 		w.sup.Tick()

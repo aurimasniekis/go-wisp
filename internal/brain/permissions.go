@@ -66,6 +66,10 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 	// Words sent as a reply answer what they reply to: no other question, and
 	// no request.
 	if w.Said != "" && w.ReplyTo != "" && (q == nil || w.ReplyTo != q.Note) {
+		// They may have written words before it that are still on their way.
+		if w.At.After(ss.repliedElsewhere) {
+			ss.repliedElsewhere = w.At
+		}
 		// They may still say no, to the question just answered too: no yes
 		// stands.
 		for k, p := range ss.perms {
@@ -88,6 +92,11 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 		}
 	}
 	answers := w.Said != "" && (q == nil || !shown.IsZero() && w.At.After(shown))
+	// Words written before a reply to something else, which reached the job
+	// first, answer no permission question: that reply may be their "no".
+	if q != nil && len(q.Permissions) > 0 && !w.At.After(ss.repliedElsewhere) {
+		answers = false
+	}
 	if q != nil {
 		if len(q.Permissions) > 0 && !answers {
 			return // it stays open
@@ -109,6 +118,14 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 		return
 	}
 	switch {
+	// A reply that answers here is one to the open question. It says what it
+	// answers, so it counts at once, and a question given up before still
+	// waits for its answer.
+	case q != nil && (w.ReplyTo != "" || ss.givenUp.IsZero()):
+		for k := range ss.perms {
+			named := slices.Contains(q.Permissions, k)
+			ss.perms[k] = permission{asked: named, answered: named}
+		}
 	case !ss.givenUp.IsZero():
 		// They may answer the question that was given up, whatever was asked
 		// since. Words from before it was shown don't: its answer may still
@@ -120,11 +137,6 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 		}
 		for k, p := range ss.perms {
 			ss.perms[k] = permission{late: p.asked}
-		}
-	case q != nil:
-		for k := range ss.perms {
-			named := slices.Contains(q.Permissions, k)
-			ss.perms[k] = permission{asked: named, answered: named}
 		}
 	}
 }
@@ -252,7 +264,11 @@ func (ss *session) notAnswered(name string) string {
 	case p.answered:
 		return ""
 	case q != nil && slices.Contains(q.Permissions, name):
-		return "you asked, and they have not answered yet. Only their own words count, written after your question. It is still open, so don't ask again: end your turn, their answer wakes you"
+		early := ""
+		if !q.Shown.IsZero() && ss.repliedElsewhere.After(q.Shown) {
+			early = " Words they wrote before their latest reply to something else don't count either: if such words just came, tell them so with note, so that they answer again."
+		}
+		return "you asked, and they have not answered yet. Only their own words count, written after your question." + early + " It is still open, so don't ask again: end your turn, their answer wakes you"
 	case p.replied && q != nil:
 		return fmt.Sprintf("%s. Your open question is not about this request: end your turn, and once that question is closed, ask about this one (%s)", repliedYes, howToAsk(name))
 	case p.replied:

@@ -164,7 +164,13 @@ type session struct {
 	// answer is the wake that answered the last question: the same message may
 	// be heard twice (answeredWith). Not stored: a restart drops every
 	// permission it could take back.
-	answer                          Wake
+	answer Wake
+	// repliedElsewhere is when the operator wrote their latest reply to
+	// something else than the open question: words written before it answer no
+	// permission question. Not stored: a restart ends the workers and with them
+	// their requests, and a question about a new one is shown later than such
+	// words were written.
+	repliedElsewhere                time.Time
 	claudeID, model                 string
 	conv                            Conversation
 	queue                           []Wake
