@@ -658,3 +658,39 @@ func TestNoAllowWhileTheirWordsWait(t *testing.T) {
 		t.Fatalf("allow = %q, decided = %v", allow, fw.decided)
 	}
 }
+
+// TestQuestionBackAskedAgain: the operator answers a question with a question
+// of their own. The session asks again, naming the same request, and their
+// next yes allows it the first time. Explained in a note instead, the turn
+// ends with no question open, and that yes no longer counts.
+func TestQuestionBackAskedAgain(t *testing.T) {
+	for _, again := range []bool{true, false} {
+		t.Run(map[bool]string{true: "asked again", false: "explained in a note"}[again], func(t *testing.T) {
+			var allow string
+			r, fw := deployRig(t, Config{}, func(text string, call callFunc) {
+				switch {
+				case strings.Contains(text, ">ok, yes<"):
+					allow = allowPerm(call, "p1")
+				case strings.Contains(text, ">what does it do?<"):
+					if again {
+						askAbout(call, "It runs make deploy on the site. Go ahead?", "p1")
+					} else {
+						call("brain", "note", map[string]any{"kind": "tell", "text": "It runs make deploy on the site."})
+					}
+				case strings.Contains(text, "request p1"):
+					askAbout(call, "It wants to deploy. Go ahead?", "p1")
+				}
+			})
+			fw.ask("w-1", perm(r, "p1"))
+			r.quiet(t)
+			r.answer(t, "what does it do?")
+			r.answer(t, "ok, yes")
+			if again && allow != allowedOnce {
+				t.Fatalf("allow = %q, decided = %v", allow, fw.decided)
+			}
+			if !again && allow == allowedOnce {
+				t.Fatal("the yes allowed it, though the session had explained in a note")
+			}
+		})
+	}
+}
