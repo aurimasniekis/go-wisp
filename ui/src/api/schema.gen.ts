@@ -1469,6 +1469,7 @@ export interface components {
             data?: {
                 [key: string]: unknown;
             };
+            heard?: boolean;
             id: string;
             note?: string;
             origin: string;
