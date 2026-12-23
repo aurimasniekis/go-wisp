@@ -19,7 +19,8 @@ setup, the Front, the brain and the hub, with deliveries routed to the gateways 
 - What is said while a setup change replaces the assistant waits for the new one, and a web chat message is taken
   meanwhile. A stop ends the wait: a Telegram message is then left to be taken in
   ([Over a restart](#over-a-restart)). An operator without an assistant gets the error at once.
-- A setup change rebuilds the live assistants when they are idle (no call in progress), like the playground's.
+- A setup change rebuilds the live assistants when they are idle (no call in progress), like the playground's. It
+  lets the turns under way end first, and the other operators are served meanwhile.
   A reply to a message that was being answered is still delivered, unless the change removed the operator.
 - A call puts the rebuild off. Until it is done, for an operator whose Telegram account was changed, a call that
   is already going on is finished, everything else meant for Telegram goes to the web chat, and no new call is
