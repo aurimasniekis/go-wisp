@@ -665,8 +665,9 @@ func TestVoiceNoteIn(t *testing.T) {
 func (f *fixture) connect(t *testing.T) *fakeMedia {
 	t.Helper()
 	ctx := t.Context()
+	before := len(f.client.snapshot().accepted)
 	f.g.Handle(ctx, callUpdate(testCall, samUser, false, map[string]any{"@type": "callStatePending"}))
-	if a := f.client.snapshot().accepted; len(a) != 1 {
+	if a := f.client.snapshot().accepted; len(a) != before+1 {
 		t.Fatalf("accepted %v", a)
 	}
 	f.g.Handle(ctx, callUpdate(testCall, samUser, false, ready))
@@ -767,6 +768,35 @@ func TestCloseDuringCall(t *testing.T) {
 	eventually(t, "live", func() bool { return len(f.a.lives()) == 1 })
 	f.g.Close()
 	eventually(t, "not live", func() bool { l := f.a.lives(); return len(l) == 2 && !l[1] })
+}
+
+// The end of a call that a replaced gateway still has queued leaves a newer
+// call's live state alone.
+func TestLateEndOfAnOlderCall(t *testing.T) {
+	rec := speechtest.NewRecognizer("tgtest", speechtest.Session{}, speechtest.Session{})
+	vs := voiceFor(t, both(), &speechtest.Synthesizer{Rate: 16000}, rec)
+	f := newGateway(t, vs)
+	f.connect(t)
+	eventually(t, "live", func() bool { return len(f.a.lives()) == 1 })
+	old, block := f.g, make(chan struct{})
+	old.inbox("me", func() { <-block })
+	old.Handle(t.Context(), callUpdate(testCall, samUser, false, map[string]any{"@type": "callStateDiscarded"}))
+
+	f.g = NewGateway(GatewayConfig{Client: f.client, Calls: f.calls, Assistants: f.a, Voice: vs, claims: old.cfg.claims})
+	t.Cleanup(f.g.Close)
+	f.a.mu.Lock()
+	f.a.g = f.g
+	f.a.mu.Unlock()
+	f.resolve(t)
+	f.connect(t)
+	eventually(t, "the new call", func() bool { return len(f.a.lives()) == 2 })
+	close(block)
+	done := make(chan struct{})
+	old.inbox("me", func() { close(done) })
+	<-done
+	if l := f.a.lives(); !slices.Equal(l, []bool{true, true}) {
+		t.Errorf("live %v: the newer call goes on", l)
+	}
 }
 
 func TestCallGreeting(t *testing.T) {

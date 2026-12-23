@@ -49,6 +49,8 @@ type claims struct {
 	// missed are the senders of messages let go before their account was
 	// found.
 	missed map[int64]bool
+	// calls is each operator's newest live call, of whichever gateway.
+	calls map[string]*call
 	// by is the gateway in use, and look reads what is waiting for it.
 	by   *Gateway
 	look func()
@@ -131,6 +133,29 @@ func (c *claims) forget() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.missed = nil
+}
+
+// callOn remembers x as the operator's newest live call.
+func (c *claims) callOn(operator string, x *call) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.calls == nil {
+		c.calls = map[string]*call{}
+	}
+	c.calls[operator] = x
+}
+
+// callOff says whether x's end is the end of the operator's call: not when a
+// newer call has gone live meanwhile, as at a gateway that replaced x's, whose
+// inbox is behind.
+func (c *claims) callOff(operator string, x *call) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if latest := c.calls[operator]; latest != nil && latest != x {
+		return false
+	}
+	delete(c.calls, operator)
+	return true
 }
 
 // watch makes g the gateway in use.

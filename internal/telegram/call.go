@@ -388,7 +388,13 @@ func (c *call) setLive(active bool) {
 	}
 	c.live = active
 	c.mu.Unlock()
+	if active {
+		c.g.cfg.claims.callOn(c.op.ID, c)
+	}
 	c.g.inbox(c.op.ID, func() {
+		if !active && !c.g.cfg.claims.callOff(c.op.ID, c) {
+			return
+		}
 		if _, err := c.g.cfg.Assistants.SetLive(context.Background(), c.op.ID, SourceCall, active); err != nil {
 			c.g.problem(c.op.ID, SourceCall, "the call's live state", err)
 		}
@@ -740,6 +746,9 @@ func (c *call) end(reason string) {
 		// Also from a gateway that is closing: otherwise the assistants would
 		// think the call goes on.
 		c.g.lastInput(c.op.ID, func() {
+			if !c.g.cfg.claims.callOff(c.op.ID, c) {
+				return
+			}
 			if _, err := c.g.cfg.Assistants.SetLive(context.Background(), c.op.ID, SourceCall, false); err != nil {
 				c.g.problem(c.op.ID, SourceCall, "end the call's live state", err)
 			}
