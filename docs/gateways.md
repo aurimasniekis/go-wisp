@@ -21,8 +21,10 @@ setup, the Front, the brain and the hub, with deliveries routed to the gateways 
   ([Over a restart](#over-a-restart)). An operator without an assistant gets the error at once.
 - A setup change rebuilds the live assistants when they are idle (no call in progress), like the playground's. It
   lets the turns under way end first, and the other operators are served meanwhile.
-  A reply to a message that was being answered is still delivered, unless the change removed the operator.
-- A call puts the rebuild off. Until it is done, for an operator whose Telegram account was changed, a call that
+  A reply to a message that was being answered is still delivered, unless the change removed the operator. When
+  the changed setup can't be loaded, the assistants go on as they are and the change is tried again after growing
+  delays.
+- A call puts the rebuild off; after it the Telegram accounts are looked up again. Until it is done, for an operator whose Telegram account was changed, a call that
   is already going on is finished, everything else meant for Telegram goes to the web chat, and no new call is
   made. The same goes for a reply under way as the change is made.
 - An assistant that fails to start (Docker isn't up yet, say) is tried again until it does

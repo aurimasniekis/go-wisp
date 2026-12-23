@@ -58,8 +58,10 @@ type Config struct {
 	// failed start (tests).
 	After func(time.Duration) <-chan time.Time
 	Now   func() time.Time
-	// Started is called when a retry has started an assistant that had
-	// failed to start; it must not block.
+	// Started is called when the assistants changed with no caller of
+	// Changed to know it: a retry started one that had failed to start, or
+	// a change that a call or an unreadable setup had put off took effect. It
+	// must not block.
 	Started func()
 	// Workers gives the brain's sessions workers; nil gives them none.
 	Workers brain.Workers
@@ -499,9 +501,17 @@ func (m *Manager) SetLive(ctx context.Context, operator, source string, active b
 	}
 	out, err := m.handle(ctx, operator, front.Input{Live: map[string]bool{source: active}})
 	if !active {
-		m.rebuildIfChanged(ctx)
+		m.rebuildPutOff(ctx)
 	}
 	return out, err
+}
+
+// rebuildPutOff applies a setup change that was put off, if there is one, and
+// says so: the caller of Changed has long returned.
+func (m *Manager) rebuildPutOff(ctx context.Context) {
+	if m.rebuildIfChanged(ctx) && m.cfg.Started != nil {
+		m.cfg.Started()
+	}
 }
 
 // setLive records that a live source started or ended, without waiting for a
@@ -815,7 +825,8 @@ func (m *Manager) Emit(it trace.Item) {
 }
 
 // Changed marks the setup changed: each assistant is rebuilt now, or when
-// its call ends.
+// no call is going. It can return before that rebuild has ended: another
+// caller, a call's end say, may have taken the change.
 func (m *Manager) Changed(ctx context.Context) {
 	m.mu.Lock()
 	m.changed = true
@@ -823,15 +834,17 @@ func (m *Manager) Changed(ctx context.Context) {
 	m.rebuildIfChanged(ctx)
 }
 
-func (m *Manager) rebuildIfChanged(ctx context.Context) {
+// rebuildIfChanged replaces the assistants with those of the changed setup,
+// unless there is no change or it has to wait; it says whether it did.
+func (m *Manager) rebuildIfChanged(ctx context.Context) (rebuilt bool) {
 	m.mu.Lock()
 	if !m.changed || m.closed || m.ctx.Err() != nil || m.tracker.Load() == nil {
 		m.mu.Unlock()
-		return
+		return false
 	}
 	if m.onCall() {
 		m.mu.Unlock()
-		return
+		return false
 	}
 	m.mu.Unlock()
 	// The turns under way end before the change takes effect, so that until
@@ -842,7 +855,7 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 	// leaves it, marked still, to that call's end.
 	if !m.changed || m.closed || m.ctx.Err() != nil || m.onCall() {
 		m.mu.Unlock()
-		return
+		return false
 	}
 	m.changed = false
 	m.genStop() // the pending retries, and an attempt under way
@@ -857,15 +870,28 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 	}()
 	m.build.Lock()
 	defer m.build.Unlock()
+	// Loaded while the old ones are still there: they stay if it can't be.
+	d, loadErr := setup.Load(ctx, m.cfg.DB)
 	// The runs are taken only now: whoever is starting assistants replaces
 	// those that are there, so none is started beside one still to be closed.
 	m.mu.Lock()
-	m.genStop()          // the retries of a pass that ran meanwhile
+	m.genStop() // the retries of a pass that ran meanwhile
+	if loadErr != nil {
+		m.changed = true
+		m.retryFailed()
+		if !m.closed && m.ctx.Err() == nil {
+			m.retries.Add(1)
+			go m.retryChange(m.gen)
+		}
+		m.mu.Unlock()
+		m.cfg.Log.Warn("live: load the setup", "err", loadErr)
+		return false
+	}
 	if m.replaceRuns() { // a call started while we waited
 		m.changed = true
 		m.retryFailed()
 		m.mu.Unlock()
-		return
+		return false
 	}
 	old := m.runs
 	for id := range old {
@@ -884,11 +910,6 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 	// is from before this.
 	time.Sleep(time.Millisecond)
 	before := time.Now()
-	d, err := setup.Load(ctx, m.cfg.DB)
-	if err != nil {
-		m.cfg.Log.Warn("live: load the setup", "err", err)
-		return
-	}
 	for id, err := range m.buildAll(d) {
 		m.cfg.Log.Warn("live: start", "operator", id, "err", err)
 	}
@@ -897,6 +918,7 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 	started := slices.Sorted(maps.Keys(m.runs))
 	m.mu.Unlock()
 	go m.resume(m.ctx, started, before, true)
+	return true
 }
 
 // waitTurns waits for the turn under way of each assistant, if it has one. It

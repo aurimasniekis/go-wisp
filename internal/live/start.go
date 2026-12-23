@@ -132,6 +132,25 @@ func (m *Manager) retryFailed() {
 	}
 }
 
+// retryChange tries a setup change again, after growing delays, that was left
+// because the setup couldn't be loaded; until it loads or gen ends.
+func (m *Manager) retryChange(gen context.Context) {
+	defer m.retries.Done()
+	for delay := retryFirst; ; delay = min(2*delay, retryMax) {
+		select {
+		case <-gen.Done():
+			return
+		case <-m.cfg.After(delay):
+		}
+		if _, err := setup.Load(gen, m.cfg.DB); err != nil {
+			m.cfg.Log.Debug("live: the setup still doesn't load; trying again", "err", err)
+			continue
+		}
+		m.rebuildPutOff(m.ctx)
+		return
+	}
+}
+
 // retryFirstStart tries the first start again until the assistants are
 // started, here or by Ensure, or the manager ends.
 func (m *Manager) retryFirstStart() {
