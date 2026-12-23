@@ -102,7 +102,10 @@ func (q *Question) missed(w Wake) bool {
 		return false
 	}
 	at, ok := q.Seen[w.Place]
-	return !ok || !later(w.At, at) && !(w.Place == front.PlaceCall && w.At.After(at))
+	if ok && w.Place == front.PlaceCall {
+		return !w.At.After(at)
+	}
+	return !ok || !later(w.At, at)
 }
 
 // hear takes what a wake from the Front means for the open question and the
