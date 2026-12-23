@@ -72,16 +72,25 @@ const answersQuery = `SELECT i.span, i.thread, i.data, m.id IS NOT NULL FROM ite
 // answers are the blocks that answer the message ref, or everything the Front
 // answered, as far back as a start looks.
 func (o *dispatcher) answers(ctx context.Context, ref string) ([]answer, error) {
+	from, err := o.lookFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return o.answersFrom(ctx, ref, from)
+}
+
+// lookFrom is the item id from which on a start looks back.
+func (o *dispatcher) lookFrom(ctx context.Context) (string, error) {
 	window := giveUpAfter
 	d, err := setup.FromResources(ctx, o.g.cfg.DB.Read())
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	// An older row was removed on purpose.
 	if keep := d.Conversations.Keep; keep > 0 {
 		window = min(window, keep)
 	}
-	return o.answersFrom(ctx, ref, trace.NewID(time.Now().Add(-window)))
+	return trace.NewID(time.Now().Add(-window)), nil
 }
 
 // answersFrom is answers from the item id from on; "" is all there are.
@@ -137,17 +146,12 @@ func (o *dispatcher) storeAll(ctx context.Context, as []answer) error {
 }
 
 // closeTasks gives the brain the tasks for ref, or for every message and every
-// note of a job with a home of the last day, that it doesn't have: a message's
+// note of a job with a home, in the items from the id from on, that it doesn't
+// have: a message's
 // with the operator's own words and time. A job that was promised runs: for one
 // message conversations.keep doesn't matter (see answered).
-func (o *dispatcher) closeTasks(ctx context.Context, ref string) error {
-	var as []answer
-	var err error
-	if ref == "" {
-		as, err = o.answers(ctx, ref)
-	} else {
-		as, err = o.answersFrom(ctx, ref, lookBack())
-	}
+func (o *dispatcher) closeTasks(ctx context.Context, ref, from string) error {
+	as, err := o.answersFrom(ctx, ref, from)
 	if err != nil {
 		return err
 	}

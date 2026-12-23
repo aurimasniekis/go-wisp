@@ -12,18 +12,40 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
 
 // TestTaskWithoutTheBrain: wisp is killed with the answer written and the task
 // not yet with the brain, and starts again before Docker does. The app is
 // answered meanwhile, and the task is given once when Docker is back, also when
-// wisp stopped again before that.
+// wisp stopped again before that, and when Docker stays away for longer than a
+// start looks back.
 func TestTaskWithoutTheBrain(t *testing.T) {
 	t.Parallel()
-	for name, restarts := range map[string]int{"docker comes back": 0, "a stop before docker comes back": 1} {
+	for name, tc := range map[string]struct {
+		restarts int
+		// long has the task's item leave what a start looks back at while
+		// Docker is away.
+		long bool
+	}{
+		"docker comes back":               {},
+		"a stop before docker comes back": {restarts: 1},
+		"docker is long away":             {long: true},
+		"long away after a stop":          {restarts: 1, long: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			db := seeded(t)
+			// A start looks back an hour.
+			d, err := setup.Load(t.Context(), db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.Conversations.Keep = time.Hour
+			if err := setup.Save(t.Context(), setup.NewStores(db), d, "test"); err != nil {
+				t.Fatal(err)
+			}
 			path := filepath.Join(t.TempDir(), "killed.db")
 			var once sync.Once
 			w := run(t, db, &model{say: handOver}, options{at: func(step string) {
@@ -40,6 +62,13 @@ func TestTaskWithoutTheBrain(t *testing.T) {
 			w.stop(t)
 
 			db = openDB(t, path)
+			const margin = 5 * time.Second
+			leaves := time.Now().Add(margin)
+			if tc.long {
+				// An item's id begins with its time.
+				change(t, db, "UPDATE items SET id = '"+trace.NewID(leaves.Add(-time.Hour))[:10]+
+					"' || substr(id, 11) WHERE type = 'front.block' AND json_extract(data, '$.kind') = 'task'")
+			}
 			down := &atomic.Bool{}
 			down.Store(true)
 			b := &tellingBrain{}
@@ -56,11 +85,14 @@ func TestTaskWithoutTheBrain(t *testing.T) {
 					t.Errorf("without the brain: %q is %s", r.Text, r.State)
 				}
 			}
-			for range restarts {
+			for range tc.restarts {
 				w.stop(t)
 				w = run(t, db, &model{say: echo}, options{down: down, brain: b})
 				w.send(t, 3, "again", 0)
 				w.settled(t)
+			}
+			if tc.long {
+				time.Sleep(time.Until(leaves) + 100*time.Millisecond)
 			}
 			down.Store(false)
 			waitFor(t, "the task", func() bool { return b.turns("Look it up") > 0 })

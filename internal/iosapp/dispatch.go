@@ -36,6 +36,10 @@ type dispatcher struct {
 	// owed are the messages, done by now, whose tasks wait for the brain. A
 	// restart forgets them and finds them with the others in the items.
 	owed []string
+	// gapsFrom is the item id from which on the start looks for tasks the brain
+	// doesn't have, kept from its first look: a brain that is away for a day
+	// loses none.
+	gapsFrom string
 	// unwritten is what a turn answered whose items could not be written, so
 	// that nothing has come of it yet.
 	unwritten *front.Output
@@ -209,13 +213,21 @@ func (o *dispatcher) step() (time.Duration, error) {
 // and then those of the messages that are owed.
 func (o *dispatcher) giveTasks(ctx context.Context) error {
 	if !o.tasksClosed {
-		if err := o.closeTasks(ctx, ""); err != nil {
+		if o.gapsFrom == "" {
+			from, err := o.lookFrom(ctx)
+			if err != nil {
+				return err
+			}
+			o.gapsFrom = from
+		}
+		if err := o.closeTasks(ctx, "", o.gapsFrom); err != nil {
 			return err
 		}
 		o.tasksClosed = true
 	}
 	for len(o.owed) > 0 {
-		if err := o.closeTasks(ctx, o.owed[0]); err != nil {
+		// All there is of it, however long the brain was away.
+		if err := o.closeTasks(ctx, o.owed[0], ""); err != nil {
 			return err
 		}
 		o.owed = o.owed[1:]
@@ -268,7 +280,7 @@ func (o *dispatcher) finish(ctx context.Context, rows []applog.Row) (time.Durati
 		if err := o.storeAll(ctx, named); err != nil {
 			return 0, err
 		}
-		if err := o.closeTasks(ctx, row.Ref); err != nil {
+		if err := o.closeTasks(ctx, row.Ref, lookBack()); err != nil {
 			if !errors.Is(err, live.ErrNoBrain) {
 				return o.unlessCut(err)
 			}
