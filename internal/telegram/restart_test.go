@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"sync"
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/telegram/td"
@@ -121,4 +122,35 @@ func TestSlowFirstStart(t *testing.T) {
 	f.a.mu.Unlock()
 	close(f.a.resumed)
 	eventually(t, "the message", func() bool { return len(f.texts()) == 1 })
+}
+
+// A message that the gateway before releases while this one is still reading
+// what a stop left is taken in by this one.
+func TestReleasedWhileReading(t *testing.T) {
+	f := unresolved(t)
+	f.client.history = map[int64]td.Update{31: textMessage(31, samUser, "released"), 32: textMessage(32, samUser, "read slowly")}
+	for _, id := range []string{"tg-31", "tg-32"} {
+		f.g.emit("me", "", SourceChat, itemInbox, map[string]any{"message": id, "account": int64(wispUser), "kind": "text", "user": int64(samUser)})
+	}
+	held := claim{wispUser, "me", "tg-31"}
+	if !f.g.cfg.claims.take(held) {
+		t.Fatal("claimed already")
+	}
+	reading, goOn := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	f.client.read = func(id int64) error {
+		if id == 32 {
+			once.Do(func() { close(reading) })
+			<-goOn
+		}
+		return nil
+	}
+	resolved := make(chan struct{})
+	go func() { defer close(resolved); f.resolve(t) }()
+	<-reading
+	f.g.cfg.claims.release(&Gateway{}, held) // the one before
+	time.Sleep(lookAfter + 200*time.Millisecond)
+	close(goOn)
+	<-resolved
+	eventually(t, "both", func() bool { return len(f.texts()) == 2 })
 }

@@ -348,16 +348,18 @@ func (g *Gateway) afterResume(ctx context.Context) {
 				}
 			}
 		}
-		g.recoverAll(ctx)
-		g.gate.Lock()
+		// The gateway in use from here on: what another one releases while this
+		// one reads is looked for by this one.
 		g.mu.Lock()
-		closed := g.closed
-		if !closed {
+		if !g.closed {
 			g.cfg.claims.watch(g, func() { g.recoverAll(ctx) })
 		}
 		g.mu.Unlock()
 		if !closed {
 			if g.holding {
+		g.recoverAll(ctx)
+		g.gate.Lock()
+		closed := g.stopping()
 				g.unhold(ctx, true)
 			}
 		}
