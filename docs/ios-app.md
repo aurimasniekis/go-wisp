@@ -1,8 +1,9 @@
 # The iOS app: source and API
 
-**Status: design, nothing here is built.** This document is the contract for the iOS app and the design of the server
-side behind it. Milestone 1 (chat with voice messages, images and files) is specified in full. For the milestones
-after it (topics and inner traffic, audio calls, a System tab) it only says what milestone 1 leaves room for.
+**Status: design. Built so far: the log in the database (`internal/applog`), which nothing uses yet.** This document is
+the contract for the iOS app and the design of the server side behind it. Milestone 1 (chat with voice messages, images
+and files) is specified in full. For the milestones after it (topics and inner traffic, audio calls, a System tab) it
+only says what milestone 1 leaves room for.
 
 It has three parts:
 1. [The contract](#the-contract): routes, shapes, events, limits, errors. The app can be built from this part alone.
@@ -347,7 +348,8 @@ id: 8124-c71hzz0b
 data: {"cursor":"8124-c71hzz0b","type":"message","at":"2030-01-02T10:00:07.450Z","data":{"id":1043,"rev":1,"kind":"message", …}}
 ```
 
-Every event but `end` has this envelope. **Store `cursor` after you have stored what the event says.** An event that
+Every event but `end` has this envelope. Its `at` is the server's clock when the event was stored: order rows by their
+own `at` and id, not by it. **Store `cursor` after you have stored what the event says.** An event that
 isn't history (`ready`, `progress`) has no `id` line, and its `cursor` is that of the last stored event before it, so
 storing it is harmless.
 
@@ -426,7 +428,8 @@ it. It never has to, see [Several messages](#several-messages).
 - It is `true` only for the progress of an operator's message, and `false` there too in the state `waiting`: what the
   message waits for then isn't its own answer, and can be a message on another channel.
 - **It is `true` for at most 5 minutes in one progress.** Then the next event says `false`, and the progress goes on. An
-  answer normally takes seconds; one for which the model's service hangs can take more than 10 minutes.
+  answer normally takes seconds. When the model's service hangs, the turn takes about 10 minutes at most, and then
+  answers with a line that says so.
 - **Rows of a group that has begun are never held,** whatever `holds` says and whichever message it is for. A group has
   begun from the first send of index 0, answered or not.
 - For a brain job it is always `false`: jobs take minutes.
@@ -499,7 +502,7 @@ Events that only change a row's `state` or a marker come in between.
 | `format` | `plain` (default) or `markdown` |
 | `file` | An uploaded file of this operator that no other send has used |
 | `group` | `key`: 16 to 64 of `A-Za-z0-9-`, random with at least 64 bits, **never used for another group**; `size`: 2 to 10; `index`: from 0. Needs a `file` that isn't a voice message |
-| `reply_to` | A row id. Stored as given; if the server still has the row, the Front is told what is being answered |
+| `reply_to` | A row id. Stored as given; if the server still has the row, the Front is told what is being answered. A reply to anything but a job's open question [answers no question](#answers-stay-in-the-app) |
 
 ### When it was written
 
@@ -767,8 +770,13 @@ in the app, and so do the later answers of the job it is about.
 sent to Telegram is a row with `via` beside the reply in the app. While the app can't notify, a job's question goes to
 Telegram too ([why](#answers-stay-in-the-app)); the app then has only its own copy, without `via`. The first answer
 counts, wherever it is given, and nothing marks the other copy as closed. An answer given there later is a new message
-about the job. When a question was answered on Telegram, that answer shows up in the app below it. A message of the app
-whose `reply_to` names a question that isn't the job's open one answers no question, not the job's next one either.
+about the job. When a question was answered on Telegram, that answer shows up in the app below it.
+
+**A reply answers only what it replies to,** in the app as on Telegram. A message with `reply_to` answers a job's
+question only when it names that question's row and the question is still open. A reply to anything else, be it an older
+question, another message or a row that is gone, answers no question, also not the job's next one, and it takes back a
+"yes" that the job hasn't used yet: the job then asks again. A message without `reply_to` can answer the open question.
+So the app sets `reply_to` only when the operator chose to reply to that row, never by itself.
 
 **It begins when the app first reads the operator's snapshot,** or when the server gets this feature if that is later.
 What was said before stays where it was, see [why](#rows-from-other-channels). While wisp is off or the log can't be
@@ -856,9 +864,9 @@ New tables, in one migration. Times are Unix milliseconds, tables are `STRICT`:
 
 | Table | Holds | Key |
 |---|---|---|
-| `app_operators` | `next_id`, `last_at`, `next_chat`, `removed_to`, `opened_at` (the first snapshot), `follow_from` and `followed` ([rows from other channels](#rows-from-other-channels)) | operator |
+| `app_operators` | `next_id`, `last_at`, `next_chat`, `removed_to`, `pruned_to` (the newest `seq` of the operator's that was pruned), `opened_at` (the first snapshot), `follow_from` and `followed` ([rows from other channels](#rows-from-other-channels)) | operator |
 | `app_chats` | kind, title, `rev` (raised in the transaction of every change of `read_up_to`, `taken_up_to` or `unread`, also when only `unread` changes: a new answer, or unread rows removed by retention), `read_up_to`, `taken_up_to` | operator, id |
-| `app_messages` | The rows, with `via` (empty for the app's own), `rev` (raised in the transaction of every change to the row, `gone` included), `file`, `ref` (the Front's message id; for a row that is no message and no delivery, the item it came from; indexed with the operator), `written` (the time the Front gets), `state`, `tries`, and for deliveries `re`, `turn`, `n` (the delivery's number in its turn) and `part` (the row's number in its delivery: the pieces of a long text first, then a row per further file). For a system row `re` is the row it is about. Unique: operator, `turn`, `n`, `part` | operator, id |
+| `app_messages` | The rows, with `via` (empty for the app's own), `rev` (raised in the transaction of every change to the row, `gone` included), `file`, `ref` (the Front's message id; for a row that is no message and no delivery, the item it came from; indexed with the operator), `written` (the time the Front gets), `state`, `tries`, and for deliveries `re` (the Front's id of the message or note it answers), `turn`, `n` (the delivery's number in its turn) and `part` (the row's number in its delivery: the pieces of a long text first, then a row per further file). `reply_to` is the row's id that the app is shown, on a system row the row it is about. Unique: operator, `turn`, `n`, `part` | operator, id |
 | `app_groups` | size, first id, time | operator, key |
 | `app_sends` | client id → the first answer | operator, client id |
 | `app_files` | Attachment data as shown, when it was first sent, when it went. A thumbnail has a record of its own that names its picture and goes with it. Which rows show it is said by the rows | operator, file |
@@ -892,9 +900,12 @@ the commit, open streams are woken; they always read from the database, so a los
   behind in the events. An event about a removed row is skipped; the `removed` event tells of it.
 - **A cursor is `seq-nonce`.** On resume the server looks up `seq` and compares the nonce. This finds the case a plain
   number misses: after a restored backup the server counts on from an older position and gives the same numbers to
-  other events. An unknown `seq` below **this operator's** oldest kept event is `cursor_expired` (`seq` is shared by
-  all operators); any other mismatch is `cursor_unknown`. The newest event is never pruned, so a phone that is up to
-  date can always resume, however quiet it was.
+  other events. A `seq` that is gone and not above **this operator's** `pruned_to` is `cursor_expired` (`seq` is shared
+  by all operators); any other mismatch is `cursor_unknown`. The oldest event still kept wouldn't do in place of
+  `pruned_to`: after a restored backup it can be newer than a cursor that was lost, not pruned. The newest event is
+  never pruned, so a phone that is up to date can always resume, however quiet it was.
+- **Pruning** stops at the first event that is young enough, also when the clock was set back and older ones follow, so
+  that no phone misses one in the middle.
 - **An empty log has the cursor `0-0`.** It resumes from the start for as long as nothing of this operator's was
   pruned, so the first event doesn't cost a new phone a second snapshot. After that it is `cursor_expired`.
 
@@ -1084,7 +1095,10 @@ the app. The job's other notes (`tell`, `hold`, `call`) have no deadline and fol
   the job's next question, if it is written after that one was shown.
 - **A message of the app whose `reply_to` names a question that isn't the open one answers no question.** The task
   carries that to the brain. So a "yes" on the unmarked copy of an old question can't allow what the next one asks.
-  Telegram has no such rule, see [Known limits](#known-limits).
+  The rule and its check are the brain's, the same for Telegram ([brain.md](brain.md)): the gateway only sets
+  `front.Msg.ReplyTo`, **for every message with a `reply_to`**. It is the brain's id of the note that the named row
+  carried (the row's `re`), or, when it carried none or is gone, any other text that isn't empty. A reply that answers no
+  question also takes back a yes that the job hasn't used yet.
 - **An answer on Telegram** gets the Front's direct reply there. The job keeps its home, so its results come in the app.
 - **Not answered:** what the job then says goes to its home only, not outside.
 - Once the app has push, its questions stay in it.
@@ -1204,7 +1218,8 @@ another channel, and turns `holds` off while `waiting` and after 5 minutes.
 - a Front turn has them too (`internal/front/limit.go`): it is cut after 90 seconds of silence from the model (3 minutes
   while a thinking block is open) and after 6 minutes in all, and a start after 2 minutes. Compaction has no exemption.
   A first turn that is cut is sent once more to a fresh session. A start, or a retry of a turn's answer, that is cut
-  gets the Front's fallback line at once.
+  gets the Front's fallback line at once. **All tries of one turn share 10 minutes,** and ending processes that hang can
+  add about half a minute. The time a message waits for another turn comes on top.
 
 **A restart** ends all progress without a word: the streams break with it, and the `ready` of the next stream lists
 what is open. What goes on opens anew, from the same facts as the work itself:
@@ -1382,11 +1397,13 @@ audio are generated.
 - A message on Telegram shows up in the app when the assistant begins with it, not when it is sent. Edits and deletions
   there aren't followed.
 - A question asked in both places and answered in the app stays on Telegram without a mark.
-- On Telegram, a "yes" meant for an earlier question but written after the job's next one was shown counts for the next
-  one. That holds with Telegram's reply on the earlier question too: the gateway doesn't read what a message replies to.
+- A "yes" meant for an earlier question but written after the job's next one was shown counts for the next one, when it
+  isn't sent as a reply. That holds in the app and on Telegram.
 - A database restored from a backup that is newer than the phone's cursor isn't noticed: a row the phone already has
   can come again under its id with other content, and the app may keep its own copy when that has the higher `rev`. An
-  epoch in `GET /app` and in the answer to a send would fix it later.
+  epoch in `GET /app` and in the answer to a send would fix it later. In the same way, a cursor that such a restore lost
+  is taken for an expired one once the new events with its number are pruned, 30 days later at the earliest unless there
+  are over 100,000.
 
 ## Building it
 
@@ -1394,14 +1411,14 @@ One pull request per line. Each keeps main working on its own.
 
 | # | What | Needs | Take care |
 |---|---|---|---|
-| 1 | The log: tables, ids, events, cursors, client ids, the `FULL` connection | | The columns for 11 from the start: `via`, `opened_at`, `follow_from`, `followed`. `rev` on rows and chats; `0-0`, and "oldest" per operator, as in [Events and cursors](#events-and-cursors) |
+| 1 | The log: tables, ids, events, cursors, client ids, the `FULL` connection. **Built,** without a caller: the first of 3 to 6a that needs it opens it in `wisp serve`, runs `PruneEvents` every hour and shows `Ahead` on the Health page | | The columns for 11 from the start: `via`, `opened_at`, `follow_from`, `followed`. `rev` on rows and chats; `0-0`, and "oldest" per operator, as in [Events and cursors](#events-and-cursors) |
 | 2 | The `app` area and `GET /app` | | No sources yet. `features` starts empty: 6a, 6b, 8, 9 and 11 each add their names. `problems`. The text on the API tokens page: the area also reads what is said on Telegram and in the web chat. A removed operator answers 404: look in the setup, not only at the account's links |
 | 3 | Snapshot, history, read state | 1, 2 | `removed_up_to`. The first snapshot sets `opened_at`. `unread` leaves out rows with `via`, and `taken_up_to` stops before a `queued` row |
 | 4 | The event stream | 1, 2 | `sse.Guard` does the check of a credential. The guard also looks for the operator in the setup |
 | 5 | Files: upload, download, retention | 1, 2 | The check route, metadata that never refuses, the 60 seconds (`httpmw.ReadProgress`), the orientation reader. The marker file, `code` in the outer 413, reserving `Content-Length`, several rows per file. Uploads answer 503 without `ios_client`, which comes in 6a: the tests add it to their setup |
 | 6a | Text, answers and restarts, with the sources, their gateway and the guard | 1, 2 | States only move forward; `taken` comes from `front.turn`; `live` must let a turn cut by a stop be told from a failed one; the whole answer in one transaction, whose write reports an error, with `n` on the deliveries of every channel; `Ensure` at the start, and what [gateways.md](gateways.md) says about it. Answers over 16,000 code points are cut into messages. Until 7 no note has a home, and until 9 a spoken answer is stored as text |
 | 6b | Files and groups in sends and answers | 5, 6a | The bound of an assistant's `photo`. Late rows of a group. Until then a send with `file` or `group` is a 422; until 9 one with a `voice` file is a 422 `validation_failed` |
-| 7 | Homes of jobs | 6a | A new job inherits the home; the task gap; 24 hours for its notes. Every question (`ask`): none given again once expired or ended, two deliveries with an item and `n` each, the outside one marked `copy`. A message whose `reply_to` names a question that isn't the open one answers no question; the task carries that |
+| 7 | Homes of jobs | 6a | A new job inherits the home; the task gap; 24 hours for its notes. Every question (`ask`): none given again once expired or ended, two deliveries with an item and `n` each, the outside one marked `copy`. `front.Msg.ReplyTo` for every reply, with the note's id from the row's `re` |
 | 8 | Progress | 4, 6b, 7 | One row of the app at a time, `holds` (`false` while `waiting`). Stored events first; an ended id stays ended. The state `transcribing` comes only with 9 |
 | 9 | Voice messages both ways, and the rule in [voice.md](voice.md) | 6b | At most two are decoded at a time |
 | 10 | The whole path as one test, and the walk-through run for real | 1 to 9 | The walk-through's web chat step needs 11 and is run with it |

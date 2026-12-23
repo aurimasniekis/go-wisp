@@ -31,6 +31,10 @@ type Options struct {
 	Migrations fs.FS
 	Extra      []sqlmigrate.Migration
 	Log        *slog.Logger
+	// Durable makes every commit of this handle wait until it is on disk
+	// (synchronous=FULL), and with it every earlier commit of any handle on
+	// the file. Without it a power cut can lose the last commits.
+	Durable bool
 }
 
 // Open opens the database, creating it (mode 0600) if needed, and applies
@@ -39,7 +43,11 @@ func Open(ctx context.Context, o Options) (*DB, error) {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	sdb, err := sqlitedb.Open(ctx, o.Path)
+	var opts []sqlitedb.Option
+	if o.Durable {
+		opts = append(opts, sqlitedb.WithSynchronous(sqlitedb.SynchronousFull))
+	}
+	sdb, err := sqlitedb.Open(ctx, o.Path, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("store: %w", err)
 	}
