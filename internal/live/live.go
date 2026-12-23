@@ -173,8 +173,9 @@ type Manager struct {
 	// closed once the first start's resume has ended.
 	setupLoaded bool
 	setupRead   chan struct{} // closed once it is
-	// firstPass says the first start is starting its assistants; under mu.
-	firstPass bool
+	// registered says that an assistant has been there; under mu. Until then a
+	// pass takes no operator from anybody, and Configured doesn't wait for it.
+	registered bool
 	// probing says awaitBrain runs; under mu.
 	probing     bool
 	resumed     chan struct{}
@@ -232,10 +233,10 @@ type run struct {
 	feed     *pulsefeed.Feed
 	stopFeed context.CancelFunc
 	feedDone chan struct{}
-	// gone, under turn, says that a setup change replaced it: it is closed
 	// down, under mu, is why it runs without its brain; nil when it has one,
 	// or is to have none.
 	down error
+	// gone, under turn, says that a setup change replaced it: it is closed
 	// and takes no further turn.
 	gone bool
 }
@@ -393,14 +394,8 @@ func (m *Manager) startFirst(ctx context.Context) (setup.Data, map[string]error,
 	}
 	m.mu.Lock()
 	m.tracker.Store(tr)
-	m.firstPass = true
 	m.mu.Unlock()
 	go tr.Run(ctx, time.Minute)
-	defer func() {
-		m.mu.Lock()
-		m.firstPass = false
-		m.mu.Unlock()
-	}()
 	return d, m.buildAll(d), nil
 }
 
@@ -518,6 +513,7 @@ func (m *Manager) register(operator string, r *run) {
 		go func() { defer close(r.feedDone); r.feed.Run(fctx) }()
 	}
 	m.runs[operator] = r
+	m.registered = true
 	if r.a.BrainDown != nil {
 		m.cfg.Log.Warn("live: the brain didn't start; the assistant answers without it", "operator", operator, "err", r.a.BrainDown)
 		if !m.probing && !m.closed {
@@ -600,11 +596,11 @@ func (m *Manager) restartBrainless() error {
 		r, err := m.newRun(gen, d, id, false)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("operator %s: %w", id, err))
-			m.mu.Unlock()
 			m.mu.Lock()
 			if old := m.runs[id]; old != nil && gen.Err() == nil {
 				old.down = err // what Problems says now
 			}
+			m.mu.Unlock()
 			continue
 		}
 		swapped = m.swap(gen, id, r) || swapped
@@ -648,11 +644,11 @@ func (m *Manager) swap(gen context.Context, operator string, r *run) bool {
 		m.register(operator, r)
 	}
 	m.end()
-	return ok
 	m.mu.Unlock()
 	if !ok {
 		m.closeRun(r)
 	}
+	return ok
 }
 
 // Operators returns the running operators, by id.
@@ -670,11 +666,12 @@ func (m *Manager) Operators() []persona.Operator {
 
 // Configured returns the operators of the setup, by id, also those whose
 // assistant isn't running; like Operators it waits for assistants being
-// replaced. It doesn't wait for the first start, which can take minutes.
+// replaced. While there has been none it doesn't wait: a start can take
+// minutes, also the one a setup change makes during the first.
 func (m *Manager) Configured() []persona.Operator {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.waitPass(func() bool { return (!m.building || m.firstPass) && len(m.replacing) == 0 })
+	m.waitPass(func() bool { return !m.registered || !m.building && len(m.replacing) == 0 })
 	by := map[string]persona.Operator{}
 	for _, o := range m.configured {
 		by[o.ID] = o
@@ -904,13 +901,13 @@ type cutError struct {
 	kept bool // by the Front, for after the restart
 }
 
+func (e *cutError) Error() string { return e.err.Error() }
+func (e *cutError) Unwrap() error { return e.err }
+
 // ErrNoBrain is GiveTask's, ShownLate's and Seen's error while the operator's
 // assistant runs without its brain (BrainDown): what they were given is to be
 // given again once it has one. Cut is true of it.
 var ErrNoBrain error = &cutError{err: errors.New("live: the assistant runs without its brain")}
-
-func (e *cutError) Error() string { return e.err.Error() }
-func (e *cutError) Unwrap() error { return e.err }
 
 // Cut says that err, from Message, is of a turn that didn't fail by itself: a
 // stop ended it, or the operator's assistant isn't there. It left no answer,
@@ -1260,6 +1257,7 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) (rebuilt bool) {
 	for id := range old {
 		m.replacing[id] = true
 	}
+	m.configured = d.Operators // Configured may not wait for the pass
 	m.runs, m.failed = map[string]*run{}, map[string]string{}
 	m.dropFeeds()
 	m.mu.Unlock()
