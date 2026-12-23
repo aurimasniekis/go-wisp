@@ -14,7 +14,7 @@ import (
 )
 
 // TestArrived: a text has arrived once Telegram has sent all of its messages,
-// and never when one of them failed.
+// and never when one of them failed: then it is lost, which is told once.
 func TestArrived(t *testing.T) {
 	failed := func(id int64) td.Update {
 		return update("updateMessageSendFailed", map[string]any{"old_message_id": id, "message": map[string]any{"id": id, "chat_id": samUser},
@@ -26,19 +26,22 @@ func TestArrived(t *testing.T) {
 		early              bool // the first verdict comes before the send returns
 		verdicts           []td.Update
 		want               []string // after each verdict
+		lost               int
 	}{
-		{"a text", SourceChat, "May it?", false, []td.Update{confirm(1, 501)}, []string{SourceChat}},
-		{"a verdict before the send returned", SourceChat, "May it?", true, []td.Update{confirm(1, 501)}, []string{SourceChat}},
-		{"a voice note", SourceVoice, "May it?", false, []td.Update{confirm(1, 501)}, []string{SourceVoice}},
-		{"not sent", SourceChat, "May it?", false, []td.Update{failed(1)}, []string{""}},
-		{"two messages", SourceChat, long, false, []td.Update{confirm(1, 501), confirm(2, 502)}, []string{"", SourceChat}},
-		{"the second not sent", SourceChat, long, false, []td.Update{confirm(1, 501), failed(2)}, []string{"", ""}},
+		{"a text", SourceChat, "May it?", false, []td.Update{confirm(1, 501)}, []string{SourceChat}, 0},
+		{"a verdict before the send returned", SourceChat, "May it?", true, []td.Update{confirm(1, 501)}, []string{SourceChat}, 0},
+		{"a voice note", SourceVoice, "May it?", false, []td.Update{confirm(1, 501)}, []string{SourceVoice}, 0},
+		{"not sent", SourceChat, "May it?", false, []td.Update{failed(1)}, []string{""}, 1},
+		{"a voice note not sent", SourceVoice, "May it?", false, []td.Update{failed(1)}, []string{""}, 1},
+		{"neither message sent", SourceChat, long, false, []td.Update{failed(1), failed(2)}, []string{"", ""}, 1},
+		{"two messages", SourceChat, long, false, []td.Update{confirm(1, 501), confirm(2, 502)}, []string{"", SourceChat}, 0},
+		{"the second not sent", SourceChat, long, false, []td.Update{confirm(1, 501), failed(2)}, []string{"", ""}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newGateway(t, voiceFor(t, ttsOnly(), &speechtest.Synthesizer{}, nil))
-			seen := ""
+			seen, lost := "", 0
 			d := front.Delivery{Kind: front.KindSend, Target: tc.target, Re: "note-ask", Note: true, Text: tc.text,
-				Seen: func(source string) { seen += source }}
+				Seen: func(source string) { seen += source }, Lost: func() { lost++ }}
 			if tc.early {
 				f.g.Handle(t.Context(), tc.verdicts[0])
 			}
@@ -55,6 +58,9 @@ func TestArrived(t *testing.T) {
 				if seen != tc.want[i] {
 					t.Errorf("after verdict %d: arrived on %q, want %q", i+1, seen, tc.want[i])
 				}
+			}
+			if lost != tc.lost {
+				t.Errorf("lost %d times, want %d", lost, tc.lost)
 			}
 		})
 	}

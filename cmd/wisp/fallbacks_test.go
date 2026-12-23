@@ -149,6 +149,10 @@ func TestFallbacks(t *testing.T) {
 	if tg == nil || desktop == nil {
 		t.Fatalf("gateways %v", gateways)
 	}
+	// Without it every redirected send would say it may have arrived.
+	if tg.NotSent == nil || !tg.NotSent(telegram.ErrNotResolved) {
+		t.Error("the Telegram fallback doesn't know a send that sent nothing")
+	}
 
 	// deliver says what the web chat got of it.
 	deliver := func(g *live.Fallback, operator, target string) []webchat.Message {

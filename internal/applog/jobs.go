@@ -13,8 +13,9 @@ type Job struct {
 	Source string // the app's source it was asked on
 	Row    int64  // the operator's message; retention may have removed it. 0: not known
 	Chat   int64
-	// AskedOut is the row of the job's question that was asked outside the app
-	// too, until the operator's next words for the job; 0 when there is none.
+	// AskedOut is the row of the job's question that a version up to 0.2.0 asked
+	// outside the app too, until the operator's next words for the job; 0 when
+	// there is none.
 	AskedOut int64
 }
 

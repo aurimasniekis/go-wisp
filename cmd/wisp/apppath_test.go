@@ -658,7 +658,7 @@ func TestAppWholePath(t *testing.T) {
 		}
 	}
 
-	// The job's progress, then its question, in the app and on Telegram.
+	// The job's progress, then its question, in the app alone.
 	working := p.progress("working")
 	if working.Holds {
 		t.Error("a job's progress holds")
@@ -668,7 +668,6 @@ func TestAppWholePath(t *testing.T) {
 	if question.ReplyTo != job || question.Progress != working.ID {
 		t.Errorf("question %+v, of row %d and progress %s", question, job, working.ID)
 	}
-	eventually(t, "the question on Telegram", func() bool { return slices.Equal(telegram.sent(), []string{pathQuestion}) })
 
 	// A voice message: its transcript, and an answer by voice.
 	opus, err := oggopus.Encode(pathTone())
@@ -701,7 +700,7 @@ func TestAppWholePath(t *testing.T) {
 	if told.ReplyTo != yes {
 		t.Errorf("the job's answer %+v, want it to answer row %d", told, yes)
 	}
-	if got := telegram.sent(); !slices.Equal(got, []string{pathQuestion}) {
+	if got := telegram.sent(); len(got) != 0 {
 		t.Errorf("Telegram got %q", got)
 	}
 

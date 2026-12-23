@@ -67,7 +67,14 @@ func TestWaiting(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := live.New(live.Config{DB: db}).Waiting(ctx, "me")
+	// Finished while the clock was set back: the end is older than the start.
+	inbox(5*time.Minute, "tg-setback")
+	put(6*time.Minute, "gateway.inbox", map[string]any{"message": "tg-setback", "done": true})
+	// What ended this one is still to be written.
+	inbox(5*time.Minute, "tg-late")
+	flush := func() { put(time.Second, "gateway.inbox", map[string]any{"message": "tg-late", "done": true}) }
+
+	got, err := live.New(live.Config{DB: db, Flush: flush}).Waiting(ctx, "me")
 	if err != nil {
 		t.Fatal(err)
 	}

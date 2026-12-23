@@ -47,6 +47,16 @@ func (d *Deps) readAccess(ctx context.Context) (accounts.Access, error) {
 	return a, err
 }
 
+// isOperator reports whether the caller's account is linked to the operator:
+// an admin sees the others too, and doesn't speak for them.
+func (d *Deps) isOperator(ctx context.Context, operator string) (bool, error) {
+	p, ok := webapi.PrincipalFrom(ctx)
+	if !ok || d.SignIn == nil {
+		return false, nil
+	}
+	return d.SignIn.Accounts.Linked(ctx, p.UserID, operator)
+}
+
 // only is the operator filter for queries: nil for every operator.
 func only(a accounts.Access) []string {
 	if a.All {

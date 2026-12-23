@@ -138,7 +138,11 @@ func (t *tools) makeNote(kind, urgency, via, text string) (front.Note, error) {
 func (t *tools) send(n front.Note) {
 	t.s.mu.Lock()
 	t.ss.notes++
+	if len(t.ss.outbox) == 0 {
+		t.ss.unsaid.owed, t.ss.unsaid.turnOwes, t.ss.unsaid.informed = t.ss.owed, t.ss.turnOwes, t.ss.informed
+	}
 	t.ss.owed, t.ss.turnOwes = false, false
+	t.ss.informed = t.ss.informed || n.Kind != front.NoteAsk
 	t.s.emit(t.ss, "brain.note", n)
 	t.ss.outbox = append(t.ss.outbox, n)
 	now := n.Kind == front.NoteAsk || n.Kind == front.NoteCall || n.Urgency == UrgencyHigh
@@ -156,12 +160,17 @@ type askIn struct {
 	// Permissions are the workers' requests the question is about, as
 	// "worker/request": the answer to it allows only these.
 	Permissions []string `json:"permissions,omitempty" jsonschema:"when you ask about a worker's permission request: the requests this question is about, as worker/request (w-.../p...). The answer allows only the ones named here"`
+	// Always is the operator's to give: only a question that says so asks for it.
+	Always bool `json:"always,omitempty" jsonschema:"with permissions: your question says that a yes also allows this kind of call for the rest of the job. Without it a yes allows the requests once"`
 }
 
 func (t *tools) ask(_ context.Context, in askIn) (any, error) {
 	n, err := t.makeNote(front.NoteAsk, in.Urgency, "", in.Question)
 	if err != nil {
 		return nil, t.refuse("ask", err)
+	}
+	if in.Always && len(in.Permissions) == 0 {
+		return nil, t.refuse("ask", errors.New("always goes with permissions: name the requests"))
 	}
 	wait := t.s.cfg.AskWait[n.Urgency]
 	if in.WaitMinutes < 0 {
@@ -184,7 +193,7 @@ func (t *tools) ask(_ context.Context, in askIn) (any, error) {
 		t.s.mu.Unlock()
 		return nil, t.refuse("ask", err)
 	}
-	t.ss.question = &Question{Text: n.Text, Urgency: n.Urgency, Default: n.Default, Asked: n.At, Expires: n.Expires, Note: n.ID, Permissions: in.Permissions}
+	t.ss.question = &Question{Text: n.Text, Urgency: n.Urgency, Default: n.Default, Asked: n.At, Expires: n.Expires, Note: n.ID, Permissions: in.Permissions, always: in.Always}
 	others := ""
 	if left := t.s.unasked(t.ss); len(left) > 0 {
 		others = fmt.Sprintf(" The answer allows no request this question does not name: ask about %s once it is closed.", names(left))

@@ -50,6 +50,7 @@ type call struct {
 	timers    []*time.Timer
 	ended     bool
 	recog     bool
+	over      chan struct{} // closed once end has cleaned up
 }
 
 // line is something said in a call: left is how many samples are still to be
@@ -62,7 +63,7 @@ type line struct {
 func (g *Gateway) newCall(id int32, user int64, op persona.Operator, outgoing bool, opening string, opened func()) *call {
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &call{g: g, id: id, user: user, op: op, outgoing: outgoing, opening: opening, opened: opened, ctx: ctx, cancel: cancel,
-		in: make(chan []int16, 500), down: map[string]bool{}, created: g.cfg.Now()}
+		in: make(chan []int16, 500), down: map[string]bool{}, created: g.cfg.Now(), over: make(chan struct{})}
 	g.mu.Lock()
 	g.calls[id] = c
 	g.byOp[op.ID] = c
@@ -164,16 +165,22 @@ func (g *Gateway) incoming(ctx context.Context, tc td.Call) {
 	g.mu.Lock()
 	busy, down := g.byOp[op.ID] != nil, g.down[tc.UserID]
 	g.mu.Unlock()
-	if busy || down || g.cfg.Calls == nil {
+	starting := g.cfg.Assistants.Starting(op.ID)
+	if busy || down || starting || g.cfg.Calls == nil {
 		why := "another call is going"
 		switch {
 		case g.cfg.Calls == nil:
 			why = "calls are off (NTgCalls is not loaded)"
 		case down:
 			why = "the assistant isn't running"
+		case starting:
+			why = startingWhy
 		}
 		g.emit(op.ID, "", SourceCall, "telegram.call", map[string]any{"state": "declined", "direction": "in", "reason": why})
 		_ = g.cfg.Client.DiscardCall(ctx, tc.ID, td.Discard{})
+		if why == startingWhy {
+			g.sayStarting(context.WithoutCancel(ctx), op, tc.ID)
+		}
 		return
 	}
 	c := g.newCall(tc.ID, tc.UserID, op, false, "", nil)
@@ -183,6 +190,24 @@ func (g *Gateway) incoming(ctx context.Context, tc td.Call) {
 		return
 	}
 	c.item("accepted", nil)
+}
+
+const (
+	startingWhy  = "the assistant is still starting"
+	startingLine = "I'm still starting. Please call again in a moment."
+)
+
+// sayStarting tells the operator in the chat why their call was declined, once
+// per call: TDLib may report a pending call again before it is discarded. It
+// doesn't go through the inbox, which may be waiting for that same start.
+func (g *Gateway) sayStarting(ctx context.Context, op persona.Operator, id int32) {
+	g.mu.Lock()
+	told := g.declined[op.ID] == id
+	g.declined[op.ID] = id
+	g.mu.Unlock()
+	if !told {
+		go g.tell(ctx, op, startingLine)
+	}
 }
 
 // dial calls the operator; d's text is the first line once they answer, or a
@@ -217,7 +242,7 @@ func (g *Gateway) dial(ctx context.Context, op persona.Operator, note string, d 
 			return
 		}
 		g.cfg.Assistants.Emit(front.Companion(op.ID, turn, d, SourceChat))
-		if err := g.send(context.Background(), op, SourceChat, "", note, text, func() { d.Arrived(SourceChat) }); err != nil {
+		if err := g.send(context.Background(), op, SourceChat, "", note, text, fateOf(d, SourceChat)); err != nil {
 			g.problem(op.ID, SourceChat, "send the unanswered call's line", err)
 		}
 	})
@@ -363,7 +388,13 @@ func (c *call) setLive(active bool) {
 	}
 	c.live = active
 	c.mu.Unlock()
+	if active {
+		c.g.cfg.claims.callOn(c.op.ID, c)
+	}
 	c.g.inbox(c.op.ID, func() {
+		if !active && !c.g.cfg.claims.callOff(c.op.ID, c) {
+			return
+		}
 		if _, err := c.g.cfg.Assistants.SetLive(context.Background(), c.op.ID, SourceCall, active); err != nil {
 			c.g.problem(c.op.ID, SourceCall, "the call's live state", err)
 		}
@@ -710,18 +741,25 @@ func (c *call) end(reason string) {
 	if m != nil {
 		_ = m.Close()
 	}
+	c.item("ended", map[string]any{"reason": reason, "duration_s": int(dur.Seconds())})
+	if live {
+		// Also from a gateway that is closing: otherwise the assistants would
+		// think the call goes on.
+		c.g.lastInput(c.op.ID, func() {
+			if !c.g.cfg.claims.callOff(c.op.ID, c) {
+				return
+			}
+			if _, err := c.g.cfg.Assistants.SetLive(context.Background(), c.op.ID, SourceCall, false); err != nil {
+				c.g.problem(c.op.ID, SourceCall, "end the call's live state", err)
+			}
+		})
+	}
+	// Only now: Close finds a call that hasn't told the assistants yet.
 	c.g.mu.Lock()
 	delete(c.g.calls, c.id)
 	if c.g.byOp[c.op.ID] == c {
 		delete(c.g.byOp, c.op.ID)
 	}
 	c.g.mu.Unlock()
-	c.item("ended", map[string]any{"reason": reason, "duration_s": int(dur.Seconds())})
-	if live {
-		c.g.inbox(c.op.ID, func() {
-			if _, err := c.g.cfg.Assistants.SetLive(context.Background(), c.op.ID, SourceCall, false); err != nil {
-				c.g.problem(c.op.ID, SourceCall, "end the call's live state", err)
-			}
-		})
-	}
+	close(c.over)
 }

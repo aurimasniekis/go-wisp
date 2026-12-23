@@ -269,7 +269,7 @@ function AccountDetail({ id, onDeleted }: { id: string; onDeleted: () => void })
   )
 }
 
-/** An account's role and, for an operator account, the operators it sees. */
+/** An account's role and the operators it is linked to: those an operator account sees, and those an admin is. */
 function AccessEditor({ account, onSaved }: { account: Schemas['AccountsAccount']; onSaved: () => void }) {
   const [role, setRole] = useState(account.role)
   const [ops, setOps] = useState<string[]>(account.operators)
@@ -282,7 +282,7 @@ function AccessEditor({ account, onSaved }: { account: Schemas['AccountsAccount'
       withStepUp(async () => unwrap(await api.PUT('/accounts/{id}/access', { params: { path: { id: account.id } }, body }))),
     onSuccess: () => { notifyOk('Access saved'); onSaved() },
   })
-  const changed = role !== account.role || (role === 'operator' && [...ops].sort().join() !== [...account.operators].sort().join())
+  const changed = role !== account.role || [...ops].sort().join() !== [...account.operators].sort().join()
   return (
     <Stack gap="xs">
       <SaveLock save={save}>
@@ -292,11 +292,11 @@ function AccessEditor({ account, onSaved }: { account: Schemas['AccountsAccount'
             ? 'Everything: configuration, secrets, accounts and every operator\'s conversations.'
             : 'Only these operators\' conversations, chats, files, feedback, playground, workers, memory and the iOS app.'}
         </Text>
-        {role === 'operator' && (
-          <MultiSelect label="Operators" placeholder="Pick operators" data={(operators.data ?? []).map((o) => o.id)} value={ops} onChange={setOps} searchable />
-        )}
+        <MultiSelect label="Operators" placeholder="Pick operators"
+          description={role === 'admin' ? 'Who this admin is. In another operator\'s web chat an admin can write, but can\'t allow what a worker asks for.' : undefined}
+          data={(operators.data ?? []).map((o) => o.id)} value={ops} onChange={setOps} searchable />
         <Group><Button variant="default" size="xs" loading={save.isPending} disabled={!changed}
-          onClick={() => save.mutate({ role: role as 'admin' | 'operator', operators: role === 'operator' ? ops : [] })}>Save access</Button></Group>
+          onClick={() => save.mutate({ role: role as 'admin' | 'operator', operators: ops })}>Save access</Button></Group>
       </SaveLock>
       <ProblemAlert error={save.error} />
     </Stack>

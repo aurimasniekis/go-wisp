@@ -637,6 +637,41 @@ func TestOrphanedVoiceNote(t *testing.T) {
 	}
 }
 
+// A row that the follower commits while the sweep looks at its audio keeps it:
+// how far the items are read is asked before the row.
+func TestSweepBesideTheFollower(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	if _, err := r.log.Snapshot(t.Context(), "alice", 1); err != nil {
+		t.Fatal(err)
+	}
+	f, err := r.KeepVoice(t.Context(), "alice", "tg-1", []byte("OggS"), 3, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.pass(25 * time.Hour)
+	read := r.followedTo
+	r.followedTo = func(ctx context.Context, operator string) (time.Time, error) {
+		// The follower commits now: the row, and that it has read past it.
+		if err := r.log.Follow(ctx, operator, trace.NewID(r.now()), func(tx *applog.Tx) error {
+			if err := tx.ShowFile(f); err != nil {
+				return err
+			}
+			_, err := tx.Insert(applog.Row{Chat: applog.QuickChat, From: applog.FromOperator, Via: "telegram", File: f.ID, State: applog.StateDone})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return read(ctx, operator)
+	}
+	if err := r.Tidy(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.Get("alice", f.ID); err != nil {
+		t.Errorf("the audio of the new row: %v", err)
+	}
+}
+
 // A start long after a voice note was kept sweeps it only once the items were
 // read through.
 func TestVoiceNoteBeforeCatchingUp(t *testing.T) {

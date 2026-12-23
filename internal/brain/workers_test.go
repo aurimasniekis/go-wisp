@@ -229,7 +229,11 @@ func permissionTurn(t *testing.T, text string, call func(string, string, map[str
 		if !strings.Contains(text, `permissions ["w-1/p1"]`) {
 			t.Errorf("the wake does not say how to ask: %s", text)
 		}
-		askAbout(call, "The worker wants to deploy the site now. Go ahead?", "p1")
+		if out := call("brain", "ask", map[string]any{"question": "May it?", "always": true}); !strings.HasPrefix(out, "ERROR") {
+			t.Errorf("always without a request = %s", out)
+		}
+		call("brain", "ask", map[string]any{"question": "The worker wants to deploy the site, now and whenever it needs to in this job. Go ahead?", "urgency": "high",
+			"permissions": []string{"w-1/p1"}, "always": true})
 	}
 }
 

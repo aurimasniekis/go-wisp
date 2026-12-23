@@ -31,6 +31,7 @@ func TestTurnSaysWhyItFailed(t *testing.T) {
 		"usage limit": {append([]string{limit}, failed("rate_limit", 429)...), claudefail.UsageLimit, resets},
 		"sign-in":     {failed("authentication_failed", 401), claudefail.SignIn, time.Time{}},
 		"overloaded":  {failed("server_error", 529), claudefail.Service, time.Time{}},
+		"no credit":   {failed("billing_error", 400), claudefail.NoCredit, time.Time{}},
 		"other":       {failed("invalid_request", 400), claudefail.Other, time.Time{}},
 	} {
 		t.Run(name, func(t *testing.T) {

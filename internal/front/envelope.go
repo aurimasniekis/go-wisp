@@ -16,8 +16,10 @@ type envelope struct {
 	fields  []string // status field order
 	live    []liveLine
 	started []receipt
-	msgs    []envMsg
-	notes   []envNote
+	// diverted is what arrived somewhere else than the session sent it.
+	diverted []divertedLine
+	msgs     []envMsg
+	notes    []envNote
 }
 
 type liveLine struct {
@@ -31,11 +33,37 @@ type receipt struct {
 	re, thread string
 }
 
+// divertedLine is the start of a text sent to meant that arrived on source.
+type divertedLine struct {
+	text, meant, source string
+}
+
+// maxDiverted bounds how many of them wait for the next turn.
+const maxDiverted = 5
+
+// Elsewhere tells the session with its next turn that a text it sent to meant
+// arrived on source instead. It waits for no turn.
+func (f *Front) Elsewhere(text, meant, source string) {
+	f.divertedMu.Lock()
+	defer f.divertedMu.Unlock()
+	f.diverted = append(f.diverted, divertedLine{text: excerpt(text), meant: meant, source: source})
+	f.diverted = f.diverted[max(0, len(f.diverted)-maxDiverted):]
+}
+
+func (f *Front) takeDiverted() []divertedLine {
+	f.divertedMu.Lock()
+	defer f.divertedMu.Unlock()
+	out := f.diverted
+	f.diverted = nil
+	return out
+}
+
 type envMsg struct {
 	id, source, text string
 	at               time.Time
 	sttConf          float64
 	reply            *envReply // nil when not a reply
+	forwarded        bool
 }
 
 // envReply is the note a message was sent as a reply to; without a kind it is a
@@ -95,6 +123,9 @@ func (e envelope) render() string {
 	for _, r := range e.started {
 		fmt.Fprintf(&b, "<started re=%q thread=%q/>\n", attr(r.re), attr(r.thread))
 	}
+	for _, d := range e.diverted {
+		fmt.Fprintf(&b, "<arrived source=%q instead_of=%q>%s</arrived>\n", attr(d.source), attr(d.meant), body(d.text))
+	}
 	type line struct {
 		at    time.Time
 		order int
@@ -105,6 +136,9 @@ func (e envelope) render() string {
 		conf := ""
 		if m.sttConf > 0 {
 			conf = fmt.Sprintf(` stt_conf="%.2f"`, m.sttConf)
+		}
+		if m.forwarded {
+			conf += ` forwarded="yes"`
 		}
 		lines = append(lines, line{m.at, len(lines), fmt.Sprintf("<msg id=%q source=%q at=%q%s%s>%s</msg>",
 			attr(m.id), attr(m.source), m.at.Format(time.TimeOnly), conf, m.reply.attrs(), body(m.text))})

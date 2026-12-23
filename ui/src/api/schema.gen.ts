@@ -49,7 +49,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Set an account's role and the operators it sees (the last admin stays one); needs a recent sign-in with the second factor */
+        /** Set an account's role and the operators it is linked to (the last admin stays one); needs a recent sign-in with the second factor */
         put: operations["set-account-access"];
         post?: never;
         delete?: never;
@@ -1370,7 +1370,7 @@ export interface components {
              * @example /api/v1/schemas/AccessInBody.json
              */
             readonly $schema?: string;
-            /** @description The operators an operator account sees */
+            /** @description The operators the account is linked to: those an operator account sees, and those an admin speaks for */
             operators: string[];
             /**
              * @description admin: everything; operator: only the operators listed
@@ -1896,6 +1896,9 @@ export interface components {
             expires: string;
             note: string;
             reminded?: string[];
+            reminded_at?: {
+                [key: string]: string;
+            };
             reminders?: string[];
             seen?: {
                 [key: string]: string;
@@ -1948,6 +1951,9 @@ export interface components {
             pending?: components["schemas"]["BrainWake"][];
             purpose: string;
             question?: components["schemas"]["BrainQuestion"];
+            ran_out?: string;
+            /** Format: date-time */
+            ran_out_at?: string;
             /** Format: int64 */
             retries?: number;
             /** Format: date-time */
@@ -1985,9 +1991,11 @@ export interface components {
         BrainWake: {
             /** Format: date-time */
             at: string;
+            by_other?: boolean;
             data?: {
                 [key: string]: unknown;
             };
+            forwarded?: boolean;
             heard?: boolean;
             id: string;
             note?: string;
@@ -3354,7 +3362,7 @@ export interface components {
             operators?: string[];
             problems?: string[];
             /** @enum {string} */
-            state: "off" | "no_libraries" | "not_configured" | "failed" | "starting" | "phone" | "code" | "password" | "unsupported" | "ready" | "logging_out" | "closed";
+            state: "off" | "no_libraries" | "not_configured" | "failed" | "not_started" | "starting" | "phone" | "code" | "password" | "unsupported" | "ready" | "logging_out" | "closed";
             tdlib?: string;
         };
         Thread: {

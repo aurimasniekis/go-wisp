@@ -2,6 +2,7 @@ package live_test
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -142,6 +143,8 @@ type post struct {
 	// goes to web, as the fallback gateway shows it.
 	connecting atomic.Bool
 	web        []string
+	// broken makes every send of news fail, refused makes it fail later.
+	broken, refused atomic.Bool
 }
 
 func (p *post) Connecting() bool { return p.connecting.Load() }
@@ -151,6 +154,9 @@ func (p *post) Channel() string { return "telegram" }
 func (p *post) Deliver(ctx context.Context, _ persona.Operator, d front.Delivery, _ string) error {
 	if !strings.HasPrefix(d.Text, "News") {
 		return nil
+	}
+	if p.broken.Load() {
+		return errors.New("not sent")
 	}
 	if p.stuck {
 		p.sending <- struct{}{}
@@ -164,6 +170,9 @@ func (p *post) Deliver(ctx context.Context, _ persona.Operator, d front.Delivery
 		return nil
 	}
 	p.got = append(p.got, d.Text)
+	if p.refused.Load() {
+		d.NotSent()
+	}
 	return nil
 }
 
@@ -425,4 +434,44 @@ func TestQuestionToldAgain(t *testing.T) {
 	if at := shown(); at.Before(cut) {
 		t.Errorf("shown at %s, before it was told (%s)", at, cut)
 	}
+}
+
+// TestQuestionNotDelivered: a question that couldn't be sent doesn't count as
+// shown, so nothing the operator writes is taken for its answer by its time;
+// nor does one that Telegram took and then refused.
+func TestQuestionNotDelivered(t *testing.T) {
+	for _, later := range []bool{false, true} {
+		t.Run(map[bool]string{false: "at once", true: "later"}[later], func(t *testing.T) { questionNotDelivered(t, later) })
+	}
+}
+
+func questionNotDelivered(t *testing.T, later bool) {
+	db := startDB(t, "me")
+	p := &post{}
+	p.broken.Store(!later)
+	p.refused.Store(later)
+	problem := make(chan struct{}, 16)
+	w := startNews(t, db, p, quickTellers(), func(it trace.Item) {
+		if it.Type == "gateway.problem" {
+			problem <- struct{}{}
+		}
+	})
+	w.asks = true
+	w.Changed(t.Context()) // the assistant again, with a brain that asks
+	w.ask(t, "me")
+	if later {
+		waitFor(t, "the send", func() bool { return len(p.news()) == 1 })
+	} else {
+		got(t, "the failure", problem)
+	}
+	waitFor(t, "it to count as not shown", func() bool {
+		for _, b := range w.Brains() {
+			for _, s := range b.Sessions {
+				if s.Question != nil {
+					return s.Question.Shown.IsZero()
+				}
+			}
+		}
+		return false
+	})
 }

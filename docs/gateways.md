@@ -28,8 +28,12 @@ setup, the Front, the brain and the hub, with deliveries routed to the gateways 
 - A call puts the rebuild off; after it the Telegram accounts are looked up again. Until it is done, for an operator whose Telegram account was changed, a call that
   is already going on is finished, everything else meant for Telegram goes to the web chat, and no new call is
   made. The same goes for a reply under way as the change is made.
-- An assistant that fails to start (Docker isn't up yet, say) is tried again until it does
-  ([brain.md](brain.md), "When the assistant can't start").
+- The first start doesn't hold up the Telegram account: the login, the operators' accounts and setup changes go on
+  beside it, however long a pull of the brain's image takes. Until an operator's assistant is there, what they write
+  waits for it and their calls are declined, with a line in the chat that asks them to call again in a moment.
+- An assistant that fails to start is tried again until it does
+  ([brain.md](brain.md), "When the assistant can't start"); without Docker, or without its brain's container,
+  it starts without its brain ("When the brain can't start").
 - Conversations are tracked as for the playground (`internal/conversation`), without the playground flag.
 
 ## When a channel has no gateway
@@ -37,6 +41,8 @@ setup, the Front, the brain and the hub, with deliveries routed to the gateways 
 The result of a reminder or a job must not be lost because its channel is away. A delivery for a channel that
 can't reach the operator goes to the **web chat at once**: it is not held for the channel to come back, and it is
 not sent there again when the channel does, at the price of being read in the web chat although Telegram was meant.
+The one exception is a start (below). The Front is told with its next turn where its message arrived
+([front.md](front.md#the-turn-loop)).
 
 - **When:** Telegram is off, not set up, not logged in (or still connecting), or the operator's account has not
   been found; and always for the desktop channel, which has no gateway yet. A send that fails for another reason
@@ -53,6 +59,11 @@ not sent there again when the channel does, at the price of being read in the we
 - **Restarts:** it is kept as a `gateway.redirect` item and put back into the web chat when wisp starts, unlike
   the chat's other lines. Only those of the last 7 days come back, at most 500 per operator; older ones stay in the
   conversation history. It goes when its conversation is deleted (`keep`).
+- **Early news:** while Telegram is connecting after a start, what the brain has to tell an operator with a Telegram
+  account waits before the Front's turn about it, until Telegram is there or 20 seconds have passed since the
+  operator's brain first started, also when that is later than the assistant, as Docker wasn't there. The operator can be
+  answered meanwhile. A setup change or a stop ends the
+  wait at once, and the news is then told by the next assistant, so nothing is lost or told twice.
 - **What a restart cut** still waits for a channel that is connecting: a message with no answer for its own, the
   brain's news for any (not for Telegram when it is off or the operator has no account). All that is given again
   waits up to 2 minutes together.
@@ -80,7 +91,8 @@ reloads. An old `/chat` link opens it.
   The same key with other text or files is refused (409). Keys belong to the operator and channel, the newest 500 are
   kept in memory. When a message's turn fails without having started a job, its key is forgotten, so sending it again
   takes it again; a job it did start is not started twice, and a turn that a stop of wisp cut keeps its key, as the
-  message is answered after the restart. A restart forgets all keys: a message sent again after one is a new message,
+  message is answered after the restart. The chat then says "Wisp is restarting; it will answer this when it is back.",
+  and a client that waits gets 503 (`unavailable`) saying not to send it again. A restart forgets all keys: a message sent again after one is a new message,
   so it can show and be answered twice. The message's line carries its key. The page sends one, keeps it while the box
   still holds the text that failed, and when the line with it arrives, clears that text and the error.
 - **Sequence numbers** rise, over restarts too: they start at the time wisp started the log, in Unix milliseconds.
@@ -95,6 +107,9 @@ reloads. An old `/chat` link opens it.
 - A turn that fails is answered like any other, with the persona's line saying why
   ([front.md](front.md#the-turn-loop)). A system line, "That did not reach the assistant.", comes only when there is
   no such answer; neither carries the error's text, which goes to the log.
+- **Who writes:** what an account that is not linked to the operator writes here (an admin sees every chat) reaches the
+  assistant like any message, but allows nothing a worker asks for ([console.md](console.md)). The API
+  channel goes by the token's account.
 - Area `chat`: operators read and write the chats of the operators they see; the first message starts the live
   assistants if Telegram hasn't.
 
@@ -156,7 +171,8 @@ stays in go-wisp.
 
 The gateway's state (`GET /telegram`, the console page, and the `telegram` health check) is the login's
 (`starting`, `phone`, `code`, `password`, `ready`, …) or why there is no account: `off` (not enabled),
-`not_configured` (no api_id or api_hash), `no_libraries` (run `wisp telegram libs install`) or `failed`. The
+`not_configured` (no api_id or api_hash), `no_libraries` (run `wisp telegram libs install`), `failed` or
+`not_started` (the last start failed before there was an account; why is on the Health page and in the log). The
 health check is degraded in every state but `off` and `ready`. A change to the telegram settings or a secret
 restarts the account; a change to the operators rebuilds the live assistants and resolves their accounts again. A
 start of the account that can't load the setup is tried again, and the check is degraded (`not_started`) meanwhile
@@ -179,15 +195,17 @@ reason). Operators that could not be found are listed on the console page.
 
 Telegram can bring messages, written while wisp was down, before the operators' accounts are found, when nobody can
 tell an operator from a stranger. Until the first look for the accounts has finished, messages and calls are held,
-in memory only, and then taken in the order they came. A stranger's is ignored like any other. Messages of groups
+in memory only, and then taken in the order they came. A look made before the setup is loaded doesn't count. Held
+calls are taken as soon as the accounts are found; held messages wait a moment longer, behind what a stop left
+([Over a restart](#over-a-restart)). A stranger's is ignored like any other. Messages of groups
 and channels, and wisp's own, are never taken and so not held.
 
 At most 1000 are held, and 50 of one sender, for at most two minutes from the first. What is over a limit, or still
 held when the gateway closes, is let go: a `telegram.ignored` item keeps who sent it, its id and kind, never its
 content, and it is not read again. Once that sender turns out to be an operator, they are asked once to send it
 again. The senders are remembered in memory, until every operator's account is found and the operators among them
-were told; after a restart of wisp only the items are left. The item has the message's id only while an operator's
-account is not found. The same request is made after an operator's account could not be found at a look and is found
+were told. The item has the message's id only while an operator's account is not found; after a restart of wisp,
+an operator with such an item of the last day is asked too, and a `telegram.missed` item says they were. The same request is made after an operator's account could not be found at a look and is found
 at a later one.
 
 An operator whose assistant failed to start is an operator all the same: their messages are answered as below
@@ -234,6 +252,8 @@ An operator whose assistant failed to start is an operator all the same: their m
 - **Voice notes** in are transcribed and passed on as `telegram_voice` messages; out they are spoken and sent
   as voice notes ([voice.md](voice.md#voice-notes)). One that can't be heard is answered in the chat, with a
   `telegram.problem` item; one that can't be spoken goes to `telegram_chat` instead.
+- **Forwarded messages** are passed on as such: they reach the assistant, but answer no question and allow nothing
+  ([brain.md](brain.md#workers)).
 - **Replies.** A message the operator sends with Telegram's reply carries what it replies to
   ([brain.md](brain.md#workers)): a reply to a question answers that question and no other. The gateway remembers
   which of the last 1000 messages it sent carried a note of the brain (each part of a long one, a voice note, the
@@ -241,9 +261,9 @@ An operator whose assistant failed to start is an operator all the same: their m
   reply still finds its question after a restart of wisp; if those items can't be read within 2 s, the reply answers no
   question. When wisp stops, or a settings change replaces the gateway,
   before Telegram has confirmed a message, there is no item: a reply to it answers no question, and the operator
-  answers in a message of its own. A question that the iOS app has too is then answered there
-  ([ios-app.md](ios-app.md#answers-stay-in-the-app)): the gateway tells the brain that a copy is shown only once it is
-  confirmed, or played in a call.
+  answers in a message of its own. For an operator who uses the iOS app that doesn't count either, and the question runs
+  out ([ios-app.md](ios-app.md#answers-stay-in-the-app)): the gateway tells the brain that a question is shown only once
+  it is confirmed, or played in a call.
 - **Video calls** are taken as voice calls; `telegram_video_call` deliveries go to the call like
   `telegram_call`'s.
 
@@ -284,9 +304,11 @@ A message is handled one at a time per operator, and downloading a file or heari
 that a stop need not lose it, nor what waits behind it, a message with something to take in gets a `gateway.inbox`
 item before anything is done with it (the Telegram message id, its kind, the sender's id and wisp's own account id,
 never its text or its file), and another once the gateway is done with it. What a stop cut short stays open. When
-the account is back, the open messages the Front has not had (no `operator.message`; those are answered as in
+the account is back and the assistants have given again what they were answering at the stop (at most two minutes are
+waited for that), the open messages the Front has not had (no `operator.message`; those are answered as in
 [brain.md](brain.md#restarts)) are read again from Telegram and taken in as usual; a file saved before the stop is
-not saved again. After a change of the settings or a secret, the new gateway also takes what the old one gave up.
+not saved again. They go before what arrived meanwhile. While TDLib doesn't say which account is wisp's own, it is
+asked again, up to once a minute, and nothing is read until it does. After a change of the settings or a secret, the new gateway also takes what the old one gave up.
 
 - One older than 15 minutes, taken up three times already, that Telegram can't give, that now holds nothing to take
   in, or that arrived before wisp knew its own account id: the operator is asked to send it again, in the chat.
@@ -317,6 +339,7 @@ that was kept), `gateway.untaken` (a message that no assistant took, also of the
 would have, and the line), `gateway.companion` (a call's text that goes to the chat instead), `telegram.note` (a sent message that
 carried a note of the brain: its lasting Telegram message id, wisp's own account id and the note's id),
 `telegram.ignored` (a message or call from someone who is not known to be an operator, in the `telegram` trace),
+`telegram.missed` (an operator was asked to send again a message let go before their account was found),
 `gateway.inbox` (see [Over a restart](#over-a-restart)) and `telegram.problem`. Items about an operator go in the operator's live conversation. Speech items are in
 [voice.md](voice.md).
 

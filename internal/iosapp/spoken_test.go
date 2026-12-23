@@ -44,7 +44,7 @@ func TestQuestionBeingSpoken(t *testing.T) {
 	waitFor(t, "a start, as a voice message", func() bool { return voiceRow(w.rows(t), "Started.") })
 	let := holdSpeech(t, sp)
 	f.ask("p1")
-	waitFor(t, "the question on Telegram", func() bool { return slices.Contains(w.tg.sent(), "May it do p1?") })
+	waitFor(t, "the question being spoken", func() bool { return sp.sayCalls.Load() == 2 })
 	time.Sleep(second)
 	w.send(t, 2, "yes", 0)
 	time.Sleep(second)

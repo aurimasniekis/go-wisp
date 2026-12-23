@@ -101,13 +101,15 @@ func TestNewsToTheAppBySetup(t *testing.T) {
 }
 
 // TestJobAskedInTheApp: the notes of a job with a home go there whatever the
-// model says, and a question goes where it would without one as well.
+// model says, and a question, and word that it is still open, goes nowhere else.
 func TestJobAskedInTheApp(t *testing.T) {
 	t.Parallel()
 	note := front.Note{ID: "note-1", Thread: "job-1", Kind: front.NoteTell, Text: "Done.", At: at}
 	question := front.Note{ID: "note-1", Thread: "job-1", Kind: front.NoteAsk, Text: "Delete it?", At: at}
 	urgent := question
 	urgent.Urgency = "high"
+	open := note
+	open.Reminds = "note-0"
 	filed := note
 	filed.Files = []attachment.Attachment{{ID: "f-1", Name: "plan.pdf"}}
 	const app, voice, telegram = front.SourceApp, front.SourceAppVoice, "telegram_chat"
@@ -130,11 +132,15 @@ func TestJobAskedInTheApp(t *testing.T) {
 		{name: "a call, busy", home: app, note: note, status: front.Status{"activity": "in_meeting"},
 			answer: `<call to="telegram_call" re="n1">Done.</call>`, want: []string{"send ios_client"}},
 		{name: "a question", home: app, note: question, answer: `<send to="telegram_chat" re="n1">Delete it?</send>`,
-			want: []string{"send ios_client asked", "send telegram_chat copy"}},
+			want: []string{"send ios_client"}},
+		{name: "a question asked by voice", home: voice, note: question, answer: `<send to="telegram_chat" re="n1">Delete it?</send>`,
+			want: []string{"send ios_client_voice"}},
 		{name: "a question to the app", home: app, note: question, answer: `<send to="ios_client" re="n1">Delete it?</send>`,
-			want: []string{"send ios_client asked", "send telegram_chat copy"}},
+			want: []string{"send ios_client"}},
 		{name: "a question in a call", home: app, note: urgent, answer: `<call to="telegram_call" re="n1">Delete it?</call>`,
-			want: []string{"send ios_client asked", "call telegram_call copy"}},
+			want: []string{"send ios_client"}},
+		{name: "still open", home: app, note: open, answer: `<send to="telegram_chat" re="n1">Still open.</send>`, want: []string{"send ios_client"}},
+		{name: "still open, in a call", home: app, note: open, answer: `<call to="telegram_call" re="n1">Still open.</call>`, want: []string{"send ios_client"}},
 		{name: "files", home: app, note: filed, answer: `<send to="telegram_chat" re="n1">Done.</send>`, want: []string{"send ios_client files"}},
 		{name: "files the answer left", home: voice, note: filed, answer: `<send to="telegram_chat" re="n1">Done.</send>`,
 			want: []string{"send ios_client_voice", "send ios_client files"}},
@@ -183,12 +189,6 @@ func TestJobAskedInTheApp(t *testing.T) {
 				}
 				if len(d.Files) > 0 {
 					s += " files"
-				}
-				if d.Asked {
-					s += " asked"
-				}
-				if d.Copy {
-					s += " copy"
 				}
 				got = append(got, s)
 				if d.N != i+1 {

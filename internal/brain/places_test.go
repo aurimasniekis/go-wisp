@@ -78,7 +78,7 @@ func TestTwoPlaces(t *testing.T) {
 		t.Errorf("it was told %q", last)
 	}
 	notes = r.Notes()
-	if n := notes[len(notes)-1]; n.Kind != front.NoteTell || !n.Outside || !strings.Contains(n.Text, "still open: It wants to deploy. Go ahead?") {
+	if n := notes[len(notes)-1]; n.Kind != front.NoteTell || !strings.Contains(n.Text, "still open: It wants to deploy. Go ahead?") {
 		t.Errorf("the operator was told %+v", n)
 	}
 	r.sup.Seen("telegram_chat", q)

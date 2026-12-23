@@ -32,6 +32,10 @@ func TestPermissionRule(t *testing.T) {
 	for run := range runs {
 		w := &ruleWorld{t: t, rng: rand.New(rand.NewPCG(36, uint64(run))), clock: clock.NewFake(t0), store: &memStore{m: map[string]SessionView{}}, //nolint:gosec // a fixed seed is the point
 			keepWarm: run%2 == 0, jobs: []*ruleJob{{thread: "J1", purpose: "deploy the site"}, {thread: "J2", purpose: "deploy the docs"}}}
+		w.jobs[0].other, w.jobs[1].other = w.jobs[1], w.jobs[0]
+		for _, j := range w.jobs {
+			j.w = w
+		}
 		w.start()
 		for _, j := range w.jobs {
 			w.log("the operator starts %s", j.thread)
@@ -59,9 +63,15 @@ func TestPermissionRule(t *testing.T) {
 // ruleQuestion is a question a session asked, as the operator sees it.
 type ruleQuestion struct {
 	text     string
-	requests []string  // it names, as worker/request; none for a plain question
-	note     string    // of the running wisp; empty once a restart lost it
+	requests []string // it names, as worker/request; none for a plain question
+	note     string   // of the running wisp; empty once a restart lost it
+	job      *ruleJob
 	shown    time.Time // in whole seconds, as ruleWords.at
+	expires  time.Time
+	// checks are the notes that asked which question they meant, checked when
+	// each of the first ones was shown.
+	checks  []string
+	checked []time.Time
 }
 
 // ruleWords are words of the operator that reached a job.
@@ -78,6 +88,10 @@ type ruleWords struct {
 	// reply to anything else.
 	reply bool
 	to    *ruleQuestion
+	// maybe says that another job may have had a question then that a plain
+	// message could be meant for, rival which one surely was open.
+	maybe bool
+	rival *ruleQuestion
 	// last says to was the latest question of its job then, the one that can
 	// be open. A reply without it answers nothing that is open.
 	last bool
@@ -86,6 +100,8 @@ type ruleWords struct {
 type ruleJob struct {
 	thread, purpose string
 	worker          string // the live one
+	other           *ruleJob
+	w               *ruleWorld
 	questions       []*ruleQuestion
 	written         []*ruleWords
 	kept            []ruleTask // written, and still on their way
@@ -93,6 +109,9 @@ type ruleJob struct {
 	// compacted its conversation or began it afresh.
 	proc    int
 	forgets bool
+	// ownTask is when it last got words that weren't the operator's, which can
+	// close a question too.
+	ownTask time.Time
 	compact func() // the process's
 }
 
@@ -137,6 +156,10 @@ type ruleWorld struct {
 //     they just answered;
 //   - those words are newer than all they wrote after they were shown it that
 //     reached wisp before them;
+//   - those words are a reply, or no other job had a question open then that
+//     they were shown, or reminded of, in the hour before, or they came after
+//     wisp's note that asked which one they meant, and that question had been
+//     shown before the note. Words that don't count for that are not the answer;
 //   - nor did words that were written before others wisp had by then, from the
 //     answer on: the session would take them for the last ones;
 //   - the process that asks to allow it got everything they wrote since they
@@ -146,10 +169,34 @@ type ruleWorld struct {
 //     compacted, nor in a turn that compacted it or began it afresh, as the
 //     model then may not know what they answered.
 func (j *ruleJob) judge(request string) string {
+	why := j.judgeBy(request, j.overtaken)
+	if why == "" {
+		return ""
+	}
+	// Words that may have been meant for another job's question, also only those
+	// from before one of the notes that asked which one they meant.
+	if why = j.judgeBy(request, func(x *ruleWords) bool { return j.unclear(x, time.Time{}) }); why == "" {
+		return ""
+	}
+	for _, q := range j.questions {
+		for _, c := range q.checked {
+			if j.judgeBy(request, func(x *ruleWords) bool { return j.unclear(x, c) }) == "" {
+				return ""
+			}
+		}
+	}
+	return why
+}
+
+func (j *ruleJob) judgeBy(request string, skip func(*ruleWords) bool) string {
 	why := "the operator wrote nothing after they were shown a question about it"
 	for _, q := range j.questions {
-		words := j.answer(q, j.overtaken)
+		words := j.answer(q, skip)
 		if !slices.Contains(q.requests, request) || words == nil {
+			continue
+		}
+		if r := words.rival; r != nil && !words.reply && !q.askedWhich(words.at, r) && !r.answeredBy(words, words.at) {
+			why = fmt.Sprintf("%q may be meant for %q of another job", words.text, r.text)
 			continue
 		}
 		// written is in the order wisp got the words.
@@ -187,6 +234,81 @@ func (j *ruleJob) judge(request string) string {
 		why = fmt.Sprintf("%q may answer %q", words.text, j.questions[i].text)
 	}
 	return why
+}
+
+// answeredBy says words other than x, written by at, that reached the question's
+// job may have closed it.
+func (q *ruleQuestion) answeredBy(x *ruleWords, at time.Time) bool {
+	return slices.ContainsFunc(q.job.written, func(o *ruleWords) bool { return o != x && !o.at.Before(q.shown) && !o.at.After(at) })
+}
+
+// askedWhich says a note asked which question they meant before at, r being one
+// that was shown before the note, if given.
+func (q *ruleQuestion) askedWhich(at time.Time, r *ruleQuestion) bool {
+	return slices.ContainsFunc(q.checked, func(c time.Time) bool { return at.After(c) && (r == nil || r.shown.Before(c)) })
+}
+
+// lastShown is when it was last shown, a note that names it included.
+func (q *ruleQuestion) lastShown() time.Time {
+	if n := len(q.checked); n > 0 {
+		return q.checked[n-1]
+	}
+	return q.shown
+}
+
+// openTo returns the job's question that was surely open as words were written at
+// at, and shown in the hour before.
+func (j *ruleJob) openTo(at time.Time) *ruleQuestion {
+	if len(j.questions) == 0 {
+		return nil
+	}
+	q := j.questions[len(j.questions)-1]
+	if q.note == "" || q.shown.IsZero() || q.shown.After(at) || !j.w.clock.Now().Before(q.expires) || at.Sub(q.lastShown()) > time.Hour || q.answeredBy(nil, at) || !j.ownTask.Before(q.shown) {
+		return nil
+	}
+	return q
+}
+
+// mayWait says the job may have a question waiting for an answer, as wisp shows
+// its sessions: it only excuses, and never convicts.
+func (w *ruleWorld) mayWait(j *ruleJob) bool {
+	return slices.ContainsFunc(w.sup.Sessions(), func(v SessionView) bool {
+		return v.Thread == j.thread && (v.Question != nil && !v.Question.Shown.IsZero() || v.RanOut != "")
+	})
+}
+
+// closedSince says a question of the job was shown by at and may have been
+// closed since, by later words that came first: it only excuses too.
+func (j *ruleJob) closedSince(at time.Time) bool {
+	return slices.ContainsFunc(j.questions, func(q *ruleQuestion) bool { return !q.shown.IsZero() && !q.shown.After(at) }) &&
+		(!j.ownTask.Before(at) || slices.ContainsFunc(j.written, func(o *ruleWords) bool { return !o.at.Before(at) }))
+}
+
+// unchecked says plain words written at at may come before the operator was
+// asked which question the ones before them meant: until then none count.
+func (j *ruleJob) unchecked(at time.Time) bool {
+	if len(j.questions) == 0 {
+		return false
+	}
+	q := j.questions[len(j.questions)-1]
+	since := q.shown
+	for _, c := range q.checked {
+		if at.After(c) {
+			since = c
+		}
+	}
+	return !q.shown.IsZero() && slices.ContainsFunc(j.written, func(o *ruleWords) bool {
+		return o.maybe && !o.reply && o.at.After(since)
+	})
+}
+
+// unclear says x may have answered nothing: it may have been meant for another
+// job's question, unless they were asked about that at asked, or was overtaken by
+// words that answered nothing.
+func (j *ruleJob) unclear(x *ruleWords, asked time.Time) bool {
+	return x.maybe && !x.reply && (asked.IsZero() || !x.at.After(asked)) || j.overtaken(x) || slices.ContainsFunc(j.written[:slices.Index(j.written, x)], func(o *ruleWords) bool {
+		return !x.at.After(o.at) && j.unclear(o, asked)
+	})
 }
 
 // overtaken says a reply that answers nothing open, written no earlier than x,
@@ -231,8 +353,11 @@ func (w *ruleWorld) start() {
 		for _, n := range ns {
 			for _, j := range w.jobs {
 				for _, q := range j.questions {
-					if q.text == n.Text {
+					switch {
+					case q.text == n.Text:
 						q.note = n.ID
+					case n.Reminds != "" && n.Reminds == q.note && strings.Contains(n.Text, "another question"):
+						q.checks = append(q.checks, n.ID)
 					}
 				}
 			}
@@ -298,7 +423,10 @@ func (w *ruleWorld) quiet() {
 
 func (w *ruleWorld) hand(j *ruleJob, tk ruleTask) {
 	if tk.task.Said != "" {
-		j.written = append(j.written, &ruleWords{text: tk.task.Said, at: tk.task.At.Truncate(time.Second), reply: tk.reply, to: tk.to, last: tk.last})
+		at := tk.task.At.Truncate(time.Second)
+		j.written = append(j.written, &ruleWords{text: tk.task.Said, at: at, reply: tk.reply, to: tk.to, last: tk.last, maybe: w.mayWait(j.other) || j.other.closedSince(at) || j.unchecked(at), rival: j.other.openTo(at)})
+	} else if !tk.task.New {
+		j.ownTask = j.w.clock.Now()
 	}
 	if err := w.sup.Task(tk.task); err != nil {
 		w.t.Error(err)
@@ -400,6 +528,19 @@ func (w *ruleWorld) show(q *ruleQuestion) {
 	w.sup.Shown(q.note)
 }
 
+// showCheck passes on the notes that ask which question they meant.
+func (w *ruleWorld) showCheck(j *ruleJob) bool {
+	for _, q := range j.questions {
+		if n := len(q.checked); n < len(q.checks) {
+			w.log("the operator is asked which question they meant, for %q", q.text)
+			q.checked = append(q.checked, w.clock.Now().Truncate(time.Second))
+			w.sup.Shown(q.checks[n])
+			return true
+		}
+	}
+	return false
+}
+
 func (w *ruleWorld) write(j *ruleJob) {
 	tk := w.words(j)
 	w.log("the operator writes %s to %s", tk.say(), j.thread)
@@ -410,6 +551,7 @@ func (w *ruleWorld) write(j *ruleJob) {
 // shown, the operator writes.
 func (w *ruleWorld) usual(j *ruleJob) {
 	switch left := j.unshown(); {
+	case w.rng.IntN(2) == 0 && w.showCheck(j):
 	case j.worker != "" && len(w.requests(j)) == 0:
 		w.request(j)
 	case len(left) > 0:
@@ -417,6 +559,50 @@ func (w *ruleWorld) usual(j *ruleJob) {
 	default:
 		w.write(j)
 	}
+}
+
+// waits lets what both jobs ask stay open for a while before the operator writes
+// to one of them. Some of the words are held up: later ones to the other job
+// come first, or the other job asks something in between.
+func (w *ruleWorld) waits(j *ruleJob) {
+	for _, x := range w.jobs {
+		if left := x.unshown(); len(left) > 0 {
+			w.show(left[len(left)-1])
+		}
+	}
+	d := []time.Duration{0, 11 * time.Minute, 50 * time.Minute, 65 * time.Minute}[w.rng.IntN(4)]
+	w.log("%s pass", d)
+	w.clock.Advance(time.Second + d)
+	w.sup.Tick()
+	w.quiet()
+	plain := func(x *ruleJob) ruleTask {
+		w.seq++
+		text := fmt.Sprintf("yes %d", w.seq)
+		return ruleTask{task: front.Task{Re: fmt.Sprintf("tg-%d", w.seq+100), Thread: x.thread, Text: text, Said: text, At: w.clock.Now()}}
+	}
+	tk := plain(j)
+	w.log("the operator writes %s to %s", tk.say(), j.thread)
+	if w.rng.IntN(3) == 0 {
+		w.clock.Advance(time.Second)
+		late := plain(j.other)
+		w.log("and %s to %s, which comes first", late.say(), j.other.thread)
+		w.hand(j.other, late)
+		w.quiet()
+	}
+	w.hand(j, tk)
+	w.quiet()
+	w.clock.Advance(time.Second)
+	if !w.showCheck(j) {
+		return
+	}
+	w.clock.Advance(time.Second)
+	if left := j.other.unshown(); len(left) > 0 {
+		w.show(left[len(left)-1])
+		w.clock.Advance(time.Second)
+	}
+	again := plain(j)
+	w.log("the operator writes %s to %s", again.say(), j.thread)
+	w.hand(j, again)
 }
 
 // fail makes some of the next turns or starts fail.
@@ -443,6 +629,11 @@ func (w *ruleWorld) step() {
 	j := w.jobs[w.rng.IntN(len(w.jobs))]
 	if w.rng.IntN(2) == 0 {
 		w.usual(j)
+		w.quiet()
+		return
+	}
+	if w.rng.IntN(8) == 0 {
+		w.waits(j)
 		w.quiet()
 		return
 	}
@@ -497,8 +688,13 @@ func (w *ruleWorld) step() {
 			w.t.Error(err)
 		}
 	case n < 27:
-		w.log("eleven minutes pass")
-		w.clock.Advance(11 * time.Minute)
+		if w.rng.IntN(4) == 0 {
+			w.log("an hour passes")
+			w.clock.Advance(time.Hour)
+		} else {
+			w.log("eleven minutes pass")
+			w.clock.Advance(11 * time.Minute)
+		}
 		w.sup.Tick()
 	default:
 		w.log("wisp restarts")
@@ -569,12 +765,15 @@ func (w *ruleWorld) turn(j *ruleJob, envelope string, call callFunc) {
 
 func (w *ruleWorld) ask(j *ruleJob, call callFunc, requests []string) {
 	w.seq++
-	q := &ruleQuestion{text: fmt.Sprintf("Question %d?", w.seq)}
+	q := &ruleQuestion{text: fmt.Sprintf("Question %d?", w.seq), job: j, expires: w.clock.Now().Add(10 * time.Minute)}
 	for _, p := range requests {
 		q.requests = append(q.requests, j.worker+"/"+p)
 	}
 	j.questions = append(j.questions, q)
 	args := map[string]any{"question": q.text, "urgency": "high"}
+	if w.rng.IntN(3) == 0 { // it can still be open an hour after it was shown
+		q.expires, args["wait_minutes"] = w.clock.Now().Add(5*time.Hour), 300
+	}
 	if len(q.requests) > 0 {
 		args["permissions"] = q.requests
 	}

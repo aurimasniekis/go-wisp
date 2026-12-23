@@ -1,6 +1,7 @@
 package brain
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,7 +31,9 @@ func (m *memStore) Load(context.Context) ([]SessionView, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	vs := slices.Collect(maps.Values(m.m))
-	slices.SortFunc(vs, func(a, b SessionView) int { return a.Started.Compare(b.Started) })
+	slices.SortFunc(vs, func(a, b SessionView) int {
+		return cmp.Or(a.Started.Compare(b.Started), cmp.Compare(a.Thread, b.Thread))
+	})
 	return vs, nil
 }
 

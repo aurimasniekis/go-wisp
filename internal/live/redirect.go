@@ -162,6 +162,10 @@ func Restore(ctx context.Context, db *store.DB, web *webchat.Gateway, log *slog.
 			log.Warn("live: restore the web chat: a message is left out", "item", id, "operator", operator, "err", err)
 			continue
 		}
+		if r.Text == "" && len(r.Files) == 0 {
+			log.Warn("live: restore the web chat: a message is left out", "item", id, "operator", operator, "err", "it has no text and no files")
+			continue
+		}
 		r.show(web, operator, time.UnixMilli(ts))
 	}
 	if err := rows.Err(); err != nil {

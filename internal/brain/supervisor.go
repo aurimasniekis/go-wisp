@@ -251,6 +251,30 @@ type session struct {
 	// turnOwes is owed for the running turn's own words: a message that
 	// waits behind the turn doesn't set it.
 	turnOwes bool
+	// informed says a note other than a question told the operator something since
+	// the last expired question.
+	informed bool
+	// unsaid is what owed, turnOwes and informed were before the first note in
+	// outbox: withdrawing the notes brings it back.
+	unsaid struct{ owed, turnOwes, informed bool }
+	// ranOut is the last question closed without an answer, and since the first
+	// words the operator wrote after that (Supervisor.rival). answerTo is the
+	// question that answer answered.
+	ranOut struct {
+		text  string
+		at    time.Time
+		since Wake
+		q     *Question // nil when it isn't known, as after a restart
+	}
+	answerTo string
+	// closed is the last question that was closed, and closedAt when: as the
+	// words that answered it were written. Words from before may still wait, here
+	// or in another session (Supervisor.rival). Not stored: a restart ends the
+	// requests.
+	closed   *Question
+	closedAt time.Time
+	// rescuing says the running turn is a rescue.
+	rescuing bool
 	// rescueID is the id of the wake that rescue becomes.
 	rescueID string
 	// history is the session's record for the advisor, under hmu (emit runs
@@ -343,6 +367,8 @@ func (s *Supervisor) restore() error {
 			state: v.State, subs: v.Subs, watches: v.Watches, timers: v.Timers, question: v.Question, claudeID: v.ClaudeID,
 			model: s.cfg.Model, summary: v.Summary, turns: v.Turns, notes: v.Notes, costUSD: v.CostUSD, lastErr: v.Error,
 			tries: v.Retries, owed: v.Owed, givenUp: v.GivenUp, unshown: v.Unshown}
+		ss.ranOut.text, ss.ranOut.at = v.RanOut, v.RanOutAt
+		ss.informed = v.State == StateDone && !v.Owed && v.Notes > 0 && !gaveUp(v.Summary)
 		// A rescue that waits is the session's one, after a restart too.
 		if slices.ContainsFunc(v.Pending, func(w Wake) bool { return w.Origin == OriginRescue }) {
 			ss.rescued = MaxRescue
@@ -668,7 +694,7 @@ func (s *Supervisor) emit(ss *session, typ string, data any, caused ...string) s
 // Task takes a task from the Front: a new job (New, with a thread id and an
 // session) or an answer or change for a job's thread.
 func (s *Supervisor) Task(t front.Task) error {
-	w := Wake{Origin: OriginFront, Thread: t.Thread, Text: t.Text, Said: t.Said, At: t.At, ReplyTo: t.ReplyTo, Place: s.place(t.Source)}
+	w := Wake{Origin: OriginFront, Thread: t.Thread, Text: t.Text, Said: t.Said, At: t.At, ReplyTo: t.ReplyTo, Place: s.place(t.Source), Forwarded: t.Forwarded, ByOther: t.ByOther}
 	if w.At.After(s.now()) {
 		w.At = time.Time{} // another machine's clock: now
 	}
@@ -851,6 +877,7 @@ func (s *Supervisor) Tick() {
 func (s *Supervisor) expire(ss *session, q *Question) {
 	ss.question = nil
 	s.unanswered(ss, q)
+	ss.closed, ss.closedAt = q, s.now()
 	s.emit(ss, "brain.ask_end", map[string]any{"outcome": "expired", "question": q.Text, "default": q.Default, "note": q.Note})
 	by := q.Expires.In(s.cfg.Location).Format("15:04")
 	text := fmt.Sprintf("No answer by %s to your question %q.", by, q.Text)
@@ -869,6 +896,21 @@ func (s *Supervisor) expire(ss *session, q *Question) {
 	s.enqueue(ss, Wake{Origin: OriginSchedule, Text: text, Ref: q.Note, At: q.Expires, expired: aside,
 		Data: map[string]any{"question": q.Text, "default": q.Default, "expired": true}}, "question expired")
 }
+
+// expired returns what the wakes among wakes that tell of a question's expiry
+// say.
+func expired(wakes []Wake) []string {
+	var out []string
+	for _, w := range wakes {
+		if w.tellsExpiry() {
+			out = append(out, w.Text)
+		}
+	}
+	return out
+}
+
+// tellsExpiry says w tells that a question got no answer in time.
+func (w Wake) tellsExpiry() bool { return w.Origin == OriginSchedule && w.Data["expired"] == true }
 
 // answerQueued reports whether the operator's words wait for the session's
 // next turn: its question is answered then, so it does not expire meanwhile.
@@ -970,10 +1012,27 @@ func (s *Supervisor) newSession(thread, purpose, origin, routineID string) *sess
 	return ss
 }
 
-// startRoutine starts a session for a routine. s.mu is held.
+// startRoutine starts a session for a routine, or gives w to the run that
+// waits for a retry: on a schedule in place of what it had, else with it, as
+// no event is like the other. s.mu is held.
 func (s *Supervisor) startRoutine(r *routine, w Wake) {
-	ss := s.newSession(trace.NewID(s.now()), r.Description, OriginRoutine, r.ID)
 	w.Ref, w.Note = r.ID, r.Description
+	ss := s.waitingRun(r.ID)
+	if ss == nil {
+		ss = s.newSession(trace.NewID(s.now()), r.Description, OriginRoutine, r.ID)
+	} else if w.Subject == "" {
+		var gone []Wake
+		old := func(x Wake) bool {
+			if x.Origin != OriginRoutine || x.Subject != "" {
+				return false
+			}
+			w.Heard = w.Heard || x.Heard
+			gone = append(gone, x)
+			return true
+		}
+		ss.unseen, ss.queue = slices.DeleteFunc(ss.unseen, old), slices.DeleteFunc(ss.queue, old)
+		s.dropped(ss, gone, newerRun)
+	}
 	s.enqueue(ss, w, "routine "+r.ID)
 }
 
@@ -1064,6 +1123,9 @@ func (s *Supervisor) run(ss *session) {
 	for ran := false; ; ran = true {
 		byPlace := s.byPlace()
 		s.mu.Lock()
+		if ss.finished && len(ss.queue) > 0 {
+			s.dropAsked(ss) // it came as the session ended
+		}
 		// With others in line a session runs one turn, then goes behind them.
 		again := len(ss.queue) > 0 && !s.closed && ss.state != StateFailed
 		if !again || ran && len(s.line) > 0 {
@@ -1102,7 +1164,7 @@ func (s *Supervisor) run(ss *session) {
 				w.ReplyTo = ss.repliesTo(w, asked)
 				wakes[i].ReplyTo = w.ReplyTo
 				wakes[i].aside = ss.question.missed(w)
-				s.hear(ss, w)
+				wakes[i].refused = s.hear(ss, w)
 				wakes[i].elsewhere = ss.repliesElsewhere(w, asked)
 			}
 			if p, ok := w.Data["permission"].(string); ok && w.Origin == OriginWorker {
@@ -1134,6 +1196,7 @@ func (s *Supervisor) run(ss *session) {
 		}
 		wakes = append(earlier, wakes...)
 		ss.turnOwes = ss.owed
+		ss.rescuing = slices.ContainsFunc(wakes, func(w Wake) bool { return w.Origin == OriginRescue })
 		text := s.envelope(ss, wakes)
 		s.mu.Unlock()
 		s.flush(ss) // a reminder doesn't wait for the turn
@@ -1173,6 +1236,7 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	ss.inflight = slices.Clone(wakes)
 	ss.span = trace.NewID(s.now())
 	turnID := ss.span
+	notes, retryAt := ss.notes, ss.retryAt
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
@@ -1204,7 +1268,7 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 		conv = c
 		s.mu.Lock()
 		ss.conv, ss.starting = conv, false
-		ss.tries, ss.retryAt = 0, time.Time{}
+		ss.retryAt = time.Time{}
 		s.markDirty(ss)
 		if a, ok := c.(Afresher); ok && a.Afresh() {
 			s.emit(ss, "brain.problem", map[string]any{"error": "the conversation to resume is gone, started a new one", "lost": resume})
@@ -1228,6 +1292,13 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 		}
 	} else {
 		text = s.withMemory(ss, text)
+	}
+	if len(expired(wakes)) > 0 {
+		// The operator was promised the default, or word of what is dropped. Only
+		// now: a start that fails is retried, and has its own note.
+		s.mu.Lock()
+		ss.owed, ss.turnOwes, ss.informed = true, true, false
+		s.mu.Unlock()
 	}
 	// The item says that the session has these wakes, and nothing gives them again
 	// after a restart: so the session is safe first.
@@ -1287,13 +1358,17 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 		cause, _ := claudefail.Of(err)
 		s.emit(ss, "brain.problem", map[string]any{"error": err.Error(), "cause": string(cause)})
 		if !ss.interrupted {
-			finished := ss.finished
+			finished, owes := ss.finished, ss.turnOwes
 			if ss.finished { // it called finish before it failed
 				s.endSession(ss)
 				s.dropAsked(ss)
 			}
 			if !s.closed {
-				s.needsRescue(ss, "failed: "+err.Error(), err)
+				why := "failed: " + err.Error()
+				if gone := expired(wakes); len(gone) > 0 {
+					why += ". It was to act on this: " + strings.Join(gone, " ")
+				}
+				s.needsRescue(ss, why, err)
 				if ss.rescue != "" && ss.finished {
 					ss.reopen() // a restart is to give the rescue
 				}
@@ -1305,6 +1380,9 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 					words[i].Heard, words[i].taken = true, true // not to count as an answer now
 				}
 				ss.unseen = append(words, ss.unseen...)
+			}
+			if !finished && !owes && !s.closed && ss.notes == notes {
+				s.retryTurn(ss, wakes, retryAt, err)
 			}
 			ss.span, ss.inflight = "", nil
 			ss.settle()
@@ -1318,7 +1396,7 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 		_ = conv.Close()
 		return
 	}
-	ss.interrupted = false
+	ss.interrupted, ss.tries = false, 0
 	// A session that ends a turn with nothing to wait for can only be woken
 	// by a message on its thread, which reopens it: so it is done, even if
 	// it did not call finish.
@@ -1399,6 +1477,7 @@ func (s *Supervisor) drop(ss *session) {
 	ss.tries, ss.retryAt = 0, time.Time{}
 	if q := ss.question; q != nil {
 		s.unanswered(ss, q)
+		ss.closed, ss.closedAt = q, s.now()
 		s.emit(ss, "brain.ask_end", map[string]any{"outcome": "dropped", "question": q.Text, "note": q.Note})
 	}
 	ss.subs, ss.watches, ss.timers, ss.question = nil, nil, nil, nil
@@ -1427,6 +1506,7 @@ const (
 	sessionEnded = DroppedEnded
 	toldNotDone  = "the operator was told that the job stopped"
 	tooMany      = "too many waited for a start"
+	newerRun     = "a newer run of the routine took its place"
 )
 
 // dropped records wakes that get no turn, and why. A restart goes by it: what
@@ -1449,7 +1529,7 @@ func (s *Supervisor) dropped(ss *session, wakes []Wake, why string) {
 func (s *Supervisor) dropAsked(ss *session) {
 	var gone []Wake
 	ss.queue = slices.DeleteFunc(ss.queue, func(w Wake) bool {
-		if isMessage(w) || w.Origin == OriginSchedule && w.Data["expired"] == true {
+		if isMessage(w) || w.tellsExpiry() {
 			return false
 		}
 		gone = append(gone, w)
@@ -1498,23 +1578,7 @@ func (s *Supervisor) startFailed(ss *session, wakes []Wake, caused []string, err
 		w.taken = true
 		ss.unseen = append(ss.unseen, w)
 	}
-	more := -maxUnseen
-	for _, w := range ss.unseen {
-		if w.Origin != OriginFront {
-			more++
-		}
-	}
-	if more > 0 {
-		var gone []Wake // the oldest
-		ss.unseen = slices.DeleteFunc(ss.unseen, func(w Wake) bool {
-			if w.Origin == OriginFront || len(gone) == more {
-				return false
-			}
-			gone = append(gone, w)
-			return true
-		})
-		s.dropped(ss, gone, tooMany)
-	}
+	s.leaveOut(ss)
 	cause, _ := claudefail.Of(err)
 	s.emit(ss, "brain.problem", map[string]any{"error": err.Error(), "cause": string(cause)}, caused...)
 	owed := ss.owed
@@ -1590,6 +1654,10 @@ type SessionView struct {
 	// without an answer, while they wrote nothing after it: their next words
 	// may answer it, so they allow no permission.
 	GivenUp time.Time `json:"given_up_at,omitzero"`
+	// RanOut is the last question that was closed without an answer, and
+	// RanOutAt when, while the operator wrote nothing after it to any job.
+	RanOut   string    `json:"ran_out,omitempty"`
+	RanOutAt time.Time `json:"ran_out_at,omitzero"`
 	// Unshown are the notes of such questions the Front had not passed on: it
 	// may still do so, and their next words may then answer one.
 	Unshown []string `json:"unshown,omitempty"`
@@ -1647,11 +1715,14 @@ func (s *Supervisor) view(ss *session) SessionView {
 	}
 	v.Retries, v.RetryAt, v.Owed, v.GivenUp = ss.tries, ss.retryAt, ss.owed, ss.givenUp
 	v.Unshown = slices.Clone(ss.unshown)
+	if ss.ranOut.since.ID == "" {
+		v.RanOut, v.RanOutAt = ss.ranOut.text, ss.ranOut.at
+	}
 	v.Pending = append(append(v.Pending, ss.unseen...), ss.queue...)
 	v.Pending = slices.DeleteFunc(v.Pending, func(w Wake) bool { return w.past })
 	if ss.rescue != "" {
 		// Not queued yet: a restart is to rescue it all the same.
-		v.Pending = append(v.Pending, Wake{ID: ss.rescueID, Origin: OriginRescue, Thread: ss.thread, Text: rescueText(ss.rescue) + "\n\n" + rescueAsk + ss.givenAgain()})
+		v.Pending = append(v.Pending, Wake{ID: ss.rescueID, Origin: OriginRescue, Thread: ss.thread, Text: ss.rescueText(ss.rescue) + "\n\n" + rescueAsk + ss.givenAgain()})
 	}
 	if len(v.Workers) == 0 && len(ss.stopped) > 0 {
 		v.Workers = slices.Clone(ss.stopped)

@@ -57,6 +57,7 @@ func TestLateStartAnswersOnce(t *testing.T) {
 	answered := make(chan struct{})
 	m = live.New(live.Config{DB: db, Items: items, Lookup: apiKey, After: c.After, Now: c.Now,
 		Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {
+			o.FrontAlone = false // a start that fails as a whole, as for realStart
 			o.FrontStart = func(context.Context, string, string) (front.Session, error) { return sess, nil }
 			return assistant.Start(ctx, d, o)
 		},

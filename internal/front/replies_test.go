@@ -2,6 +2,7 @@ package front_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -142,4 +143,45 @@ func TestReplyNewSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	contains(t, s.last(), `reply_thread="t1" reply_kind="ask" reply_text="Delete the old site?">yes</msg>`)
+}
+
+// TestForwarded: a forwarded message is marked for the session, and its task
+// and its item keep who it is from.
+func TestForwarded(t *testing.T) {
+	f, s, mem := newFront(t, front.Declared, `<reply to="web_chat" re="m1">On it.</reply><task re="m1">deploy</task>`)
+	m := msg("w1", "web_chat", "yes")
+	m.Forwarded, m.ByOther = true, true
+	out, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{m}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	contains(t, s.last(), `<msg id="m1" source="web_chat" at="09:30:00" forwarded="yes">yes</msg>`)
+	if len(out.Tasks) != 1 || !out.Tasks[0].Forwarded || !out.Tasks[0].ByOther {
+		t.Errorf("tasks = %+v", out.Tasks)
+	}
+	for _, it := range mem.Items() {
+		if it.Type == "operator.message" {
+			raw, err := json.Marshal(it.Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			contains(t, string(raw), `"forwarded":true`, `"by_other":true`)
+		}
+	}
+}
+
+// TestElsewhere: the session hears once, with its next turn, that a text of its
+// own arrived on another source.
+func TestElsewhere(t *testing.T) {
+	f, s, _ := newFront(t, front.Declared, `<reply to="web_chat" re="m1">Hi.</reply>`, `<reply to="web_chat" re="m2">Hi.</reply>`)
+	f.Elsewhere("It is <done>.", "telegram_chat", "web_chat")
+	for i, id := range []string{"w1", "w2"} {
+		if _, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg(id, "web_chat", "hello")}}); err != nil {
+			t.Fatal(err)
+		}
+		line := `<arrived source="web_chat" instead_of="telegram_chat">It is &lt;done&gt;.</arrived>`
+		if got := strings.Contains(s.last(), line); got != (i == 0) {
+			t.Errorf("turn %d: %s", i+1, s.last())
+		}
+	}
 }

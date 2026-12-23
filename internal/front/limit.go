@@ -13,16 +13,16 @@ import (
 // the Front's lock, and with it every later message and note. A session
 // reports each message of its process (Alive), and claude says when it is
 // about to wait: it reports each retry of an overloaded or unreachable
-// service (10 of them, claude 2.1.317) before its wait. The longest silence
-// measured between them was 48 s, and they took up to 328 s altogether, which
-// the limit of the whole turn leaves room for.
+// service before its wait. With claude 2.1.317's usual 10 of them the longest
+// silence measured between them was 48 s, and they took up to 328 s altogether;
+// the Front's sessions make fewer (claude.maxRetries).
 //
 // messageLimit bounds all the tries of one turn together: the starts, the
 // turns, the format retries and the advice, which alone could each use their
 // own limit, half an hour in all. It holds a whole first try (a start and a
 // turn) and leaves at least startLimit for what follows, and 4 minutes when
 // the session was running: after a turn cut at its limit, that is still enough
-// for claude to report a service that fails at once (about 3 minutes).
+// for claude to report a service that fails at once (about 20 seconds).
 const (
 	silenceLimit = 90 * time.Second
 	turnLimit    = 6 * time.Minute

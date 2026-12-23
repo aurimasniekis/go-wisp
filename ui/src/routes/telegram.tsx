@@ -24,6 +24,7 @@ const EXPLAIN: Record<string, string> = {
   no_libraries: 'TDLib is not installed on the server.',
   not_configured: 'The settings need api_id and api_hash (a ${SECRET} reference), from my.telegram.org.',
   failed: 'TDLib did not start.',
+  not_started: 'The Telegram account did not start.',
   starting: 'TDLib is starting.',
   unsupported: 'Telegram asks for a step Wisp does not do.',
   logging_out: 'Logging out…',

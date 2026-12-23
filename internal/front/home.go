@@ -66,7 +66,7 @@ func (f *Front) inHome(home, as, urgency string) string {
 // the app and everything else out of it (docs/ios-app.md, "Answers stay in the
 // app"), and which rule changes its target; an empty rule leaves it where it
 // is. It runs after every other guard. A note comes here when its job has no
-// home, and for where its question is asked besides.
+// home.
 func (f *Front) home(blocks []Block, b Block, msg Msg, isMsg bool, d Delivery) (target, rule string) {
 	c := f.cfg.Catalog
 	switch {

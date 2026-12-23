@@ -15,6 +15,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/live"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/internal/webchat"
 )
@@ -29,6 +30,9 @@ type ChatSent struct {
 	Message ChatMessage   `json:"message"`
 	Replies []ChatMessage `json:"replies,omitempty" doc:"With wait: what the persona answered on this channel"`
 }
+
+// restartingLine is what a message cut by a restart is answered with for now.
+const restartingLine = "Wisp is restarting; it will answer this when it is back."
 
 // chatWait is how long a send with wait waits for the turn.
 const chatWait = 2 * time.Minute
@@ -105,13 +109,17 @@ func registerChat(a huma.API, d *Deps) {
 			if err != nil {
 				return nil, fail(err)
 			}
+			own, err := d.isOperator(ctx, in.Operator)
+			if err != nil {
+				return nil, fail(err)
+			}
 			sent, again, err := g.SaidOnce(in.Operator, in.Body.Key, Actor(ctx), strings.TrimSpace(in.Body.Text), files)
 			if err != nil {
 				return nil, fail(err)
 			}
 			msg, done := sent.Message, sent.Done
 			if !again {
-				m := front.Msg{ID: msg.ID, Source: source, Text: text, At: msg.At, Said: msg.Text}
+				m := front.Msg{ID: msg.ID, Source: source, Text: text, At: msg.At, Said: msg.Text, ByOther: !own}
 				for _, f := range files {
 					m.Files = append(m.Files, front.FileOf(f))
 				}
@@ -127,13 +135,18 @@ func registerChat(a huma.API, d *Deps) {
 					// then answers it after the restart. A turn cut for
 					// silence is cancelled too, but says so to the operator,
 					// which a stop does not.
-					if len(turn.Tasks) == 0 && (len(turn.Deliveries) > 0 || !errors.Is(err, context.Canceled)) {
+					kept := live.Kept(err)
+					if !kept && len(turn.Tasks) == 0 && (len(turn.Deliveries) > 0 || !errors.Is(err, context.Canceled)) {
 						g.Forget(in.Operator, in.Body.Key, msg.ID)
 					}
 					// The error is for the log: a failed turn's delivery says it
 					// to the operator.
 					d.Log.Warn("chat: the message's turn failed", "operator", in.Operator, "source", source, "err", err)
-					if !slices.ContainsFunc(turn.Deliveries, func(a front.Delivery) bool { return a.Re == msg.ID }) {
+					switch {
+					case slices.ContainsFunc(turn.Deliveries, func(a front.Delivery) bool { return a.Re == msg.ID }):
+					case kept:
+						g.Problem(in.Operator, msg.ID, restartingLine)
+					default:
 						const line = "That did not reach the assistant."
 						g.Problem(in.Operator, msg.ID, line)
 						now := time.Now()
@@ -155,6 +168,9 @@ func registerChat(a huma.API, d *Deps) {
 			}
 			later, _ := g.Messages(in.Operator, msg.Seq)
 			for _, m := range later {
+				if m.From == webchat.FromSystem && m.Re == msg.ID && m.Text == restartingLine {
+					return nil, fail(apperr.New(apperr.CodeUnavailable, "wisp is restarting and will answer this message when it is back: don't send it again"))
+				}
 				if m.Re == msg.ID {
 					out.Replies = append(out.Replies, m)
 				}

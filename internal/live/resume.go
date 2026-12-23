@@ -10,6 +10,7 @@ import (
 
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
 
 // Resuming after a restart: what reached an operator's Front but got no
@@ -34,22 +35,31 @@ var (
 // maxTries is how many times the Front is given one message or note.
 const maxTries = 3
 
+// droppedLine is what the operator is told of a message that was given maxTries
+// times and never answered.
+const droppedLine = "I couldn't answer that one: I was cut off every time I tried. Please send it again."
+
 // pending is a message or a note that got no block.
 type pending struct {
 	operator string
 	msg      *front.Msg
 	note     *front.Note
 	// plain says that the note was given maxTries times: it is passed on as it is.
-	plain   bool
+	plain bool
+	// dropped says that the message was given maxTries times: the operator is
+	// told, once.
+	dropped bool
 	channel string
 }
 
 // unanswered returns the operator messages and brain notes of the last
 // resumeWindow, from before the start of the assistant (before: what came
 // since is its own to answer), that no Front block answers (a block's re names them), in
-// order, once each. A note the brain withdrew (asking for advice, the
+// order, once each. A record of a turn that never started (no short id) is no
+// try. A note the brain withdrew (asking for advice, the
 // brain.advice item's withdrawn) never went to the Front, and is not to. One the Front was given maxTries times already (it
-// failed each time) is left. A note of a job with a home in the app counts for
+// failed each time) is dropped: a message the operator was told of (an
+// untaken item) is not returned again. A note of a job with a home in the app counts for
 // homeWindow, and is plain then.
 func (m *Manager) unanswered(ctx context.Context, operator string, now, before time.Time) ([]pending, error) {
 	recent := now.Add(-resumeWindow)
@@ -63,7 +73,8 @@ func (m *Manager) unanswered(ctx context.Context, operator string, now, before t
 	}
 	rows, err := m.cfg.DB.Read().QueryContext(ctx, `SELECT i.type, i.source, i.data,
 		(SELECT count(*) FROM items x WHERE x.trace = i.trace AND x.type = i.type
-			AND json_extract(x.data, '$.id') = COALESCE(json_extract(i.data, '$.id'), json_extract(i.data, '$.ID'))),
+			AND json_extract(x.data, '$.id') = COALESCE(json_extract(i.data, '$.id'), json_extract(i.data, '$.ID'))
+			AND COALESCE(json_extract(x.data, '$.short'), '') <> ''),
 		i.type = 'brain.note' AND ?4 AND EXISTS (SELECT 1 FROM app_jobs j WHERE j.operator = i.trace AND j.thread = i.thread) AS home
 		FROM items i
 		LEFT JOIN conversations c ON c.id = i.conversation
@@ -72,6 +83,8 @@ func (m *Manager) unanswered(ctx context.Context, operator string, now, before t
 			OR i.type = 'brain.note' AND json_extract(i.data, '$.ID') IS NOT NULL)
 		AND NOT EXISTS (SELECT 1 FROM items b WHERE b.trace = i.trace AND b.type = 'front.block' AND b.ts >= i.ts
 			AND json_extract(b.data, '$.re') = COALESCE(json_extract(i.data, '$.id'), json_extract(i.data, '$.ID')))
+		AND NOT EXISTS (SELECT 1 FROM items u WHERE u.trace = i.trace AND u.type = 'gateway.untaken' AND u.ts >= i.ts
+			AND json_extract(u.data, '$.id') = json_extract(i.data, '$.id'))
 		AND NOT EXISTS (SELECT 1 FROM items w, json_each(w.data, '$.withdrawn') j
 			WHERE w.trace = i.trace AND w.type = 'brain.advice' AND w.ts >= i.ts
 			AND j.value = json_extract(i.data, '$.ID'))
@@ -89,27 +102,26 @@ func (m *Manager) unanswered(ctx context.Context, operator string, now, before t
 		if err := rows.Scan(&typ, &source, &data, &tries, &home); err != nil {
 			return nil, err
 		}
-		if tries >= maxTries && !home {
-			continue
-		}
-		p := pending{operator: operator, plain: tries >= maxTries}
+		p := pending{operator: operator, plain: tries >= maxTries && home, dropped: tries >= maxTries && !home}
 		switch typ {
 		case "operator.message":
 			var d struct {
-				ID      string       `json:"id"`
-				Text    string       `json:"text"`
-				At      time.Time    `json:"at"`
-				STTConf float64      `json:"stt_conf"`
-				ReplyTo string       `json:"reply_to"`
-				Said    string       `json:"said"`
-				Files   []front.File `json:"files"`
+				ID        string       `json:"id"`
+				Text      string       `json:"text"`
+				At        time.Time    `json:"at"`
+				STTConf   float64      `json:"stt_conf"`
+				ReplyTo   string       `json:"reply_to"`
+				Forwarded bool         `json:"forwarded"`
+				ByOther   bool         `json:"by_other"`
+				Said      string       `json:"said"`
+				Files     []front.File `json:"files"`
 			}
 			if json.Unmarshal([]byte(data), &d) != nil || d.ID == "" || done[d.ID] {
 				continue
 			}
 			done[d.ID] = true
 			p.msg = &front.Msg{ID: d.ID, Source: source, Text: d.Text, At: d.At, STTConf: d.STTConf, ReplyTo: d.ReplyTo,
-				Said: d.Said, Files: d.Files}
+				Said: d.Said, Files: d.Files, Forwarded: d.Forwarded, ByOther: d.ByOther}
 		default:
 			var n front.Note
 			if json.Unmarshal([]byte(data), &n) != nil || n.ID == "" || done[n.ID] {
@@ -117,6 +129,10 @@ func (m *Manager) unanswered(ctx context.Context, operator string, now, before t
 			}
 			done[n.ID] = true
 			p.note = &n
+			if p.dropped {
+				m.cfg.Log.Warn("live: resume: a note is dropped after too many tries", "operator", operator, "note", n.ID)
+				continue
+			}
 		}
 		out = append(out, p)
 	}
@@ -217,6 +233,9 @@ func (m *Manager) resumeOne(ctx, gen, wait context.Context, p pending, telegram 
 	if p.msg != nil {
 		src, ok := r.a.Catalog.Source(p.msg.Source)
 		if !ok || src.Live {
+			if p.dropped {
+				m.cfg.Log.Warn("live: resume: a message is dropped after too many tries", "operator", p.operator, "message", p.msg.ID)
+			}
 			return true // a call ended with the restart: nothing to answer on
 		}
 		p.channel = src.Channel
@@ -251,6 +270,10 @@ func (m *Manager) resumeOne(ctx, gen, wait context.Context, p pending, telegram 
 	if p.note != nil && m.over(ctx, p.operator, *p.note) {
 		return true
 	}
+	if p.dropped {
+		m.drop(ctx, r, *p.msg)
+		return ctx.Err() == nil && gen.Err() == nil
+	}
 	m.cfg.Log.Info("live: resume: answering what the restart cut", "operator", p.operator, "what", what)
 	if _, err := m.handle(ctx, p.operator, in); err != nil {
 		m.cfg.Log.Warn("live: resume", "operator", p.operator, "what", what, "err", err)
@@ -258,6 +281,20 @@ func (m *Manager) resumeOne(ctx, gen, wait context.Context, p pending, telegram 
 	// A setup change made meanwhile has closed the assistants: what is left
 	// goes to the next resume.
 	return ctx.Err() == nil && gen.Err() == nil
+}
+
+// drop tells the operator that a message is given up, and records it so that
+// they are told once.
+func (m *Manager) drop(ctx context.Context, r *run, msg front.Msg) {
+	m.cfg.Log.Warn("live: resume: a message is dropped after too many tries", "operator", r.a.Operator.ID, "message", msg.ID)
+	done := m.beginTurn()
+	defer done()
+	now := time.Now()
+	turn := trace.NewID(now)
+	d := r.to(front.Delivery{Kind: front.KindReply, Re: msg.ID, Text: droppedLine, N: 1}, msg.Source)
+	m.send(context.WithoutCancel(ctx), r, front.Output{Turn: turn, Deliveries: []front.Delivery{d}})
+	m.Emit(trace.Item{ID: trace.NewID(now), TS: now, Trace: r.a.Operator.ID, Span: turn, Source: msg.Source,
+		Actor: trace.Actor{Kind: trace.ActorRuntime, ID: "live"}, Type: front.ItemUntaken, Data: front.UntakenData(msg, droppedLine)})
 }
 
 // keepsInbox says that the channel's gateway is an Inbox.

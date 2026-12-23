@@ -153,11 +153,11 @@ func registerAccounts(a huma.API, d *Deps) {
 		ID   string `path:"id" doc:"The account's id or username"`
 		Body struct {
 			Role      string   `json:"role" enum:"admin,operator" doc:"admin: everything; operator: only the operators listed"`
-			Operators []string `json:"operators" maxItems:"100" doc:"The operators an operator account sees"`
+			Operators []string `json:"operators" maxItems:"100" doc:"The operators the account is linked to: those an operator account sees, and those an admin speaks for"`
 		}
 	}
 	huma.Register(a, sensitive(op("set-account-access", http.MethodPut, "/accounts/{id}/access",
-		"Set an account's role and the operators it sees (the last admin stays one); needs a recent sign-in with the second factor", tag), true),
+		"Set an account's role and the operators it is linked to (the last admin stays one); needs a recent sign-in with the second factor", tag), true),
 		func(ctx context.Context, in *accessIn) (*body[accounts.Account], error) {
 			acc, err := d.account(ctx, in.ID)
 			if err != nil {
