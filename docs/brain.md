@@ -59,7 +59,8 @@ A session is one headless Claude Code conversation (go-x `claude/headless`) with
 - **One turn at a time.** Wakes that arrive during a turn are queued, and a burst is merged into the next
   turn, so ten events cost one turn.
 - **No process between wakes.** The process ends after each turn, and the next wake resumes the
-  conversation (`--resume`). State lives in the conversation and the database, not in a running process.
+  conversation (`--resume`). State lives in the conversation and the database, not in a running process. The one
+  exception is a yes that waits for a newer message to be read ([Workers](#workers)).
 - **Turns at once.** At most `--brain-parallel-turns` ([Sandbox](#sandbox)) sessions of an operator are in a turn.
   The others wait in line, in the order they were woken, with state `queued`:
   - Wakes that arrive meanwhile join the waiting turn. So does a message that calls the job off: the session reads it
@@ -336,12 +337,13 @@ operator it couldn't, it calls `stuck(problem, tried)`:
 **Rescue.** A job the operator asked for doesn't end in silence either. When its turn fails (an API error, a
 timeout), or ends without telling the operator anything and with nothing left to wait for, the advisor reads
 its record, and the session is woken (origin `rescue`) with the advice, once (`MaxRescue`). That turn also gets
-the operator's words of the failed one again, marked `again` (as are their words that a restart gives
-again), unless the job was already finished. A process that did
+the operator's words of the failed one again, marked `again` (as are their words of a cut turn that a restart
+gives again, not those that only waited behind it), unless the job was already finished. A process that did
 not start counts as a failed turn. A message that only waits behind the turn doesn't count: it gets its own
 turn. If it still says
-nothing, the runtime notes the Front that the job stopped without a result, and why: in plain words, saying that
-part of it may already be done, and without
+nothing, the runtime notes the Front that the job stopped without a result, and why: in plain words, saying that it
+was not done when it never had a turn, else that part of it may already be done (a first turn that a restart cut
+counts as one: it may have acted), and without
 the error's text, which stays in the `brain.problem` item with its `cause`
 ([A session that fails](front.md#the-turn-loop): at a usage limit the note says when it resets). The Front handles its own
 turns the same way ([front.md](front.md#the-turn-loop)).
@@ -418,7 +420,8 @@ is the wake's time too, however long the Front or a queue held it:
 
 The hub (`internal/hub`) holds one operator's Front and brain:
 - What the operator says goes to the Front. The tasks a Front turn hands over go to the brain; a task the brain
-  refuses (an unknown thread) becomes a problem in that turn's output.
+  refuses (an unknown thread) becomes a problem in that turn's output. A turn that fails after it answered some
+  messages still hands over the tasks of those answers, with its error.
 - The brain's notes queue in the hub. When the Front is free, the queued notes go to it together in one turn,
   and that turn's deliveries and tasks are handled like any other.
 - Both write to one item list under the operator's trace, and both show times in the operator's zone
@@ -673,12 +676,18 @@ The brain's sessions stay headless; only workers are interactive.
       words after that count.
     - Nothing is allowed while a newer message of the operator waits for the session: it may take the yes back. The
       session reads it first, then decides.
+    - A yes counts only while the process that got it runs. Claude Code can fail to write its transcript and still
+      report a good turn, so the next process may resume without what the operator wrote last, which may have been a
+      no. When a process ends, every yes is taken back: `decide_permission` says it no longer counts, and the session
+      asks once more. A process ends after every turn, so a session decides in the turn their answer wakes it. It
+      ends too when a turn fails and when wisp stops. Where a yes waits for a newer message of theirs to be read
+      (above), the process stays for that message's turn. A question stays open through all of this.
     - Words can go with a turn that fails or a process that does not start, and they may have said no. The turn that
       follows gets them again where one follows: the rescue turn, unless the job was already finished, or a turn after
-      a failed start. Where their words get no other turn, every yes is taken back: `decide_permission` says something
-      they wrote was lost, and the session asks once more. A question asked by the failed turn stays open.
-    - Every yes is taken back the same way when the model may no longer have what the operator wrote: when the
-      session's conversation is lost and a new one begins, and before Claude Code compacts a conversation (its
+      a failed start. A yes that no process got yet, because it did not start, counts for the first one that does.
+      Where the words of a failed start get no other turn, every yes is taken back.
+    - Every yes is taken back too when the model may no longer have what the operator wrote within one process: when
+      the session's conversation is lost and a new one begins, and before Claude Code compacts a conversation (its
       `PreCompact` hook), also in the middle of a turn.
     - A question about a request that nobody answered is not listed to be asked again: the session is told to deny it.
   - With `always`, the yes becomes a Claude Code session rule for the rest of the job: the rule Claude Code

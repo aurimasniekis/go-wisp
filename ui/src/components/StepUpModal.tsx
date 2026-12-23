@@ -20,31 +20,39 @@ export function StepUpModal() {
   const qc = useQueryClient()
   const me = useMe().data
   const [need, setNeed] = useState<StepUpNeed | null>(null)
-  const done = useRef<((ok: boolean) => void) | null>(null)
+  // The one question that is open: whoever needs a sign-in meanwhile waits for the same answer.
+  const open = useRef<{ promise: Promise<boolean>; resolve: (ok: boolean) => void } | null>(null)
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [kind, setKind] = useState<'code' | 'recovery'>('code')
   const [err, setErr] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
 
-  useEffect(
-    () =>
-      registerStepUp(
-        (n) =>
-          new Promise<boolean>((resolve) => {
-            done.current = resolve
-            setNeed(n)
-            setPassword('')
-            setCode('')
-            setErr(null)
-          }),
-      ),
-    [],
-  )
+  useEffect(() => {
+    const unregister = registerStepUp((n) => {
+      if (open.current) {
+        if (n === 'mfa') setNeed(n)
+        return open.current.promise
+      }
+      let resolve!: (ok: boolean) => void
+      const promise = new Promise<boolean>((r) => (resolve = r))
+      open.current = { promise, resolve }
+      setNeed(n)
+      setPassword('')
+      setCode('')
+      setErr(null)
+      return promise
+    })
+    return () => {
+      unregister()
+      open.current?.resolve(false)
+      open.current = null
+    }
+  }, [])
 
   const close = (ok: boolean) => {
-    done.current?.(ok)
-    done.current = null
+    open.current?.resolve(ok)
+    open.current = null
     setNeed(null)
   }
   const askPassword = !!me?.has_password && (need === 'password' || need === 'mfa')

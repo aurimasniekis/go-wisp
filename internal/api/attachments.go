@@ -13,8 +13,6 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
-	"github.com/aurimasniekis/go-wisp/internal/persona"
-	"github.com/aurimasniekis/go-wisp/internal/setup"
 )
 
 // inline are the types a browser may show in the page; anything else is a
@@ -75,17 +73,18 @@ func registerAttachments(a huma.API, d *Deps) {
 		if d.Attachments == nil {
 			return nil, fail(errNoAttachments)
 		}
-		sd, err := setup.Load(ctx, d.DB)
-		if err != nil {
+		// Asked again: the operator may have gone while the file came.
+		if err := d.knownOperator(ctx, in.Operator); err != nil {
 			return nil, fail(err)
-		}
-		if !slices.ContainsFunc(sd.Operators, func(o persona.Operator) bool { return o.ID == in.Operator }) {
-			return nil, fail(errNotYours("operator", in.Operator))
 		}
 		f := in.RawBody.Data().File
 		defer f.Close()
 		if f.Size > attachment.MaxSize {
-			return nil, fail(apperr.New(apperr.CodeInvalid, "the file is %s: the most is %s", attachment.HumanSize(f.Size), attachment.HumanSize(attachment.MaxSize)))
+			size, most := attachment.HumanSize(f.Size), attachment.HumanSize(attachment.MaxSize)
+			if size == most {
+				size = "just over " + most
+			}
+			return nil, fail(apperr.New(apperr.CodeInvalid, "the file is %s: the most is %s", size, most))
 		}
 		at, err := d.Attachments.Upload(attachment.Attachment{Operator: in.Operator, Name: f.Filename, MIME: f.ContentType,
 			Source: cmp.Or(in.Source, "web_chat")}, f)

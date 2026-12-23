@@ -198,8 +198,16 @@ func TestUploadLimits(t *testing.T) {
 			t.Fatalf("with a length: %d %v", code, out)
 		}
 		code, out = send(t, http.DefaultClient, http.MethodPost, files, ct, io.MultiReader(bytes.NewReader(body)), auth...)
-		if code != http.StatusRequestEntityTooLarge {
+		if code != http.StatusRequestEntityTooLarge || out["detail"] != "the file is too large: the most is 20.0 MB" {
 			t.Fatalf("without a length: %d %v", code, out)
+		}
+	})
+
+	t.Run("one byte over 20 MiB", func(t *testing.T) {
+		body, ct := multipartFile(t, attachment.MaxSize+1)
+		code, out := send(t, http.DefaultClient, http.MethodPost, files, ct, bytes.NewReader(body), auth...)
+		if code != http.StatusUnprocessableEntity || out["detail"] != "the file is just over 20.0 MB: the most is 20.0 MB" {
+			t.Fatalf("%d %v", code, out)
 		}
 	})
 

@@ -143,8 +143,8 @@ function Playground() {
             <Stack gap="sm">
               <PromptsCard operator={operator} startedAt={info.started_at} />
               <StatusControls key={`${info.operator}/${info.started_at}`} info={info} busy={busy} setBusy={setBusy} dispatch={record} />
-              <WorldControls key={info.operator} info={info} />
-              <BrainControls key={info.operator} info={info} />
+              <WorldControls key={`world/${info.operator}`} info={info} />
+              <BrainControls key={`brain/${info.operator}`} info={info} />
               <EventLog events={state.events} />
             </Stack>
           </Grid.Col>

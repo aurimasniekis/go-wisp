@@ -34,6 +34,7 @@ function RevisionCard({ operator, rev, latest }: { operator: string; rev: Schema
   const undo = useMutation({
     mutationFn: async () => unwrap(await api.POST('/memory/{operator}/undo', { params: { path: { operator } }, body: { revision: rev.revision } })),
     onSuccess: () => setUndoing(false),
+    onError: () => setUndoing(false), // shown above
     onSettled: () => qc.invalidateQueries({ queryKey: memoryKey(operator) }),
   })
   const changes = rev.changes ?? []

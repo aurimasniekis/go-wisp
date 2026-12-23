@@ -21,18 +21,18 @@ export function IdentitiesCard() {
   const qc = useQueryClient()
   const q = useQuery({ queryKey: key, enabled: providers.length > 0, queryFn: () => auth.identities() })
   const [unlinking, setUnlinking] = useState<IdentityInfo | null>(null)
-  const link = useMutation({
-    mutationFn: (provider: string) => withStepUp(() => auth.link(provider, '/account?linked=1')),
-    onSuccess: (r) => window.location.assign(r.url),
-  })
+  const link = useMutation({ mutationFn: (provider: string) => withStepUp(() => auth.link(provider, '/account?linked=1')) })
   const unlink = useMutation({
     mutationFn: (id: string) => withStepUp(() => auth.unlink(id)),
-    onSuccess: () => {
+    onError: (_, id) => closeFor(id), // the card shows why
+    onSuccess: (_, id) => {
       notifyOk('Unlinked')
-      setUnlinking(null)
+      closeFor(id)
       void qc.invalidateQueries({ queryKey: key })
     },
   })
+  // The dialog may be for another identity by the time the answer comes.
+  const closeFor = (id: string) => setUnlinking((u) => (u?.id === id ? null : u))
   if (providers.length === 0) return null
   const ids = q.data ?? []
   return (
@@ -60,7 +60,7 @@ export function IdentitiesCard() {
           {providers.map((p) => {
             const linked = ids.some((i) => i.provider === p.id)
             return (
-              <Button key={p.id} size="xs" variant="default" loading={link.isPending && link.variables === p.id} onClick={() => link.mutate(p.id)}
+              <Button key={p.id} size="xs" variant="default" loading={link.isPending && link.variables === p.id} onClick={() => link.mutate(p.id, { onSuccess: (r) => window.location.assign(r.url) })}
                 rightSection={linked ? <Badge size="xs" variant="light">linked</Badge> : undefined}>
                 Link {p.label || p.id}{linked ? ' again' : ''}
               </Button>

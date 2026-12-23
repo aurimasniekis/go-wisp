@@ -13,6 +13,7 @@ import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { PromptDiff } from '@/components/PromptDiff'
+import { SaveLock } from '@/components/SaveLock'
 import { fmtAgo, fmtDateTime } from '@/lib/format'
 import { notifyOk } from '@/lib/notify'
 
@@ -70,7 +71,8 @@ function DraftCard({ prompt }: { prompt: Prompt }) {
     onSuccess: () => void invalidate(),
   })
   const save = useMutation({
-    mutationFn: async () => unwrap(await api.PUT('/prompts/{id}/draft', { params: { path: { id }, header: { 'If-Match': ifMatch(base!.revision) } }, body: { body, notes } })),
+    mutationFn: async ({ revision, ...draft }: { revision: number; body: string; notes: string }) =>
+      unwrap(await api.PUT('/prompts/{id}/draft', { params: { path: { id }, header: { 'If-Match': ifMatch(revision) } }, body: draft })),
     onSuccess: (v) => {
       setBase(v)
       notifyOk('Draft saved')
@@ -78,23 +80,25 @@ function DraftCard({ prompt }: { prompt: Prompt }) {
     },
   })
   const discard = useMutation({
-    mutationFn: async () => check(await api.DELETE('/prompts/{id}/draft', { params: { path: { id }, header: { 'If-Match': ifMatch(base!.revision) } } })),
+    mutationFn: async (revision: number) => check(await api.DELETE('/prompts/{id}/draft', { params: { path: { id }, header: { 'If-Match': ifMatch(revision) } } })),
     onSuccess: () => {
-      setConfirm(null)
+      closeFor('discard')
       notifyOk('Draft discarded')
       void invalidate()
     },
-    onError: () => setConfirm(null),
+    onError: () => closeFor('discard'),
   })
   const publish = useMutation({
-    mutationFn: async () => unwrap(await api.POST('/prompts/{id}/publish', { params: { path: { id }, header: { 'If-Match': ifMatch(base!.revision) } } })),
+    mutationFn: async (revision: number) => unwrap(await api.POST('/prompts/{id}/publish', { params: { path: { id }, header: { 'If-Match': ifMatch(revision) } } })),
     onSuccess: (v) => {
-      setConfirm(null)
+      closeFor('publish')
       notifyOk(`Published v${v.number}; sessions pick it up when they start again`)
       void invalidate()
     },
-    onError: () => setConfirm(null),
+    onError: () => closeFor('publish'),
   })
+  // The dialog may be the other one by the time the answer comes.
+  const closeFor = (which: 'discard' | 'publish') => setConfirm((c) => (c === which ? null : c))
   const preview = usePromptDiff(id, confirm === 'publish' ? prompt.latest?.id ?? null : null, confirm === 'publish' ? base?.id ?? null : null)
 
   if (!base) {
@@ -124,31 +128,33 @@ function DraftCard({ prompt }: { prompt: Prompt }) {
           </Group>
           <Group gap="xs">
             <Button variant="subtle" color="urgent" leftSection={<IconTrash size={14} />} onClick={() => setConfirm('discard')}>Discard</Button>
-            <Button variant="default" leftSection={<IconDeviceFloppy size={14} />} disabled={!dirty} loading={save.isPending} onClick={() => save.mutate()}>Save draft</Button>
+            <Button variant="default" leftSection={<IconDeviceFloppy size={14} />} disabled={!dirty} loading={save.isPending} onClick={() => save.mutate({ revision: base.revision, body, notes })}>Save draft</Button>
             <Tooltip label="Save the draft first" disabled={!dirty}>
               <Button leftSection={<IconSend size={14} />} disabled={dirty || stale} onClick={() => setConfirm('publish')}>Publish…</Button>
             </Tooltip>
           </Group>
         </Group>
-        {stale && (
-          <Alert color="time" title="The draft was saved elsewhere" icon={<IconRefresh size={16} />}>
-            <Group justify="space-between" gap="xs">
-              <Text size="sm">Revision {draft!.revision} is newer than the one you are editing. Saving now would be refused.</Text>
-              <Button size="xs" variant="light" color="time" onClick={reload}>Load it</Button>
-            </Group>
-          </Alert>
-        )}
-        <Textarea aria-label="Draft text" className="mono" autosize minRows={14} maxRows={40} spellCheck={false} value={body}
-          onChange={(e) => setBody(e.currentTarget.value)} styles={{ input: { fontSize: 'var(--mantine-font-size-xs)', lineHeight: 1.55 } }} />
-        <TextInput label="Notes" placeholder="What changed and why (shown in the version history)" maxLength={2000} value={notes} onChange={(e) => setNotes(e.currentTarget.value)} />
+        <SaveLock save={save}>
+          {stale && (
+            <Alert color="time" title="The draft was saved elsewhere" icon={<IconRefresh size={16} />}>
+              <Group justify="space-between" gap="xs">
+                <Text size="sm">Revision {draft!.revision} is newer than the one you are editing. Saving now would be refused.</Text>
+                <Button size="xs" variant="light" color="time" onClick={reload}>Load it</Button>
+              </Group>
+            </Alert>
+          )}
+          <Textarea aria-label="Draft text" className="mono" autosize minRows={14} maxRows={40} spellCheck={false} value={body}
+            onChange={(e) => setBody(e.currentTarget.value)} styles={{ input: { fontSize: 'var(--mantine-font-size-xs)', lineHeight: 1.55 } }} />
+          <TextInput label="Notes" placeholder="What changed and why (shown in the version history)" maxLength={2000} value={notes} onChange={(e) => setNotes(e.currentTarget.value)} />
+        </SaveLock>
         <ProblemAlert error={save.error ?? discard.error ?? publish.error} onReload={draft ? reload : undefined} />
       </Stack>
       <ConfirmModal opened={confirm === 'discard'} onClose={() => setConfirm(null)} title="Discard the draft?" confirmLabel="Discard" color="urgent"
-        loading={discard.isPending} onConfirm={() => discard.mutate()}>
+        loading={discard.isPending} onConfirm={() => discard.mutate(base.revision)}>
         <Text size="sm">The draft's text is deleted. Published versions stay as they are.</Text>
       </ConfirmModal>
       <ConfirmModal opened={confirm === 'publish'} onClose={() => setConfirm(null)} title={`Publish as v${(prompt.latest?.number ?? 0) + 1}?`} confirmLabel="Publish"
-        loading={publish.isPending} onConfirm={() => publish.mutate()}>
+        loading={publish.isPending} onConfirm={() => publish.mutate(base.revision)}>
         <Text size="sm">Running sessions keep their prompt; new sessions start with this one.</Text>
         {prompt.latest && preview.data && <PromptDiff lines={preview.data.lines} />}
         <ErrorAlert error={preview.error} />
@@ -164,8 +170,9 @@ function Versions({ prompt, onCompare }: { prompt: Prompt; onCompare: (from: str
   const versions = prompt.versions ?? []
   const roll = useMutation({
     mutationFn: async (v: PromptVersion) => unwrap(await api.POST('/prompts/{id}/rollback', { params: { path: { id: prompt.id } }, body: { version: v.id } })),
-    onSuccess: (v) => {
-      setRollback(null)
+    onSuccess: (v, of) => {
+      // The dialog may be for another version by now.
+      setRollback((r) => (r?.id === of.id ? null : r))
       notifyOk(`Published v${v.number} with the earlier text`)
       void qc.invalidateQueries({ queryKey: keys.prompts })
     },

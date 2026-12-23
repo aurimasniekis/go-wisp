@@ -1,12 +1,12 @@
 import { Alert, Badge, Button, Card, Grid, Group, Stack, Text, Textarea, TextInput, Title, UnstyledButton } from '@mantine/core'
 import { IconPencil, IconPin, IconPlus, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { api, unwrap, type Schemas } from '@/api/client'
 import { CodeView } from '@/components/CodeView'
 import { ConfirmModal } from '@/components/ConfirmModal'
 import { ErrorAlert } from '@/components/ErrorAlert'
-import { SaveLock, useDropWaiting } from '@/components/SaveLock'
+import { SaveLock } from '@/components/SaveLock'
 import { memoryKey, NEW_NOTE, noteKey } from './keys'
 import classes from './Memory.module.css'
 
@@ -86,9 +86,11 @@ function NoteView({ operator, path, meta, onGone }: { operator: string; path: st
     queryFn: async ({ signal }) => unwrap(await api.GET('/memory/{operator}/note', { params: { path: { operator }, query: { path } }, signal })),
   })
   const del = useMutation({
-    mutationFn: async () => unwrap(await api.POST('/memory/{operator}/note', { params: { path: { operator } }, body: { path, delete: true, base: note.data?.revision } })),
-    onSuccess: () => { setDeleting(false); onGone() },
-    onSettled: () => qc.invalidateQueries({ queryKey: memoryKey(operator) }),
+    mutationFn: async (base?: string) => unwrap(await api.POST('/memory/{operator}/note', { params: { path: { operator } }, body: { path, delete: true, base } })),
+    onSuccess: () => setDeleting(false),
+    onError: () => setDeleting(false), // the note shows why
+    // Not returned: the answer does not wait for the list to reload.
+    onSettled: () => { void qc.invalidateQueries({ queryKey: memoryKey(operator) }) },
   })
   if (editing && note.data) {
     return <NoteEditor operator={operator} path={path} text={note.data.text} base={note.data.revision} onDone={() => setEditing(false)} />
@@ -114,7 +116,7 @@ function NoteView({ operator, path, meta, onGone }: { operator: string; path: st
       <ErrorAlert error={note.error ?? del.error} />
       {note.data && <CodeView code={note.data.text} lang="markdown" mah={560} label={`The note ${path}`} />}
       <ConfirmModal opened={deleting} onClose={() => setDeleting(false)} title="Delete this note?" confirmLabel="Delete" color="red"
-        loading={del.isPending} onConfirm={() => del.mutate()}>
+        loading={del.isPending} onConfirm={() => del.mutate(note.data?.revision, { onSuccess: onGone })}>
         <Text size="sm">The assistant forgets what <b>{meta?.name || path}</b> says. The history keeps it, so it can be undone; a later dream may learn it again from what was said.</Text>
       </ConfirmModal>
     </Card>
@@ -126,27 +128,23 @@ function NoteEditor({ operator, path, text, base, onDone }: { operator: string; 
   const [p, setP] = useState(path ?? '')
   const [t, setT] = useState(text ?? NEW_NOTE)
   const pathError = p !== '' && !/^[a-z0-9][a-z0-9._/-]*\.md$/.test(p) ? 'A path like people/ona.md: lower case, ending in .md' : undefined
-  const saveKey = [useId()]
-  const dropWaiting = useDropWaiting(saveKey)
   const save = useMutation({
-    mutationKey: saveKey,
     mutationFn: async (body: { path: string; text: string; base?: string }) => unwrap(await api.POST('/memory/{operator}/note', { params: { path: { operator } }, body })),
-    onSuccess: (_, body) => onDone(body.path),
-    onSettled: () => qc.invalidateQueries({ queryKey: memoryKey(operator) }),
+    onSettled: () => { void qc.invalidateQueries({ queryKey: memoryKey(operator) }) },
   })
   return (
     <Card withBorder padding="md">
       <Stack gap="sm">
         <Title order={4}>{path ? `Edit ${path}` : 'New note'}</Title>
-        <SaveLock save={save} mutationKey={saveKey}>
+        <SaveLock save={save}>
           {!path && <TextInput label="Path" placeholder="people/ona.md" value={p} onChange={(e) => setP(e.currentTarget.value.trim())} error={pathError} />}
           <Textarea label="Note" description="Frontmatter (name, description, type, tags, pinned) then the text. Pinned notes are shown whole to the assistant and never changed by a dream."
             value={t} onChange={(e) => setT(e.currentTarget.value)} autosize minRows={10} maxRows={30} classNames={{ input: classes.mono }} />
         </SaveLock>
-        <ErrorAlert error={save.error} title="Not saved" />
+        <ErrorAlert error={save.error} />
         <Group justify="flex-end" gap="xs">
-          <Button variant="default" onClick={() => { dropWaiting(); onDone(path) }}>Cancel</Button>
-          <Button loading={save.isPending} disabled={!p || !!pathError || t.trim() === ''} onClick={() => save.mutate({ path: p, text: t, base })}>Save</Button>
+          <Button variant="default" onClick={() => onDone(path)}>Cancel</Button>
+          <Button loading={save.isPending} disabled={!p || !!pathError || t.trim() === ''} onClick={() => save.mutate({ path: p, text: t, base }, { onSuccess: (_, body) => onDone(body.path) })}>Save</Button>
         </Group>
       </Stack>
     </Card>
