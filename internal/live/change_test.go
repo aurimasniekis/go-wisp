@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -214,4 +215,109 @@ func TestStopWhileWaitingForSetupChange(t *testing.T) {
 	}
 	release()
 	got(t, "the change", changed)
+}
+
+// TestSetupChangeBehindSlowTurn: a setup change saved during one operator's
+// slow turn leaves the others served until that turn is over, and then takes
+// effect.
+func TestSetupChangeBehindSlowTurn(t *testing.T) {
+	db := startDB(t, "me", "you")
+	fronts := quickTellers()
+	slow := fronts["me"]
+	slow.answering, slow.answer = make(chan struct{}, 1), make(chan struct{})
+	w := startNews(t, db, &post{}, fronts, nil)
+	release := sync.OnceFunc(func() { close(slow.answer) })
+	t.Cleanup(release) // before the manager's, which waits for the turn
+	var closed atomic.Int32
+	w.closing = func() { closed.Add(1) }
+	var wg sync.WaitGroup
+	say := func(operator, id string) {
+		msg := front.Msg{ID: id, Source: "telegram_chat", Text: "are you there?"}
+		if _, err := w.Message(context.Background(), operator, msg); err != nil {
+			t.Errorf("%s: %v", id, err)
+		}
+	}
+	wg.Go(func() { say("me", "a") })
+	got(t, "the slow turn", slow.answering)
+	wg.Go(func() { w.Changed(context.Background()) })
+	time.Sleep(100 * time.Millisecond) // the change is waiting for the turn
+	within(t, "the other operator's message", func() { say("you", "b") })
+	if n := closed.Load(); n != 0 {
+		t.Errorf("%d assistants closed during the turn", n)
+	}
+	release()
+	within(t, "the message and the change", wg.Wait)
+	if n := closed.Load(); n != 2 {
+		t.Errorf("%d assistants closed by the change, want 2", n)
+	}
+}
+
+// TestCallStartedBehindSlowTurn: a call that starts while a setup change waits
+// for a turn is seen at once and puts the change off until it ends.
+func TestCallStartedBehindSlowTurn(t *testing.T) {
+	for _, operator := range []string{"me", "you"} {
+		t.Run("of "+operator, func(t *testing.T) {
+			db := startDB(t, "me", "you")
+			fronts := quickTellers()
+			slow := fronts["me"]
+			slow.answering, slow.answer = make(chan struct{}, 1), make(chan struct{})
+			w := startNews(t, db, &post{}, fronts, nil)
+			release := sync.OnceFunc(func() { close(slow.answer) })
+			t.Cleanup(release)
+			var closed atomic.Int32
+			w.closing = func() { closed.Add(1) }
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				msg := front.Msg{ID: "a", Source: "telegram_chat", Text: "are you there?"}
+				if _, err := w.Message(context.Background(), "me", msg); err != nil {
+					t.Error(err)
+				}
+			})
+			got(t, "the slow turn", slow.answering)
+			wg.Go(func() { w.Changed(context.Background()) })
+			time.Sleep(100 * time.Millisecond) // the change is waiting for the turn
+			setLive := func(active bool) {
+				if _, err := w.SetLive(context.Background(), operator, "telegram_call", active); err != nil {
+					t.Error(err)
+				}
+			}
+			wg.Go(func() { setLive(true) })
+			within(t, "the call to be seen", func() {
+				for !w.Live(operator) {
+					time.Sleep(10 * time.Millisecond)
+				}
+			})
+			release()
+			within(t, "the message, the change and the call", wg.Wait)
+			if n := closed.Load(); n != 0 {
+				t.Errorf("%d assistants closed during the call", n)
+			}
+			within(t, "the call's end", func() { setLive(false) })
+			if n := closed.Load(); n != 2 {
+				t.Errorf("%d assistants closed after the call, want 2", n)
+			}
+		})
+	}
+}
+
+// TestCallStartedDuringSetupChange: a call that starts while a setup change
+// replaces the assistants is the new one's.
+func TestCallStartedDuringSetupChange(t *testing.T) {
+	db := startDB(t, "me")
+	w := startNews(t, db, &post{}, quickTellers(), nil)
+	release, changed := changing(t, w)
+	started := make(chan struct{})
+	go func() {
+		defer close(started)
+		if _, err := w.SetLive(context.Background(), "me", "telegram_call", true); err != nil {
+			t.Error(err)
+		}
+	}()
+	time.Sleep(100 * time.Millisecond) // it is waiting
+	release()
+	got(t, "the change", changed)
+	got(t, "the call's start", started)
+	if !w.Live("me") {
+		t.Error("the new assistant doesn't know of the call")
+	}
 }
