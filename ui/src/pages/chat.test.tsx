@@ -1,3 +1,4 @@
+import { notifications } from '@mantine/notifications'
 import { onlineManager } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -67,7 +68,7 @@ describe('chat dock', () => {
 
     fireEvent.change(within(chat).getByLabelText('Message'), { target: { value: 'hello' } })
     fireEvent.click(within(chat).getByRole('button', { name: 'Send' }))
-    await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ text: 'hello', source: 'web_chat' }))
+    await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ text: 'hello', source: 'web_chat', key: expect.any(String) }))
 
     act(() => es.emit('message', line(3, 'operator', 'hello', { by: 'sam' })))
     expect(await within(chat).findByLabelText('The assistant is thinking…')).toBeInTheDocument()
@@ -124,7 +125,7 @@ describe('chat dock', () => {
     })
     finishUpload()
     await clicked
-    await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ text: '', source: 'web_chat', files: ['f-1'] }))
+    await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ text: '', source: 'web_chat', files: ['f-1'], key: expect.any(String) }))
     await waitFor(() => expect(within(chat).queryByText('2 KB')).toBeNull())
 
     act(() => es.emit('message', line(1, 'operator', '', { files: [{ id: 'f-1', operator: 'me', kind: 'photo', name: 'shot.png', mime: 'image/png', size: 2048, at: '' }] })))
@@ -269,7 +270,7 @@ describe('chat dock when the operator changes while a send is under way', () => 
     const posts = () => calls.filter((c) => c.method === 'POST').map((c) => [c.path, c.body])
     return { chat, message, pick, posts, answer: reply.give }
   }
-  const sentToAlice = [['/chat/alice/messages', { text: 'for alice', source: 'web_chat' }]]
+  const sentToAlice = [['/chat/alice/messages', { text: 'for alice', source: 'web_chat', key: expect.any(String) }]]
 
   it('sends to the operator it was written for and clears the sent text', async () => {
     const { message, posts, answer } = await sendHeld({ message: line(1, 'operator', 'for alice') })
@@ -322,6 +323,13 @@ describe('chat dock when the operator changes while a send is under way', () => 
     expect(message).toHaveValue('ok if you come at six')
   })
 
+  it('notifies of a failed send when another chat is shown', async () => {
+    const show = vi.spyOn(notifications, 'show')
+    const { answer } = await sendHeld(Response.json({ status: 500, title: 'Internal Server Error', detail: 'alice is away' }, { status: 500 }))
+    await answer()
+    await waitFor(() => expect(show).toHaveBeenCalledWith(expect.objectContaining({ title: 'Chat: the message was not sent', message: 'alice is away' })))
+  })
+
   it('shows a failed send only in its own chat', async () => {
     const { chat, pick, posts, answer } = await sendHeld(Response.json({ status: 500, title: 'Internal Server Error', detail: 'alice is away' }, { status: 500 }))
     await answer()
@@ -367,6 +375,153 @@ describe('chat dock offline', () => {
     fireEvent.change(message, { target: { value: 'second' } })
     send()
     await waitFor(() => expect(posts()).toEqual(['first', 'second']))
+  })
+})
+
+// The server takes a key once: the same message sent again after a lost answer must carry it.
+describe('chat dock when a send fails', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    FakeEventSource.instances = []
+    vi.stubGlobal('EventSource', FakeEventSource)
+    localStorage.clear()
+    localStorage.setItem(DOCK_KEY, JSON.stringify({ open: true, w: 380, h: 560, source: 'web_chat' }))
+  })
+  const lost = () => Promise.reject(new TypeError('Failed to fetch'))
+
+  async function open(post: () => unknown) {
+    const calls = mockApi({
+      'GET /config/operator': { items: [resource('operator', 'me', { id: 'me' })] },
+      'GET /feedback': { items: [] },
+      'POST /chat/me/messages': post,
+    })
+    renderAt('/feedback')
+    await waitFor(() => expect(FakeEventSource.last('/chat/me/stream')).toBeTruthy())
+    const chat = await screen.findByRole('region', { name: 'Web chat' })
+    const message = within(chat).getByLabelText('Message')
+    const type = (value: string) => fireEvent.change(message, { target: { value } })
+    const posts = () => calls.filter((c) => c.method === 'POST').map((c) => c.body as { text: string; key: string })
+    const send = async () => {
+      const n = posts().length
+      await waitFor(() => expect(within(chat).getByRole('button', { name: 'Send' })).toBeEnabled())
+      fireEvent.click(within(chat).getByRole('button', { name: 'Send' }))
+      await waitFor(() => expect(posts()).toHaveLength(n + 1))
+    }
+    return { chat, message, type, send, posts }
+  }
+
+  it('sends the same message again under the same key, and a new one under its own', async () => {
+    let answered = false
+    const { message, type, send, posts } = await open(() => (answered ? { message: line(1, 'operator', 'yes') } : lost()))
+    type('yes')
+    await send()
+    await send()
+    expect(posts()[1].key).toBe(posts()[0].key)
+    // The box was emptied since: the same words are now another message.
+    type('')
+    type('yes')
+    await send()
+    expect(posts()[2].key).not.toBe(posts()[0].key)
+    // Once an answer came, the key is done with.
+    answered = true
+    await send()
+    await waitFor(() => expect(message).toHaveValue(''))
+    type('yes')
+    await send()
+    expect(posts()[4].key).not.toBe(posts()[3].key)
+  })
+
+  it('keeps the key when an edit is taken back, and not for other words', async () => {
+    const { type, send, posts } = await open(lost)
+    type('buy milk')
+    await send()
+    type('buy milk ')
+    await send()
+    expect(posts()[1].key).toBe(posts()[0].key)
+    type('buy bread')
+    await send()
+    expect(posts()[2].key).not.toBe(posts()[0].key)
+  })
+
+  // The operator's line, as the stream brings it, with the key it was sent under.
+  const arrive = (text: string, key: string) => act(() => FakeEventSource.last('/chat/me/stream')!.emit('message', line(1, 'operator', text, { key })))
+
+  it('clears the text and the error once the line of a failed send arrives, and sends the next anew', async () => {
+    const { chat, message, type, send, posts } = await open(lost)
+    type('yes')
+    await send()
+    await within(chat).findByRole('alert')
+    arrive('yes', posts()[0].key)
+    await waitFor(() => expect(message).toHaveValue(''))
+    expect(within(chat).queryByRole('alert')).toBeNull()
+    type('yes')
+    await send()
+    expect(posts()[1].key).not.toBe(posts()[0].key)
+  })
+
+  it('says nothing when the line arrived before the send failed, and sends the next anew', async () => {
+    let fail = () => {}
+    const { chat, message, type, send, posts } = await open(() => new Promise((_, reject) => (fail = () => reject(new TypeError('Failed to fetch')))))
+    const show = vi.spyOn(notifications, 'show')
+    type('yes')
+    await send()
+    arrive('yes', posts()[0].key)
+    await act(async () => fail())
+    await waitFor(() => expect(message).toHaveValue(''))
+    expect(within(chat).queryByRole('alert')).toBeNull()
+    expect(show).not.toHaveBeenCalled()
+    type('yes')
+    await send()
+    expect(posts()[1].key).not.toBe(posts()[0].key)
+  })
+
+  it('keeps what was typed after the line arrived, when the resend is answered', async () => {
+    const reply = held({ message: line(1, 'operator', 'yes') })
+    let n = 0
+    const { chat, message, type, send, posts } = await open(() => (n++ ? reply.answer() : lost()))
+    type('yes')
+    await send()
+    await within(chat).findByRole('alert')
+    await send()
+    arrive('yes', posts()[1].key)
+    await waitFor(() => expect(message).toHaveValue(''))
+    type('yes and tomorrow too')
+    await reply.give()
+    await waitFor(() => expect(within(chat).getByRole('button', { name: 'Send' })).toBeEnabled())
+    expect(message).toHaveValue('yes and tomorrow too')
+  })
+
+  it('keeps what was typed after the line arrived, when the send then fails', async () => {
+    let fail = () => {}
+    const { chat, message, type, send, posts } = await open(() => new Promise((_, reject) => (fail = () => reject(new TypeError('Failed to fetch')))))
+    type('yes')
+    await send()
+    arrive('yes', posts()[0].key)
+    type('yes and tomorrow too')
+    await act(async () => fail())
+    await waitFor(() => expect(within(chat).getByRole('button', { name: 'Send' })).toBeEnabled())
+    expect(message).toHaveValue('yes and tomorrow too')
+  })
+
+  it('clears a failed text whose space was taken back before its line arrived', async () => {
+    const { chat, message, type, send, posts } = await open(lost)
+    type('yes ')
+    await send()
+    await within(chat).findByRole('alert')
+    type('yes')
+    arrive('yes', posts()[0].key)
+    await waitFor(() => expect(message).toHaveValue(''))
+  })
+
+  it('says that it failed when the window was minimised meanwhile', async () => {
+    const reply = held(Response.json({ status: 500, title: 'Internal Server Error', detail: 'the disk is full' }, { status: 500 }))
+    const show = vi.spyOn(notifications, 'show')
+    const { chat, type, send } = await open(reply.answer)
+    type('hello')
+    await send()
+    fireEvent.click(within(chat).getByRole('button', { name: 'Minimize the chat' }))
+    await reply.give()
+    await waitFor(() => expect(show).toHaveBeenCalledWith(expect.objectContaining({ title: 'Chat: the message was not sent', message: 'the disk is full' })))
   })
 })
 

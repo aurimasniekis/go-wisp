@@ -54,7 +54,9 @@ const INPUT_BATCH_MS = 25
 
 /**
  * Taking a live worker's terminal over (admins): the brain stops typing into it until it is handed back. Keystrokes are
- * gathered for a moment and sent in order, one request at a time.
+ * gathered for a moment and sent in order, one request at a time. When a batch fails, what was typed after it is
+ * dropped and typing stops until the person asks for it again: the rest of a command must not arrive without its
+ * beginning.
  */
 function useTakeover(w: Worker | undefined) {
   const qc = useQueryClient()
@@ -65,7 +67,16 @@ function useTakeover(w: Worker | undefined) {
   const buf = useRef('')
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const sending = useRef<Promise<void>>(Promise.resolve())
+  const stopped = useRef(false)
   const id = w?.id ?? ''
+  const resume = useCallback(() => {
+    stopped.current = false
+    setError('')
+  }, [])
+  useEffect(resume, [id, resume])
+  useEffect(() => {
+    if (mine) resume() // taken over anew
+  }, [mine, resume])
   const refresh = () => void qc.invalidateQueries({ queryKey: workerKey(id) })
   const take = useMutation({
     mutationFn: async () => unwrap(await api.POST('/workers/{id}/takeover', { params: { path: { id } } })),
@@ -81,22 +92,26 @@ function useTakeover(w: Worker | undefined) {
     buf.current = ''
     if (!data || !id) return
     sending.current = sending.current.then(async () => {
+      if (stopped.current) return
       try {
         check(await api.POST('/workers/{id}/input', { params: { path: { id } }, body: { data } }))
-        setError('')
       } catch (e) {
+        stopped.current = true
+        buf.current = ''
+        clearTimeout(timer.current)
         setError(e instanceof Error ? e.message : String(e))
         void qc.invalidateQueries({ queryKey: workerKey(id) })
       }
     })
   }, [id, qc])
   const onInput = useCallback((data: string) => {
+    if (stopped.current) return
     buf.current += data
     clearTimeout(timer.current)
     timer.current = setTimeout(flush, INPUT_BATCH_MS)
   }, [flush])
   useEffect(() => () => clearTimeout(timer.current), [])
-  return { admin, mine, take, back, error, onInput: mine ? onInput : undefined }
+  return { admin, mine, take, back, error, resume, onInput: mine && !error ? onInput : undefined }
 }
 
 function TakeoverBar({ w, t }: { w: Worker; t: ReturnType<typeof useTakeover> }) {
@@ -119,7 +134,12 @@ function TakeoverBar({ w, t }: { w: Worker; t: ReturnType<typeof useTakeover> })
         )}
       </Group>
       <ErrorAlert error={t.take.error ?? t.back.error} />
-      {t.error && <Text size="xs" c="urgent.4">Typing failed: {t.error}</Text>}
+      {t.error && (
+        <Group gap="xs">
+          <Text size="xs" c="urgent.4" role="alert">Typing failed: {t.error}. What you typed after it was not sent.</Text>
+          {t.mine && <Button size="compact-xs" variant="default" onClick={t.resume}>Type again</Button>}
+        </Group>
+      )}
     </Stack>
   )
 }

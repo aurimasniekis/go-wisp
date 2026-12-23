@@ -2672,6 +2672,8 @@ export interface components {
             readonly $schema?: string;
             /** @description Files uploaded with upload-attachment (f-...), sent with the text */
             files?: string[];
+            /** @description A new random value per message, repeated when it is sent again after a lost answer: the message is then taken once and the first answer given. 409 with other text or files. Forgotten when the turn fails without having started a job, unless a stop cut it, and when wisp restarts. The message's line carries it */
+            key?: string;
             /**
              * @description The web chat, or the API channel (terse answers, for programs)
              * @default web_chat
@@ -2990,6 +2992,7 @@ export interface components {
             for?: string;
             from: string;
             id: string;
+            key?: string;
             kind?: string;
             re?: string;
             /** Format: int64 */

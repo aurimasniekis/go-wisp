@@ -75,7 +75,8 @@ export function check(res: { error?: unknown; response: Response }): void {
 
 /** A fresh idempotency key for one create attempt (retries of the same attempt reuse it). */
 export function idempotencyKey(): string {
-  return crypto.randomUUID()
+  // Not randomUUID: a console served over plain HTTP has none.
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
 /** The If-Match value for a resource revision. */
