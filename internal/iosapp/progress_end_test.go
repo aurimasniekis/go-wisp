@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/applog"
+	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
@@ -318,6 +319,33 @@ func TestJobAnswerInTwoParts(t *testing.T) {
 				t.Fatalf("rows %+v, %v", rows, err)
 			}
 		})
+	}
+}
+
+// Files that go out on their own are a delivery to come: a voice answer without
+// words leaves the progress to their row.
+func TestJobAnswerWithFilesByThemselves(t *testing.T) {
+	t.Parallel()
+	k := track(t)
+	p := working(k)
+	k.emit(noteOf("t1", "n1"), turnEnd("t1", ""))
+	guard := trace.Item{Type: "runtime.guard", Data: map[string]any{"rule": "files go in writing", "re": "n1", "n": 2,
+		"after": map[string]string{"kind": front.KindSend, "target": front.SourceApp}}}
+	k.emit(block("n1", front.KindSend, front.SourceAppVoice), guard)
+	for _, d := range []front.Delivery{
+		{Target: front.SourceAppVoice, N: 1, Text: "[laughs]", Spoken: true},
+		{Target: front.SourceApp, N: 2, Files: []attachment.Attachment{{ID: "f-1", Kind: "document", Name: "plan.txt"}}},
+	} {
+		k.open(ProgressNoteReceived)
+		d.Kind, d.Re, d.Note, d.Job = front.KindSend, "n1", true, "t1"
+		if _, err := k.o.store(t.Context(), delivery{d, "turn-1"}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	k.over(p.ID, "")
+	rows, _, err := k.g.cfg.App.History(t.Context(), "me", applog.QuickChat, 0, 10)
+	if err != nil || len(rows) != 1 || rows[0].Progress != p.ID {
+		t.Fatalf("rows %+v, %v", rows, err)
 	}
 }
 

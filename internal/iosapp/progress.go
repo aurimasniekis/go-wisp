@@ -158,7 +158,7 @@ func (p *progress) items(items []trace.Item) {
 	var keep []trace.Item
 	for _, it := range items {
 		switch it.Type {
-		case "brain.wake", "brain.turn", "brain.turn_end", "brain.turn_failed", "brain.dropped", "brain.note", "brain.advice", "front.block":
+		case "brain.wake", "brain.turn", "brain.turn_end", "brain.turn_failed", "brain.dropped", "brain.note", "brain.advice", "front.block", itemGuard:
 			keep = append(keep, it)
 		}
 	}
@@ -280,13 +280,19 @@ const retryWake = "retry"
 func (p *progress) blocks(batch []trace.Item) {
 	said := map[string]int{} // by note: the deliveries to the app it has
 	for _, it := range batch {
-		if it.Type != "front.block" {
-			continue
-		}
 		data, _ := it.Data.(map[string]any)
 		re, _ := data["re"].(string)
 		kind, _ := data["kind"].(string)
 		target, _ := data["target"].(string)
+		switch {
+		case it.Type == itemBlock:
+		case it.Type == itemGuard && data["rule"] == "files go in writing":
+			// The files go out as a delivery of their own.
+			after, _ := data["after"].(map[string]string)
+			kind, target = after["kind"], after["target"]
+		default:
+			continue
+		}
 		if kind == front.KindTask {
 			continue
 		}
