@@ -60,6 +60,8 @@ type model struct {
 	turns atomic.Int32
 	mu    sync.Mutex
 	envs  []string
+	// note, when set, answers a note, by its short id; else it is held back.
+	note func(id string) string
 	// before, when set, runs as a turn with a message starts, with its context.
 	before func(ctx context.Context) error
 }
@@ -70,6 +72,10 @@ func (m *model) Turn(ctx context.Context, env string) (front.Answer, error) {
 	m.mu.Unlock()
 	var raw strings.Builder
 	for _, n := range noteRef.FindAllStringSubmatch(env, -1) {
+		if m.note != nil {
+			raw.WriteString(m.note(n[1]))
+			continue
+		}
 		fmt.Fprintf(&raw, `<none re=%q why="test"/>`, n[1])
 	}
 	if msgs := msgRef.FindAllStringSubmatch(env, -1); len(msgs) > 0 {
@@ -193,12 +199,18 @@ type options struct {
 	now func() time.Time
 	// held doesn't start the gateway.
 	held bool
+	// brain is the brain's engine; idleBrain when nil.
+	brain brain.Engine
 }
 
 func run(t *testing.T, db *store.DB, m *model, o options) *wisp {
 	t.Helper()
 	if o.at == nil {
 		o.at = func(string) {}
+	}
+	engine := o.brain
+	if engine == nil {
+		engine = idleBrain{}
 	}
 	app, err := applog.Open(t.Context(), db, applog.Options{Now: o.now})
 	if err != nil {
@@ -210,7 +222,7 @@ func run(t *testing.T, db *store.DB, m *model, o options) *wisp {
 		Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {
 			o.FrontStart = func(ctx context.Context, _, _ string) (front.Session, error) { return m, ctx.Err() }
 			o.StartBrain = func(context.Context, setup.Data, assistant.Lookup) (brain.Engine, func() error, error) {
-				return idleBrain{}, func() error { return nil }, nil
+				return engine, func() error { return nil }, nil
 			}
 			return assistant.Start(ctx, d, o)
 		}})

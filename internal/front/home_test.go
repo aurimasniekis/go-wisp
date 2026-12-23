@@ -171,3 +171,43 @@ func TestReplyQuoted(t *testing.T) {
 	}
 	contains(t, s.last(), ` reply="unknown" reply_text="It's 'done' by now.">sure?<`)
 }
+
+// TestSpoken: a delivery says whether its target is heard, by the catalog and
+// not by the source's name, and so does its item for a restart.
+func TestSpoken(t *testing.T) {
+	t.Parallel()
+	d := setup.Default()
+	d.Operators = []persona.Operator{{ID: "me", Name: "Sam Rivera"}}
+	for i, s := range d.Catalog.Sources {
+		if s.ID == front.SourceAppVoice {
+			s.ID = "ios_speech"
+			d.Catalog.Sources = append(d.Catalog.Sources[:i:i], append([]front.Source{s}, d.Catalog.Sources[i:]...)...)
+			break
+		}
+	}
+	c, p, o, err := d.For("me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, s, _ := newFront(t, front.Declared)
+	sink := &batches{}
+	f, err := front.New(front.Config{Catalog: c, Persona: p, Operator: o, Start: s.start, Sink: sink})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.answers = []string{`<reply to="ios_client" re="m1">One.</reply><send to="ios_speech" re="m1">Two.</send>`}
+	out, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("app-1", front.SourceApp, "say it")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Deliveries) != 2 || out.Deliveries[0].Spoken || !out.Deliveries[1].Spoken || out.Deliveries[1].Target != "ios_speech" {
+		t.Errorf("deliveries %+v", out.Deliveries)
+	}
+	var spoken []any
+	for _, it := range sink.got[0] {
+		spoken = append(spoken, it.Data.(map[string]any)["spoken"])
+	}
+	if !slices.Equal(spoken, []any{nil, true}) {
+		t.Errorf("items: spoken %v", spoken)
+	}
+}
