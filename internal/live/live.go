@@ -355,7 +355,10 @@ func (m *Manager) newRun(ctx context.Context, d setup.Data, operator string) (*r
 		<-ready
 		m.send(m.sending, r, out)
 	}
-	findNote := func(ctx context.Context, id string) (front.Note, error) { return m.FindNote(ctx, operator, id) }
+	findNote := func(ctx context.Context, id string) (front.Note, error) {
+		<-ready
+		return m.replyNote(ctx, operator, r.a.Brain(), id)
+	}
 	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: m.tracker.Load(), Brain: true, FindNote: findNote,
 		Deliver: deliver, NoteTurn: m.turnContext, Lookup: m.cfg.Lookup, SecretCheck: m.cfg.SecretCheck, Workers: m.cfg.Workers,
 		Attachments: m.cfg.Attachments, State: brainstate.New(m.cfg.DB, operator), Volume: "wisp-brain-" + volumeName(operator), ServiceTools: m.cfg.ServiceTools, Memory: m.cfg.Memory, Log: m.cfg.Log})

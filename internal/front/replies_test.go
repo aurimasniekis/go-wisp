@@ -97,24 +97,27 @@ func TestReplyShown(t *testing.T) {
 
 // TestReplyNewFront: a Front that was never given the note (after a restart
 // or a settings change) still shows it, and its job can be given the answer.
-// One written after the question ran out says so, and a note without a job
-// names none.
+// A question that ran out says so, one whose time has only passed (it may have
+// been answered, or be held open) does not, and a note without a job names
+// none.
 func TestReplyNewFront(t *testing.T) {
 	t.Parallel()
 	stored := map[string]front.Note{
-		"q":    {ID: "q", Thread: "job-a", Kind: front.NoteAsk, Text: "Delete the old site?", Expires: at},
+		"q":    {ID: "q", Thread: "job-a", Kind: front.NoteAsk, Text: "Delete the old site?", Expires: at, Expired: true},
+		"late": {ID: "late", Kind: front.NoteAsk, Text: "Which milk?", Expires: at.Add(-time.Hour)},
 		"news": {ID: "news", Kind: front.NoteTell, Text: "The backup finished."},
 	}
 	now := at
 	f, s := replyFront(t, stored, &now,
-		`<reply to="web_chat" re="m1">Okay.</reply><task re="m1" thread="t1">yes</task><reply to="web_chat" re="m2">Okay.</reply>`)
-	out, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{replyMsg("w1", "q"), replyMsg("w2", "news")}})
+		`<reply to="web_chat" re="m1">Okay.</reply><task re="m1" thread="t1">yes</task><reply to="web_chat" re="m2">Okay.</reply><reply to="web_chat" re="m3">Okay.</reply>`)
+	out, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{replyMsg("w1", "q"), replyMsg("w2", "news"), replyMsg("w3", "late")}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	contains(t, s.last(),
 		`reply_thread="t1" reply_kind="ask" reply_text="Delete the old site?" reply_expired="yes">yes</msg>`,
-		`<msg id="m2" source="web_chat" at="09:30:00" reply_kind="tell" reply_text="The backup finished.">yes</msg>`)
+		`<msg id="m2" source="web_chat" at="09:30:00" reply_kind="tell" reply_text="The backup finished.">yes</msg>`,
+		`<msg id="m3" source="web_chat" at="09:30:00" reply_kind="ask" reply_text="Which milk?">yes</msg>`)
 	if !slices.ContainsFunc(out.Tasks, func(t front.Task) bool { return t.Thread == "job-a" && t.ReplyTo == "q" }) {
 		t.Errorf("tasks %+v", out.Tasks)
 	}

@@ -42,7 +42,7 @@ type envMsg struct {
 // reply to something no note is known for.
 type envReply struct {
 	thread, kind, text string
-	expired            bool // the question ran out before the reply
+	expired            bool // the question ran out unanswered
 }
 
 func (r *envReply) attrs() string {
