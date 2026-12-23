@@ -94,7 +94,7 @@ func (f *accountTD) taken() int {
 // twoOperators are one with a Telegram account and one without.
 type twoOperators struct{ noAssistants }
 
-func (twoOperators) Operators() []persona.Operator {
+func (twoOperators) Configured() []persona.Operator {
 	return []persona.Operator{{ID: "me", Telegram: "1001"}, {ID: "other"}}
 }
 

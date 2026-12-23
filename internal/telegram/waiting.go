@@ -39,6 +39,9 @@ type claim struct {
 type claims struct {
 	mu sync.Mutex
 	m  map[claim]bool
+	// missed are the senders of messages let go before their account was
+	// found.
+	missed map[int64]bool
 	// by is the gateway in use, and look reads what is waiting for it.
 	by   *Gateway
 	look func()
@@ -62,6 +65,38 @@ func (c *claims) has(k claim) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.m[k]
+}
+
+// maxMissed bounds the senders remembered.
+const maxMissed = 1000
+
+// miss remembers that a message of user was let go.
+func (c *claims) miss(user int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.missed) >= maxMissed && !c.missed[user] {
+		return
+	}
+	if c.missed == nil {
+		c.missed = map[int64]bool{}
+	}
+	c.missed[user] = true
+}
+
+// missedBy says whether a message of user was let go, and forgets it.
+func (c *claims) missedBy(user int64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ok := c.missed[user]
+	delete(c.missed, user)
+	return ok
+}
+
+// forget drops the senders remembered.
+func (c *claims) forget() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.missed = nil
 }
 
 // watch makes g the gateway in use.
@@ -103,11 +138,10 @@ func (g *Gateway) stopping() bool {
 func (g *Gateway) take(k claim, user int64, source, kind string, f func() bool) {
 	g.emit(k.operator, "", source, itemInbox, map[string]any{"message": k.message, "account": k.account, "kind": kind, "user": user})
 	queued := g.inbox(k.operator, func() {
-		switch {
-		case f():
+		if f() {
 			g.done(k)
-		case g.stopping():
-			g.cfg.claims.release(g, k) // the next gateway's
+		} else {
+			g.cfg.claims.release(g, k) // the next look's, or the next gateway's
 		}
 	})
 	if !queued {

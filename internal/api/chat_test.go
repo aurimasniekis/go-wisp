@@ -93,6 +93,7 @@ func TestChatDuringSetupChange(t *testing.T) {
 		if err := json.NewDecoder(res.Body).Decode(&out); err != nil || res.StatusCode != http.StatusOK {
 			t.Fatalf("send %q: %d %v", text, res.StatusCode, err)
 		}
+		time.Sleep(20 * time.Millisecond) // the chat takes them in this order
 		return out.Message.ID
 	}
 	// answered are the messages answered, and problem the gateway's own lines.

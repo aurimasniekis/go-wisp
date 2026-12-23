@@ -152,12 +152,15 @@ func (g *Gateway) incoming(ctx context.Context, tc td.Call) {
 		return
 	}
 	g.mu.Lock()
-	busy := g.byOp[op.ID] != nil
+	busy, down := g.byOp[op.ID] != nil, g.down[tc.UserID]
 	g.mu.Unlock()
-	if busy || g.cfg.Calls == nil {
+	if busy || down || g.cfg.Calls == nil {
 		why := "another call is going"
-		if g.cfg.Calls == nil {
+		switch {
+		case g.cfg.Calls == nil:
 			why = "calls are off (NTgCalls is not loaded)"
+		case down:
+			why = "the assistant isn't running"
 		}
 		g.emit(op.ID, "", SourceCall, "telegram.call", map[string]any{"state": "declined", "direction": "in", "reason": why})
 		_ = g.cfg.Client.DiscardCall(ctx, tc.ID, td.Discard{})
@@ -510,8 +513,9 @@ func (c *call) heard(text string, at time.Time) {
 	seq.n++
 	id := "tgc-" + strconv.Itoa(int(c.id)) + "-" + strconv.FormatInt(seq.n, 10)
 	seq.Unlock()
+	sent := c.g.cfg.Now() // once it was all said
 	c.g.inbox(c.op.ID, func() {
-		c.g.say(context.Background(), c.op, front.Msg{ID: id, Source: SourceCall, Text: text, At: at})
+		c.g.say(context.Background(), c.op, front.Msg{ID: id, Source: SourceCall, Text: text, At: at}, sent)
 	})
 }
 
