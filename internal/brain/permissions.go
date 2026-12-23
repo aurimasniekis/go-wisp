@@ -27,6 +27,9 @@ type permission struct {
 	// lost says late is because words of theirs may be lost to the session:
 	// with its earlier process or conversation, or a turn that failed.
 	lost bool
+	// replied says late is because a message of theirs sent as a reply to
+	// something else may take their yes back.
+	replied bool
 }
 
 // told notes that the session knows of a request. s.mu is held.
@@ -47,13 +50,11 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 	// Words sent as a reply answer what they reply to: no other question, and
 	// no request.
 	if w.Said != "" && w.ReplyTo != "" && (q == nil || w.ReplyTo != q.Note) {
-		// Plain words here could answer a question given up before and ask
-		// every request again, so these take back what was allowed too.
-		if !ss.givenUp.IsZero() {
-			for k, p := range ss.perms {
-				if p.answered {
-					ss.perms[k] = permission{late: true}
-				}
+		// They may still say no, to the question just answered too: no yes
+		// stands.
+		for k, p := range ss.perms {
+			if p.answered {
+				ss.perms[k] = permission{late: true, replied: true}
 			}
 		}
 		return
@@ -112,7 +113,8 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 // repliesElsewhere says the session is to be told that w is a reply to
 // something else than what it asked: asked is the question that was open as
 // its turn began, which another wake of the turn may have closed since. With
-// none open, it is told only while a yes stands. s.mu is held.
+// none open, it is told only when a yes stood: hear has taken it back by now.
+// s.mu is held.
 func (ss *session) repliesElsewhere(w Wake, asked *Question) bool {
 	switch {
 	case w.ReplyTo == "" || w.Said == "":
@@ -121,7 +123,7 @@ func (ss *session) repliesElsewhere(w Wake, asked *Question) bool {
 		return w.ReplyTo != asked.Note
 	}
 	for _, p := range ss.perms {
-		if p.answered {
+		if p.answered || p.replied {
 			return true
 		}
 	}
@@ -217,6 +219,8 @@ func howToAsk(name string) string {
 	return fmt.Sprintf("ask with permissions [%q], urgency high, no default", name)
 }
 
+const repliedYes = "their yes no longer counts, as they also sent a message as a reply to something else, which may take it back"
+
 // notAnswered says why the operator's words don't allow a request yet, and
 // what to do; empty when they may. s.mu is held.
 func (ss *session) notAnswered(name string) string {
@@ -228,6 +232,10 @@ func (ss *session) notAnswered(name string) string {
 		return ""
 	case q != nil && slices.Contains(q.Permissions, name):
 		return "you asked, and they have not answered yet. Only their own words count, written after your question. It is still open, so don't ask again: end your turn, their answer wakes you"
+	case p.replied && q != nil:
+		return fmt.Sprintf("%s. Your open question is not about this request: end your turn, and once that question is closed, ask about this one (%s)", repliedYes, howToAsk(name))
+	case p.replied:
+		return fmt.Sprintf("%s. Ask about this request once more (%s); their next words count", repliedYes, howToAsk(name))
 	case q != nil:
 		return fmt.Sprintf("your open question is not about this request. End your turn; once that question is closed, ask about this one (%s)", howToAsk(name))
 	case p.lost:

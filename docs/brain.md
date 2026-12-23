@@ -679,9 +679,14 @@ The brain's sessions stay headless; only workers are interactive.
       only when the message replied to carried that question and it is still the open one. A reply to anything else (an
       older question, another job's, a message of the assistant's that was no note, their own message, one wisp no
       longer knows) answers no question and allows no request. The open question stays open, a plain one too, and words
-      sent without a reply answer it. The session is told (`reply="elsewhere"` on the wake), so that it can ask them
-      to send it as a message of its own. Such a reply is not the "next words" after a given-up question either; where
-      one is pending, it takes back what was allowed, as plain words would.
+      sent without a reply answer it. Such a reply is not the "next words" after a given-up question
+      either.
+    - **It can still take a yes back.** Their "no" may well be a reply to the question they just answered, which is
+      closed by then. So every reply that doesn't answer the open question takes back each yes the session got and
+      has not used: `decide_permission` says it no longer counts, and the session asks once more, also when the reply
+      was only thanks. The reply can change the job too. The session is told (`reply="elsewhere"` on the wake and a
+      sentence that explains it), so that it reads it as theirs and, where they seem to have meant an answer, asks
+      them to send it as a message of its own.
     - Nothing is allowed while a newer message of the operator waits for the session: it may take the yes back. The
       session reads it first, then decides.
     - A yes counts only while the process that got it runs. Claude Code can fail to write its transcript and still

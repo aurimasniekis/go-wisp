@@ -185,4 +185,77 @@ func TestReplyTakesAYesBack(t *testing.T) {
 	}
 }
 
-const elsewhereAttr = ` reply="elsewhere"`
+// TestReplyElsewhereTakesAYesBack: a "no" sent as a reply to the question
+// that was just answered takes back a yes that still waits to be used, whether
+// the session has asked something else since or a newer message kept it from
+// deciding.
+func TestReplyElsewhereTakesAYesBack(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// other says the yes turn asks about something else; else the "no"
+		// comes while that turn runs.
+		other bool
+	}{
+		{"with another question open", true},
+		{"while the yes turn runs", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var (
+				r           *rig
+				turns       int
+				allow, told string
+				no          front.Task
+				fw          *fakeWorkers
+			)
+			// A warm process: a yes ends with its process.
+			r, fw = deployRig(t, Config{KeepWarm: true}, func(text string, call callFunc) {
+				switch turns++; turns {
+				case 1: // p1 came
+					askAbout(call, "Delete the old site?", "p1")
+					return
+				case 2: // yes, before p1 is decided
+					no = said(r, "no, stop")
+					no.ReplyTo = r.Notes()[1].ID // the question, after "On it."
+					no.At = no.At.Add(time.Millisecond)
+					if tc.other {
+						askOperator(call, "Tell Tom too?", "high")
+					} else if err := r.sup.Task(no); err != nil {
+						t.Error(err)
+					}
+					return
+				case 3:
+					told = text
+				}
+				allow = allowPerm(call, "p1")
+				if strings.Contains(allow, needsAnswer) {
+					askAbout(call, "Delete it after all?", "p1") // refused while one is open
+				}
+			})
+			fw.ask("w-1", perm(r, "p1"))
+			r.quiet(t)
+			r.answer(t, "yes")
+			if tc.other {
+				r.clock.Advance(time.Second)
+				no.At = r.clock.Now()
+				r.task(t, no)
+			}
+			if !strings.Contains(allow, needsAnswer) || len(fw.decided) != 0 {
+				t.Fatalf("allow = %q, decided = %v", allow, fw.decided)
+			}
+			if !strings.Contains(allow, repliedSince) || !strings.Contains(told, elsewhereAttr) {
+				t.Errorf("allow = %q, told = %s", allow, told)
+			}
+			// The job asked once more, or still waits for its other answer; a
+			// plain yes after the next question allows.
+			r.answer(t, "yes")
+			if tc.other == (allow == allowedOnce) {
+				t.Errorf("the next plain yes: %q", allow)
+			}
+		})
+	}
+}
+
+const (
+	elsewhereAttr = ` reply="elsewhere"`
+	repliedSince  = "sent a message as a reply to something else"
+)

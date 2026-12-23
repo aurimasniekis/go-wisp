@@ -30,7 +30,8 @@ func (s *Supervisor) stamp(t time.Time) string {
 func (s *Supervisor) permissions(b *strings.Builder, ss *session, wakes []Wake) {
 	for _, w := range s.unasked(ss) {
 		waits := ss.question != nil
-		late, lost := ss.perms[w.name()].late, ss.perms[w.name()].lost
+		p := ss.perms[w.name()]
+		late, lost, replied := p.late, p.lost, p.replied
 		if !waits && !late && slices.ContainsFunc(wakes, func(k Wake) bool { return k.Ref == w.id && k.Data["permission"] == w.p.ID }) {
 			continue
 		}
@@ -44,12 +45,17 @@ func (s *Supervisor) permissions(b *strings.Builder, ss *session, wakes []Wake) 
 			what = "Your open question is not about it. It waits until that is answered or given up, and its time stands still meanwhile; ask about it then."
 		case lost:
 			what = "The operator's earlier yes no longer counts, as you may lack something they wrote after it (your process has ended since, a turn failed, or your conversation was lost or compacted). " + what
+		case replied:
+			what = "The operator's earlier yes no longer counts, as they also sent a message as a reply to something else, which may take it back. " + what
 		case late:
 			what = "The operator's last words came after a question of yours was given up or closed without an answer, and may answer that one, so they don't allow this. " + what
 		}
 		fmt.Fprintf(b, ">%s. %s</permission>\n", escBody.Replace(w.p.Summary), what)
 	}
 }
+
+// replyElsewhere explains reply="elsewhere" in the wake that carries it.
+const replyElsewhere = "They sent this as a reply to something other than an open question of yours, so it answers none and allows nothing. It may still take a yes back or change the job."
 
 // envelope renders one turn's input. s.mu is held.
 func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
@@ -94,6 +100,10 @@ func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
 		b.WriteString(escBody.Replace(body))
 		if w.Said != "" && w.Said != w.Text {
 			fmt.Fprintf(&b, "\n<said>%s</said>", escBody.Replace(w.Said))
+		}
+		// An edited prompt may not know the attribute.
+		if w.elsewhere {
+			b.WriteString("\n<reply>" + replyElsewhere + "</reply>")
 		}
 		b.WriteString("</wake>\n")
 	}
