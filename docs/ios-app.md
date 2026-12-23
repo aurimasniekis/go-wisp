@@ -809,7 +809,8 @@ failed before the message's turn, no progress is opened for it, and the system r
 
 A damaged or missing file ends the transcript at once. A file the server only can't read for the moment (the file store
 is missing, or the disk gives an error) is tried again for about 10 minutes in all, counted from the first try; a
-restart starts the count again.
+restart starts the count again. While the whole store is missing, the voice messages that wait behind count from when
+it was found missing, so their waits don't add up.
 
 **Every system row** but [a call's](#messages-from-other-channels) names the row it is about like this. It can come
 long after it: up to 24 hours for "That did not reach the assistant."
@@ -1153,7 +1154,8 @@ only 15 minutes, and an app's message may be older.)
 
 **At the start,** after the items are flushed and before the app gets anything new, the dispatcher closes the gaps of
 the last 24 hours (less, if `conversations.keep` is shorter: an older row was removed on purpose; a message that is
-still there and had its turn gets no second one all the same, but a task older than that isn't given):
+still there and had its turn gets no second one all the same, and the tasks of that turn are given however short
+`keep` is: a job the operator was promised runs):
 
 - **Deliveries:** each one in the items for channel `ios` that has no rows is stored, with its files: answers to
   messages **and to notes**, blocks and leftover files. A spoken one is encoded again, or becomes text. For a
@@ -1491,7 +1493,8 @@ like others. The app's extra data is in `app_files`.
   made is the assistant's, and the bound of a `photo` holds for it; any other was sent by the operator and keeps its
   kind. While the whole store is missing, or when the file is there and can't be read, the record has what the answer
   said of the file (a `photo` becomes a `document`), and nothing is marked `gone`. Only a file that is really not there
-  gets a record that says `gone`.
+  gets a record that says `gone`. When no file should be there yet and the store's marker can't be made, no record is
+  stored: the answer comes as text, with a line for each of its files.
 - **Storage used up:** the unsent limits above, and uploads stop with 507 when the disk has less than 1 GiB free,
   counting what running uploads reserved as used. An
   upload reserves its `Content-Length` before its body is read, so that parallel ones can't pass a limit together. The

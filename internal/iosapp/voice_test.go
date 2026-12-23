@@ -658,6 +658,37 @@ func TestVoiceFileNotReadableForTheMoment(t *testing.T) {
 	}
 }
 
+// With the file store missing, the voice messages that wait don't each take
+// their own limit: the ones behind count from when it was found missing.
+func TestVoiceStoreMissingForSeveral(t *testing.T) {
+	t.Parallel()
+	const notes = 8
+	h, _ := speechFor(t)
+	var tries atomic.Int32
+	// Retry outlasts the limit: the first two are tried twice each.
+	w := run(t, seeded(t), &model{say: echo}, options{speech: h, held: true, later: 500 * time.Millisecond, retry: time.Second})
+	iosapp.HookDecode(w.gw, func() { tries.Add(1) })
+	var sent []applog.Accepted
+	for i := range notes {
+		sent = append(sent, w.sendVoice(t, "me", int64(i+1)))
+	}
+	if err := os.Remove(w.files.Marker()); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.gw.Start(t.Context(), w.lm); err != nil {
+		t.Fatal(err)
+	}
+	w.settled(t)
+	for _, a := range sent {
+		if r := w.row(t, a.ID); r.TranscriptReason != applog.ReasonUnavailable {
+			t.Errorf("a voice message: %+v", r)
+		}
+	}
+	if n := tries.Load(); n > notes+2 {
+		t.Errorf("%d tries, want one for each behind the first two", n)
+	}
+}
+
 // A second answer to a message is dropped without its audio being made, also by
 // the next start.
 func TestVoiceDroppedAnswerIsNotSpoken(t *testing.T) {
