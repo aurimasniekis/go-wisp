@@ -1,8 +1,10 @@
 package applog
 
 import (
+	"context"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 )
@@ -215,4 +217,60 @@ func TestTakenUpTo(t *testing.T) {
 	want("still waiting for the newest", 5)
 	state(6, StateDone)
 	want("all done", 6)
+}
+
+func TestMarkReadThatMovesNothing(t *testing.T) {
+	t.Parallel()
+	l, _ := newLog(t)
+	l.mustInsert(t, "alice", answer("one"), answer("two"))
+	moved := l.mustRead(t, "alice", 2)
+	woken := l.Changed("alice")
+	// The write connection is taken: a read that went for it would time out.
+	tx, err := l.db.Write().BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for _, upTo := range []int64{0, 1, 2, 100} {
+		if c, err := l.MarkRead(ctx, "alice", QuickChat, upTo); err != nil || c != moved {
+			t.Errorf("up to %d: %+v, %v; want %+v", upTo, c, err, moved)
+		}
+	}
+	if _, err := l.MarkRead(ctx, "alice", 2, 1); !errors.Is(err, ErrNoChat) {
+		t.Errorf("another chat: %v", err)
+	}
+	select {
+	case <-woken:
+		t.Error("the streams were woken")
+	default:
+	}
+}
+
+func TestMarkReadTwoDevices(t *testing.T) {
+	t.Parallel()
+	l, _ := newLog(t)
+	const rows = 20
+	for range rows {
+		l.mustInsert(t, "alice", answer("row"))
+	}
+	start := l.mustRead(t, "alice", 0)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			for upTo := int64(1); upTo <= rows; upTo++ {
+				c, err := l.MarkRead(t.Context(), "alice", QuickChat, upTo)
+				if err != nil || c.ReadUpTo < upTo || c.Unread != rows-int(c.ReadUpTo) {
+					t.Errorf("up to %d: %+v, %v", upTo, c, err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	// Each move is told once, whichever device made it.
+	if c := l.mustRead(t, "alice", rows); c.ReadUpTo != rows || c.Rev != start.Rev+rows {
+		t.Errorf("at the end: %+v, at the start %+v", c, start)
+	}
 }

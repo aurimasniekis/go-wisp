@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -166,6 +168,11 @@ func (d *Deps) appInfo(ctx context.Context) (AppInfo, error) {
 // database keeps the id, so a restart, an upgrade or a restored backup keeps
 // it. Calls that race keep the first id.
 func EnsureAppServerID(ctx context.Context, db *store.DB) error {
+	// Read first: a start with the id in place takes no write lock, so another
+	// process that holds it can't stop Wisp from starting.
+	if _, err := readAppServerID(ctx, db); !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	_, err := db.Write().ExecContext(ctx, `INSERT INTO meta (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING`,
 		appServerIDKey, "s-"+strings.ToLower(trace.NewID(time.Now())), time.Now().UnixMicro())
 	if err != nil {

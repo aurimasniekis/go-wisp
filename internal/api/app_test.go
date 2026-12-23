@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,6 +18,8 @@ import (
 
 	"github.com/aurimasniekis/go-wisp/internal/api"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/migrations"
 )
 
 // appTimePattern is the layout of the app's times: UTC with milliseconds.
@@ -296,7 +299,11 @@ func TestAppSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.sign.Accounts.Create(ctx, "sam", "Sam", h); err != nil {
+	sam, err := c.sign.Accounts.Create(ctx, "sam", "Sam", h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.sign.Accounts.SetAccess(ctx, sam.ID, "operator", []string{"me"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.sign.Grants(ctx); err != nil {
@@ -314,6 +321,47 @@ func TestAppSession(t *testing.T) {
 	cred := info["credential"].(map[string]any)
 	if _, has := cred["expires_at"]; has || cred["kind"] != "session" {
 		t.Errorf("credential: %v, want a session without expires_at", cred)
+	}
+	// A browser session writes only with the CSRF token, on the app's routes too.
+	csrf := b.csrf
+	b.csrf = ""
+	if st, body := b.do("POST", "/app/me/chats/1/read", map[string]any{"up_to": 1}); st != http.StatusForbidden || body["code"] != "csrf_failed" {
+		t.Errorf("read without the CSRF token: %d %v", st, body)
+	}
+	b.csrf = csrf
+	if st, body := b.do("POST", "/app/me/chats/1/read", map[string]any{"up_to": 1}); st != http.StatusOK || body["chat"] != float64(1) {
+		t.Errorf("read: %d %v", st, body)
+	}
+}
+
+// A start with the id in place only reads, so a database that another process
+// holds locked doesn't stop it.
+func TestAppServerIDWithoutWriting(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "wisp.db")
+	open := func() *store.DB {
+		db, err := store.Open(ctx, store.Options{Path: path, Migrations: migrations.Main(), Extra: migrations.Go()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+		return db
+	}
+	db, other := open(), open()
+	if err := api.EnsureAppServerID(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := other.Write().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `UPDATE meta SET updated_at = updated_at`); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.EnsureAppServerID(ctx, db); err != nil {
+		t.Errorf("with the database locked: %v", err)
 	}
 }
 

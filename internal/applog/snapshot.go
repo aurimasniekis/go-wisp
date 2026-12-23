@@ -106,9 +106,39 @@ func (l *Log) History(ctx context.Context, operator string, chat, before int64, 
 
 // MarkRead moves a chat's read marker forward to the row upTo, no further than
 // the chat's newest row, and returns the chat as it is then. The error is
-// ErrNoChat for a chat the operator doesn't have.
+// ErrNoChat for a chat the operator doesn't have. A read that moves nothing
+// writes nothing and wakes no stream.
 func (l *Log) MarkRead(ctx context.Context, operator string, chat, upTo int64) (Chat, error) {
-	err := l.Write(ctx, operator, func(t *Tx) error {
+	// The marker never moves back, so what another device does meanwhile can't
+	// make "nothing to move" wrong. A move is decided again in the write.
+	var c Chat
+	var moves bool
+	err := l.db.ReadTx(ctx, "applog.chat", func(tx *store.Tx) (err error) {
+		moves = false
+		c, err = loadChat(ctx, tx, operator, chat)
+		// Every operator has the Quick Chat: the write makes it.
+		if errors.Is(err, ErrNoChat) && chat == QuickChat {
+			moves = true
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var last int64
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM app_messages WHERE operator = ? AND chat = ?`,
+			operator, chat).Scan(&last); err != nil {
+			return err
+		}
+		moves = min(upTo, last) > c.ReadUpTo
+		return nil
+	})
+	if err != nil {
+		return Chat{}, fmt.Errorf("applog: %w", err)
+	}
+	if !moves {
+		return c, nil
+	}
+	err = l.Write(ctx, operator, func(t *Tx) error {
 		if err := t.touch(chat); err != nil {
 			return err
 		}
@@ -120,7 +150,6 @@ func (l *Log) MarkRead(ctx context.Context, operator string, chat, upTo int64) (
 	if err != nil {
 		return Chat{}, err
 	}
-	var c Chat
 	err = l.db.ReadTx(ctx, "applog.chat", func(tx *store.Tx) error {
 		c, err = loadChat(ctx, tx, operator, chat)
 		return err
