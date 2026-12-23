@@ -1,6 +1,7 @@
 package front
 
 import (
+	"context"
 	"slices"
 	"strings"
 
@@ -20,10 +21,52 @@ func (c Catalog) app(id string) bool {
 	return ok && s.Channel == ChannelApp
 }
 
+// homes are the app's sources that notes go to because their jobs were asked
+// there, by the notes' ids. Without the app's text source in the setup no home
+// counts; without the one a job was asked on, the text source stands in. A home
+// that can't be read is none: the note goes where any other's does, and isn't
+// lost.
+func (f *Front) homes(ctx context.Context, notes []Note) map[string]string {
+	if f.cfg.Home == nil || !f.cfg.Catalog.app(SourceApp) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, noteWait)
+	defer cancel()
+	out := map[string]string{}
+	for _, n := range notes {
+		if n.Thread == "" {
+			continue
+		}
+		home, err := f.cfg.Home(ctx, n.Thread)
+		if err != nil {
+			f.cfg.Log.Warn("front: look up where a job was asked", "operator", f.cfg.Operator.ID, "job", n.Thread, "err", err)
+		}
+		if home != "" && !f.cfg.Catalog.app(home) {
+			home = SourceApp
+		}
+		out[n.ID] = home
+	}
+	return out
+}
+
+// inHome is the source of the home that a note goes to: in the form the job was
+// asked in, or as asked for. Where that would disturb the operator it is a text.
+func (f *Front) inHome(home, as, urgency string) string {
+	c := f.cfg.Catalog
+	if as != "" {
+		home = c.inForm(home, as == AsVoice)
+	}
+	if bad, _ := c.disturbs(f.status, KindSend, home, urgency); bad {
+		home = c.inForm(home, false)
+	}
+	return home
+}
+
 // home is where d, which b asked for, goes by the rules that keep answers in
 // the app and everything else out of it (docs/ios-app.md, "Answers stay in the
 // app"), and which rule changes its target; an empty rule leaves it where it
-// is. It runs after every other guard.
+// is. It runs after every other guard. A note comes here when its job has no
+// home, and for where its question is asked besides.
 func (f *Front) home(blocks []Block, b Block, msg Msg, isMsg bool, d Delivery) (target, rule string) {
 	c := f.cfg.Catalog
 	switch {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/applog"
@@ -32,6 +33,12 @@ type dispatcher struct {
 	// unwritten is what a turn answered whose items could not be written, so
 	// that nothing has come of it yet.
 	unwritten *front.Output
+	// late are notes that came into the log only after the brain was told that
+	// they were shown, or in a run before: it is to be told again.
+	late []string
+
+	// sends says that the operator has sent something from the app.
+	sends atomic.Bool
 
 	begun chan struct{}
 
@@ -104,7 +111,7 @@ func (o *dispatcher) step() (time.Duration, error) {
 	if err != nil && !errors.Is(err, applog.ErrNoRow) {
 		return 0, err
 	}
-	if !open && o.tasksClosed {
+	if !open && len(o.late) == 0 && (o.tasksClosed || !o.sends.Load()) {
 		return forever, nil
 	}
 	if open && age > giveUpAfter {
@@ -116,6 +123,14 @@ func (o *dispatcher) step() (time.Duration, error) {
 	}
 	if !there {
 		return o.g.cfg.Poll, nil
+	}
+	// Before any words of the operator that could be taken for the answer.
+	if len(o.late) > 0 {
+		if err := o.a.ShownLate(o.operator, o.late...); err != nil {
+			return o.unlessCut(err)
+		}
+		o.late = nil
+		return now, nil
 	}
 	if !o.tasksClosed {
 		if err := o.closeTasks(ctx, ""); err != nil {

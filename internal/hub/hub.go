@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 
@@ -33,7 +34,10 @@ type Config struct {
 	// would begin ended, leaves its notes unanswered: whoever runs the hub
 	// gives them to a Front again.
 	NoteTurn func(context.Context) (turn context.Context, done func())
-	Log      *slog.Logger
+	// Assign, when set, records where the answers of the tasks' jobs go, before
+	// the brain gets the tasks. It must not ask the live assistants.
+	Assign func(ctx context.Context, tasks ...front.Task) error
+	Log    *slog.Logger
 }
 
 // Hub is one operator's Front and brain. Handle is safe for concurrent
@@ -43,6 +47,7 @@ type Hub struct {
 	brain    *brain.Supervisor
 	deliver  func(front.Output)
 	noteTurn func(context.Context) (context.Context, func())
+	assign   func(context.Context, ...front.Task) error
 	log      *slog.Logger
 
 	mu     sync.Mutex
@@ -71,7 +76,7 @@ func New(cfg Config) (*Hub, error) {
 	if cfg.NoteTurn == nil {
 		cfg.NoteTurn = func(ctx context.Context) (context.Context, func()) { return ctx, func() {} }
 	}
-	h := &Hub{deliver: cfg.Deliver, noteTurn: cfg.NoteTurn, log: cfg.Log, signal: make(chan struct{}, 1), change: make(chan struct{})}
+	h := &Hub{deliver: cfg.Deliver, noteTurn: cfg.NoteTurn, assign: cfg.Assign, log: cfg.Log, signal: make(chan struct{}, 1), change: make(chan struct{})}
 	if cfg.Front.Advise == nil {
 		// The brain's advisor helps a Front turn that is stuck too.
 		cfg.Front.Advise = func(ctx context.Context, prompt, text string) (string, float64, error) {
@@ -119,12 +124,35 @@ func (h *Hub) Handle(ctx context.Context, in front.Input) (front.Output, error) 
 	if errors.Is(err, front.ErrNotStored) {
 		return out, err // nothing comes of the answer yet
 	}
+	// A gateway that keeps the message comes back with the answer: its tasks
+	// wait for their homes, so that no job answers elsewhere.
+	if aerr := h.homes(ctx, out.Tasks); aerr != nil {
+		if slices.ContainsFunc(in.Msgs, func(m front.Msg) bool { return m.Kept }) {
+			return out, errors.Join(fmt.Errorf("%w: %w", front.ErrNotStored, aerr), err)
+		}
+		out.Problems = append(out.Problems, aerr.Error())
+	}
 	h.shown(out) // notes given again come this way
 	// The tasks of what was answered go to the brain even when the turn then
 	// failed: the output carries their "On it." with the error. A turn that
 	// was ended or never got a session answered nothing, so it has none.
 	h.tasks(&out)
 	return out, err
+}
+
+// homes records where the answers of the tasks go. Every channel's turns wait
+// for it, so it waits front.StoreWait at most; a stop doesn't end it.
+func (h *Hub) homes(ctx context.Context, tasks []front.Task) error {
+	if h.assign == nil || len(tasks) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), front.StoreWait)
+	defer cancel()
+	if err := h.assign(ctx, tasks...); err != nil {
+		h.log.Error("hub: record where the jobs' answers go", "err", err)
+		return fmt.Errorf("where the answers go: %w", err)
+	}
+	return nil
 }
 
 func (h *Hub) tasks(out *front.Output) {
@@ -197,6 +225,9 @@ func (h *Hub) tell(ctx context.Context, notes []front.Note) {
 		out.Problems = append(out.Problems, fmt.Sprintf("front turn for %d notes: %v", len(notes), err))
 	}
 	h.shown(out)
+	if err := h.homes(ctx, out.Tasks); err != nil {
+		out.Problems = append(out.Problems, err.Error())
+	}
 	h.tasks(&out)
 	h.deliver(out)
 }

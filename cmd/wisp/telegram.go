@@ -297,7 +297,7 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 	// An assistant that starts late has an operator whose account is still to
 	// be found.
 	late := make(chan struct{}, 1)
-	lm = live.New(live.Config{DB: conn, Items: p.App.Items(p.Items), Flush: p.Flush, Lookup: p.Lookup, SecretCheck: p.SecretCheck, Workers: p.Workers, Attachments: p.Files, ServiceTools: p.ServiceTools, Memory: p.Memory, Log: log,
+	lm = live.New(live.Config{DB: conn, Items: p.App.Items(p.Items), Flush: p.Flush, Lookup: p.Lookup, SecretCheck: p.SecretCheck, Workers: p.Workers, Attachments: p.Files, ServiceTools: p.ServiceTools, Memory: p.Memory, Homes: p.App, Log: log,
 		Started: func() {
 			select {
 			case late <- struct{}{}:

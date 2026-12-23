@@ -23,6 +23,9 @@ var (
 	// resumeWindow is how far back an unanswered message or note is still
 	// worth answering.
 	resumeWindow = 15 * time.Minute
+	// homeWindow is resumeWindow for a note of a job that was asked in the iOS
+	// app: its answer waits there however long wisp was down.
+	homeWindow = 24 * time.Hour
 	// gatewayWait bounds a resume's waits for gateways to come back, all of
 	// them together.
 	gatewayWait = 2 * time.Minute
@@ -36,7 +39,9 @@ type pending struct {
 	operator string
 	msg      *front.Msg
 	note     *front.Note
-	channel  string
+	// plain says that the note was given maxTries times: it is passed on as it is.
+	plain   bool
+	channel string
 }
 
 // unanswered returns the operator messages and brain notes of the last
@@ -44,14 +49,25 @@ type pending struct {
 // since is its own to answer), that no Front block answers (a block's re names them), in
 // order, once each. A note the brain withdrew (asking for advice, the
 // brain.advice item's withdrawn) never went to the Front, and is not to. One the Front was given maxTries times already (it
-// failed each time) is left.
+// failed each time) is left. A note of a job with a home in the app counts for
+// homeWindow, and is plain then.
 func (m *Manager) unanswered(ctx context.Context, operator string, now, before time.Time) ([]pending, error) {
+	recent := now.Add(-resumeWindow)
+	since := recent
+	homes, err := m.hasHomes(ctx, operator)
+	if err != nil {
+		return nil, err
+	}
+	if homes {
+		since = now.Add(-homeWindow)
+	}
 	rows, err := m.cfg.DB.Read().QueryContext(ctx, `SELECT i.type, i.source, i.data,
 		(SELECT count(*) FROM items x WHERE x.trace = i.trace AND x.type = i.type
-			AND json_extract(x.data, '$.id') = COALESCE(json_extract(i.data, '$.id'), json_extract(i.data, '$.ID')))
+			AND json_extract(x.data, '$.id') = COALESCE(json_extract(i.data, '$.id'), json_extract(i.data, '$.ID'))),
+		i.type = 'brain.note' AND ?4 AND EXISTS (SELECT 1 FROM app_jobs j WHERE j.operator = i.trace AND j.thread = i.thread) AS home
 		FROM items i
 		LEFT JOIN conversations c ON c.id = i.conversation
-		WHERE i.trace = ? AND i.ts >= ? AND i.ts < ? AND COALESCE(c.playground, 0) = 0
+		WHERE i.trace = ?1 AND i.ts >= ?2 AND i.ts < ?3 AND (i.ts >= ?5 OR home) AND COALESCE(c.playground, 0) = 0
 		AND (i.type = 'operator.message' AND json_extract(i.data, '$.id') IS NOT NULL
 			OR i.type = 'brain.note' AND json_extract(i.data, '$.ID') IS NOT NULL)
 		AND NOT EXISTS (SELECT 1 FROM items b WHERE b.trace = i.trace AND b.type = 'front.block' AND b.ts >= i.ts
@@ -59,7 +75,7 @@ func (m *Manager) unanswered(ctx context.Context, operator string, now, before t
 		AND NOT EXISTS (SELECT 1 FROM items w, json_each(w.data, '$.withdrawn') j
 			WHERE w.trace = i.trace AND w.type = 'brain.advice' AND w.ts >= i.ts
 			AND j.value = json_extract(i.data, '$.ID'))
-		ORDER BY i.id`, operator, now.Add(-resumeWindow).UnixMilli(), before.UnixMilli())
+		ORDER BY i.id`, operator, since.UnixMilli(), before.UnixMilli(), homes, recent.UnixMilli())
 	if err != nil {
 		return nil, err
 	}
@@ -69,13 +85,14 @@ func (m *Manager) unanswered(ctx context.Context, operator string, now, before t
 	for rows.Next() {
 		var typ, source, data string
 		var tries int // the Front's items for it: one per time it was given
-		if err := rows.Scan(&typ, &source, &data, &tries); err != nil {
+		var home bool
+		if err := rows.Scan(&typ, &source, &data, &tries, &home); err != nil {
 			return nil, err
 		}
-		if tries >= maxTries {
+		if tries >= maxTries && !home {
 			continue
 		}
-		p := pending{operator: operator}
+		p := pending{operator: operator, plain: tries >= maxTries}
 		switch typ {
 		case "operator.message":
 			var d struct {
@@ -101,6 +118,33 @@ func (m *Manager) unanswered(ctx context.Context, operator string, now, before t
 		out = append(out, p)
 	}
 	return out, rows.Err()
+}
+
+// hasHomes says whether any job of the operator has a home that counts: the
+// setup still has the app's source.
+func (m *Manager) hasHomes(ctx context.Context, operator string) (bool, error) {
+	var any bool
+	err := m.cfg.DB.Read().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_jobs WHERE operator = ?)`, operator).Scan(&any)
+	if err != nil || !any {
+		return false, err
+	}
+	return setup.HasApp(ctx, m.cfg.DB.Read())
+}
+
+// over says that a question ran out or was closed: it isn't asked again, and
+// the job's next note says what came of it.
+func (m *Manager) over(ctx context.Context, operator string, n front.Note) bool {
+	if n.Kind != front.NoteAsk {
+		return false
+	}
+	if !n.Expires.IsZero() && !n.Expires.After(m.cfg.Now()) {
+		return true
+	}
+	end, err := m.storedValue(ctx, askEndQuery, operator, n.ID)
+	if err != nil {
+		m.cfg.Log.Warn("live: look up how a question ended", "operator", operator, "note", n.ID, "err", err)
+	}
+	return end != ""
 }
 
 // resume hands the operators' unanswered messages (not with notesOnly) and
@@ -170,7 +214,7 @@ func (m *Manager) resumeOne(ctx, gen, wait context.Context, p pending, telegram 
 		}
 		in.Msgs, what = []front.Msg{*p.msg}, "message "+p.msg.ID
 	} else {
-		in.Notes, what = []front.Note{*p.note}, "note "+p.note.ID
+		in.Notes, in.Plain, what = []front.Note{*p.note}, p.plain, "note "+p.note.ID
 	}
 	if p.channel != "" {
 		switch ok := m.waitGateway(wait, p.channel); {
@@ -192,6 +236,9 @@ func (m *Manager) resumeOne(ctx, gen, wait context.Context, p pending, telegram 
 				return false
 			}
 		}
+	}
+	if p.note != nil && m.over(ctx, p.operator, *p.note) {
+		return true
 	}
 	m.cfg.Log.Info("live: resume: answering what the restart cut", "operator", p.operator, "what", what)
 	if _, err := m.handle(ctx, p.operator, in); err != nil {

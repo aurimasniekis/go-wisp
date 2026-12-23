@@ -80,7 +80,19 @@ type Config struct {
 	ServiceTools func() map[string][]string
 	// Memory keeps the operators' memory; nil gives the assistants none.
 	Memory *memory.Service
-	Log    *slog.Logger
+	// Homes keeps which jobs were asked in the iOS app; nil: none was.
+	Homes Homes
+	Log   *slog.Logger
+}
+
+// Homes keeps the homes of the brain's jobs (docs/ios-app.md, "Answers stay in
+// the app"). It is called in the turns and must not ask the Manager anything: a
+// setup change that waits for the turn holds that up.
+type Homes interface {
+	// Home is the app's source the job was asked on; "" when it has no home.
+	Home(ctx context.Context, operator, job string) (source string, err error)
+	// Assign sets the homes of the tasks' jobs, before the brain gets them.
+	Assign(ctx context.Context, operator string, tasks ...front.Task) error
 }
 
 // turnWait bounds how long a stop waits for the turns under way. Their
@@ -378,7 +390,13 @@ func (m *Manager) newRun(ctx context.Context, d setup.Data, operator string) (*r
 		<-ready
 		return m.replyNote(ctx, operator, r.a.Brain(), id)
 	}
-	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: m.tracker.Load(), Brain: true, FindNote: findNote,
+	var home func(context.Context, string) (string, error)
+	var assign func(context.Context, ...front.Task) error
+	if h := m.cfg.Homes; h != nil {
+		home = func(ctx context.Context, job string) (string, error) { return h.Home(ctx, operator, job) }
+		assign = func(ctx context.Context, tasks ...front.Task) error { return h.Assign(ctx, operator, tasks...) }
+	}
+	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: m.tracker.Load(), Brain: true, FindNote: findNote, Home: home, Assign: assign,
 		Deliver: deliver, NoteTurn: m.turnContext, Lookup: m.cfg.Lookup, SecretCheck: m.cfg.SecretCheck, Workers: m.cfg.Workers,
 		Attachments: m.cfg.Attachments, State: brainstate.New(m.cfg.DB, operator), Volume: "wisp-brain-" + volumeName(operator), ServiceTools: m.cfg.ServiceTools, Memory: m.cfg.Memory, Log: m.cfg.Log})
 	if err != nil {

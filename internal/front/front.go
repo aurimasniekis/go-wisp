@@ -1,6 +1,7 @@
 package front
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aurimasniekis/go-x/speech"
 
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/claudefail"
@@ -135,6 +138,9 @@ type Input struct {
 	Greeted map[string]string
 	Msgs    []Msg
 	Notes   []Note
+	// Plain passes the notes on as they are, without the model, as the
+	// fallback of a turn does: it was given them too often.
+	Plain bool
 }
 
 // Delivery is something to say: a reply, a send or a call.
@@ -157,6 +163,12 @@ type Delivery struct {
 	// Home is the app's source that gets the text when a call can't be made;
 	// empty: the call's companion does.
 	Home string
+	// Job is the brain job whose note it delivers, when that has a home in the
+	// app (Config.Home).
+	Job string
+	// Asked says that it is the app's copy of a question that is asked outside
+	// the app too, by the delivery after it; that one is marked Copy.
+	Asked, Copy bool
 	// Stored is the turn's Output.Stored.
 	Stored func(context.Context) error
 }
@@ -179,6 +191,9 @@ type Task struct {
 	At time.Time
 	// ReplyTo is that message's Msg.ReplyTo.
 	ReplyTo string
+	// Source is where they said it; empty for a task that answers a note, which
+	// is of the job Job.
+	Source, Job string
 }
 
 // Output is what a turn produced. Delivering and running tasks belong to
@@ -217,6 +232,10 @@ type Config struct {
 	// FindNote returns the brain's note of that id to the operator, for a
 	// reply to it: the zero Note when there is none. Nil: none is known.
 	FindNote func(ctx context.Context, id string) (Note, error)
+	// Home returns the iOS app's source a job was asked on, or "" when it was
+	// asked elsewhere (docs/ios-app.md, "Answers stay in the app"). It must not
+	// ask the live assistants. Nil: no job has a home.
+	Home func(ctx context.Context, job string) (string, error)
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 	Log *slog.Logger
@@ -352,6 +371,9 @@ type turn struct {
 	reports []map[string]any
 	// filed are the notes whose files went out with a delivery.
 	filed map[string]bool
+	// homes are the app's sources that the notes of jobs asked there go to, by
+	// the note's own id.
+	homes map[string]string
 }
 
 // Handle runs one turn. Input with no messages or notes only updates the
@@ -375,6 +397,12 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 	if len(in.Msgs)+len(in.Notes) == 0 {
 		return Output{}, nil
 	}
+	if in.Plain {
+		t := f.keep(ctx, in)
+		out := Output{Turn: t.span}
+		f.finish(t, f.withFallback(t, nil, nil), &out)
+		return out, nil
+	}
 	// One limit for all the tries from here: see messageLimit. The starts run
 	// under ctx, each with its own startLimit. Ending a hung process is not
 	// counted in messageLimit either: it can add about 30 seconds to it.
@@ -382,10 +410,10 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 	defer cancel()
 	if err := f.ensureSession(ctx); err != nil {
 		if ctx.Err() != nil {
-			f.keep(in) // the turn was ended before it began
+			f.keep(ctx, in) // the turn was ended before it began
 			return Output{}, err
 		}
-		return kept(ctx, in)(f.failed(ctx, f.keep(in), nil, err))
+		return kept(ctx, in)(f.failed(ctx, f.keep(ctx, in), nil, err))
 	}
 	return kept(ctx, in)(f.turn(ctx, mctx, in))
 }
@@ -412,7 +440,8 @@ func (f *Front) turn(ctx, mctx context.Context, in Input) (Output, error) {
 	f.lastTurn = f.cfg.Now()
 	recap := f.takeRecap()
 
-	t := &turn{span: f.newID(), msgs: map[string]Msg{}, notes: map[string]Note{}, cause: map[string]string{}, filed: map[string]bool{}}
+	t := &turn{span: f.newID(), msgs: map[string]Msg{}, notes: map[string]Note{}, cause: map[string]string{}, filed: map[string]bool{},
+		homes: f.homes(ctx, in.Notes)}
 	env := envelope{fields: f.fieldOrder()}
 	now := f.cfg.Now()
 	for _, m := range in.Msgs {
@@ -533,15 +562,10 @@ func (f *Front) turn(ctx, mctx context.Context, in Input) (Output, error) {
 	for _, c := range t.reports {
 		f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.check", Data: c})
 	}
-	for _, b := range blocks {
-		f.apply(t, blocks, b, &out)
-	}
-	f.fileLeftovers(t, blocks, &out)
-	f.release(&out)
+	f.finish(t, blocks, &out)
 	for _, p := range problems {
 		f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.problem", Data: map[string]any{"problem": p}})
 	}
-	f.remember(t, out)
 	if compacted {
 		// The session summarised its own context: start a fresh one with our recap instead, which keeps the
 		// persona's prompt whole and the short ids it knows.
@@ -554,9 +578,10 @@ func (f *Front) turn(ctx, mctx context.Context, in Input) (Output, error) {
 // they are known to be unanswered, and returns them as a turn: a session that
 // did not start still owes its fallbacks. No session saw them, so their short
 // ids are only that turn's.
-func (f *Front) keep(in Input) *turn {
+func (f *Front) keep(ctx context.Context, in Input) *turn {
 	now := f.cfg.Now()
-	t := &turn{span: f.newID(), msgs: map[string]Msg{}, notes: map[string]Note{}, cause: map[string]string{}, filed: map[string]bool{}}
+	t := &turn{span: f.newID(), msgs: map[string]Msg{}, notes: map[string]Note{}, cause: map[string]string{}, filed: map[string]bool{},
+		homes: f.homes(ctx, in.Notes)}
 	for i, m := range in.Msgs {
 		if m.At.IsZero() {
 			m.At = now
@@ -730,6 +755,16 @@ func (f *Front) ensureSession(ctx context.Context) error {
 		Data: map[string]any{"model": model, "routing": f.cfg.Catalog.Settings.Routing, "persona": f.cfg.Persona.ID,
 			"prompt_hash": hex.EncodeToString(sum[:]), "prompt_ref": f.cfg.Catalog.PromptRef, "prompt": prompt}})
 	return nil
+}
+
+// finish turns a turn's blocks into what it delivers and hands over.
+func (f *Front) finish(t *turn, blocks []Block, out *Output) {
+	for _, b := range blocks {
+		f.apply(t, blocks, b, out)
+	}
+	f.fileLeftovers(t, blocks, out)
+	f.release(out)
+	f.remember(t, *out)
 }
 
 // failed ends a turn whose session failed: what blocks leave unanswered
@@ -1088,13 +1123,20 @@ func (f *Front) apply(t *turn, blocks []Block, b Block, out *Output) {
 	}
 	data := map[string]any{"kind": b.Kind, "re": ext, "short_re": b.Re, "text": b.Text}
 	item := trace.Item{Span: t.span, CausedBy: []string{t.cause[b.Re]}, Actor: f.actor(), Type: "front.block"}
+	if b.Hangup && isMsg && !slices.Contains(out.Hangup, msg.Source) {
+		out.Hangup = append(out.Hangup, msg.Source)
+		data["hangup"] = true
+	}
+	if t.homes[note.ID] != "" {
+		data["job"] = note.Thread // a restart finds the job by it
+	}
 	switch b.Kind {
 	case KindNone:
 		data["why"] = b.Why
 	case KindTask:
-		task := Task{Re: ext, Text: b.Text}
+		task := Task{Re: ext, Text: b.Text, Job: note.Thread}
 		if isMsg {
-			task.Said, task.At, task.ReplyTo = msg.Text, msg.At, msg.ReplyTo
+			task.Said, task.At, task.ReplyTo, task.Source = msg.Text, msg.At, msg.ReplyTo, msg.Source
 		}
 		if b.Thread != "" {
 			task.Thread = f.threadJob[b.Thread]
@@ -1127,36 +1169,71 @@ func (f *Front) apply(t *turn, blocks []Block, b Block, out *Output) {
 				guard("do not disturb: "+why, KindSend, c.Settings.QuietTo)
 			}
 		}
-		if target, rule := f.home(blocks, b, msg, isMsg, d); rule != "" {
-			guard(rule, d.Kind, target)
+		home := t.homes[note.ID]
+		if home != "" {
+			d.Job = note.Thread
+			home = f.inHome(home, cmp.Or(b.As, f.threadAs[note.Thread]), note.Urgency)
 		}
-		if isMsg && d.Kind == KindCall && c.app(msg.Source) {
-			d.Home = msg.Source
-			if src, _ := c.Source(msg.Source); src.Spoken() {
-				d.Home = src.Companion
+		if home == "" || note.Kind == NoteAsk {
+			// A question that expires is asked outside the app too, as the app
+			// can't notify: there it goes where any other job's would.
+			if target, rule := f.home(blocks, b, msg, isMsg, d); rule != "" {
+				guard(rule, d.Kind, target)
 			}
 		}
-		if src, _ := c.Source(d.Target); b.HasBubble && src.BubbleMaxWords > 0 {
-			d.Bubble = b.Bubble
-			data["bubble"] = b.Bubble
+		switch {
+		case home == "":
+			if isMsg && d.Kind == KindCall && c.app(msg.Source) {
+				d.Home = c.inForm(msg.Source, false)
+			}
+		case d.Kind == KindCall && note.Kind != NoteAsk:
+			d.Home = c.inForm(home, false)
+		case note.Kind != NoteAsk || c.app(d.Target):
+			if d.Target != home {
+				guard("answers stay in the app", KindSend, home)
+			}
+		default:
+			copied := d
+			copied.Kind, copied.Target, copied.Asked = KindSend, home, true
+			f.deliver(t, item, data, b, copied, out)
+			d.N, d.Copy = d.N+1, true
 		}
-		if src, _ := c.Source(d.Target); !isMsg && len(note.Files) > 0 && !t.filed[b.Re] && d.Kind != KindCall && !src.Spoken() {
-			d.Files = note.Files
-			data["files"] = fileRefs(note.Files)
-			t.filed[b.Re] = true
-		}
-		if src, _ := c.Source(d.Target); src.Spoken() {
-			d.Spoken, data["spoken"] = true, true
-		}
-		data["kind"], data["target"], data["n"] = d.Kind, d.Target, d.N
-		item.Source = d.Target
-		out.Deliveries = append(out.Deliveries, d)
-	}
-	if b.Hangup && isMsg && !slices.Contains(out.Hangup, msg.Source) {
-		out.Hangup = append(out.Hangup, msg.Source)
-		data["hangup"] = true
+		f.deliver(t, item, data, b, d, out)
+		return
 	}
 	item.Data = data
+	f.hold(item)
+}
+
+// deliver adds the delivery d of b to out, with its item. data is what every
+// delivery of b has in its item.
+func (f *Front) deliver(t *turn, item trace.Item, data map[string]any, b Block, d Delivery, out *Output) {
+	src, _ := f.cfg.Catalog.Source(d.Target)
+	data = maps.Clone(data)
+	if b.HasBubble && src.BubbleMaxWords > 0 {
+		d.Bubble = b.Bubble
+		data["bubble"] = b.Bubble
+	}
+	if files := t.notes[b.Re].Files; len(files) > 0 && !t.filed[b.Re] && d.Kind != KindCall && !src.Spoken() {
+		d.Files = files
+		data["files"] = fileRefs(files)
+		t.filed[b.Re] = true
+	}
+	if src.Spoken() {
+		d.Spoken, data["spoken"] = true, true
+	} else if from, _ := f.cfg.Catalog.Source(b.Target); from.Spoken() && d.Job != "" && !d.Copy && d.Kind != KindCall {
+		d.Text = speech.StripTags(d.Text) // written to be spoken, and shown in the app
+		data["text"] = d.Text
+	}
+	if d.Asked {
+		data["asked"] = true
+	}
+	if d.Copy {
+		data["copy"] = true
+	}
+	data["kind"], data["target"], data["n"] = d.Kind, d.Target, d.N
+	item.Source, item.Data = d.Target, data
+	out.Deliveries = append(out.Deliveries, d)
 	f.hold(item)
 }
 

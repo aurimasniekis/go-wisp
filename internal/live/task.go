@@ -56,11 +56,30 @@ func (m *Manager) GiveTask(ctx context.Context, operator string, t front.Task) e
 	if err := m.cfg.DB.Read().QueryRowContext(ctx, taskQuery, t.Thread, operator, t.Re, t.New, t.Text).Scan(&has); err != nil || has {
 		return err
 	}
+	if m.cfg.Homes != nil {
+		if err := m.cfg.Homes.Assign(ctx, operator, t); err != nil {
+			return err
+		}
+	}
 	if err := b.Task(t); err != nil {
 		if m.ctx.Err() != nil {
 			return &cutError{err}
 		}
 		m.cfg.Log.Warn("live: a task from before the restart", "operator", operator, "thread", t.Thread, "err", err)
+	}
+	return nil
+}
+
+// ShownLate tells the operator's brain that these notes have reached the
+// operator only now (brain.Supervisor.ShownLate). The error is Cut when there is
+// no assistant to tell.
+func (m *Manager) ShownLate(operator string, notes ...string) error {
+	r, err := m.get(operator)
+	if err != nil {
+		return &cutError{err}
+	}
+	if b := r.a.Brain(); b != nil {
+		b.ShownLate(notes...)
 	}
 	return nil
 }

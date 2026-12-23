@@ -271,12 +271,18 @@ func (s *Supervisor) unanswered(ss *session, q *Question) {
 // Shown tells the brain that the Front has passed these notes on to the
 // operator: a question among them can be answered from now on, also one that
 // was closed meanwhile.
-func (s *Supervisor) Shown(notes ...string) {
+func (s *Supervisor) Shown(notes ...string) { s.shown(notes, false) }
+
+// ShownLate is Shown for notes that reached the operator only now, although
+// Shown may have said so before: words written until now answer none of them.
+func (s *Supervisor) ShownLate(notes ...string) { s.shown(notes, true) }
+
+func (s *Supervisor) shown(notes []string, late bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
 	for _, ss := range s.sessions {
-		if q := ss.question; q != nil && q.Shown.IsZero() && slices.Contains(notes, q.Note) {
+		if q := ss.question; q != nil && (late || q.Shown.IsZero()) && slices.Contains(notes, q.Note) {
 			q.Shown = now
 			if ss.givenUp.After(now) { // the clock was set back
 				ss.givenUp = now

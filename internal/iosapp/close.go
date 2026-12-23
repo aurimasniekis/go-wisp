@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
@@ -15,16 +16,25 @@ import (
 // of an answer are written before anything comes of it, so what is missing of
 // it is found there.
 
-// answer is a front.block that answers a message of the app.
+// answer is a front.block that answers a message of the app or a note, or the
+// runtime.guard item of a note's files that no block took along.
 type answer struct {
 	turn, thread string
-	Kind         string `json:"kind"`
-	Target       string `json:"target"`
-	Re           string `json:"re"`
-	Text         string `json:"text"`
-	N            int    `json:"n"`
-	Spoken       bool   `json:"spoken"`
-	New          bool   `json:"new"`
+	message      bool                    // it answers a message of the app
+	Kind         string                  `json:"kind"`
+	Target       string                  `json:"target"`
+	Re           string                  `json:"re"`
+	Text         string                  `json:"text"`
+	N            int                     `json:"n"`
+	Spoken       bool                    `json:"spoken"`
+	New          bool                    `json:"new"`
+	Job          string                  `json:"job"` // the note's, when it has a home
+	Asked        bool                    `json:"asked"`
+	Files        []attachment.Attachment `json:"files"`
+	After        struct {
+		Kind   string `json:"kind"`
+		Target string `json:"target"`
+	} `json:"after"`
 }
 
 // toApp says whether a is a delivery to the app, also once the setup has lost
@@ -40,19 +50,22 @@ func (o *dispatcher) toApp(ctx context.Context, a answer) (bool, error) {
 }
 
 func (a answer) delivery() delivery {
-	return delivery{front.Delivery{Kind: a.Kind, Target: a.Target, Re: a.Re, Text: a.Text, N: a.N, Spoken: a.Spoken}, a.turn}
+	return delivery{front.Delivery{Kind: a.Kind, Target: a.Target, Re: a.Re, Note: !a.message, Text: a.Text, N: a.N, Spoken: a.Spoken,
+		Job: a.Job, Asked: a.Asked, Files: a.Files}, a.turn}
 }
 
 // answersQuery takes the items first, which the id bounds. The playground's
-// items share the operator's trace. An empty ref takes every message's.
-const answersQuery = `SELECT i.span, i.thread, i.data FROM items i
-	CROSS JOIN app_messages m ON m.operator = i.trace AND m.ref = json_extract(i.data, '$.re') AND m.ref <> ''
+// items share the operator's trace. An empty ref takes every message's and
+// note's. A guard's item is a delivery only when it has a number.
+const answersQuery = `SELECT i.span, i.thread, i.data, m.id IS NOT NULL FROM items i
+	LEFT JOIN app_messages m ON m.operator = i.trace AND m.ref = json_extract(i.data, '$.re') AND m.ref <> ''
 	LEFT JOIN conversations c ON c.id = i.conversation
-	WHERE i.type = 'front.block' AND i.id >= ?1 AND +i.trace = ?2 AND (?3 = '' OR m.ref = ?3) AND COALESCE(c.playground, 0) = 0
+	WHERE (i.type = 'front.block' OR i.type = 'runtime.guard' AND json_extract(i.data, '$.n') IS NOT NULL)
+	AND i.id >= ?1 AND +i.trace = ?2 AND (?3 = '' OR m.ref = ?3) AND COALESCE(c.playground, 0) = 0
 	ORDER BY i.id`
 
-// answers are the blocks that answer the message ref, or every message of the
-// app, as far back as a start looks.
+// answers are the blocks that answer the message ref, or everything the Front
+// answered, as far back as a start looks.
 func (o *dispatcher) answers(ctx context.Context, ref string) ([]answer, error) {
 	window := giveUpAfter
 	d, err := setup.FromResources(ctx, o.g.cfg.DB.Read())
@@ -78,11 +91,14 @@ func (o *dispatcher) answersFrom(ctx context.Context, ref, from string) ([]answe
 	for rows.Next() {
 		var a answer
 		var data string
-		if err := rows.Scan(&a.turn, &a.thread, &data); err != nil {
+		if err := rows.Scan(&a.turn, &a.thread, &data, &a.message); err != nil {
 			return nil, fmt.Errorf("iosapp: %w", err)
 		}
 		if err := json.Unmarshal([]byte(data), &a); err != nil {
 			return nil, fmt.Errorf("iosapp: %w", err)
+		}
+		if a.Kind == "" { // a guard's
+			a.Kind, a.Target = a.After.Kind, a.After.Target
 		}
 		out = append(out, a)
 	}
@@ -108,22 +124,30 @@ func (o *dispatcher) storeAll(ctx context.Context, as []answer) error {
 		if !app {
 			continue
 		}
-		if err := o.store(ctx, a.delivery()); err != nil {
+		if err := o.storeLate(ctx, a.delivery()); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// closeTasks gives the brain the tasks for ref, or for every message of the
-// last day, that it doesn't have: with the operator's own words and time.
+// closeTasks gives the brain the tasks for ref, or for every message and every
+// note of a job with a home of the last day, that it doesn't have: a message's
+// with the operator's own words and time.
 func (o *dispatcher) closeTasks(ctx context.Context, ref string) error {
 	as, err := o.answers(ctx, ref)
 	if err != nil {
 		return err
 	}
 	for _, a := range as {
-		if a.Kind != front.KindTask {
+		if a.Kind != front.KindTask || !a.message && a.Job == "" {
+			continue
+		}
+		t := front.Task{Re: a.Re, Thread: a.thread, New: a.New, Text: a.Text, Job: a.Job}
+		if !a.message {
+			if err := o.a.GiveTask(ctx, o.operator, t); err != nil {
+				return err
+			}
 			continue
 		}
 		row, err := o.g.cfg.App.ByRef(ctx, o.operator, a.Re)
@@ -134,8 +158,8 @@ func (o *dispatcher) closeTasks(ctx context.Context, ref string) error {
 		if err != nil {
 			return err
 		}
-		if err := o.a.GiveTask(ctx, o.operator, front.Task{Re: a.Re, Thread: a.thread, New: a.New, Text: a.Text,
-			Said: m.Text, At: m.At, ReplyTo: m.ReplyTo}); err != nil {
+		t.Said, t.At, t.ReplyTo, t.Source = m.Text, m.At, m.ReplyTo, m.Source
+		if err := o.a.GiveTask(ctx, o.operator, t); err != nil {
 			return err
 		}
 	}

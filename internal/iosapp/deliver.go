@@ -31,7 +31,7 @@ func (o *dispatcher) deliver(ctx context.Context, d delivery) {
 	o.mu.Unlock()
 	if !behind {
 		sctx, cancel := context.WithTimeout(ctx, front.StoreWait)
-		err := o.store(sctx, d)
+		_, err := o.store(sctx, d)
 		cancel()
 		if err == nil {
 			return
@@ -57,7 +57,7 @@ func (o *dispatcher) storeWaiting(ctx context.Context) error {
 		}
 		d := o.waiting[0]
 		o.mu.Unlock()
-		if err := o.store(ctx, d); err != nil {
+		if err := o.storeLate(ctx, d); err != nil {
 			return err
 		}
 		o.mu.Lock()
@@ -66,18 +66,29 @@ func (o *dispatcher) storeWaiting(ctx context.Context) error {
 	}
 }
 
+// storeLate stores a delivery that couldn't be when it was made. A question in
+// it can be seen only from now on, whatever the brain was told before.
+func (o *dispatcher) storeLate(ctx context.Context, d delivery) error {
+	stored, err := o.store(ctx, d)
+	if stored && d.Note && strings.TrimSpace(d.Text) != "" {
+		o.late = append(o.late, d.Re)
+	}
+	return err
+}
+
 // store makes the rows of a delivery to the app, in one transaction, unless it
-// has them. They are never there without the whole answer they came from: its
-// items are written first.
-func (o *dispatcher) store(ctx context.Context, d delivery) error {
+// has them, and says whether it did. They are never there without the whole
+// answer they came from: its items are written first.
+func (o *dispatcher) store(ctx context.Context, d delivery) (stored bool, err error) {
 	if d.Stored != nil {
 		if err := d.Stored(ctx); err != nil {
-			return err
+			return false, err
 		}
 	}
 	rows := o.rows(d)
 	dropped := false
-	err := o.g.cfg.App.Write(ctx, o.operator, func(tx *applog.Tx) error {
+	err = o.g.cfg.App.Write(ctx, o.operator, func(tx *applog.Tx) error {
+		stored = false
 		here, elsewhere, err := tx.Delivered(d.turn, d.N, d.Re)
 		if err != nil || here {
 			return err
@@ -85,23 +96,39 @@ func (o *dispatcher) store(ctx context.Context, d delivery) error {
 		if dropped = elsewhere; dropped {
 			return nil
 		}
-		// A note has no home yet: it goes to the Quick Chat and answers no row.
+		// News of a job without a home goes to the Quick Chat and answers no row.
 		chat, reply := int64(applog.QuickChat), int64(0)
-		if asked, err := tx.ByRef(d.Re); err == nil {
+		var home applog.Job
+		if d.Job != "" {
+			if home, err = tx.Job(d.Job); err == nil {
+				chat, reply = home.Chat, home.Row
+			}
+		} else if asked, aerr := tx.ByRef(d.Re); aerr == nil {
 			chat, reply = asked.Chat, asked.ID
-		} else if !errors.Is(err, applog.ErrNoRow) {
+		} else {
+			err = aerr
+		}
+		if err != nil && !errors.Is(err, applog.ErrNoRow) {
 			return err
 		}
 		for i := range rows {
 			rows[i].Chat, rows[i].ReplyTo = chat, reply
 		}
-		_, err = tx.Insert(rows...)
-		return err
+		out, err := tx.Insert(rows...)
+		if err != nil {
+			return err
+		}
+		stored = len(out) > 0
+		if d.Asked && stored && home.Source != "" {
+			home.AskedOut = out[0].ID
+			return tx.SetJob(d.Job, home)
+		}
+		return nil
 	})
 	if err == nil && dropped {
 		o.drop(d)
 	}
-	return err
+	return stored && err == nil, err
 }
 
 // rows are a delivery's rows, without their chat. What is meant to be spoken
