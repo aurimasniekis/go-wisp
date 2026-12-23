@@ -12,6 +12,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/live"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
 
 // notReached is the line for a message no turn will answer.
@@ -171,12 +172,14 @@ func (o *dispatcher) assistant(ctx context.Context) (bool, error) {
 // finish brings the rows of a message to their end, or a step nearer to it.
 func (o *dispatcher) finish(ctx context.Context, rows []applog.Row) (time.Duration, error) {
 	row := rows[0]
-	named, err := o.answers(ctx, row.Ref)
+	// No answer is older than its message, which is given for giveUpAfter; the
+	// hour is for a clock set back.
+	answered, named, err := o.answered(ctx, row, trace.NewID(time.Now().Add(-giveUpAfter-time.Hour)))
 	if err != nil {
 		return 0, err
 	}
 	switch {
-	case len(named) > 0: // it had its turn: what is missing of the answer comes now
+	case answered: // it had its turn: what is missing of the answer comes now
 		if err := o.storeAll(ctx, named); err != nil {
 			return 0, err
 		}
@@ -196,6 +199,18 @@ func tries(rows []applog.Row) (n int) {
 		n = max(n, r.Tries)
 	}
 	return n
+}
+
+// answered says whether a message had its turn, with what the items from the id
+// from on still have of the answer. conversations.keep doesn't matter here: the
+// message is still there. A row that answers it counts when its items are gone.
+func (o *dispatcher) answered(ctx context.Context, row applog.Row, from string) (bool, []answer, error) {
+	yes, err := o.g.cfg.App.Answered(ctx, o.operator, row.Ref)
+	if err != nil {
+		return false, nil, err
+	}
+	as, err := o.answersFrom(ctx, row.Ref, from)
+	return yes || len(as) > 0, as, err
 }
 
 // give gives the Front a message. The try counts from before that, so that one
@@ -310,16 +325,11 @@ func (o *dispatcher) change(ctx context.Context, rows []applog.Row, fn func(*app
 // missing of the answer is stored. Its tasks are given only as far back as a
 // start looks (closeTasks).
 func (o *dispatcher) expire(ctx context.Context, rows []applog.Row) error {
-	row := rows[0]
-	answered, err := o.g.cfg.App.Answered(ctx, o.operator, row.Ref)
+	answered, as, err := o.answered(ctx, rows[0], "")
 	if err != nil {
 		return err
 	}
-	as, err := o.answersFrom(ctx, row.Ref, "")
-	if err != nil {
-		return err
-	}
-	if !answered && len(as) == 0 {
+	if !answered {
 		return o.fail(ctx, rows)
 	}
 	if err := o.storeAll(ctx, as); err != nil {

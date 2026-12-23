@@ -1133,7 +1133,8 @@ only 15 minutes, and an app's message may be older.)
 7. `done`.
 
 **At the start,** after the items are flushed and before the app gets anything new, the dispatcher closes the gaps of
-the last 24 hours (less, if `conversations.keep` is shorter: an older row was removed on purpose):
+the last 24 hours (less, if `conversations.keep` is shorter: an older row was removed on purpose; a message that is
+still there and had its turn gets no second one all the same, but a task older than that isn't given):
 
 - **Deliveries:** each one in the items for channel `ios` that has no rows is stored, with its files: answers to
   messages **and to notes**, blocks and leftover files. A spoken one is encoded again, or becomes text. For a note, the
@@ -1175,8 +1176,15 @@ above, never a row without the items before it.
 A delivery for a message or note that has rows from *another* turn is dropped, with an item saying so. By the rules
 above that can't happen; it guards against an answer shown twice.
 
+**The items that say what the brain has** (`brain.wake`, `brain.turn`, `brain.dropped`, `brain.unrouted`) are kept in
+memory when their write fails, 256 at most, and tried again: after the next write that succeeds, every 5 seconds while
+nothing else is written, and once more at a stop. Nothing waits for them but a task given again, which is tried later
+while one is missing. Other single items are tried once.
+
 **What can still happen:** a kill in the moment between a brain turn's start and the writing of its item gives the
-brain that task twice. The app still shows one answer to the message. And a call that the kill cut isn't made again.
+brain that task twice. So does a restart when that item could not be written until then: wisp was killed or stopped
+with the database still locked or its disk full, or more than 256 waited (the oldest are lost). The app still shows one
+answer to the message. And a call that the kill cut isn't made again.
 
 ### Answers stay in the app
 

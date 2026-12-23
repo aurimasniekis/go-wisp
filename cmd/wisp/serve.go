@@ -197,7 +197,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	}
 	d.IOSApp = iosapp.New(iosapp.Config{DB: conn, App: appLog, Files: d.AppFiles, Flush: liveItems.Flush, Log: log})
 	tg, lm, stopTelegram := startTelegram(ctx, access, telegramParts{DB: conn, DataDir: dataDir, LibDir: *libDir,
-		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Files: d.Attachments, Items: metrics.Items(liveItems), Flush: liveItems.Flush, ServiceTools: serviceTools(d.MCP), Bus: bus, Memory: d.Memory, Chats: d.Chats, App: d.IOSApp, Log: log})
+		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Files: d.Attachments, Items: metrics.Items(liveItems), Flush: liveItems.Flush, Unwritten: liveItems.Unwritten, ServiceTools: serviceTools(d.MCP), Bus: bus, Memory: d.Memory, Chats: d.Chats, App: d.IOSApp, Log: log})
 	defer stopTelegram()
 	d.Telegram, d.Live = tg, lm
 	if err := hl.Checker.Add(telegramCheck(tg), assistantsCheck(lm), mcpCheck(d.MCP), ssoCheck(d.SignIn)); err != nil {
