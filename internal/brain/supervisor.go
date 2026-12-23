@@ -1399,7 +1399,9 @@ func (ss *session) reopen() {
 	ss.summary, ss.outcome = "", ""
 }
 
-// maxUnseen bounds the wakes kept from turns that failed to start.
+// maxUnseen bounds the wakes kept from turns that failed to start, the Front's
+// not counted: they carry the operator's words, which are never dropped without
+// telling them.
 const maxUnseen = 20
 
 // startFailed handles a turn whose process did not start: like a failed
@@ -1425,10 +1427,22 @@ func (s *Supervisor) startFailed(ss *session, wakes []Wake, caused []string, err
 		w.taken = true
 		ss.unseen = append(ss.unseen, w)
 	}
-	if more := len(ss.unseen) - maxUnseen; more > 0 {
-		ss.lose(ss.unseen[:more])
-		s.dropped(ss, ss.unseen[:more], tooMany)
-		ss.unseen = ss.unseen[more:]
+	more := -maxUnseen
+	for _, w := range ss.unseen {
+		if w.Origin != OriginFront {
+			more++
+		}
+	}
+	if more > 0 {
+		var gone []Wake // the oldest
+		ss.unseen = slices.DeleteFunc(ss.unseen, func(w Wake) bool {
+			if w.Origin == OriginFront || len(gone) == more {
+				return false
+			}
+			gone = append(gone, w)
+			return true
+		})
+		s.dropped(ss, gone, tooMany)
 	}
 	cause, _ := claudefail.Of(err)
 	s.emit(ss, "brain.problem", map[string]any{"error": err.Error(), "cause": string(cause)}, caused...)

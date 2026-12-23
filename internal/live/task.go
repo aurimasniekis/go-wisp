@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"github.com/aurimasniekis/go-wisp/internal/brain"
@@ -20,6 +21,9 @@ const taskQuery = `SELECT EXISTS (SELECT 1 FROM items w
 	OR EXISTS (SELECT 1 FROM items u WHERE u.type = 'brain.unrouted' AND +u.trace = ?2
 		AND json_extract(u.data, '$.wake.thread') = ?1 AND json_extract(u.data, '$.wake.data.re') = ?3
 		AND json_extract(u.data, '$.wake.text') = ?5)`
+
+// errUnwritten is GiveTask's error while the items it goes by aren't all there.
+var errUnwritten = errors.New("live: what the brain already has isn't written yet")
 
 // GiveTask gives the operator's brain a task of an earlier turn, which a
 // restart may have kept from it; it does nothing when the brain has it. A task
@@ -51,6 +55,9 @@ func (m *Manager) GiveTask(ctx context.Context, operator string, t front.Task) e
 	}
 	if err := m.flush(ctx); err != nil {
 		return err
+	}
+	if m.cfg.Unwritten != nil && m.cfg.Unwritten() {
+		return errUnwritten
 	}
 	var has bool
 	if err := m.cfg.DB.Read().QueryRowContext(ctx, taskQuery, t.Thread, operator, t.Re, t.New, t.Text).Scan(&has); err != nil || has {
