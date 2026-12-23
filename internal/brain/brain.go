@@ -157,6 +157,9 @@ type Question struct {
 	// reply to one is a reply to the question. The slice isn't changed: views
 	// share it.
 	Reminders []string `json:"reminders,omitempty"`
+	// Reminded are the places whose words got such a note: one for each, not
+	// changed in place either.
+	Reminded []string `json:"reminded,omitempty"`
 	// Seen is when it arrived in each place, as far as known (Supervisor.Seen).
 	// The map isn't changed: views share it.
 	Seen map[string]time.Time `json:"seen,omitempty"`

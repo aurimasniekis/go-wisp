@@ -58,6 +58,20 @@ func sameMessage(a, b Wake) bool {
 	return id != "" && id == was && a.ReplyTo == b.ReplyTo && a.Said == b.Said && a.At.Equal(b.At)
 }
 
+// repliesTo is what w replies to, where a reply to a reminder of the question
+// that was open as its turn began is one to that question. The same message
+// heard again stays so after the question is closed, as when the Front makes two
+// tasks of it: else it would take back its own yes. s.mu is held.
+func (ss *session) repliesTo(w Wake, asked *Question) string {
+	switch {
+	case asked != nil && slices.Contains(asked.Reminders, w.ReplyTo):
+		ss.viaReminder, ss.viaQuestion = w, asked.Note
+	case w.ReplyTo == "" || !sameMessage(w, ss.viaReminder):
+		return w.ReplyTo
+	}
+	return ss.viaQuestion
+}
+
 // answeredWith says w is the reply that answered the last question, heard
 // again while it is still the operator's latest message: after other words the
 // session would read it as their last.
@@ -363,13 +377,17 @@ func (s *Supervisor) byPlace() bool {
 
 // remind tells the operator that the open question still is, when words among
 // wakes can't answer it only because of where they were written (missed): they
-// may take it for answered. A note of the session's own could be left out. s.mu
+// may take it for answered. It does so once for each place, or they would get
+// it for every word there. A note of the session's own could be left out. s.mu
 // is held.
 func (s *Supervisor) remind(ss *session, wakes []Wake) {
 	q, last := ss.question, -1
 	for i, w := range wakes {
 		if w.Origin == OriginFront && !w.taken && q.missed(w) {
-			wakes[i].missed, last = true, i
+			wakes[i].missed = true
+			if !slices.Contains(q.Reminded, w.Place) {
+				last = i
+			}
 		}
 	}
 	if last < 0 {
@@ -378,12 +396,32 @@ func (s *Supervisor) remind(ss *session, wakes []Wake) {
 	w, now := wakes[last], s.now()
 	// The Front passes it on as it is when it can't say it itself.
 	n := front.Note{ID: trace.NewID(now), Thread: ss.thread, Kind: front.NoteTell, Urgency: q.Urgency, At: now, Outside: w.Place != front.ChannelApp,
-		Text: fmt.Sprintf("This question is still open: %s\nThe message %q doesn't count as its answer, because the question had not arrived yet where it was written. "+
-			"To answer it, reply to this message or to the question, or write the answer again where the question was asked.", q.Text, clip(w.Said, 100))}
+		Reminds: q.Note,
+		Text: fmt.Sprintf("This question is still open: %s\nThe message %q doesn't count as its answer, because the question had not arrived yet where it came from. "+
+			"%s\n(Whoever passes this on must name what the question is about: the operator may be thinking of another one.)", q.Text, clip(w.Said, 100), q.howToAnswer(w.Place))}
 	q.Reminders = append(slices.Clip(q.Reminders), n.ID)
+	q.Reminded = append(slices.Clip(q.Reminded), w.Place)
 	ss.notes++
 	s.emit(ss, "brain.note", n, w.ID)
 	ss.outbox = append(ss.outbox, n)
+}
+
+// howToAnswer says what answers q, after words from place did not. Nobody can
+// reply to a message in a call, and where a question arrived nowhere only a
+// reply counts.
+func (q *Question) howToAnswer(place string) string {
+	_, here := q.Seen[place] // it came there after those words
+	switch {
+	case place == front.PlaceCall && here:
+		return "To answer it, say the answer again."
+	case place == front.PlaceCall && len(q.Seen) > 0:
+		return "A call can't reply to a message: to answer it, write the answer where the question was asked, or reply in writing to the question or to this message."
+	case place == front.PlaceCall:
+		return "As far as is known it has arrived nowhere, and a call can't reply to a message: to answer it, reply in writing to the question or to this message, where you have one of them."
+	case len(q.Seen) == 0:
+		return "As far as is known it has arrived nowhere, so only a reply counts: reply to this message or to the question."
+	}
+	return "To answer it, reply to this message or to the question, or write the answer again where the question was asked."
 }
 
 func (s *Supervisor) shown(notes []string, late bool) {
@@ -426,7 +464,7 @@ func (ss *session) notAnswered(name string) string {
 	case q != nil && slices.Contains(q.Permissions, name):
 		early := ""
 		if q.missed(ss.latest) {
-			early = " Words from where it had not arrived don't count: if such words just came, they are being told so, and how to answer."
+			early = " Words from where it had not arrived don't count: if such words just came, wisp tells them so, and how to answer, once for each place."
 		} else if !q.Shown.IsZero() && later(ss.latest.At, q.Shown) {
 			early = " Words they wrote before their latest reply to something else don't count either: if such words just came, tell them so with note, so that they answer again, as a message of its own or as a reply to the question."
 		}

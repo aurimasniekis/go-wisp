@@ -1193,7 +1193,7 @@ that was waiting for a Front turn isn't lost either:
 
 | Killed | At the next start |
 |---|---|
-| Before a block names the note | `live`'s resume gives it to the Front again. It looks back 15 minutes, too little here: a note of a job with a home counts for 24 hours. After the third try its text is stored as it is, as the Front's own fallback does. A question isn't given again after its `Expires` or its `brain.ask_end`, whether its job has a home or not: the job's next note says what happened |
+| Before a block names the note | `live`'s resume gives it to the Front again. It looks back 15 minutes, too little here: a note of a job with a home counts for 24 hours. After the third try its text is stored as it is, as the Front's own fallback does. A question, and the note that says it is still open, isn't given again after its `Expires` or its `brain.ask_end`, whether its job has a home or not: the job's next note says what happened |
 | After | The deliveries and tasks are closed as above |
 
 A power cut can also take the last commits of the database, always the newest first. So it leaves one of the states
@@ -1264,7 +1264,7 @@ the app. The job's other notes (`tell`, `hold`, `call`) have no deadline and fol
 - **Shown there:** the brain keeps a time for each place that has the question. Words count from then on, if they are
   no reply. Without a time they count for nothing: the question stays open, and the job is told that they don't answer
   it, but that a "no" in them counts. The operator is told as well, by a note that names the question and says how to
-  answer it: with a reply to that note or to the question, or where it was asked. When they wrote outside the app, that
+  answer it ([brain.md](brain.md)), once for each question and place. When they wrote outside the app, that
   note goes there too, not to the app alone. A reply that names the question always counts, as it proves that they saw it. A
   copy is shown
 
@@ -1304,10 +1304,10 @@ the app. The job's other notes (`tell`, `hold`, `call`) have no deadline and fol
 - a message of the app sets the job's home to its chat, also when the job was begun elsewhere;
 - a message from another source removes it: the answer goes where today's routing says. Except when it answers a
   question that was asked in both places: then the home stays. `asked_out` is the id of that question's row, set with
-  the row and cleared by the operator's next words for the job, from anywhere. It counts until the question ends: once it
-  ran out or was closed, words from elsewhere take the job there. A reply counts as the answer only when it
-  names that question's note, words without a reply always; one to the note that says that the question is still open
-  answers it too, but takes the job there. This is decided once for a message and a job, also when the
+  the row. It stays while the question is open, whatever the operator writes, as their words may have left it open. Once
+  it ran out or was closed, the next words from elsewhere take the job there. A reply counts as the answer only when it
+  names that question's note or the note that says that it is still open (that one's `Reminds`), words without a reply
+  always. This is decided once for a message and a job, also when the
   assistant makes several tasks of it;
 - a task for a note leaves its job's home as it is, `asked_out` too, and a *new* job begun for that note inherits it.
 
