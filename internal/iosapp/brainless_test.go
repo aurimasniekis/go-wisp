@@ -107,6 +107,40 @@ func TestTaskWithoutTheBrain(t *testing.T) {
 	}
 }
 
+// TestTasksKeptWithoutTheBrain: what a look found is kept while the brain is
+// away, and the items aren't read again for it every time: it is given although
+// they are gone by then.
+func TestTasksKeptWithoutTheBrain(t *testing.T) {
+	t.Parallel()
+	db := seeded(t)
+	path := filepath.Join(t.TempDir(), "killed.db")
+	var once sync.Once
+	w := run(t, db, &model{say: handOver}, options{at: func(step string) {
+		if step == "answer written" {
+			once.Do(func() {
+				if err := db.Snapshot(context.Background(), path); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	}})
+	w.send(t, 1, "look it up", 0)
+	w.settled(t)
+	w.stop(t)
+
+	db = openDB(t, path)
+	down := &atomic.Bool{}
+	down.Store(true)
+	b := &tellingBrain{}
+	w = run(t, db, &model{say: echo}, options{down: down, brain: b})
+	w.settled(t)
+	w.send(t, 2, "hello", 0)
+	w.settled(t) // the look for tasks comes before a message is done
+	change(t, db, "DELETE FROM items WHERE type = 'front.block' AND json_extract(data, '$.kind') = 'task'")
+	down.Store(false)
+	waitFor(t, "the task", func() bool { return b.turns("Look it up") > 0 })
+}
+
 // TestToldWithoutTheBrain: that a question is in the app is kept for a brain
 // that is away, and doesn't hold up what the operator sends.
 func TestToldWithoutTheBrain(t *testing.T) {
