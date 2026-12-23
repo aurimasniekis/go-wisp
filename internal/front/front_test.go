@@ -273,6 +273,23 @@ func TestReminderFallback(t *testing.T) {
 	}
 }
 
+// TestReminderInstructionCopied: words copied from what the envelope asks of
+// whoever passes a reminder on are sent back, as words of the note are.
+func TestReminderInstructionCopied(t *testing.T) {
+	t.Parallel()
+	f, _, _ := newFront(t, front.Declared,
+		`<send to="web_chat" re="n1">May it deploy is still open. Whoever passes this on must name what the question is about.</send>`,
+		`<send to="web_chat" re="n1">May it deploy? Still waiting on you.</send>`)
+	n := front.Note{ID: "n-1", Thread: "J1", Kind: front.NoteTell, At: at, Reminds: "q-1", Text: "This question is still open: May it deploy?"}
+	out, err := f.Handle(t.Context(), front.Input{Notes: []front.Note{n}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Deliveries) != 1 || out.Deliveries[0].Text != "May it deploy? Still waiting on you." {
+		t.Errorf("deliveries %+v", out.Deliveries)
+	}
+}
+
 // TestRefusedTask: an "On it." whose task stays refused is not said. The
 // advisor gets a try, and then the message hears that the assistant got stuck.
 func TestRefusedTask(t *testing.T) {

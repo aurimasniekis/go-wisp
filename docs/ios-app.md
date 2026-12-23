@@ -1173,7 +1173,8 @@ still there and had its turn gets no second one all the same, and the tasks of t
   messages **and to notes**, blocks and leftover files. A spoken one is encoded again, or becomes text. For a
   question, the brain is told that the app has it only now, before it gets any words from the app: a yes written before
   that doesn't count. The same holds for a question whose row could not be written at first and waited for its next try,
-  and for one that is still open and whose row is there already: a stop may have come before the brain was told.
+  and for one that is still open and whose row is there already: a stop may have come before the brain was told. So it
+  is for the note that says that a question is still open: the brain learns that it arrived.
   An operator who never sent anything from the app gets the deliveries too, without that starting the assistants,
   unless a question is among them.
 - **Tasks:** each `task` block for an app message, or for a note of a job with a home, is given to the brain, unless
