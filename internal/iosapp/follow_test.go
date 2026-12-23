@@ -437,7 +437,7 @@ func TestFilesFromElsewhere(t *testing.T) {
 type noCalls struct{ telegram }
 
 func (g *noCalls) Deliver(ctx context.Context, op persona.Operator, d front.Delivery, turn string) error {
-	if d.Kind == front.KindCall {
+	if d.Target == "telegram_call" {
 		return errors.New("the line is busy")
 	}
 	return g.telegram.Deliver(ctx, op, d, turn)
@@ -448,14 +448,14 @@ func (g *noCalls) Deliver(ctx context.Context, op persona.Operator, d front.Deli
 func TestCallInWriting(t *testing.T) {
 	t.Parallel()
 	w := run(t, seeded(t), &model{say: func(id, _ string) string {
-		return fmt.Sprintf(`<call to="telegram_call" re=%q>The backup failed.</call>`, id)
+		return fmt.Sprintf(`<reply to="telegram_chat" re=%[1]q>Calling.</reply><call via="telegram_call" re=%[1]q>The backup failed.</call>`, id)
 	}}, options{held: true})
 	w.opened(t)
 	tg := &noCalls{}
 	w.startWith(t, tg)
 	w.on(t, "telegram_chat", "tg-1", "call me", "")
-	w.shows(t, "operator telegram done: call me", "assistant telegram to call me: The backup failed.")
-	if got := tg.sent(); !slices.Equal(got, []string{"The backup failed."}) {
+	w.shows(t, "operator telegram done: call me", "assistant telegram to call me: Calling.", "assistant telegram to call me: The backup failed.")
+	if got := tg.sent(); !slices.Equal(got, []string{"Calling.", "The backup failed."}) {
 		t.Errorf("Telegram got %q", got)
 	}
 }
