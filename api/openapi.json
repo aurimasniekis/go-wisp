@@ -619,7 +619,7 @@
             "type": "string"
           },
           "from": {
-            "description": "operator, assistant or system",
+            "description": "operator, assistant or system; of an inner row front or brain",
             "type": "string"
           },
           "group": {
@@ -629,9 +629,16 @@
             "format": "int64",
             "type": "integer"
           },
-          "kind": {
-            "description": "message; later versions add others",
+          "job": {
+            "description": "The brain session it belongs to",
             "type": "string"
+          },
+          "kind": {
+            "description": "message; with inner=true also task, brain_reply, session_start, session_end and tool_call; later versions add others",
+            "type": "string"
+          },
+          "note": {
+            "$ref": "#/components/schemas/ApplogInnerNote"
           },
           "progress": {
             "type": "string"
@@ -644,12 +651,24 @@
             "format": "int64",
             "type": "integer"
           },
+          "session": {
+            "$ref": "#/components/schemas/ApplogInnerSession"
+          },
           "state": {
             "description": "On the operator's rows: queued, taken, done or failed",
             "type": "string"
           },
+          "task": {
+            "$ref": "#/components/schemas/ApplogInnerTask"
+          },
           "text": {
             "type": "string"
+          },
+          "text_cut": {
+            "type": "boolean"
+          },
+          "tool": {
+            "$ref": "#/components/schemas/ApplogInnerTool"
           },
           "transcript": {
             "$ref": "#/components/schemas/AppTranscript"
@@ -869,6 +888,41 @@
         ],
         "type": "object"
       },
+      "AppToolCall": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/AppToolCall.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "input": {
+            "description": "The arguments, a JSON object of at most 64 KiB"
+          },
+          "input_cut": {
+            "type": "boolean"
+          },
+          "output": {
+            "description": "What the tool gave, at most 64 KiB",
+            "type": "string"
+          },
+          "output_cut": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
       "AppTranscript": {
         "additionalProperties": false,
         "properties": {
@@ -898,6 +952,131 @@
         "required": [
           "field",
           "message"
+        ],
+        "type": "object"
+      },
+      "ApplogInnerNote": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "description": "tell, hold, call or ask",
+            "type": "string"
+          },
+          "withdrawn": {
+            "description": "The brain took it back before the Front had it",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "ApplogInnerSession": {
+        "additionalProperties": false,
+        "properties": {
+          "active_ms": {
+            "description": "The time its turns took",
+            "format": "int64",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "description": "The brain's own, without its workers and its advisor",
+            "format": "double",
+            "type": "number"
+          },
+          "origin": {
+            "description": "Of a session_start: front or routine",
+            "type": "string"
+          },
+          "outcome": {
+            "description": "Of a session_end: done or failed",
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "state": {
+            "description": "Of a session_start: queued, working, waiting or ended",
+            "type": "string"
+          },
+          "tools": {
+            "description": "Its tool calls",
+            "format": "int64",
+            "type": "integer"
+          },
+          "turns": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "waits_for": {
+            "description": "With waiting: worker, answer, timer, event, retry",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "ApplogInnerTask": {
+        "additionalProperties": false,
+        "properties": {
+          "new": {
+            "description": "Whether it begins a job",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "new"
+        ],
+        "type": "object"
+      },
+      "ApplogInnerTool": {
+        "additionalProperties": false,
+        "properties": {
+          "duration_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "error": {
+            "description": "The beginning of what a failed tool said",
+            "type": "string"
+          },
+          "error_cut": {
+            "type": "boolean"
+          },
+          "input": {
+            "description": "The arguments, a JSON object"
+          },
+          "input_cut": {
+            "type": "boolean"
+          },
+          "is_error": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "output": {
+            "description": "The server has an output for the details",
+            "type": "boolean"
+          },
+          "server": {
+            "description": "The MCP server; absent for a built-in tool",
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "unfinished": {
+            "description": "The turn ended before the call did",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "started_at"
         ],
         "type": "object"
       },
@@ -6427,6 +6606,20 @@
               "minimum": 1,
               "type": "integer"
             }
+          },
+          {
+            "description": "true: the inner rows too (docs/ios-app.md, Inner traffic)",
+            "explode": false,
+            "in": "query",
+            "name": "inner",
+            "schema": {
+              "description": "true: the inner rows too (docs/ios-app.md, Inner traffic)",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -6545,6 +6738,20 @@
             "name": "Last-Event-ID",
             "schema": {
               "description": "The same, when the query has none",
+              "type": "string"
+            }
+          },
+          {
+            "description": "true: the inner rows too (docs/ios-app.md, Inner traffic)",
+            "explode": false,
+            "in": "query",
+            "name": "inner",
+            "schema": {
+              "description": "true: the inner rows too (docs/ios-app.md, Inner traffic)",
+              "enum": [
+                "true",
+                "false"
+              ],
               "type": "string"
             }
           }
@@ -6788,6 +6995,58 @@
           }
         },
         "summary": "The iOS app's chats with their newest rows, and the cursor to follow from",
+        "tags": [
+          "App"
+        ]
+      }
+    },
+    "/app/{operator}/tools/{id}": {
+      "get": {
+        "operationId": "get-app-tool-call",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the call's row",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The id of the call's row",
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppToolCall"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "A tool call's input and output for the iOS app",
         "tags": [
           "App"
         ]

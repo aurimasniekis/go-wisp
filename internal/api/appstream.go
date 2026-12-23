@@ -211,6 +211,7 @@ func registerAppStream(a huma.API, d *Deps) {
 		// cursor_unknown.
 		Cursor      string `query:"cursor" doc:"Where to resume: the cursor of a snapshot or of an event"`
 		LastEventID string `header:"Last-Event-ID" doc:"The same, when the query has none"`
+		AppInner
 	}
 	a.OpenAPI().Components.Schemas.Schema(reflect.TypeFor[AppReady](), true, "AppReady")
 	o := op("stream-app-events", http.MethodGet, "/app/{operator}/events",
@@ -233,8 +234,13 @@ func registerAppStream(a huma.API, d *Deps) {
 		if !cursor.WellFormed() {
 			return nil, appCursorError(applog.ErrCursorUnknown)
 		}
+		if in.wanted() {
+			if err := d.AppLog.BeginInner(ctx, in.Operator); err != nil {
+				return nil, fail(err)
+			}
+		}
 		progress, progressed := d.appProgressOf(in.Operator) // before the read, as in the stream
-		first, changed, err := d.appRead(ctx, in.Operator, cursor)
+		first, changed, err := d.appRead(ctx, in.Operator, cursor, in.wanted())
 		if err != nil {
 			return nil, appCursorError(err)
 		}
@@ -252,7 +258,7 @@ func registerAppStream(a huma.API, d *Deps) {
 			}
 			replaced, done := d.appStreams.add(operator, by)
 			defer done()
-			d.appStream(r, w, operator, appRead{first, changed, progress, progressed}, replaced)
+			d.appStream(r, w, operator, in.wanted(), appRead{first, changed, progress, progressed}, replaced)
 		}}, nil
 	})
 }
@@ -268,7 +274,11 @@ func appCursorError(err error) error {
 	default:
 		return fail(err)
 	}
-	return &humakit.ProblemError{Title: http.StatusText(http.StatusGone), Status: http.StatusGone, Code: code, Detail: detail}
+	return appProblem(http.StatusGone, code, detail)
+}
+
+func appProblem(status int, code, detail string) error {
+	return &humakit.ProblemError{Title: http.StatusText(status), Status: status, Code: code, Detail: detail}
 }
 
 // appRead is one read of the log, with the progress as it was just before:
@@ -291,19 +301,23 @@ func (d *Deps) appProgressOf(operator string) (iosapp.ProgressView, <-chan struc
 
 // appRead reads the operator's events after cursor. changed is closed by any
 // change since before the read, so that none falls between it and the wait.
-func (d *Deps) appRead(ctx context.Context, operator string, cursor applog.Cursor) (page applog.Page, changed <-chan struct{}, err error) {
+func (d *Deps) appRead(ctx context.Context, operator string, cursor applog.Cursor, inner bool) (page applog.Page, changed <-chan struct{}, err error) {
 	changed = d.AppLog.Changed(operator)
-	page, err = d.AppLog.After(ctx, operator, cursor, appStreamBatch)
+	read := d.AppLog.After
+	if inner {
+		read = d.AppLog.AllAfter
+	}
+	page, err = read(ctx, operator, cursor, appStreamBatch)
 	if d.appStreams.afterRead != nil {
 		d.appStreams.afterRead()
 	}
 	return page, changed, err
 }
 
-// appStream writes the stream until the client leaves, the server stops, a
-// newer stream takes its place or a check fails. first is the page after the
+// appStream writes the stream, with inner rows or without, until the client
+// leaves, the server stops, a newer stream takes its place or a check fails. first is the page after the
 // request's cursor, with what was there before it.
-func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string, first appRead, replaced <-chan struct{}) {
+func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string, inner bool, first appRead, replaced <-chan struct{}) {
 	ctx, cancel := context.WithCancel(r.Context())
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Time{})
@@ -449,7 +463,7 @@ func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string
 			}
 		}
 		read.progress, read.progressed = d.appProgressOf(operator)
-		if read.page, read.changed, err = d.appRead(ctx, operator, at); err != nil {
+		if read.page, read.changed, err = d.appRead(ctx, operator, at, inner); err != nil {
 			// The events after the position can have been pruned under a slow
 			// reader. The app reconnects with its cursor, which is no later,
 			// and then gets the 410 cursor_expired.

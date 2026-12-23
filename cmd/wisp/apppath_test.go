@@ -599,7 +599,7 @@ func TestAppWholePath(t *testing.T) {
 		p.get(http.StatusOK, &who, http.MethodGet, "/app", nil)
 		return slices.Contains(who.Features, "voice")
 	})
-	for _, f := range []string{"messages", "files", "groups", "voice", "progress", "other_channels"} {
+	for _, f := range []string{"messages", "files", "groups", "voice", "progress", "other_channels", "inner"} {
 		if !slices.Contains(who.Features, f) {
 			t.Errorf("features %v lack %s", who.Features, f)
 		}
