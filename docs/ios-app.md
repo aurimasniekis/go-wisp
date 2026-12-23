@@ -1,9 +1,6 @@
 # The iOS app: source and API
 
-**Status: design. Built so far: the log in the database (`internal/applog`), the `app` permission area with
-`GET /app`, the snapshot, history, read state, the event stream, files (upload, check, download, retention), sending
-text and files, groups, getting the answers with their files, voice messages both ways, the later answers of brain
-jobs, progress, and what is said on Telegram and in the web chat.** This document is the contract for the iOS app and
+**Status: milestone 1 is built.** This document is the contract for the iOS app and
 the design of the server side behind it.
 Milestone 1 (chat with voice messages, images and files) is specified in full. For the milestones after it
 (topics and inner traffic, audio calls, a System tab) it only says what milestone 1 leaves room for.
@@ -1625,7 +1622,9 @@ stops, or a stream is replaced, what is still to be written gets 1 second, so a 
 All offline, through the handler chain of `wisp serve` with its middleware, a fake Front and fake speech; pictures and
 audio are generated.
 
-- **The whole path:** what the [walk-through](#walk-through) does, as one test, with a restart in the middle.
+- **The whole path:** what the [walk-through](#walk-through) does, as one test (`TestAppWholePath` in `cmd/wisp`), with a
+  job's question and a restart in the middle. It runs `wisp serve` itself: the Front's model, the brain's and the speech
+  provider are fakes, and a stand-in takes the place of the Telegram gateway, which has tests of its own.
 - **Ids:** parallel sends, groups in every order of arrival, a clock that goes back.
 - **Stream:** resume after every single event gives the same rows as never having left; pruned and foreign cursors; a
   restored older database.
@@ -1713,7 +1712,7 @@ One pull request per line. Each keeps main working on its own.
 | 7 | Homes of jobs. **Built.** Jobs from before it have no home: what they say goes where news goes, until the operator writes to them from the app | 6a | A new job inherits the home; the task gap; 24 hours for its notes. A start also stores the deliveries that answer **notes**, with or without a home. Every question (`ask`): none given again once expired or ended, two deliveries with an item and `n` each, the outside one marked `copy`. `front.Msg.ReplyTo` for every reply, with the note's id from the row's `re` |
 | 8 | Progress. **Built.** `progress` is in `features`, `transcribing` included | 4, 6b, 7 | One row of the app at a time, `holds` (`false` while `waiting`). Stored events first: `progress` is sent, like `ready`, only after a read that found nothing new. An ended id stays ended |
 | 9 | Voice messages both ways, and the rule in [voice.md](voice.md). **Built.** `voice` is in `features`. `transcribing` progress came with 8 | 6b | At most two are decoded at a time |
-| 10 | The whole path as one test, and the walk-through run for real | 1 to 9 | The walk-through's web chat step needs 11 and is run with it |
+| 10 | The whole path as one test, and the walk-through run for real. **Built** | 1 to 9 | The walk-through's web chat step needs 11 and is run with it |
 | 11 | `other_channels`: rows from Telegram and the web chat, and the rule in [voice.md](voice.md) for Telegram's voice notes. **Built.** `other_channels` is in `features` | 4, 6b, 7, 9 | Nothing on the way of a Telegram or web chat message but saving a voice note. The fields `said` and `files` of `operator.message`, `attachment` and `n` of `telegram.message`, the three new items; `gateway.companion` carries `copy`, and a marked one is skipped. Late items, repeats after a restart, the playground. Its changelog entry repeats that a token for `app` now reads Telegram and the web chat. Nothing before it waits for it |
 
 What the details of the contract also ask of the parts, each with a test:
@@ -1745,9 +1744,12 @@ What the details of the contract also ask of the parts, each with a test:
 # Walk-through
 
 Against a local console with a setup that has a Front (`make serve`). It needs `curl`, `jq`, `ffmpeg` and a token for
-the area `app` from the console's API tokens page. **It works only once milestone 1 is built.**
+the area `app` from the console's API tokens page. It runs in `bash` and `zsh`. The
+voice step needs speech to text in the setup, and the web chat step a token with the area `chat` too.
 
 ```sh
+[ -n "$ZSH_VERSION" ] && setopt interactive_comments
+# zsh reads # as a comment only with interactive_comments, which the line above sets
 base=http://127.0.0.1:8740/api/v1/app
 umask 077; dir=$(mktemp -d); cd "$dir"
 printf 'Token: '; stty -echo; read -r token; stty echo; echo
@@ -1756,7 +1758,7 @@ api() { curl -sS --fail-with-body -K auth "$@"; }
 json() { api -H 'Content-Type: application/json' "$@"; }
 meta() { printf '%s' "$1" | base64 | tr -d '=\n' | tr '+/' '-_'; }
 number() { od -An -N8 -td8 /dev/urandom | tr -d ' \n'; }   # a new client id, so this can run again
-now() { date -u +%Y-%m-%dT%H:%M:%S.000Z; }   # the server's clock too, on one machine
+now() { date -u +%Y-%m-%dT%H:%M:%S.000Z; }   # the server clock too, on one machine
 
 # Who am I, and which operator?
 api "$base" | jq .
@@ -1767,29 +1769,36 @@ cursor=$(api "$base/$op/snapshot" | jq -r .cursor)
 api -N --max-time 40 "$base/$op/events?cursor=$cursor" > events & stream=$!
 
 # Upload 5 MiB, after asking whether it would be let in, and send it
-json -H "X-Wisp-File: $(meta '{"kind":"document","name":"data.bin"}')" -d '{"size":5242880}' -o /dev/null -w '%{http_code}\n' "$base/$op/files/check"   # 204
+# 204: the check is let in
+json -H "X-Wisp-File: $(meta '{"kind":"document","name":"data.bin"}')" -d '{"size":5242880}' -o /dev/null -w '%{http_code}\n' "$base/$op/files/check"
 head -c 5242880 /dev/urandom > data.bin
 file=$(api -H 'Content-Type: application/octet-stream' -H "X-Wisp-File: $(meta '{"kind":"document","name":"data.bin"}')" \
   --data-binary @data.bin "$base/$op/files" | jq -r .id)
 send='{"client_id":"'$(number)'","written_at":"'$(now)'","text":"Keep this file","file":"'$file'"}'
-json -d "$send" "$base/$op/messages" | tee first      # 201
-json -d "$send" "$base/$op/messages" | cmp - first    # 200, the same body
+# 201: the first time
+json -d "$send" "$base/$op/messages" | tee first
+# 200: the same body again
+json -d "$send" "$base/$op/messages" | cmp - first
 
-# Read the answer, let the stream drop, resume where it ended
+# Read the answer, let the stream drop, resume where it ended. curl reports its time limit as an error (28): expected
 wait $stream; grep '^event:' events
 cursor=$(sed -n 's/^id: //p' events | tail -n 1)
-api -N --max-time 5 "$base/$op/events?cursor=$cursor"  # ready, and nothing repeated
+# ready, and nothing repeated
+api -N --max-time 5 "$base/$op/events?cursor=$cursor"
 
 # Stop wisp and start it again, then page history backwards
-page=$(api "$base/$op/chats/1/messages?limit=2"); printf '%s\n' "$page" | jq .   # not echo: zsh's expands \n
+# printf, not echo, because zsh echo expands \n
+page=$(api "$base/$op/chats/1/messages?limit=1"); printf '%s\n' "$page" | jq .
 before=$(printf '%s\n' "$page" | jq '.messages[0].id')
-api "$base/$op/chats/1/messages?limit=2&before=$before" | jq .
+api "$base/$op/chats/1/messages?limit=1&before=$before" | jq .
 
 # Download: whole, and a range
 api "$base/$op/files/$file" | cmp - data.bin
-api -r 100-199 "$base/$op/files/$file" | wc -c         # 100
+# 100 bytes: a range
+api -r 100-199 "$base/$op/files/$file" | wc -c
 
-# A voice message. A tone has no words, so its transcript fails as "empty"; record yourself to get text
+# A voice message. A tone has no words, so its transcript fails as "empty" (as "unavailable" without speech to text);
+# record yourself to get text
 ffmpeg -v error -f lavfi -i sine=frequency=440:duration=3 -ac 1 -ar 48000 -c:a libopus -b:a 30k voice.ogg
 wave=$(head -c 63 /dev/zero | base64 | tr -d '\n')
 voice=$(api -H 'Content-Type: audio/ogg' \
@@ -1805,10 +1814,12 @@ api -N --max-time 20 "$base/$op/events?cursor=$cursor" | grep '"via":"web"'
 # Read state
 api "$base/$op/snapshot" | jq '.chats[0] | {read_up_to, taken_up_to, unread}'
 last=$(api "$base/$op/snapshot" | jq '.chats[0].messages[-1].id')
-json -d '{"up_to":'$last'}' "$base/$op/chats/1/read" | jq .   # unread is 0
+# unread is 0
+json -d '{"up_to":'$last'}' "$base/$op/chats/1/read" | jq .
 
 # Revoke the token in the console: an open stream ends within 15 seconds, then
-api "$base" | jq -r .code                              # unauthenticated
+# unauthenticated (and curl reports the 401)
+api "$base" | jq -r .code
 
 cd / && rm -rf "$dir"
 ```

@@ -250,6 +250,14 @@ func (noAssistants) CallHome(context.Context, string, front.Delivery, string) er
 	return errors.New("no assistants")
 }
 
+// What serve uses that a test of the whole of it can't have: the models'
+// processes and a Telegram account (variables for the tests).
+var (
+	startAssistant = assistant.Start
+	// standIns take the places of serve's own gateways, by their channels.
+	standIns []live.Gateway
+)
+
 // telegramLoad and the delays between the tries to start the gateway
 // (variables for the tests).
 var (
@@ -299,7 +307,7 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 	// An assistant that starts late has an operator whose account is still to
 	// be found.
 	late := make(chan struct{}, 1)
-	lm = live.New(live.Config{DB: conn, Items: p.App.Items(p.Items), Flush: p.Flush, Unwritten: p.Unwritten, Lookup: p.Lookup, SecretCheck: p.SecretCheck, Workers: p.Workers, Attachments: p.Files, ServiceTools: p.ServiceTools, Memory: p.Memory, Homes: p.App, Log: log,
+	lm = live.New(live.Config{DB: conn, Items: p.App.Items(p.Items), Flush: p.Flush, Unwritten: p.Unwritten, Lookup: p.Lookup, SecretCheck: p.SecretCheck, Workers: p.Workers, Attachments: p.Files, ServiceTools: p.ServiceTools, Memory: p.Memory, Homes: p.App, Log: log, Start: startAssistant,
 		Started: func() {
 			select {
 			case late <- struct{}{}:
@@ -319,6 +327,9 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 		lm.AddGateway(g)
 	}
 	lm.AddGateway(p.App)
+	for _, g := range standIns {
+		lm.AddGateway(g)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	// A shutdown must not wait for an assistant that is starting.
