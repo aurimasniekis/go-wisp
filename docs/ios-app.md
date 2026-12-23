@@ -18,8 +18,9 @@ It has three parts:
 - The app catches up with a snapshot, one event stream that resumes from a cursor, and history that pages backwards.
 - A send is stored before it is answered, carries the app's client id for good, and is answered by the assistant once,
   restarts included.
-- What the operator asks in the app is answered in the app, a brain job's later answer included. What wasn't asked
-  there doesn't go there yet.
+- What the operator asks in the app is answered in the app, a brain job's later answer included.
+- The app also shows what is said on Telegram and in the web chat. It only shows it: nothing is sent to the app instead
+  of there, and what is said in the app isn't shown there.
 
 ## Words
 
@@ -69,6 +70,7 @@ The app and the server are updated apart from each other. `GET /app` says what t
 | `groups` | `group` in a send |
 | `voice` | The kind `voice` |
 | `progress` | [Progress](#progress). Without it there is no `progress` event and the list in `ready` is empty |
+| `other_channels` | Rows from Telegram and the web chat, see [Messages from other channels](#messages-from-other-channels). The app sends nothing for it |
 
 The app reads `GET /app` at its start, before it opens a new stream after one that ended, and after a 422 it can't
 explain: the server may have been replaced by an older one. If the feature a refused message needs is no longer listed,
@@ -147,7 +149,7 @@ something is held back. Once the code is gone, it goes on by itself, with the sa
 ```json
 {
   "contract": 1,
-  "features": ["messages", "files", "groups", "voice", "progress"],
+  "features": ["messages", "files", "groups", "voice", "progress", "other_channels"],
   "server": {"id": "s-01j00000000000000000000000", "version": "0.3.0", "time": "2030-01-02T10:00:00.000Z"},
   "account": {"id": "01j00000000000000000000001", "name": "alice", "display_name": "Alice", "role": "operator"},
   "credential": {"kind": "token", "expires_at": "2030-12-31T00:00:00.000Z"},
@@ -209,8 +211,9 @@ One shape everywhere: the snapshot, history and `message` events.
 | `chat` | The chat it is shown in |
 | `at` | The server's time for it |
 | `from` | `operator`, `assistant`, or `system`: a fixed line of the server, not the persona's words |
-| `client_id` | On the operator's rows: as sent |
-| `reply_to` | On the operator's rows: the row they were answering, as sent. On the assistant's: the operator's row it answers, also for a brain job's later answer. On a system row: the operator's row it is about. For a group it is the lowest id of its rows that had arrived. Absent when there is no such row |
+| `via` | The channel it was said on when that isn't the app: `telegram` or `web`, others later. Absent on the app's own rows. An app that doesn't know the field or the value shows the row like any other. See [Messages from other channels](#messages-from-other-channels) |
+| `client_id` | On the operator's rows from the app: as sent |
+| `reply_to` | On the operator's rows: the row they were answering, as sent. On the assistant's: the operator's row it answers, also for a brain job's later answer. On a system row: the operator's row it is about. For a group it is the lowest id of its rows that had arrived. Absent when there is no such row, or the server doesn't know it |
 | `text` | The text or caption; a voice message's transcript or spoken words. Absent when there is none |
 | `format` | `plain` or `markdown`, see [Text](#text) |
 | `group` | On rows that belong together |
@@ -229,7 +232,8 @@ event.
 - A row the app made itself, before or from the answer to a send, counts as `rev` 0.
 - A chat's read state has a `rev` of its own, by the same rule.
 - **A row at or below the highest `up_to` of a `removed` event, or `removed_up_to` of a snapshot, is gone,** also when a
-  page still brings it.
+  page still brings it. **The app deletes its copies of such rows** as soon as it learns of it, with the files that no
+  other row names. Messages the server hasn't accepted yet have no id and stay.
 
 ### Ids
 
@@ -260,15 +264,15 @@ event.
 | Field | Meaning |
 |---|---|
 | `id` | `f-` and 26 characters of `a-z0-9`. Never reused, safe as a file name |
-| `kind` | `photo`, `document`, `audio`, `animation`, `voice`; `video` from the assistant only |
+| `kind` | `photo`, `document`, `audio`, `animation`, `voice`; `video` from the assistant or another channel only |
 | `name` | The file's name without folders, at most 255 bytes |
-| `mime` | From the app: the declared type, returned unchanged. From the assistant: the detected type. A voice message's is always `audio/ogg` |
+| `mime` | From the app: the declared type, returned unchanged. From the assistant or another channel: the type the server has for it. A voice message's is always `audio/ogg` |
 | `detected_mime` | What the server found, when it differs from `mime` |
 | `size` | Bytes, always present and equal to what a download serves |
 | `width`, `height` | Pixels of the picture **as displayed**, after its orientation tag is applied. Both or neither. From the app: as declared, else what the server could read, see [Uploading](#uploading). A picture the assistant made or found and sends as a `photo` always has them |
 | `duration` | Whole seconds; `0` is valid. Always on `voice`, optional on the rest |
 | `waveform` | On `voice` only: 100 levels of 5 bits, least significant bit first, 63 bytes, as standard base64 (84 characters). Always on the assistant's; absent on the operator's when the app gave none |
-| `thumbnail` | `{"id", "width", "height", "size"}` on an assistant's picture when there is one: an upright JPEG, at most 320 px on its long side, its sizes as displayed too. Its id is a file id by the same rule, downloaded like any file |
+| `thumbnail` | `{"id", "width", "height", "size"}` on a picture that doesn't come from the app, when there is one: an upright JPEG, at most 320 px on its long side, its sizes as displayed too. Its id is a file id by the same rule, downloaded like any file |
 | `gone` | `true` when the bytes are deleted while the row stays. Absent otherwise |
 
 **Without sizes or a waveform** the app shows a neutral shape until the picture is there, and a flat line for a voice
@@ -277,8 +281,8 @@ message without a waveform.
 **An assistant's `photo`** is a JPEG, PNG or GIF with a long side of at most 4096 px and at most 5 MiB (5242880
 bytes), so the app can fetch it by itself. A larger picture, or one whose size the server can't read, comes whole and
 unchanged as a `document`, with `width`, `height` and `thumbnail` where they are known. **The exception** is a file
-the operator uploaded: when the assistant sends it again it keeps its kind and fields, so such a `photo` can be larger
-or have no sizes.
+the operator sent, from the app or on another channel: it has the kind and fields it came with, also when the assistant
+sends it again, so such a `photo` can be larger, a WebP, or have no sizes.
 
 **The same file can be in several rows:** the assistant may send a chart again, or a file the operator sent. The id, the
 bytes and the other fields are the same, so one local copy serves all of them; delete it with the last row that names
@@ -312,7 +316,7 @@ waveform and `thumbnail` included, so the bubble keeps its shape. The file and i
 - `rev` belongs to the chat's three read-state fields, see [Which copy is newer](#which-copy-is-newer).
 - `read_up_to` and `taken_up_to` are always there, `0` before anything was read or taken.
 - `unread` counts the assistant's messages after `read_up_to`: a group counts once, and the operator's rows, system
-  rows and inner traffic don't count.
+  rows, rows with `via` and inner traffic don't count. Take the number from the server instead of counting.
 - `taken_up_to`: every operator's row up to this id has been in a Front turn, or never will be (`failed`). It is the
   second check mark. A photo that comes late to its group can have a lower id although no turn has had it: where the
   two differ, the row's own `state` counts.
@@ -351,7 +355,7 @@ storing it is harmless.
 |---|---|---|
 | `message` | A row, new or changed: insert it, or replace the copy with the same `id` and a lower `rev` | yes |
 | `read` | `{"chat", "rev", "read_up_to", "taken_up_to", "unread"}` | yes |
-| `removed` | `{"up_to": 900}`: the server no longer has rows with this id or a lower one, in any chat | yes |
+| `removed` | `{"up_to": 900}`: the server no longer has rows with this id or a lower one, in any chat. The app deletes its copies | yes |
 | `ready` | `{"progress": […]}`: every event stored before it has been sent. The list has the progress still open, often none: drop any other bubble | no |
 | `progress` | [Progress](#progress) | no |
 | `end` | `{"reason": …}` alone, without the envelope; the server then closes the stream | no |
@@ -391,7 +395,7 @@ through all its states.
 
 | `state` | What the server knows |
 |---|---|
-| `waiting` | The message waits: for the rest of its group, for a turn that runs now, or for a setup change to finish |
+| `waiting` | The message waits: for the rest of its group, for a turn that runs now (about a message on another channel, or a job's news), or for a setup change to finish |
 | `transcribing` | A voice message is being turned into text |
 | `thinking` | A Front turn has it |
 | `handed_over` | The brain has the task, and its turn hasn't begun |
@@ -412,15 +416,15 @@ through all its states.
   `ready` entry with that id: a repeat sent just before the end can arrive just after it.
 - **After a broken connection** `ready` decides: a progress that isn't in its list is over. The server doesn't send an
   end for one that ended meanwhile, or that a restart of the server cut. What goes on after a restart has a new id.
-- **There are two sorts:** the progress of an operator's message, up to the first row of its answer, or to the end of
-  its Front turn when that says nothing; and the progress of a brain job asked in this chat.
+- **There are two sorts:** the progress of an operator's message sent in the app, up to the first row of its answer,
+  or to the end of its Front turn when that says nothing; and the progress of a brain job asked in this chat.
 
 **Holding.** While `holds` is `true` the app may keep back the operator's next message, so that the answer comes before
 it. It never has to, see [Several messages](#several-messages).
 
 - `holds` can change within one progress: go by the newest event.
-- It is `true` only for the progress of an operator's message, and `false` there too while the message waits for the
-  rest of its group.
+- It is `true` only for the progress of an operator's message, and `false` there too in the state `waiting`: what the
+  message waits for then isn't its own answer, and can be a message on another channel.
 - **It is `true` for at most 5 minutes in one progress.** Then the next event says `false`, and the progress goes on. An
   answer normally takes seconds; one for which the model's service hangs can take more than 10 minutes.
 - **Rows of a group that has begun are never held,** whatever `holds` says and whichever message it is for. A group has
@@ -433,7 +437,7 @@ it. It never has to, see [Several messages](#several-messages).
   `no_message`;
 - the Front turn for its answer says nothing: `no_message`;
 - its brain turn fails and isn't tried again at once: `failed`;
-- the operator sends a message in the chat: `replaced`. It comes back with a new id when no message of the operator
+- the operator sends a message in the app: `replaced`. It comes back with a new id when no message of the operator
   waits or is being answered, if the job still waits for a turn, runs, or has an answer on the way;
 - another job changes: `replaced`. When that job's progress ends, a job still going on is shown again with a new id.
 
@@ -450,8 +454,9 @@ With several jobs, the one that changed last is shown.
 The app may send without holding: a second device doesn't know what the first one holds, and messages written offline
 leave together. The server takes the rows in order of id, one turn each, a group being one.
 
-- **The progress shown is that of the oldest row that isn't answered yet.** A row that arrives meanwhile opens none and
-  changes nothing in the open one: it is just `queued`. One message of the operator never replaces another's progress.
+- **The progress shown is that of the oldest row of the app that isn't answered yet.** A row that arrives meanwhile
+  opens none and changes nothing in the open one: it is just `queued`. One message of the operator never replaces
+  another's progress.
 - When the open progress has ended, the next row gets one of its own, with a new id, once it is its turn. In between
   there can be a moment without any.
 - While the assistant can't take messages there is no progress. Rows are `queued` for up to 24 hours, then `failed`.
@@ -693,8 +698,8 @@ When there is no transcript the message and its audio stay. The Front gets nothi
 The row's `state` is then `failed`. The system row has `reply_to` with the voice message's id, and `progress` if one was
 open for it. Both come when it is the message's turn; the transcript's own state can come earlier.
 
-**Every system row** names the row it is about like this. It can come long after it: up to 24 hours for "That did not
-reach the assistant."
+**Every system row** but [a call's](#messages-from-other-channels) names the row it is about like this. It can come
+long after it: up to 24 hours for "That did not reach the assistant."
 
 **From the assistant.** A row with a `voice` file (Ogg Opus, mono) and the spoken words as `text`. See
 [Text or voice](#text-or-voice).
@@ -711,6 +716,60 @@ The marker only moves forward: a lower `up_to` changes nothing, and one past the
 The answer can arrive after a later `read` event: the higher `rev` is right.
 A change goes to every device as a `read` event, and so does a new `unread` or `taken_up_to`.
 
+## Messages from other channels
+
+With the feature `other_channels` the Quick Chat also has what the operator and the assistant say to each other on
+Telegram and in the web chat: live, in the snapshot and in history. **It only shows it.** What is said in the app, and
+its answers, don't appear there. Such a row has `via`:
+
+```json
+{"id": 1060, "rev": 1, "kind": "message", "chat": 1, "at": "2030-01-02T11:00:00.000Z", "from": "operator", "via": "telegram",
+ "text": "Is the backup done?", "format": "plain", "state": "done"}
+```
+
+| Said there | In the app |
+|---|---|
+| The operator's text and files | Rows. Several files of one web chat message are a group, its text on the first. Telegram hands over an album file by file, so its photos are rows of their own |
+| The operator's voice note | A `voice` row with its audio and transcript |
+| The assistant's answers, in writing or as a voice note, and its files | Rows, cut and grouped as always. A voice note comes as its words first, and gets its `file` a little later (a higher `rev`) |
+| Later answers of jobs asked there, their questions, reminders and other news the assistant sends there by itself | The same. They are part of that talk: without them the operator's "yes, do that" would answer nothing |
+| A call | One `system` row when it ends, without `reply_to`: "Call on Telegram, 4 min", or "Call on Telegram, not answered". Not its words. What was then sent to the Telegram chat in writing, because nobody answered or the voice failed, is a row |
+| What the assistant decided not to pass on, or only handed to the brain | Nothing: the operator didn't get it there either |
+| wisp's own lines there, such as "That did not reach the assistant.", but for the one about a voice note without words | Nothing |
+| The API channel for programs, and the playground | Nothing |
+
+How these rows differ from the app's own:
+
+- **Order:** a row gets its id when it is stored, like every row. For the operator's message that is when the assistant
+  begins with it, so one sent while the assistant is busy shows up a little later. `at` is when it was said, or the
+  newest row's time if that is later: ids and times still rise together.
+- **`state`** is `done` from the start, and there is no `client_id`: the app has nothing to wait for or send again. It
+  is `failed` only for a voice note without words or for which speech to text failed. Its transcript is then `failed`
+  too, and the line Telegram got follows as a `system` row. Offer "send again" only on rows with a `client_id`.
+- **`taken_up_to`** passes over them, but never over a row of the app that is still `queued`.
+- **`unread`** doesn't count them, whether or not they were read there: they were delivered there, with that channel's
+  notification, and the server doesn't know what was read. The marker `read_up_to` takes their ids like any other.
+- **Progress:** none is shown for them, and they never open, replace or end one. A message of the app can have to wait
+  for their turn; it is then `waiting`, and `holds` is `false`.
+- **`reply_to`** is there on the answer to a message, and absent on a job's later answer.
+- **Files** have the same limits, routes and retention. One that Telegram had but wisp didn't keep (over 20 MiB, or the
+  download failed) is a line in the text, such as `[video: 25 MB, too large to keep]`. A voice note whose audio couldn't
+  be kept is a row with the words alone.
+- **Editing or deleting** a message on Telegram doesn't change its row.
+
+**Answering one from the app** works as for any row, with `reply_to`. The message is the app's own, so its answer comes
+in the app, and so do the later answers of the job it is about.
+
+**Nothing is shown twice.** An answer is one row, whichever way it took. What the operator asks in the app to have
+sent to Telegram is a row with `via` beside the reply in the app. While the app can't notify, a job's question goes to
+Telegram too ([why](#answers-stay-in-the-app)); the app then has only its own copy, without `via`. The first answer
+counts, wherever it is given, and nothing marks the other copy as closed. An answer given there later is a new message
+about the job. When a question was answered on Telegram, that answer shows up in the app below it.
+
+**It begins when the app first reads the operator's snapshot,** or when the server gets this feature if that is later.
+What was said before stays where it was, see [why](#rows-from-other-channels). While wisp is off or the log can't be
+written the app normally misses nothing: the rows come afterwards.
+
 # The server
 
 ## What exists and what changes
@@ -724,9 +783,10 @@ A change goes to every device as a `read` event, and so does a new `unread` or `
 | An open stream isn't checked again | The app's is, every 15 seconds |
 | The operator's speech isn't kept ([voice.md](voice.md)) | The app's voice messages are, as attachments |
 | Start-up adds missing settings documents only | It also adds the two sources, once |
+| What is said on Telegram and in the web chat is in the items, and a voice note's audio nowhere | The app's log gets rows from the items, and the audio is kept for it |
 
-The pull request that keeps voice messages changes the rule in [voice.md](voice.md). How long they are kept is under
-[Retention](#retention). The web chat and Telegram don't change.
+The pull requests that keep voice messages change the rule in [voice.md](voice.md). How long they are kept is under
+[Retention](#retention). For whoever uses the web chat and Telegram nothing changes.
 
 **Code:** `internal/applog` (the log, ids, events and files' records), `internal/iosapp` (the gateway: dispatcher,
 deliveries, progress, voice), and the routes in `internal/api`.
@@ -782,6 +842,8 @@ wouldn't last).
   app's routes.
 - Sends and uploads are recorded in the audit log by operation, without text, like the other writes. "Read up to"
   isn't: it comes with every glance at the phone.
+- With [rows from other channels](#rows-from-other-channels), the area `app` also reads what was said on Telegram and
+  in the web chat since the log was opened, files included. The text on the API tokens page says so.
 
 ## The log
 
@@ -789,9 +851,9 @@ New tables, in one migration. Times are Unix milliseconds, tables are `STRICT`:
 
 | Table | Holds | Key |
 |---|---|---|
-| `app_operators` | `next_id`, `last_at`, `next_chat`, `removed_to` | operator |
+| `app_operators` | `next_id`, `last_at`, `next_chat`, `removed_to`, `opened_at` (the first snapshot), `follow_from` and `followed` ([rows from other channels](#rows-from-other-channels)) | operator |
 | `app_chats` | kind, title, `rev` (raised in the transaction of every change of `read_up_to`, `taken_up_to` or `unread`, also when only `unread` changes: a new answer, or unread rows removed by retention), `read_up_to`, `taken_up_to` | operator, id |
-| `app_messages` | The rows, with `rev` (raised in the transaction of every change to the row, `gone` included), `file`, `ref` (the Front's message id), `written` (the time the Front gets), `state`, `tries`, and for deliveries `re`, `turn`, `n` (the delivery's number in its turn) and `part` (the row's number in its delivery: the pieces of a long text first, then a row per further file). For a system row `re` is the row it is about. Unique: operator, `turn`, `n`, `part` | operator, id |
+| `app_messages` | The rows, with `via` (empty for the app's own), `rev` (raised in the transaction of every change to the row, `gone` included), `file`, `ref` (the Front's message id; for a row that is no message and no delivery, the item it came from; indexed with the operator), `written` (the time the Front gets), `state`, `tries`, and for deliveries `re`, `turn`, `n` (the delivery's number in its turn) and `part` (the row's number in its delivery: the pieces of a long text first, then a row per further file). For a system row `re` is the row it is about. Unique: operator, `turn`, `n`, `part` | operator, id |
 | `app_groups` | size, first id, time | operator, key |
 | `app_sends` | client id → the first answer | operator, client id |
 | `app_files` | Attachment data as shown, when it was first sent, when it went. A thumbnail has a record of its own that names its picture and goes with it. Which rows show it is said by the rows | operator, file |
@@ -801,8 +863,9 @@ New tables, in one migration. Times are Unix milliseconds, tables are `STRICT`:
 ### Ids and time
 
 An id is taken from `app_operators.next_id` in the transaction that inserts the row. SQLite runs one write transaction
-at a time, so ids are committed in order: nobody sees row 12 before row 11 exists. The same transaction sets
-`at = max(now, last_at)`.
+at a time, so ids are committed in order: nobody sees row 12 before row 11 exists. The same transaction sets `at =
+max(now, last_at)`; for a row from another channel, the time it was said takes the place of now, unless it is ahead of
+now.
 
 - **32 bits:** 10,000 rows a day last 588 years. At the end sends fail with 503; ids never wrap.
 - **A clock set back** holds `at` still until the clock catches up. A clock that jumped far ahead by mistake pins it
@@ -832,7 +895,8 @@ the commit, open streams are woken; they always read from the database, so a los
 
 *Rejected:* go-x `changefeed` (it sends ids only, so a phone would make a request per change, and a restore goes
 unnoticed once the numbers have caught up); trace items as the log (they are written through a queue in memory and can
-be lost in a crash; their retention and shape are the console's); rows from the web chat's log (in memory).
+be lost in a crash; their retention and shape are the console's; for what is said on other channels they are good enough
+as the [source of its rows](#rows-from-other-channels)); rows from the web chat's log (in memory).
 
 ### A send is stored once
 
@@ -894,16 +958,16 @@ stored (queued) → [transcribed] → taken → done
   assistant isn't there (`Unavailable` at a stop, `NotFound` when the operator has none), leave the row as it is and
   don't count as a try. It is given again, before any later row, at the next start or once the assistants are back.
   The same goes for a brain note.
-- **A setup change** replaces the assistants. `live` is being changed to let what is said meanwhile wait for the new
-  one, so the row just waits in its turn, and its progress says `waiting`.
+- **A setup change** replaces the assistants. `live` lets what is said meanwhile wait for the new one, so the row just
+  waits in its turn, and its progress says `waiting`.
 - **A voice message without `ios_client_voice`** in the setup: its transcript goes to the Front on `ios_client`, and the
   answer is a text.
 - **The assistant isn't running** (its setup is broken): messages stay queued for up to 24 hours, then fail.
 
-**Starting the assistants.** With Telegram off, wisp starts them only at the first web chat message. A job asked in the
-app must go on after a restart without that. So `wisp serve` calls `live.Manager.Ensure` at its start, once the
-gateways are registered, **when `ios_client` is in the setup and the log has a message**. Otherwise the first send
-does it, and a setup where nobody uses the app starts as before. Reads never start anything.
+**Starting the assistants.** With Telegram off, wisp starts them only at the first web chat message. A job asked in
+the app must go on after a restart without that. So `wisp serve` calls `live.Manager.Ensure` at its start, once the
+gateways are registered, **when `ios_client` is in the setup and the log has a message sent from the app**. Otherwise
+the first send does it, and a setup where nobody uses the app starts as before. Reads never start anything.
 
 ### After a restart
 
@@ -918,7 +982,7 @@ only 15 minutes, and an app's message may be older.)
    taken back.
 4. The turn's answer: its `front.block` items, and the `runtime.guard` item for files left over from a spoken answer.
    Two things change here. They are written **in one transaction** (today each has its own, so a kill can keep half an
-   answer), and each one that is a delivery carries its number in the turn, `n`.
+   answer), and each one that is a delivery, on any channel, carries its number in the turn, `n`.
 5. The [homes](#answers-stay-in-the-app) of the jobs, then the tasks go to the brain, which saves its sessions shortly
    after.
 6. The rows of each delivery, one transaction per delivery, under (turn, `n`). Before the first, the gateway waits
@@ -954,7 +1018,7 @@ that was waiting for a Front turn isn't lost either:
 
 | Killed | At the next start |
 |---|---|
-| Before a block names the note | `live`'s resume gives it to the Front again. It looks back 15 minutes, too little here: a note of a job with a home counts for 24 hours. After the third try its text is stored as it is, as the Front's own fallback does. A permission question isn't given again after its `Expires` or its `brain.ask_end`: the job's next note says what happened |
+| Before a block names the note | `live`'s resume gives it to the Front again. It looks back 15 minutes, too little here: a note of a job with a home counts for 24 hours. After the third try its text is stored as it is, as the Front's own fallback does. A question isn't given again after its `Expires` or its `brain.ask_end`: the job's next note says what happened |
 | After | The deliveries and tasks are closed as above |
 
 A power cut can also take the last commits of the database, always the newest first. So it leaves one of the states
@@ -979,7 +1043,7 @@ answers. A guard then sets the target, after all other guards and for leftover f
 | Answer to | Goes to |
 |---|---|
 | A message or note with a home | The home, in the same form (text or voice). "Do not disturb" makes a spoken answer to a note a text in the app, not a Telegram message |
-| A note without a home: everything proactive, jobs asked elsewhere | Where today's routing says, but **never the app**: `quiet_to` instead. Only a setup that itself names an app source, in `quiet_to` or in the note route that matched, sends it there |
+| A note without a home: everything proactive, jobs asked elsewhere | Where today's routing says, but **never the app**: `quiet_to` instead. Only a setup that itself names an app source, in `quiet_to` or in the note route that matched, sends it there. The app shows it all the same, see [Rows from other channels](#rows-from-other-channels) |
 | A message from another channel | As today, but a `send` to the app goes to the text companion of the message's source |
 
 Exceptions for what has a home:
@@ -989,16 +1053,38 @@ Exceptions for what has a home:
   message has the word "Telegram". Both the model and the operator's own words must say so, and the reply is in the app
   in any case, so a wrong guess loses nothing. **A known limit:** it works for the answer to that message, not for a
   job's later answer, which comes in the app.
-- **A worker's permission request** is denied after 10 minutes, and the app can't notify yet. A question that names one
-  is routed as a note without a home, **and also** stored in the app: the guard makes two deliveries of it, each with
-  its own item and `n`. The operator can answer in either place. `front.Note` gets a field that says a question names
-  a permission request; only the brain knows it today. Other questions stay in the app.
+- **A question that expires** is also asked outside the app, see below.
+
+**Questions that expire.** The app can't notify yet, so a question asked only there could run out unseen. A job's
+question is therefore routed as a note without a home, **and also** stored in the app: the guard makes two deliveries of
+it, each with its own item and `n`, and the one outside the app is marked `copy`. This is for **every note of the kind
+`ask`**: the brain gives each one an `Expires`, by its urgency (`ask_wait`: 10 minutes, 30 minutes or 24 hours) or its
+`wait_minutes`. So it covers:
+
+| Question | When nobody answers |
+|---|---|
+| About a worker's permission request (`permissions`) | The request is denied |
+| With a `default` | The job goes with the default |
+| Without one, a worker's own question that the job passes on included | The job drops what needed the answer |
+
+What the Front asks back by itself ("Which one do you mean?") is a reply, not a note: nothing expires, and it stays in
+the app. The job's other notes (`tell`, `hold`, `call`) have no deadline and follow the table above.
+
+- **Outside** means where a note without a home goes: Telegram as a rule, the web chat when Telegram is away, or a call
+  if the Front chose to call. If the setup names the app itself for it, there is only the one row.
+- **Answered in either place,** the question is closed for both: the brain has one open question per job, and the first
+  words written after it was shown answer it. The other copy stays as it is, since nothing edits a message on Telegram.
+  An answer given there afterwards reaches the job as further words of the operator. It can't answer the closed question
+  again; for a permission request the brain's own rules for a later "no" hold ([brain.md](brain.md)).
+- **An answer on Telegram** gets the Front's direct reply there. The job keeps its home, so its results come in the app.
+- **Not answered:** what the job then says goes to its home only, not outside.
+- Once the app has push, its questions stay in it.
 
 **A job's home** is a row of `app_jobs`, written *before* the brain gets the task, on every task the Front hands over:
 - a message of the app sets the job's home to its chat, also when the job was begun elsewhere;
 - a message from another source removes it: the answer goes where today's routing says. Except when it answers a
-  permission request that was asked in both places (`asked_out`, set by that delivery and cleared by the next task):
-  then the home stays;
+  question that was asked in both places (`asked_out`, set by that delivery and cleared by the next task): then the home
+  stays;
 - a task for a note leaves its job's home as it is, and a *new* job begun for that note inherits it.
 
 **After a restart** the job's home is read from `app_jobs`, as is everything else; nothing about it is only in memory.
@@ -1016,22 +1102,89 @@ The job's own session is saved after it, so in a power cut the home is never los
 `app_jobs` rows are small and kept for good, since a finished job can be taken up again. In milestone 2 they also say
 which topic an answer belongs to.
 
-*Rejected:* a rule in the prompt (the answer would sometimes go missing), and storing a copy in the app of all that
-went to Telegram (answers twice).
+*Rejected:* a rule in the prompt (the answer would sometimes go missing), and no homes at all now that the app shows
+what goes to Telegram: the answer to a question asked in the app would be sent to Telegram, count as unread nowhere, and
+be lost to the app's progress.
+
+### Rows from other channels
+
+**A follower per operator reads the items** that the assistant and the gateways write anyway, and makes rows of them. It
+is not in the way of a message: Telegram and the web chat don't call it, don't wait for it and don't know whether it
+works.
+
+| Item | Becomes |
+|---|---|
+| `operator.message` of a source that isn't live | The operator's rows. The item gets two new fields, filled from `front.Msg` by both gateways: `said` (the words without the lines that name files) and `files` |
+| `front.block` that is a delivery, and `runtime.guard` for leftover files, to a source that isn't live | The assistant's rows, made by the same code as the app's own deliveries, words without their audio tags |
+| `telegram.message`, out, of a voice note | The `file` of the row with the same turn and `n`. New in the item: `attachment` and `n` |
+| `telegram.unheard` (new): a voice note that was opened but gave no words, with its file, the reason and the line that was sent | The `failed` row and its system row |
+| `telegram.call` with the state `ended` | The call's line |
+| `gateway.companion` (new): a call's text that was sent to the chat instead, written by `live` and by the gateway's ring timeout | The assistant's row |
+
+- **Which items:** those of the live assistants, not the playground's. The source's channel comes from the setup:
+  `ios` and `api` are skipped, and so are a delivery marked `copy` and a source the setup no longer has. So what the
+  app stores itself never comes a second time, and a delivery that went to the web chat or a companion instead is
+  still one block, one row. `via` is the channel of the source it was meant for; one meant for the desktop, which has
+  no gateway, is `web`.
+- **Only a tried delivery is a row,** whether or not it arrived. An answer that Telegram refused is then at least in the
+  app.
+- **The position** (`followed`) is the newest item that was read, saved in the transaction that stores the rows. The
+  follower is woken after items were written, and looks every minute in any case. Items are numbered before they are
+  queued, so one can be written just after a later one: each read begins 10 minutes before the position, but never
+  before `follow_from`, and what already has its rows is skipped: a message by its `ref` within the last 24 hours,
+  which also covers one that was given to the Front again after a restart, a delivery by (turn, `n`, `part`), the rest
+  by the item's id.
+- **Order:** rows are stored in the order of the items. Rows of the app come in between as they arrive.
+- **`taken_up_to`** never passes a row of the app that is still `queued`, so a message taken on Telegram can't check one
+  that waits. It moves on over both once that one is taken.
+
+**Voice notes on Telegram.** The gateway has the audio in its hands both ways, and saves it as an attachment for the
+log: the operator's after decoding it, before the assistant gets the words; the assistant's after it was sent. The
+waveform is Telegram's, if it has 63 bytes. It does so only for an operator whose log is open, and only with 1 GiB
+free. If saving fails, that is logged and the message goes on without it. This changes the rule in
+[voice.md](voice.md) for these operators; the audio of calls is still not kept.
+
+**What can go wrong:**
+
+| Case | Then |
+|---|---|
+| The log can't be written (a full disk, a bug) | Only the follower stops, is a problem on the Health page, and tries again every minute from its position. Telegram and the web chat go on |
+| wisp is killed after the item, before the row | The next start goes on from the position |
+| Killed after Telegram handed over a message, before its item was written | The gateway takes the message in again ([gateways.md](gateways.md#over-a-restart)), and its item gives the row |
+| Killed after an answer was sent, before its item was written | The assistant answers again, as today. The app shows the second answer. If a web chat message's item was lost, the message is lost to the app too, as it is to the console |
+| The items were pruned before they were read | Their rows are missing. `keep` is at least an hour, so the log must have been broken for that long |
+
+**When it begins.** The first snapshot of an operator opens the log: it sets `opened_at`, and `follow_from` and
+`followed` to the newest item. For a log opened before this was built, the first start with it sets the two. So
+nothing is copied, and no voice note kept, for an operator who never used the app. Without `ios_client` in the setup
+the follower stands still, and goes on from its position when the source is back.
+
+**Earlier messages aren't brought in.** The items have the words of both sides for as long as `keep` allows, and most
+files. But the operator's voice notes were never kept, the assistant's only as the voice's own recordings, and files are
+named only inside the text. Above all, the rows would need ids and times before those the log has already given, and
+[neither goes back](#ids-and-time). Telegram and the console still have it all.
+
+*Rejected:*
+- calls from the gateways to the log: a slow or broken log would hold up a message, and a kill between the two would
+  lose the row;
+- showing a Telegram message as soon as it arrives, before the assistant begins with it: it would need states, repeats
+  and failures of its own, for a wait of seconds;
+- the words of calls as rows: a call is many short scraps. Milestone 3 decides how a call looks in the app, and that can
+  then hold for Telegram's too;
+- counting these rows as unread: Telegram has already notified, and the badge would call for reading twice.
 
 ### Progress
 
 It is kept in memory, one per chat, and fed by the items the assistant already emits: `operator.message`, `front.turn`,
 `front.block` with a task, `brain.wake`, `brain.turn`, `brain.turn_end` and `brain.note`. The tap only queues what it
 saw, so it never slows a turn. Every end the contract lists is one of these items, a stored delivery, or the return of
-`live.Manager.Message`. It opens a progress only for the oldest unanswered row, and turns `holds` off after 5 minutes.
+`live.Manager.Message`. It opens a progress only for the oldest unanswered row of the app, never for a message or job of
+another channel, and turns `holds` off while `waiting` and after 5 minutes.
 
 **Each end must come,** or a bubble stays for ever, and `holds` with it for its 5 minutes:
 - a brain turn has a time limit (`turn_timeout`), and so has each request to a speech provider (45 seconds);
-- **a Front turn has none today.** A model process that hangs keeps its turn. So a pull request of its own comes
-  first: a limit of 4 minutes on each try of a turn, and of 2 on starting a session, inside `Front.Handle`. The
-  Front's existing retry on a fresh session and its fallback line then do the rest. A limit around `Message` wouldn't
-  be enough: a hanging turn for a note holds the same lock.
+- a Front turn has one too: 4 minutes on each try, and 2 on starting a session (`internal/front/limit.go`). The Front's
+  retry on a fresh session and its fallback line then do the rest.
 
 **A restart** ends all progress without a word: the streams break with it, and the `ready` of the next stream lists
 what is open. What goes on opens anew, from the same facts as the work itself:
@@ -1074,7 +1227,8 @@ like others. The app's extra data is in `app_files`.
 - **Images from the app are never decoded.** For the assistant's, the size is read from the header, and a thumbnail is
   made only up to 50 megapixels.
 - **Storage used up:** the unsent limits above, and uploads stop with 507 when the disk has less than 1 GiB free. An
-  upload reserves its `Content-Length` before its body is read, so that parallel ones can't pass a limit together.
+  upload reserves its `Content-Length` before its body is read, so that parallel ones can't pass a limit together. The
+  console's cap on uploads running at once isn't applied to it: these limits take its place.
 - **Limits:** the app's upload and download are added to `routeLimits` in `internal/api/limits.go`, with the limits
   the console's have: 21 MiB and 10 minutes for an upload, 10 minutes for a download. The handler checks the exact
   20 MiB, and its 413 has the `code`. Above 21 MiB the outer limit answers first, and its 413 has none today: it gets
@@ -1096,12 +1250,12 @@ The log follows `conversations.keep`: not set, everything stays. Set, the hourly
 their files and the operator's voice messages.
 
 - Rows go **oldest first and without gaps**, up to the first one that isn't finished. One `removed` event says up to
-  which id. The app deletes its copies, or keeps them: the server only says what it no longer has.
+  which id, and the app deletes its copies. Rows from other channels go by the same rule and in the same order.
 - **Files go with the last row that names them, not by their own age.** A brain note can send any stored file, again
   and again, also one the operator sent. `attachment.Prune` leaves alone what `app_files` has. So a file isn't deleted
   while a message still shows it. The rows, the event and the files' marks change in one transaction, and the bytes are
   deleted after it. What a crash leaves (bytes marked as gone, or a file from an app source without a record) is swept
-  once it is an hour old.
+  once it is an hour old; a voice note kept for the log whose row never came, once it is a day old.
 - A file that was pruned between the brain's note and its delivery gives a row with `gone`, not a lost answer.
 - **A file missing anyway** (deleted by hand, or a backup without the data folder): the first download marks it
   `gone`, sends every row that names it and answers 410.
@@ -1138,9 +1292,9 @@ Requests under way finish: they were allowed when they began.
 - **Across topics** the Front stays one session per operator, so it still knows what was said elsewhere recently. A
   topic only adds its own recap.
 - **Calls:** signalling will be offer, answer, candidates and end, with a named transport and a body only that
-  transport reads. That fits both WebRTC through NTgCalls and a WebSocket with audio frames. The first needs UDP from
-  the phone to the server (a public address and an open port range) or a TURN relay; an HTTPS proxy alone isn't
-  enough.
+  transport reads. That fits both WebRTC through NTgCalls and a WebSocket with audio frames. **WebRTC over UDP, straight
+  from the phone to the server, is the first choice; the WebSocket is the fallback** where UDP doesn't get through. The
+  first needs a public address and an open port range, or a TURN relay; an HTTPS proxy alone isn't enough.
 - **A permission by tap** can count as the operator's answer only if it names the worker's request and a digest of the
   text that was shown, within its time limit. A general "yes" never does.
 
@@ -1167,8 +1321,9 @@ audio are generated.
 - **Credential:** revoked, expired, area removed and operator unlinked, on each route and on an open stream.
 - **Media:** 5 MiB and 20 MiB through the middleware, one byte more, an upload that lasts longer than 30 seconds,
   ranges.
-- **Homes:** a job's answer after a restart, with the source removed, and with its message pruned; a note without a home
-  never reaches the app; a permission request asked in both places and answered in each.
+- **Homes:** a job's answer after a restart, with the source removed, and with its message pruned; a note without a
+  home never reaches the app; every kind of question asked in both places and answered in each, or in none; once
+  answered, a later answer in the other place decides nothing again.
 - **The same file** sent twice, and retention of one of its rows.
 - **Durability:** the accepting connection reports `synchronous=FULL`, the other `NORMAL`. That a `FULL` commit also
   flushes the `NORMAL` ones before it is checked once by hand, by watching the flushes, and recorded in the pull
@@ -1179,15 +1334,22 @@ audio are generated.
 - **Metadata:** every field but `kind` missing, `null` or wrong, and unknown keys, for every kind: the upload succeeds. A JPEG stored on
   its side has its sizes as displayed.
 - **Uploads:** the check answers what the upload would; one that stalls ends after 60 seconds and frees its room.
+- **Other channels:** text, files, voice notes, news and calls of a fake Telegram and the web chat give their rows
+  once, live and in history, with `via`, and nothing of the app goes there. Killed between item and row, and an item
+  written after a later one: no gap and no repeat. With a log that can't be written, and one that hangs, Telegram and
+  the web chat answer as fast as without it, and the rows come once it works. An app's row that waits stays unchecked
+  and `unread` still while Telegram rows pass. The playground, `api` and what was said before the log was opened give
+  none.
 - **Upgrade:** an existing database gets the tables and sources once.
 
 ## Assumptions
 
-- The app shows only what is said in the app. Telegram and web chat messages aren't in the Quick Chat, and it starts
-  empty.
-- Nothing proactive goes to the app in milestone 1, unless the setup names an app source for it.
-- A worker's permission request from a job asked in the app is asked where today's routing says, and in the app. Once
-  the app has push, it stays in the app like the rest.
+- The app shows what is said on Telegram and in the web chat too, from the first sign-in on. It starts empty.
+- Nothing proactive is sent to the app in milestone 1, unless the setup names an app source for it. The app only shows
+  what was sent elsewhere.
+- Old messages that the server deletes are deleted on the phone too.
+- Every question of a job asked in the app that expires is asked where today's routing says, and in the app. Once the
+  app has push, it stays in the app like the rest.
 - No video: the app sends one as a `document`.
 - System lines are in English, as on Telegram today.
 
@@ -1196,6 +1358,9 @@ audio are generated.
 - A kill after a job wrote its note and before its brain turn ended: the note is told, the turn runs again, and the
   job may say much the same once more.
 - "Send it to my Telegram" works for the answer to that message, not for a job's later answer.
+- A message on Telegram shows up in the app when the assistant begins with it, not when it is sent. Edits and deletions
+  there aren't followed.
+- A question asked in both places and answered in the app stays on Telegram without a mark.
 - A database restored from a backup that is newer than the phone's cursor isn't noticed: a row the phone already has
   can come again under its id with other content, and the app may keep its own copy when that has the higher `rev`. An
   epoch in `GET /app` and in the answer to a send would fix it later.
@@ -1206,18 +1371,18 @@ One pull request per line. Each keeps main working on its own.
 
 | # | What | Needs | Take care |
 |---|---|---|---|
-| 1 | The log: tables, ids, events, cursors, client ids, the `FULL` connection | | `rev` on rows and chats; `0-0`, and "oldest" per operator, as in [Events and cursors](#events-and-cursors) |
-| 2 | The `app` area and `GET /app` | | No sources yet. `features` starts empty: 6a, 6b, 8 and 9 each add their names. `problems`. A removed operator answers 404: look in the setup, not only at the account's links |
-| 3 | Snapshot, history, read state | 1, 2 | `removed_up_to` |
+| 1 | The log: tables, ids, events, cursors, client ids, the `FULL` connection | | The columns for 11 from the start: `via`, `opened_at`, `follow_from`, `followed`. `rev` on rows and chats; `0-0`, and "oldest" per operator, as in [Events and cursors](#events-and-cursors) |
+| 2 | The `app` area and `GET /app` | | No sources yet. `features` starts empty: 6a, 6b, 8, 9 and 11 each add their names. `problems`. A removed operator answers 404: look in the setup, not only at the account's links |
+| 3 | Snapshot, history, read state | 1, 2 | `removed_up_to`. The first snapshot sets `opened_at`. `unread` leaves out rows with `via`, and `taken_up_to` stops before a `queued` row |
 | 4 | The event stream | 1, 2 | `sse.Guard` does the check of a credential. The guard also looks for the operator in the setup |
 | 5 | Files: upload, download, retention | 1, 2 | The check route, metadata that never refuses, the 60 seconds (`httpmw.ReadProgress`), the orientation reader. The marker file, `code` in the outer 413, reserving `Content-Length`, several rows per file. Uploads answer 503 without `ios_client`, which comes in 6a: the tests add it to their setup |
-| 6a | Text, answers and restarts, with the sources, their gateway and the guard | 1, 2 | States only move forward; `taken` comes from `front.turn`; `live` must let a turn cut by a stop be told from a failed one; the whole answer in one transaction, whose write reports an error; `Ensure` at the start, and what [gateways.md](gateways.md) says about it. Answers over 16,000 code points are cut into messages. Until 7 no note has a home, and until 9 a spoken answer is stored as text |
+| 6a | Text, answers and restarts, with the sources, their gateway and the guard | 1, 2 | States only move forward; `taken` comes from `front.turn`; `live` must let a turn cut by a stop be told from a failed one; the whole answer in one transaction, whose write reports an error, with `n` on the deliveries of every channel; `Ensure` at the start, and what [gateways.md](gateways.md) says about it. Answers over 16,000 code points are cut into messages. Until 7 no note has a home, and until 9 a spoken answer is stored as text |
 | 6b | Files and groups in sends and answers | 5, 6a | The bound of an assistant's `photo`. Late rows of a group. Until then a send with `file` or `group` is a 422; until 9 one with a `voice` file is a 422 `validation_failed` |
-| 7 | Homes of jobs | 6a | A new job inherits the home; the task gap; 24 hours for its notes; permission requests: none given again once expired or ended, and the app's copy has its own item and `n` |
-| F | A time limit for the Front's turns | | Not part of the app: every channel gets it |
-| 8 | Progress | 4, 6b, 7, F | One row at a time, `holds`. Stored events first; an ended id stays ended. The state `transcribing` comes only with 9 |
+| 7 | Homes of jobs | 6a | A new job inherits the home; the task gap; 24 hours for its notes. Every question (`ask`): none given again once expired or ended, two deliveries with an item and `n` each, the outside one marked `copy` |
+| 8 | Progress | 4, 6b, 7 | One row of the app at a time, `holds` (`false` while `waiting`). Stored events first; an ended id stays ended. The state `transcribing` comes only with 9 |
 | 9 | Voice messages both ways, and the rule in [voice.md](voice.md) | 6b | At most two are decoded at a time |
-| 10 | The whole path as one test, and the walk-through run for real | all | |
+| 10 | The whole path as one test, and the walk-through run for real | 1 to 9 | |
+| 11 | `other_channels`: rows from Telegram and the web chat, and the rule in [voice.md](voice.md) for Telegram's voice notes | 4, 6b, 7, 9 | Nothing on the way of a Telegram or web chat message but saving a voice note. The fields `said` and `files` of `operator.message`, `attachment` and `n` of `telegram.message`, the two new items. Late items, repeats after a restart, the playground. The text on the API tokens page. Nothing before it waits for it |
 
 # Walk-through
 
@@ -1274,6 +1439,10 @@ voice=$(api -H 'Content-Type: audio/ogg' \
   --data-binary @voice.ogg "$base/$op/files" | jq -r .id)
 json -d '{"client_id":"'$(number)'","written_at":"'$(now)'","file":"'$voice'"}' "$base/$op/messages" | jq .
 api -N --max-time 20 "$base/$op/events?cursor=$cursor" | grep '"transcript"'
+
+# Something said in the web chat shows up too (feature other_channels; the token also needs the area chat)
+json -d '{"text":"Hello from the web chat"}' "${base%/app}/chat/$op/messages" | jq .
+api -N --max-time 20 "$base/$op/events?cursor=$cursor" | grep '"via":"web"'
 
 # Read state
 api "$base/$op/snapshot" | jq '.chats[0] | {read_up_to, taken_up_to, unread}'
