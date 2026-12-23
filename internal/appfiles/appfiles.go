@@ -66,6 +66,9 @@ var (
 	ErrDamaged = errors.New("appfiles: the file is damaged")
 	// ErrMissing says that the whole file store is missing.
 	ErrMissing = errors.New("appfiles: the file store is missing")
+	// errUnmarked says that the store has no marker and can't get one: no file
+	// record may be stored, or the store would count as missing from then on.
+	errUnmarked = errors.New("appfiles: the file store can't be marked")
 	// ErrDiskFull says that the disk is nearly full.
 	ErrDiskFull = errors.New("appfiles: the disk is nearly full")
 	// ErrTooMany says that too much waits to be sent.
@@ -157,7 +160,7 @@ func (f *Files) present(ctx context.Context) error {
 		return ErrMissing
 	}
 	if err := f.mark(); err != nil {
-		return fmt.Errorf("appfiles: %w", err)
+		return fmt.Errorf("%w: %w", errUnmarked, err)
 	}
 	return nil
 }

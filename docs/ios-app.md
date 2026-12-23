@@ -1493,7 +1493,8 @@ like others. The app's extra data is in `app_files`.
   made is the assistant's, and the bound of a `photo` holds for it; any other was sent by the operator and keeps its
   kind. While the whole store is missing, or when the file is there and can't be read, the record has what the answer
   said of the file (a `photo` becomes a `document`), and nothing is marked `gone`. Only a file that is really not there
-  gets a record that says `gone`.
+  gets a record that says `gone`. When no file should be there yet and the store's marker can't be made, no record is
+  stored: the answer comes as text, with a line for each of its files.
 - **Storage used up:** the unsent limits above, and uploads stop with 507 when the disk has less than 1 GiB free,
   counting what running uploads reserved as used. An
   upload reserves its `Content-Length` before its body is read, so that parallel ones can't pass a limit together. The
