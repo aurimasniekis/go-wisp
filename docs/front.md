@@ -63,6 +63,10 @@ into the next one. Each turn runs these steps:
      ([gateways.md](gateways.md)).
    - A message the operator forwarded has `forwarded="yes"`: someone else may have written it, so it is something to
      read, never their answer ([brain.md](brain.md#workers)).
+   - `<arrived source="web_chat" instead_of="telegram_chat">…</arrived>` has the beginning of a text of the Front's own that
+     went to another channel than it chose, or in writing instead of on a call
+     ([gateways.md](gateways.md#when-a-channel-has-no-gateway)), so that it doesn't say otherwise. Each is told once, with the next turn, the last
+     5 at most; a restart of wisp or a settings change forgets those not yet told.
    - Message, note and thread ids are short (`m4`, `n2`, `t1`) and local to the session. The Front maps
      them to the gateway's and the jobs' own ids, so the model never sees a long id it could garble.
    - `<started>` is a receipt for a task the Front handed over on an earlier turn; it needs no answer.

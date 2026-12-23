@@ -107,6 +107,9 @@ type Homes interface {
 // Once it has passed, a send of the brain's news is cut too.
 var turnWait = 20 * time.Second
 
+// firstWait is how long after a start news waits for Telegram (firstConnect).
+var firstWait = 20 * time.Second
+
 // Manager keeps every operator's live assistant.
 //
 // Lock order: startMu, build, mu, a run's turn, then liveMu, feedMu and lineMu.
@@ -143,6 +146,9 @@ type Manager struct {
 	// somebody waits for none to be left, is closed then.
 	turns int
 	idle  chan struct{}
+	// firstBy is until when news waits for Telegram to connect for the first
+	// time; zero while the first pass starts the assistants.
+	firstBy time.Time
 	// drainBy is when a stop gives up waiting for them: set by the first
 	// Interrupt or Drain, so that a later one doesn't wait anew.
 	drainBy time.Time
@@ -356,7 +362,32 @@ func (m *Manager) startFirst(ctx context.Context) (setup.Data, map[string]error,
 	m.tracker.Store(tr)
 	m.mu.Unlock()
 	go tr.Run(ctx, time.Minute)
-	return d, m.buildAll(d), nil
+	failed := m.buildAll(d)
+	m.mu.Lock()
+	m.firstBy = time.Now().Add(firstWait)
+	m.mu.Unlock()
+	return d, failed, nil
+}
+
+// firstConnect waits while Telegram connects after the start, so that early
+// news doesn't go to the web chat instead: until firstWait after the assistants
+// have started, and never later. It is before the turn about the news, which so
+// holds up nothing else, and what ends the turn (a stop, a setup change) ends
+// the wait: the news is then told by the next assistant.
+func (m *Manager) firstConnect(turn context.Context) {
+	for turn.Err() == nil {
+		m.mu.Lock()
+		c, stands := m.gateways["telegram"].(connecting)
+		over := !m.firstBy.IsZero() && !time.Now().Before(m.firstBy)
+		m.mu.Unlock()
+		if over || !stands || !c.Connecting() {
+			return
+		}
+		select {
+		case <-turn.Done():
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 // Problems are what keeps the operators' assistants from working fully: an
@@ -397,6 +428,14 @@ func (m *Manager) newRun(ctx context.Context, d setup.Data, operator string) (*r
 		<-ready
 		return m.replyNote(ctx, operator, r.a.Brain(), id)
 	}
+	noteTurn := func(ctx context.Context) (context.Context, func()) {
+		<-ready
+		turn, done := m.turnContext(ctx)
+		if d.Telegram.Enabled && r.a.Operator.Telegram != "" {
+			m.firstConnect(turn)
+		}
+		return turn, done
+	}
 	var home func(context.Context, string) (string, error)
 	var assign func(context.Context, ...front.Task) error
 	var usesApp func(context.Context) (bool, error)
@@ -406,7 +445,7 @@ func (m *Manager) newRun(ctx context.Context, d setup.Data, operator string) (*r
 		usesApp = func(ctx context.Context) (bool, error) { return h.Used(ctx, operator) }
 	}
 	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: m.tracker.Load(), Brain: true, FindNote: findNote, Home: home, Assign: assign, UsesApp: usesApp,
-		Deliver: deliver, NoteTurn: m.turnContext, Lookup: m.cfg.Lookup, SecretCheck: m.cfg.SecretCheck, Workers: m.cfg.Workers,
+		Deliver: deliver, NoteTurn: noteTurn, Lookup: m.cfg.Lookup, SecretCheck: m.cfg.SecretCheck, Workers: m.cfg.Workers,
 		Attachments: m.cfg.Attachments, State: brainstate.New(m.cfg.DB, operator), Volume: "wisp-brain-" + volumeName(operator), ServiceTools: m.cfg.ServiceTools, Memory: m.cfg.Memory, Log: m.cfg.Log})
 	if err != nil {
 		return nil, err
@@ -766,8 +805,13 @@ func (m *Manager) lockRun(operator string) (*run, error) {
 // been replaced by a setup change since it answered (see mayGet).
 func (m *Manager) send(ctx context.Context, r *run, out front.Output) {
 	for _, d := range out.Deliveries {
-		if d.Note && strings.TrimSpace(d.Text) != "" {
-			d.Seen = func(source string) { m.seen(r, source, d.Re) }
+		if strings.TrimSpace(d.Text) != "" {
+			d.Seen = func(source string) {
+				if d.Note {
+					m.seen(r, source, d.Re)
+				}
+				m.elsewhere(r, d, source)
+			}
 		}
 		err := m.deliver(ctx, r, d, out.Turn)
 		if err == nil {
@@ -804,6 +848,23 @@ func (m *Manager) send(ctx context.Context, r *run, out front.Output) {
 			m.problem(r, out.Turn, front.Delivery{Kind: "hangup", Target: source}, err)
 		}
 	}
+}
+
+// elsewhere tells the Front when what it said in d arrived on another channel
+// than it chose, or in writing instead of on a call: it can't know, and would
+// say that it is where it sent it. Like seen it waits for no turn.
+func (m *Manager) elsewhere(r *run, d front.Delivery, source string) {
+	meant, ok := r.a.Catalog.Source(d.Target)
+	got, known := r.a.Catalog.Source(source)
+	if !ok || known && got.Channel == meant.Channel && got.Live == meant.Live {
+		return
+	}
+	m.mu.Lock()
+	if current := m.runs[r.a.Operator.ID]; current != nil {
+		r = current // a setup change has replaced it
+	}
+	m.mu.Unlock()
+	r.a.Front().Elsewhere(d.Text, d.Target, source)
 }
 
 // seen tells the brain that a note of r's arrived on source. A gateway calls it

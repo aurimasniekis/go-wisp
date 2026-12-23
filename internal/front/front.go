@@ -295,6 +295,10 @@ type Front struct {
 	// pendingLive and receipts go out with the next turn.
 	pendingLive []liveLine
 	receipts    []receipt
+	// diverted go out with the next turn too. They have a lock of their own:
+	// a delivery tells of them while a turn may hold mu.
+	divertedMu sync.Mutex
+	diverted   []divertedLine
 
 	// Short ids, per session (a restart keeps them).
 	nMsg, nNote, nThread int
@@ -518,6 +522,7 @@ func (f *Front) turn(ctx, mctx context.Context, in Input) (Output, error) {
 	}
 	env.live, env.started = f.pendingLive, f.receipts
 	f.pendingLive, f.receipts = nil, nil
+	env.diverted = f.takeDiverted()
 	text := f.memory(ctx) + recap + env.render()
 	var causes []string
 	for _, id := range t.order {

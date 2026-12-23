@@ -231,3 +231,52 @@ func TestResumeWaitsForConnecting(t *testing.T) {
 		return len(g.got) == 1 && strings.Contains(g.got[0].Text, "Here.")
 	})
 }
+
+// remembering is telling that keeps what the Front was given.
+type remembering struct {
+	telling
+	mu   sync.Mutex
+	envs []string
+}
+
+func (s *remembering) Turn(ctx context.Context, env string) (front.Answer, error) {
+	s.mu.Lock()
+	s.envs = append(s.envs, env)
+	s.mu.Unlock()
+	return s.telling.Turn(ctx, env)
+}
+
+// TestFrontHearsWhereItArrived: the Front's next turn says that its message for
+// Telegram went to the web chat.
+func TestFrontHearsWhereItArrived(t *testing.T) {
+	db := startDB(t, "me")
+	sess := &remembering{telling: telling{"send", "telegram_chat", "There are 12 boxes."}}
+	m, web, _ := telegramOff(t, db, noting{t, "There are 12."}, sess)
+	if err := m.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(id string) {
+		t.Helper()
+		if _, err := m.Message(t.Context(), "me", front.Msg{ID: id, Source: "web_chat", Text: "message " + id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask("w-1")
+	waitFor(t, "the result in the web chat", func() bool { return len(redirects(web)) == 1 })
+	// The redirect tells the Front after it has shown the message.
+	waitFor(t, "the line", func() bool {
+		ask(trace.NewID(time.Now()))
+		sess.mu.Lock()
+		defer sess.mu.Unlock()
+		return strings.Contains(strings.Join(sess.envs, ""), "<arrived ")
+	})
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	all := strings.Join(sess.envs, "")
+	if want := `<arrived source="web_chat" instead_of="telegram_chat">There are 12 boxes.</arrived>`; !strings.Contains(all, want) {
+		t.Errorf("the Front got %q", sess.envs)
+	}
+	if strings.Contains(all, `instead_of="web_chat"`) {
+		t.Errorf("told of a reply that arrived where it was sent: %q", sess.envs)
+	}
+}

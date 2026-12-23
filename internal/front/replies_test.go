@@ -169,3 +169,19 @@ func TestForwarded(t *testing.T) {
 		}
 	}
 }
+
+// TestElsewhere: the session hears once, with its next turn, that a text of its
+// own arrived on another source.
+func TestElsewhere(t *testing.T) {
+	f, s, _ := newFront(t, front.Declared, `<reply to="web_chat" re="m1">Hi.</reply>`, `<reply to="web_chat" re="m2">Hi.</reply>`)
+	f.Elsewhere("It is <done>.", "telegram_chat", "web_chat")
+	for i, id := range []string{"w1", "w2"} {
+		if _, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg(id, "web_chat", "hello")}}); err != nil {
+			t.Fatal(err)
+		}
+		line := `<arrived source="web_chat" instead_of="telegram_chat">It is &lt;done&gt;.</arrived>`
+		if got := strings.Contains(s.last(), line); got != (i == 0) {
+			t.Errorf("turn %d: %s", i+1, s.last())
+		}
+	}
+}

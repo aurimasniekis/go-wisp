@@ -37,6 +37,8 @@ setup, the Front, the brain and the hub, with deliveries routed to the gateways 
 The result of a reminder or a job must not be lost because its channel is away. A delivery for a channel that
 can't reach the operator goes to the **web chat at once**: it is not held for the channel to come back, and it is
 not sent there again when the channel does, at the price of being read in the web chat although Telegram was meant.
+The one exception is a start (below). The Front is told with its next turn where its message arrived
+([front.md](front.md#the-turn-loop)).
 
 - **When:** Telegram is off, not set up, not logged in (or still connecting), or the operator's account has not
   been found; and always for the desktop channel, which has no gateway yet. A send that fails for another reason
@@ -53,6 +55,10 @@ not sent there again when the channel does, at the price of being read in the we
 - **Restarts:** it is kept as a `gateway.redirect` item and put back into the web chat when wisp starts, unlike
   the chat's other lines. Only those of the last 7 days come back, at most 500 per operator; older ones stay in the
   conversation history. It goes when its conversation is deleted (`keep`).
+- **Early news:** while Telegram is connecting after a start, what the brain has to tell an operator with a Telegram
+  account waits before the Front's turn about it, until Telegram is there or 20 seconds have passed since the
+  assistants started. The operator can be answered meanwhile. A setup change or a stop ends the
+  wait at once, and the news is then told by the next assistant, so nothing is lost or told twice.
 - **What a restart cut** still waits for a channel that is connecting: a message with no answer for its own, the
   brain's news for any (not for Telegram when it is off or the operator has no account). All that is given again
   waits up to 2 minutes together.
