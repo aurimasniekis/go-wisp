@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/assistant"
+	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/live"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 )
@@ -27,6 +28,35 @@ func TestConfiguredWhileDown(t *testing.T) {
 	if len(m.Operators()) != 0 {
 		t.Errorf("running %+v", m.Operators())
 	}
+}
+
+// While the second operator's first start hangs, nobody waits for it to know the
+// operators, though the first one's assistant is there.
+func TestConfiguredDuringASlowSecondStart(t *testing.T) {
+	hanging := make(chan struct{})
+	m := live.New(live.Config{DB: startDB(t, "kim", "me"),
+		Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {
+			if o.Operator == "me" {
+				close(hanging)
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			o.Brain = false
+			o.FrontStart = func(context.Context, string, string) (front.Session, error) { return &script{}, nil }
+			return assistant.Start(ctx, d, o)
+		}})
+	started := make(chan struct{})
+	go func() { defer close(started); _ = m.Start(context.Background()) }()
+	<-hanging
+	within(t, "Configured", func() {
+		if ops := m.Configured(); len(ops) != 2 {
+			t.Errorf("configured %+v", ops)
+		}
+	})
+	if err := m.Close(); err != nil {
+		t.Error(err)
+	}
+	<-started
 }
 
 // A setup change during a slow first start starts anew, and nobody waits for

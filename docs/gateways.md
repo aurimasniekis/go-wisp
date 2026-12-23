@@ -41,6 +41,8 @@ setup, the Front, the brain and the hub, with deliveries routed to the gateways 
 The result of a reminder or a job must not be lost because its channel is away. A delivery for a channel that
 can't reach the operator goes to the **web chat at once**: it is not held for the channel to come back, and it is
 not sent there again when the channel does, at the price of being read in the web chat although Telegram was meant.
+The one exception is a start (below). The Front is told with its next turn where its message arrived
+([front.md](front.md#the-turn-loop)).
 
 - **When:** Telegram is off, not set up, not logged in (or still connecting), or the operator's account has not
   been found; and always for the desktop channel, which has no gateway yet. A send that fails for another reason
@@ -57,6 +59,11 @@ not sent there again when the channel does, at the price of being read in the we
 - **Restarts:** it is kept as a `gateway.redirect` item and put back into the web chat when wisp starts, unlike
   the chat's other lines. Only those of the last 7 days come back, at most 500 per operator; older ones stay in the
   conversation history. It goes when its conversation is deleted (`keep`).
+- **Early news:** while Telegram is connecting after a start, what the brain has to tell an operator with a Telegram
+  account waits before the Front's turn about it, until Telegram is there or 20 seconds have passed since the
+  operator's brain first started, also when that is later than the assistant, as Docker wasn't there. The operator can be
+  answered meanwhile. A setup change or a stop ends the
+  wait at once, and the news is then told by the next assistant, so nothing is lost or told twice.
 - **What a restart cut** still waits for a channel that is connecting: a message with no answer for its own, the
   brain's news for any (not for Telegram when it is off or the operator has no account). All that is given again
   waits up to 2 minutes together.
@@ -100,6 +107,9 @@ reloads. An old `/chat` link opens it.
 - A turn that fails is answered like any other, with the persona's line saying why
   ([front.md](front.md#the-turn-loop)). A system line, "That did not reach the assistant.", comes only when there is
   no such answer; neither carries the error's text, which goes to the log.
+- **Who writes:** what an account that is not linked to the operator writes here (an admin sees every chat) reaches the
+  assistant like any message, but allows nothing a worker asks for ([console.md](console.md)). The API
+  channel goes by the token's account.
 - Area `chat`: operators read and write the chats of the operators they see; the first message starts the live
   assistants if Telegram hasn't.
 
@@ -242,6 +252,8 @@ An operator whose assistant failed to start is an operator all the same: their m
 - **Voice notes** in are transcribed and passed on as `telegram_voice` messages; out they are spoken and sent
   as voice notes ([voice.md](voice.md#voice-notes)). One that can't be heard is answered in the chat, with a
   `telegram.problem` item; one that can't be spoken goes to `telegram_chat` instead.
+- **Forwarded messages** are passed on as such: they reach the assistant, but answer no question and allow nothing
+  ([brain.md](brain.md#workers)).
 - **Replies.** A message the operator sends with Telegram's reply carries what it replies to
   ([brain.md](brain.md#workers)): a reply to a question answers that question and no other. The gateway remembers
   which of the last 1000 messages it sent carried a note of the brain (each part of a long one, a voice note, the
@@ -249,9 +261,9 @@ An operator whose assistant failed to start is an operator all the same: their m
   reply still finds its question after a restart of wisp; if those items can't be read within 2 s, the reply answers no
   question. When wisp stops, or a settings change replaces the gateway,
   before Telegram has confirmed a message, there is no item: a reply to it answers no question, and the operator
-  answers in a message of its own. A question that the iOS app has too is then answered there
-  ([ios-app.md](ios-app.md#answers-stay-in-the-app)): the gateway tells the brain that a copy is shown only once it is
-  confirmed, or played in a call.
+  answers in a message of its own. For an operator who uses the iOS app that doesn't count either, and the question runs
+  out ([ios-app.md](ios-app.md#answers-stay-in-the-app)): the gateway tells the brain that a question is shown only once
+  it is confirmed, or played in a call.
 - **Video calls** are taken as voice calls; `telegram_video_call` deliveries go to the call like
   `telegram_call`'s.
 

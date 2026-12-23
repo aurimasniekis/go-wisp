@@ -61,6 +61,12 @@ into the next one. Each turn runs these steps:
      note could not be looked up within 5 seconds. A reply in the iOS app to a row that carried no note adds that
      row's beginning as `reply_text`. Which message carried which note is the gateway's to know
      ([gateways.md](gateways.md)).
+   - A message the operator forwarded has `forwarded="yes"`: someone else may have written it, so it is something to
+     read, never their answer ([brain.md](brain.md#workers)).
+   - `<arrived source="web_chat" instead_of="telegram_chat">…</arrived>` has the beginning of a text of the Front's own that
+     went to another channel than it chose, or in writing instead of on a call
+     ([gateways.md](gateways.md#when-a-channel-has-no-gateway)), so that it doesn't say otherwise. Each is told once, with the next turn, the last
+     5 at most; a restart of wisp or a settings change forgets those not yet told.
    - Message, note and thread ids are short (`m4`, `n2`, `t1`) and local to the session. The Front maps
      them to the gateway's and the jobs' own ids, so the model never sees a long id it could garble.
    - `<started>` is a receipt for a task the Front handed over on an earlier turn; it needs no answer.
@@ -101,10 +107,10 @@ into the next one. Each turn runs these steps:
      - So a process that hangs without a word gives the line after about 3 minutes (two turns of 90 seconds; about
        6 minutes if it hangs while the model thinks), for the messages of that turn; the ones that waited behind it
        take as long again if the next process hangs too.
-     - claude retries an overloaded or unreachable service before it reports it: about 3 minutes when the service
-       fails at once, over 5 when it is slow to fail or names a wait. The 6 minutes leave room for that. The turn is
-       then sent once more, in the time that is left, so the line comes after about 6 minutes, or after 10 when
-       the service is slow to fail.
+     - claude retries an overloaded or unreachable service before it reports it. In the Front it does so 5 times, not
+       its usual 10 (`CLAUDE_CODE_MAX_RETRIES`; a constant, and only the Front's: nobody waits on the line for the brain).
+       The turn is not sent again after that, so when the service fails at once the line comes after about 20 seconds.
+       It takes longer when the service is slow to fail or names a wait, within the limits above.
      - The line says that Claude didn't answer in time, unless claude said why, such as a retry it was on.
 3. **Parse.** The answer must be blocks and nothing else:
 
@@ -152,13 +158,15 @@ into the next one. Each turn runs these steps:
    | --- | --- | --- |
    | `usage_limit` | A rejected rate limit that names the limit or when it resets. | "I didn't do that: Claude's usage limit is reached and resets at 14:30. Please ask me again after that." Without a reset time: "… is reached. Please ask me again later." |
    | `sign_in` | The credential can't be read, or Claude has none or refuses it. | "I didn't do that: the Claude sign-in is missing or has expired. It has to be set up again before I can help." |
+   | `no_credit` | The API key's account has no credit left. | "I didn't do that: the Claude account has no credit left. It has to be topped up before I can help." |
    | `service` | Claude's service is overloaded, fails, turns requests away for a moment or can't be reached. | "I didn't do that: Claude's service is overloaded or can't be reached. Please ask me again in a few minutes." |
    | `no_answer` | A turn or start was cut (see Limits) and claude had not said why. | "I didn't do that: Claude didn't answer in time. Please ask me again in a few minutes." |
    | `not_installed` | Claude Code is not there, or can't run. | "I didn't do that: Claude Code is not installed or can't run on the server. It has to be set up before I can help." |
    | `other` | Anything else. | "I didn't do that: something went wrong. Please ask me again." |
 
    The reset time is in the operator's time zone, with the day when it is not today. A turn that fails is first
-   tried once more on a fresh session, except at a usage limit, which would only be met again. The message
+   tried once more on a fresh session, except at a usage limit, without credit or when the service is overloaded or
+   unreachable: that would only be met again. The message
    counts as answered: it is not given again after a restart. The cause (`cause`, `resets_at`) is in the
    `front.problem` and `front.fallback` items.
 
@@ -181,8 +189,8 @@ into the next one. Each turn runs these steps:
    - **The iOS app:** what answers a message of the app stays in the app, but for a call, and a send to Telegram
      beside a reply when the operator's words name Telegram. Nothing else goes there: a send for another
      channel's message goes to that message's text companion, and news to `quiet_to`, unless the setup itself names
-     the app for it. What a job says that was asked in the app goes there too, and its question is asked in both
-     places: two deliveries, the one outside the app marked `copy` ([ios-app.md](ios-app.md#answers-stay-in-the-app)).
+     the app for it. What a job says that was asked in the app goes there too. Its question is asked nowhere
+     else, not in a call either ([ios-app.md](ios-app.md#answers-stay-in-the-app)).
 
    Each change is recorded as an item.
 7. **Output.** The Front returns:
@@ -371,7 +379,7 @@ The Front hands each item to a sink as it happens and does not wait on it. The S
 | `front.output` | The raw answer: latency (first text, first words, total), tokens, cost. |
 | `front.rejected` | A malformed answer sent back, with the problems. |
 | `runtime.guard` | A target the Front changed, with the rule and the before and after. |
-| `front.block` | Each block as delivered or handed over. A delivery has its number in the turn, `n`, and `spoken` when its target is heard; what answers a note of a job with a home in the iOS app has that `job`, and of a question asked in both places the app's has `asked` and the other `copy` (that of a note that goes to both has `copy` too); the blocks of one answer and its `runtime.guard` items are written in one transaction. |
+| `front.block` | Each block as delivered or handed over. A delivery has its number in the turn, `n`, and `spoken` when its target is heard; what answers a note of a job with a home in the iOS app has that `job`; versions up to 0.2.0 asked a question in two places, and marked the app's `asked` and the other `copy`; the blocks of one answer and its `runtime.guard` items are written in one transaction. |
 | `front.check` | A live check's findings on a block: the check, its mode, the block and the problems. |
 | `front.problem` | Something left unhandled after the retries. |
 | `front.advice` | The advisor's advice for a turn still unanswered after the retries, or why there is none, with its cost. |

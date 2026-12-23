@@ -568,3 +568,70 @@ func TestChatOff(t *testing.T) {
 		t.Fatalf("send without a chat: %d", code)
 	}
 }
+
+// TestChatByOther: what an account not linked to the operator writes in their
+// chat is marked as somebody else's, an admin's too.
+func TestChatByOther(t *testing.T) {
+	var lm *live.Manager
+	items := &trace.Mem{}
+	c := newServerWith(t, func(d *api.Deps) {
+		lm = live.New(live.Config{DB: d.DB, Items: items, Start: func(ctx context.Context, sd setup.Data, o assistant.Options) (*assistant.Assistant, error) {
+			o.FrontStart = func(context.Context, string, string) (front.Session, error) { return echo{}, nil }
+			o.State, o.Volume = nil, ""
+			return assistant.Start(ctx, sd, o)
+		}})
+		d.Live = lm
+		d.Chats = map[string]*webchat.Gateway{webchat.Source: webchat.New("web"), webchat.APISource: webchat.New("api")}
+		for _, g := range d.Chats {
+			lm.AddGateway(g)
+		}
+	})
+	t.Cleanup(func() { _ = lm.Close() })
+	for _, tc := range []struct {
+		name, role string
+		linked     []string
+		byOther    bool
+	}{
+		{"an admin", "admin", nil, true},
+		{"another operator's admin", "admin", []string{"other"}, true},
+		{"the operator's admin", "admin", []string{"me"}, false},
+		{"the operator", "operator", []string{"me"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			acc, err := c.sign.Accounts.Create(ctx, "olive", "Olive", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = c.sign.Accounts.Delete(context.WithoutCancel(ctx), acc.ID) }()
+			if err := c.sign.Accounts.SetAccess(ctx, acc.ID, tc.role, tc.linked); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.sign.Grants(ctx); err != nil {
+				t.Fatal(err)
+			}
+			o := *c
+			if o.token, err = c.sign.IssueToken(ctx, acc.ID, "olive", nil, 0); err != nil {
+				t.Fatal(err)
+			}
+			code, _, out := o.do(http.MethodPost, "/chat/me/messages", map[string]any{"text": tc.name, "wait": true})
+			if code != http.StatusOK {
+				t.Fatalf("send: %d %v", code, out)
+			}
+			found := false
+			for _, it := range items.Items() {
+				raw, _ := json.Marshal(it.Data)
+				if it.Type != "operator.message" || !strings.Contains(string(raw), `"text":"`+tc.name+`"`) {
+					continue
+				}
+				found = true
+				if got := strings.Contains(string(raw), `"by_other":true`); got != tc.byOther {
+					t.Errorf("by_other = %v: %s", got, raw)
+				}
+			}
+			if !found {
+				t.Error("no message")
+			}
+		})
+	}
+}

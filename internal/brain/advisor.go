@@ -109,11 +109,21 @@ func (t *tools) stuck(ctx context.Context, in stuckIn) (any, error) {
 	// What this turn said so far would tell the operator it failed: it is
 	// withdrawn; tell them again once you know.
 	var withdrawn []string
+	var keep []front.Note
 	for _, n := range t.ss.outbox {
+		if n.Kind == front.NoteAsk || n.Reminds != "" {
+			keep = append(keep, n) // its question is open, and has to reach them
+			continue
+		}
 		withdrawn = append(withdrawn, n.ID)
 	}
-	t.ss.outbox = nil
+	t.ss.outbox = keep
 	t.ss.notes -= len(withdrawn)
+	if len(withdrawn) > 0 {
+		// They told the operator nothing: what was owed before them is again.
+		t.ss.owed, t.ss.turnOwes = t.ss.owed || t.ss.unsaid.owed, t.ss.turnOwes || t.ss.unsaid.turnOwes
+		t.ss.informed = t.ss.unsaid.informed
+	}
 	t.s.mu.Unlock()
 
 	advice, cost, err := t.s.advise(ctx, t.ss, in)
@@ -126,6 +136,9 @@ func (t *tools) stuck(ctx context.Context, in stuckIn) (any, error) {
 		t.s.mu.Lock()
 		t.s.emit(t.ss, "brain.advice", data)
 		t.s.mu.Unlock()
+		if len(withdrawn) > 0 {
+			return nil, fmt.Errorf("no advice (%w): decide yourself. %s", err, withdrawnNote(len(withdrawn)))
+		}
 		return nil, fmt.Errorf("no advice (%w): decide yourself", err)
 	}
 	data["advice"] = advice
@@ -134,9 +147,13 @@ func (t *tools) stuck(ctx context.Context, in stuckIn) (any, error) {
 	t.s.mu.Unlock()
 	msg := "Advice:\n" + advice
 	if len(withdrawn) > 0 {
-		msg += fmt.Sprintf("\n\nThe %d note(s) of this turn not sent yet were withdrawn: tell the operator again once you know what is true.", len(withdrawn))
+		msg += "\n\n" + withdrawnNote(len(withdrawn))
 	}
 	return msg, nil
+}
+
+func withdrawnNote(n int) string {
+	return fmt.Sprintf("The %d note(s) of this turn not sent yet were withdrawn: tell the operator again once you know what is true.", n)
 }
 
 // advise runs the advisor once for a stuck session and returns its answer
@@ -244,12 +261,21 @@ const MaxRescue = 1
 // needsRescue marks a session whose turn failed (or ended) leaving the
 // operator without an answer: once, it is woken again with the advisor's
 // advice; after that the operator is told it stopped. A session the
-// operator is not waiting on needs nothing. s.mu is held.
+// operator is not waiting on needs nothing. One that told them something
+// before may leave later words (a "thanks") without an answer: its rescue
+// says so, and is the turn that decides. A failure that another turn, and the
+// advisor, would only meet again is told at once. s.mu is held.
 func (s *Supervisor) needsRescue(ss *session, why string, err error) {
 	if !ss.turnOwes {
 		return
 	}
-	if ss.rescued < MaxRescue {
+	thanks := err == nil && ss.informed
+	if thanks && ss.rescuing {
+		ss.owed = slices.ContainsFunc(ss.queue, func(w Wake) bool { return w.Origin == OriginFront })
+		return
+	}
+	cause, _ := claudefail.Of(err)
+	if !cause.Lasting() && (ss.rescued < MaxRescue || thanks) {
 		ss.rescue, ss.rescueID = why, trace.NewID(s.now())
 		ss.rescued++
 		return
@@ -272,6 +298,7 @@ func (s *Supervisor) needsRescue(ss *session, why string, err error) {
 	n := front.Note{ID: trace.NewID(now), Thread: ss.thread, Kind: front.NoteTell, Urgency: UrgencyNormal, At: now,
 		Text: fmt.Sprintf("This job stopped without a result: its last turn %s. The job was: %s. %s", said, clip(ss.purpose, 300), done)}
 	ss.notes++
+	ss.informed = false
 	s.emit(ss, "brain.note", n)
 	ss.outbox = append(ss.outbox, n)
 }
@@ -279,8 +306,12 @@ func (s *Supervisor) needsRescue(ss *session, why string, err error) {
 const rescueAsk = "Do the job now, or tell the operator what happened with note; then finish."
 
 // rescueText is what a rescue wake says before any advice.
-func rescueText(why string) string {
-	return fmt.Sprintf("Your last turn %s. The operator asked for this and has heard nothing back.", why)
+func (ss *session) rescueText(why string) string {
+	text := fmt.Sprintf("Your last turn %s. The operator asked for this and has heard nothing back.", why)
+	if ss.informed {
+		text += " If all they wrote since your last note needs no answer (thanks, say), end your turn without a note."
+	}
+	return text
 }
 
 // givenAgain says the rescue turn has the words of the turn that failed. s.mu
@@ -298,7 +329,9 @@ func (s *Supervisor) rescueWake(ss *session, why string) {
 	problem := "the session's last turn " + why + "; the operator asked for this and has heard nothing"
 	advice, cost, err := s.advise(s.ctx, ss, stuckIn{Problem: problem})
 	data := map[string]any{"problem": problem, "cost_usd": cost, "rescue": true}
-	text := rescueText(why)
+	s.mu.Lock()
+	text := ss.rescueText(why)
+	s.mu.Unlock()
 	if err != nil {
 		data["error"] = err.Error()
 	} else {

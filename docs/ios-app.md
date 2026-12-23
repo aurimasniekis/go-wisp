@@ -20,8 +20,8 @@ It has three parts:
 - The app catches up with a snapshot, one event stream that resumes from a cursor, and history that pages backwards.
 - A send is stored before it is answered, carries the app's client id for good, and is answered by the assistant once,
   restarts included.
-- What the operator asks in the app is answered in the app, a brain job's later answer included. A job's question that
-  expires is asked outside the app too, on Telegram as a rule, until the app has push.
+- What the operator asks in the app is answered in the app, a brain job's later answer included. A job's question is
+  asked there too, and only there.
 - The app also shows what is said on Telegram and in the web chat. It only shows it: nothing is sent to the app instead
   of there, and what is said in the app isn't shown there.
 - On request it also gets the inner traffic: what the Front and the brain say to each other, sessions, tool calls, workers
@@ -917,10 +917,9 @@ in the app, and so do the later answers of the job it is about. A job's question
 doesn't count for it.
 
 **Nothing is shown twice.** An answer is one row, whichever way it took. What the operator asks in the app to have
-sent to Telegram is a row with `via` beside the reply in the app. While the app can't notify, a job's question goes to
-Telegram too ([why](#answers-stay-in-the-app)); the app then has only its own copy, without `via`. The first answer
-counts, wherever it is given, and nothing marks the other copy as closed. An answer given there later is a new message
-about the job. When a question was answered on Telegram, that answer shows up in the app below it.
+sent to Telegram is a row with `via` beside the reply in the app. A question of a job that was asked in the app is
+there only ([why](#answers-stay-in-the-app)), without `via`. When it was answered with a reply on Telegram, to the note
+that says that it is still open, that answer shows up in the app below it.
 
 **A reply answers only what it replies to,** in the app as on Telegram. A message with `reply_to` answers a job's
 question only when it names that question's row and the question is still open. A reply to anything else, be it an older
@@ -1524,20 +1523,19 @@ answers. A guard then sets the target, after all other guards and for leftover f
 | A message from another channel | As today, but a `send` to the app goes to the text companion of the message's source |
 
 Exceptions for what has a home:
-- **Calls** aren't moved: the operator may have asked to be called. When a call can't be made, its text is stored in the
-  app, not sent to the call's companion.
+- **Calls** aren't moved, unless they ask a question (see below): the operator may have asked to be called. When a call
+  can't be made, its text is stored in the app, not sent to the call's companion.
 - **"Send it to my Telegram":** a `send` to Telegram stays there when it comes beside a `reply` and the operator's
   message has the word "Telegram". Both the model and the operator's own words must say so, and the reply is in the app
   in any case, so a wrong guess loses nothing. The word counts anywhere in the message, in "not on Telegram" too.
   **A known limit:** it works for the answer to that message, not for a
   job's later answer, which comes in the app.
-- **A question that expires** is also asked outside the app, see below.
 
-**Questions that expire.** The app can't notify yet, so a question asked only there could run out unseen. A job's
-question is therefore routed as a note without a home, **and also** stored in the app: the guard makes two deliveries of
-it, each with its own item and `n`, and the one outside the app is marked `copy`. This is for **every note of the kind
-`ask`**: the brain gives each one an `Expires`, by its urgency (`ask_wait`: 10 minutes, 30 minutes or 24 hours) or its
-`wait_minutes`. So it covers:
+**Questions that expire.** A job's question goes to its home and nowhere else, not in a call either, and so does the note
+that says that it is still open. This is for **every note of the kind `ask`**, one about a permission request included.
+The brain gives each one an `Expires`, by its urgency (`ask_wait`: 10 minutes, 30 minutes or 24 hours) or its
+`wait_minutes`. **The app can't notify yet, so a question can run out unseen while the app is closed.** Then what
+happens is what happens whenever nobody answers:
 
 | Question | When nobody answers |
 |---|---|
@@ -1548,20 +1546,20 @@ it, each with its own item and `n`, and the one outside the app is marked `copy`
 What the Front asks back by itself ("Which one do you mean?") is a reply, not a note: nothing expires, and it stays in
 the app. The job's other notes (`tell`, `hold`, `call`) have no deadline and follow the table above.
 
-- **Outside** means where a note without a home goes: Telegram as a rule, the web chat when Telegram is away, or a call
-  if the Front chose to call. The text of a call nobody answers goes to that call's text companion, as the app has its
-  own copy. If the setup names the app itself for it, there is only the one row.
-- **Answered in either place,** the question is closed for both: the brain has one open question per job, and the first
-  words written after it was shown *there*, where they are written, answer it. The other copy stays as it is, since nothing edits a message on Telegram.
-  An answer given there afterwards reaches the job as further words of the operator. It can't answer the closed question
-  again; for a permission request the brain's own rules for a later "no" hold ([brain.md](brain.md)). It can answer
-  the job's next question, if it is written after that one was shown *there*, in the same place.
+- **Jobs asked elsewhere** ask where a note without a home goes: Telegram as a rule, the web chat when Telegram is away,
+  or a call if the Front chose to call.
+- **Asked in two places before an update.** Versions up to 0.2.0 asked a question of the app's jobs outside the app as
+  well. One that was open at the update can still be answered in either place, and is then closed for both: the brain has
+  one open question per job, and the first words written after it was shown *there*, where they are written, answer it.
+  The other copy stays as it is, since nothing edits a message on Telegram. An answer given there afterwards reaches the
+  job as further words of the operator. It can't answer the closed question again; for a permission request the brain's
+  own rules for a later "no" hold ([brain.md](brain.md)).
 - **Shown there:** the brain keeps a time for each place that has the question. Words count from then on, if they are
   no reply. Without a time they count for nothing: the question stays open, and the job is told that they don't answer
   it, but that a "no" in them counts. The operator is told as well, by a note that names the question and says how to
-  answer it ([brain.md](brain.md)), once for each question and place. When they wrote outside the app, that
-  note goes there too, not to the app alone. A reply that names the question always counts, as it proves that they saw it. A
-  copy is shown
+  answer it ([brain.md](brain.md)), once for each question and place. That note goes to the job's home. When they wrote
+  outside the app, their words took the job there (below), and so the note goes there. A reply that names the question
+  or that note always counts, as it proves that they saw it. A question is shown
 
   | Place | When |
   |---|---|
@@ -1573,37 +1571,38 @@ the app. The job's other notes (`tell`, `hold`, `call`) have no deadline and fol
   In a call that nobody answers only the text that follows it is shown, on Telegram once that is confirmed. A call is a
   place of its own: a question asked in it isn't in the chat. The times are the server's. A phone that is offline doesn't
   have what is stored or confirmed yet; nobody can tell that.
-- **This holds for every question of an operator who ever sent a message from the app,** one asked only on Telegram or
-  only in the app too: an older question may still look open in the other place. The sign is their row in `app_sends`, which is kept for good
+- **This holds for every question of an operator who ever sent a message from the app,** wherever it was asked: an older
+  question of another job may still look open in another place. The sign is their row in `app_sends`, which is kept for good
   and written with the first message, so it is right after a restart, after retention, and for that message itself. If
   it can't be read, the rule holds. The app in the setup is no sign, as the default setup has it.
   **The cost:** such an operator can't answer a question asked on Telegram with a plain "yes" in the web chat or in a
   call any more. For an operator who never used the app nothing changes: words from any channel answer.
-- **A question asked only in the app** (a setup that names it for news) also counts as shown once its row is stored.
+- **A question that is in the app because the setup names it for news** also counts as shown once its row is stored.
 - **After a stop** a time is there or missing, never too early. A missing one comes back for the app at the start. For
   Telegram it doesn't: there the question then takes a reply, if Telegram had confirmed it before the stop
-  ([gateways.md](gateways.md)), and otherwise it is answered in the app. While a setup change
-  replaces the assistant, a copy that arrives is told to the old brain, which saves it for the new one, and to the new one
+  ([gateways.md](gateways.md)), and otherwise it runs out. While a setup change
+  replaces the assistant, a question that arrives is told to the old brain, which saves it for the new one, and to the new one
   once it runs. Only what arrives between the two is lost in the same way.
 - **A message of the app whose `reply_to` names a question that isn't the open one answers no question.** The task
-  carries that to the brain. So a "yes" on the unmarked copy of an old question can't allow what the next one asks.
+  carries that to the brain. So a "yes" to an old question can't allow what the next one asks.
   The rule and its check are the brain's, the same for Telegram ([brain.md](brain.md)): the gateway only sets
   `front.Msg.ReplyTo`, **for every message with a `reply_to`**. It is the brain's id of the note that the named row
   carried (the row's `re`), or, when it carried none or is gone, any other text that isn't empty. A reply that answers no
   question also takes back a yes that the job hasn't used yet.
-- **An answer on Telegram** gets the Front's direct reply there. The job keeps its home, so its results come in the app.
-- **Not answered:** what the job then says goes to its home only, not outside.
-- Once the app has push, its questions stay in it.
+- **Not answered:** what the job then says goes to its home too.
 
 **A job's home** is a row of `app_jobs`, written *before* the brain gets the task, on every task the Front hands over:
 - a message of the app sets the job's home to its chat, also when the job was begun elsewhere;
 - a message from another source removes it: the answer goes where today's routing says. Except when it answers a
-  question that was asked in both places: then the home stays. `asked_out` is the id of that question's row, set with
-  the row. It stays while the question is open, whatever the operator writes, as their words may have left it open. Once
+  question that a version up to 0.2.0 asked in both places: then the home stays. `asked_out` is the id of that
+  question's row. No new question sets it. It stays while the question is open, whatever the operator writes, as their
+  words may have left it open. Once
   it ran out or was closed, the next words from elsewhere take the job there. A reply counts as the answer only when it
   names that question's note or the note that says that it is still open (that one's `Reminds`), words without a reply
   always. This is decided once for a message and a job, also when the
-  assistant makes several tasks of it;
+  assistant makes several tasks of it. So a job of the app that the operator writes to from Telegram moves there, with its
+  open question's "still open" note. Words that are not the operator's own, forwarded ones and those of an account that
+  isn't linked to them, move no job;
 - a task for a note leaves its job's home as it is, `asked_out` too, and a *new* job begun for that note inherits it.
 
 If the home can't be written, the task of a message of the app waits and is tried again, as an answer that can't be
@@ -1645,7 +1644,7 @@ writes but the accepting of sends and uploads share one database connection, whi
 | `telegram.unheard` (new): a voice note that gave no words (speech to text off or failing, it can't be opened, or no words in it), with the reason, the line that was sent, and the file when there is one | The `failed` row and its system row |
 | `gateway.untaken` (new): a message that no assistant took, written by the Telegram gateway and the web chat where they tell the operator so, with the words, the files and that line | The `failed` row and its system row. Nothing when the message has its row already |
 | `telegram.call` with the state `ended` | The call's line |
-| `gateway.companion` (new): a call's text that was sent to the chat instead, written by `live` and by the gateway's ring timeout. It carries the delivery's `copy` | The assistant's row |
+| `gateway.companion` (new): a call's text that was sent to the chat instead, written by `live` and by the gateway's ring timeout. | The assistant's row |
 
 - **Which items:** those of the live assistants, not the playground's. Only the `playground` flag of an item's
   conversation tells them apart, and the conversation is written through another queue than the item. **An item whose
@@ -2149,8 +2148,8 @@ audio are generated.
 - **Media:** 5 MiB and 20 MiB through the middleware, one byte more, an upload that lasts longer than 30 seconds,
   ranges.
 - **Homes:** a job's answer after a restart, with the source removed, and with its message pruned; a note without a
-  home never reaches the app; every kind of question asked in both places and answered in each, or in none; once
-  answered, a later answer in the other place decides nothing again.
+  home never reaches the app; every kind of question asked in the app only; one that an earlier version asked in both
+  places and answered in each, or in none: once answered, a later answer in the other place decides nothing again.
 - **The same file** sent twice, and retention of one of its rows.
 - **Durability:** the accepting connection reports `synchronous=FULL`, the other `NORMAL`. That a `FULL` commit also
   flushes the `NORMAL` ones before it is checked once by hand, by watching the flushes, and recorded in the pull
@@ -2180,8 +2179,7 @@ audio are generated.
 - Nothing proactive is sent to the app in milestone 1, unless the setup names an app source for it. The app only shows
   what was sent elsewhere.
 - Old messages that the server deletes are deleted on the phone too.
-- Every question of a job asked in the app that expires is asked where today's routing says, and in the app. Once the
-  app has push, it stays in the app like the rest.
+- Every question of a job asked in the app is asked in the app only, also while the app can't notify.
 - No video: the app sends one as a `document`.
 - System lines are in English, as on Telegram today.
 
@@ -2195,7 +2193,9 @@ audio are generated.
 - A message on Telegram shows up in the app when the assistant begins with it, not when it is sent. Edits and deletions
   there aren't followed.
 - Something from another channel whose item was written more than 24 hours late, just before a stop, has no row.
-- A question asked in both places and answered in the app stays on Telegram without a mark.
+- A question of a job asked in the app can run out unseen while the app is closed, as it has no notifications yet. The
+  job then goes with its default, or without what needed the answer, and a permission request is denied.
+- A question that a version up to 0.2.0 asked in both places stays on Telegram without a mark when it is answered in the app.
 - A "yes" meant for an earlier question but written after the job's next one was shown in the same place counts for the
   next one, when it isn't sent as a reply. That holds in the app and on Telegram.
 - Speaking before a question asked in a call has been played to its very end cuts it: it never counts as shown in that
@@ -2234,11 +2234,11 @@ One pull request per line. Each keeps main working on its own.
 | 5 | Files: upload, download, retention. **Built.** A row gets its `file` by `Row.File`, which marks the file sent. `files` joined `features` with 6b | 1, 2 | The check route, metadata that never refuses, the 60 seconds (`httpmw.ReadProgress`), the orientation reader. The marker file, `code` in the outer 413, reserving `Content-Length`, several rows per file, the field `file` of a row. Uploads answer 503 without `ios_client`, which comes in 6a: the tests add it to their setup |
 | 6a | Text, answers and restarts, with the sources, their gateway and the guard. **Built.** | 1, 2 | States only move forward; `taken` comes from `front.turn`; `live` must let a turn cut by a stop be told from a failed one; the whole answer in one transaction, whose write reports an error, with `n` on the deliveries of every channel; `Ensure` at the start, and what [gateways.md](gateways.md) says about it. Answers over 16,000 code points are cut into messages. Until 9 a spoken answer was stored as text |
 | 6b | Files and groups in sends and answers. **Built.** `files` and `groups` are in `features`. No thumbnails yet: go-x has none | 5, 6a | The bound of an assistant's `photo`. Late rows of a group. Until 9 a send with a `voice` file was a 422 `validation_failed` |
-| 7 | Homes of jobs. **Built.** Jobs from before it have no home: what they say goes where news goes, until the operator writes to them from the app | 6a | A new job inherits the home; the task gap; 24 hours for its notes. A start also stores the deliveries that answer **notes**, with or without a home. Every question (`ask`): none given again once expired or ended, two deliveries with an item and `n` each, the outside one marked `copy`. `front.Msg.ReplyTo` for every reply, with the note's id from the row's `re` |
+| 7 | Homes of jobs. **Built.** Jobs from before it have no home: what they say goes where news goes, until the operator writes to them from the app | 6a | A new job inherits the home; the task gap; 24 hours for its notes. A start also stores the deliveries that answer **notes**, with or without a home. Every question (`ask`): none given again once expired or ended. Up to 0.2.0 there were two deliveries, the outside one marked `copy`: items and homes of that time are still read. `front.Msg.ReplyTo` for every reply, with the note's id from the row's `re` |
 | 8 | Progress. **Built.** `progress` is in `features`, `transcribing` included | 4, 6b, 7 | One row of the app at a time, `holds` (`false` while `waiting`). Stored events first: `progress` is sent, like `ready`, only after a read that found nothing new. An ended id stays ended |
 | 9 | Voice messages both ways, and the rule in [voice.md](voice.md). **Built.** `voice` is in `features`. `transcribing` progress came with 8 | 6b | At most two are decoded at a time |
 | 10 | The whole path as one test, and the walk-through run for real. **Built** | 1 to 9 | The walk-through's web chat step needs 11 and is run with it |
-| 11 | `other_channels`: rows from Telegram and the web chat, and the rule in [voice.md](voice.md) for Telegram's voice notes. **Built.** `other_channels` is in `features` | 4, 6b, 7, 9 | Nothing on the way of a Telegram or web chat message but saving a voice note. The fields `said` and `files` of `operator.message`, `attachment` and `n` of `telegram.message`, the three new items; `gateway.companion` carries `copy`, and a marked one is skipped. Late items, repeats after a restart, the playground. Its changelog entry repeats that a token for `app` now reads Telegram and the web chat. Nothing before it waits for it |
+| 11 | `other_channels`: rows from Telegram and the web chat, and the rule in [voice.md](voice.md) for Telegram's voice notes. **Built.** `other_channels` is in `features` | 4, 6b, 7, 9 | Nothing on the way of a Telegram or web chat message but saving a voice note. The fields `said` and `files` of `operator.message`, `attachment` and `n` of `telegram.message`, the three new items; an item marked `copy` by a version up to 0.2.0 is skipped. Late items, repeats after a restart, the playground. Its changelog entry repeats that a token for `app` now reads Telegram and the web chat. Nothing before it waits for it |
 | 12 | `inner`: tasks, brain replies, sessions and tool calls, with everything they stand on. The items: a tool call written when it ends, `brain.paused`, `waits_for` in `brain.restored`, `unfinished`, `source` on a task. The migration, the follower, masking, the event type and its limits, sessions compared [at a start](#at-a-start). `inner=true` on history and the stream, a call's details, the text on the API tokens page. `inner` is in `features` | 11 | Large, and the hard one: it touches the brain's turn, the log and the follower at once. The app can show the brain's work with it. Without `inner=true` every answer but `GET /app` is byte for byte what it was, with inner rows in the database too. The measurements under [Inner rows](#inner-rows) are in the pull request. Its changelog entry says under "Upgrading" that [existing tokens read tool calls](#permission-and-scoping), and that the database changes |
 | 13 | `workers` and `terminal`: the worker event `working`, kept off Pulse, and `pending` in the items; the worker's row, compared [at a start](#at-a-start) too; the terminal's stream on code shared with the console's; the text on the API tokens page | 12 | Medium: the terminal is a new route on recordings that exist. The console's recording page works as before. The bytes a phone puts together from a stream broken at any place are those of the recording. Its changelog entry says under "Upgrading" that [existing tokens show the terminals](#permission-and-scoping), and that the database changes |
 

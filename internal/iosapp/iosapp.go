@@ -261,7 +261,7 @@ func (g *Gateway) KeepsInbox() {}
 // its way asks the live assistants anything, and it waits no longer than
 // front.StoreWait.
 func (g *Gateway) Deliver(ctx context.Context, op persona.Operator, d front.Delivery, turn string) error {
-	g.dispatcher(op.ID).deliver(ctx, delivery{d, turn})
+	g.dispatcher(op.ID).deliver(ctx, delivery{Delivery: d, turn: turn})
 	return nil
 }
 

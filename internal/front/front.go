@@ -84,6 +84,12 @@ type Msg struct {
 	// Quoted is the text of what ReplyTo names when that is no note: the Front
 	// is shown how it began.
 	Quoted string
+	// Forwarded says the operator forwarded it: the words may be someone
+	// else's, so they answer no question and allow nothing.
+	Forwarded bool
+	// ByOther says that someone else than the operator wrote it, in their
+	// chat: it allows nothing.
+	ByOther bool
 	// Said is Text without the lines that name files, and Files are those that
 	// are kept. They are for who shows the message elsewhere (docs/ios-app.md,
 	// "Rows from other channels"); the Front reads only Text.
@@ -127,9 +133,6 @@ type Note struct {
 	// Files go to the operator with the note's first written delivery, or
 	// on their own when it has none.
 	Files []attachment.Attachment
-	// Outside says that it goes outside the iOS app too when its job has a home
-	// there, as a question does.
-	Outside bool `json:",omitempty"`
 	// Reminds is the id of the question's note, when the note says that the
 	// question is still open: a reply to this one answers that one.
 	Reminds string `json:",omitempty"`
@@ -180,22 +183,28 @@ type Delivery struct {
 	// Job is the brain job whose note it delivers, when that has a home in the
 	// app (Config.Home).
 	Job string
-	// Asked says that it is the app's copy of a question that is asked outside
-	// the app too. The delivery outside, after it, is marked Copy, also that of
-	// a note with Outside.
-	Asked, Copy bool
 	// Stored is the turn's Output.Stored.
 	Stored func(context.Context) error
 	// Seen, when set, is for the gateway to call once the text has arrived where
 	// the operator can see or hear it, with the source it arrived on: not when it
 	// is only queued, and never when it failed. It doesn't block.
 	Seen func(source string)
+	// Lost, when set, is for the gateway to call when a text it took is not sent
+	// after all, as Telegram can say later. It doesn't block either.
+	Lost func()
 }
 
 // Arrived calls Seen, when it is set, for a delivery that arrived on source.
 func (d Delivery) Arrived(source string) {
 	if d.Seen != nil {
 		d.Seen(source)
+	}
+}
+
+// NotSent calls Lost, when it is set, for a delivery that arrived nowhere.
+func (d Delivery) NotSent() {
+	if d.Lost != nil {
+		d.Lost()
 	}
 }
 
@@ -217,6 +226,8 @@ type Task struct {
 	At time.Time
 	// ReplyTo is that message's Msg.ReplyTo.
 	ReplyTo string
+	// Forwarded and ByOther are that message's.
+	Forwarded, ByOther bool
 	// Source is where they said it; empty for a task that answers a note, which
 	// is of the job Job.
 	Source, Job string
@@ -297,6 +308,10 @@ type Front struct {
 	// pendingLive and receipts go out with the next turn.
 	pendingLive []liveLine
 	receipts    []receipt
+	// diverted go out with the next turn too. They have a lock of their own:
+	// a delivery tells of them while a turn may hold mu.
+	divertedMu sync.Mutex
+	diverted   []divertedLine
 
 	// Short ids, per session (a restart keeps them).
 	nMsg, nNote, nThread int
@@ -487,7 +502,7 @@ func (f *Front) turn(ctx, mctx context.Context, in Input) (Output, error) {
 		if src, _ := f.cfg.Catalog.Source(m.Source); src.Live && !f.live[m.Source] {
 			f.setLive(m.Source, true, t.span) // a message from a call means the call is on
 		}
-		env.msgs = append(env.msgs, envMsg{id: id, source: m.Source, text: m.Text, at: m.At, sttConf: m.STTConf, reply: f.replyTo(ctx, m)})
+		env.msgs = append(env.msgs, envMsg{id: id, source: m.Source, text: m.Text, at: m.At, sttConf: m.STTConf, reply: f.replyTo(ctx, m), forwarded: m.Forwarded})
 	}
 	for _, n := range in.Notes {
 		if n.At.IsZero() {
@@ -520,6 +535,7 @@ func (f *Front) turn(ctx, mctx context.Context, in Input) (Output, error) {
 	}
 	env.live, env.started = f.pendingLive, f.receipts
 	f.pendingLive, f.receipts = nil, nil
+	env.diverted = f.takeDiverted()
 	text := f.memory(ctx) + recap + env.render()
 	var causes []string
 	for _, id := range t.order {
@@ -530,9 +546,11 @@ func (f *Front) turn(ctx, mctx context.Context, in Input) (Output, error) {
 
 	ans, err := f.ask(ctx, mctx, text)
 	f.emitAnswer(t, ans)
-	if cause, _ := claudefail.Of(err); err != nil && ctx.Err() == nil && cause != claudefail.UsageLimit {
+	if cause, _ := claudefail.Of(err); err != nil && ctx.Err() == nil && (!cause.Lasting() || cause == claudefail.SignIn) {
 		// Once more on a fresh session, with a recap: the operator still gets
-		// an answer. A usage limit would only be met again.
+		// an answer. A usage limit or missing credit would only be met again, and
+		// claude has retried an overloaded service itself. A new session reads the
+		// credential anew.
 		_ = f.fail(t, err)
 		if serr := f.ensureSession(ctx); serr != nil {
 			return f.failed(ctx, t, nil, serr)
@@ -650,6 +668,12 @@ func messageData(m Msg, short string, at time.Time) map[string]any {
 	}
 	if m.ReplyTo != "" {
 		d["reply_to"] = m.ReplyTo
+	}
+	if m.Forwarded {
+		d["forwarded"] = true
+	}
+	if m.ByOther {
+		d["by_other"] = true
 	}
 	if len(m.Files) > 0 {
 		d["said"], d["files"] = m.Said, m.Files
@@ -1185,6 +1209,7 @@ func (f *Front) apply(t *turn, blocks []Block, b Block, out *Output) {
 		task := Task{Re: ext, Text: b.Text, Job: note.Thread}
 		if isMsg {
 			task.Said, task.At, task.ReplyTo, task.Source = msg.Text, msg.At, msg.ReplyTo, msg.Source
+			task.Forwarded, task.ByOther = msg.Forwarded, msg.ByOther
 		}
 		if b.Thread != "" {
 			task.Thread = f.threadJob[b.Thread]
@@ -1217,35 +1242,24 @@ func (f *Front) apply(t *turn, blocks []Block, b Block, out *Output) {
 				guard("do not disturb: "+why, KindSend, c.Settings.QuietTo)
 			}
 		}
-		both := note.Kind == NoteAsk || note.Outside
-		home := t.homes[note.ID]
-		if home != "" {
+		if home := t.homes[note.ID]; home != "" {
 			d.Job = note.Thread
 			home = f.inHome(home, cmp.Or(b.As, f.threadAs[note.Thread]), note.Urgency)
-		}
-		if home == "" || both {
-			// A question that expires is asked outside the app too, as the app
-			// can't notify: there it goes where any other job's would.
+			switch {
+			// A question is asked in the app only, so not in a call either, and
+			// so is the note that says that it is still open.
+			case d.Kind == KindCall && note.Kind != NoteAsk && note.Reminds == "":
+				d.Home = c.inForm(home, false)
+			case d.Kind == KindCall || d.Target != home:
+				guard("answers stay in the app", KindSend, home)
+			}
+		} else {
 			if target, rule := f.home(blocks, b, msg, isMsg, d); rule != "" {
 				guard(rule, d.Kind, target)
 			}
-		}
-		switch {
-		case home == "":
 			if isMsg && d.Kind == KindCall && c.app(msg.Source) {
 				d.Home = c.inForm(msg.Source, false)
 			}
-		case d.Kind == KindCall && !both:
-			d.Home = c.inForm(home, false)
-		case !both || c.app(d.Target):
-			if d.Target != home {
-				guard("answers stay in the app", KindSend, home)
-			}
-		default:
-			copied := d
-			copied.Kind, copied.Target, copied.Asked = KindSend, home, note.Kind == NoteAsk
-			f.deliver(t, item, data, b, copied, out)
-			d.N, d.Copy = d.N+1, true
 		}
 		f.deliver(t, item, data, b, d, out)
 		return
@@ -1270,15 +1284,9 @@ func (f *Front) deliver(t *turn, item trace.Item, data map[string]any, b Block, 
 	}
 	if src.Spoken() {
 		d.Spoken, data["spoken"] = true, true
-	} else if from, _ := f.cfg.Catalog.Source(b.Target); from.Spoken() && d.Job != "" && !d.Copy && d.Kind != KindCall {
+	} else if from, _ := f.cfg.Catalog.Source(b.Target); from.Spoken() && d.Job != "" && d.Kind != KindCall {
 		d.Text = speech.StripTags(d.Text) // written to be spoken, and shown in the app
 		data["text"] = d.Text
-	}
-	if d.Asked {
-		data["asked"] = true
-	}
-	if d.Copy {
-		data["copy"] = true
 	}
 	data["kind"], data["target"], data["n"] = d.Kind, d.Target, d.N
 	item.Source, item.Data = d.Target, data

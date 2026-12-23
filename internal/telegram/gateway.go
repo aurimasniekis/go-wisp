@@ -203,21 +203,30 @@ type queued struct {
 	receipt *receipt
 }
 
+// fate is who hears what became of a text; the zero value is nobody.
+type fate struct{ arrived, lost func() }
+
+// fateOf tells of d, which goes out on source.
+func fateOf(d front.Delivery, source string) fate {
+	return fate{func() { d.Arrived(source) }, d.NotSent}
+}
+
 // receipt says that a delivery has arrived, once Telegram has all the messages
-// its text went out in. One that fails, or that nothing more is heard of, keeps
-// it from ever saying so.
+// its text went out in, or that it is lost when one of them fails. When nothing
+// more is heard of one it says neither.
 type receipt struct {
-	left    atomic.Int32
-	arrived func()
+	left atomic.Int32
+	gone atomic.Bool
+	fate
 }
 
 // receiptOf is the receipt of a text that goes out in that many messages; nil
 // when nobody waits for it.
-func receiptOf(arrived func(), messages int) *receipt {
-	if arrived == nil {
+func receiptOf(f fate, messages int) *receipt {
+	if f.arrived == nil {
 		return nil
 	}
-	r := &receipt{arrived: arrived}
+	r := &receipt{fate: f}
 	r.left.Store(int32(messages)) //nolint:gosec // a text's parts are few
 	return r
 }
@@ -225,6 +234,12 @@ func receiptOf(arrived func(), messages int) *receipt {
 func (r *receipt) sent() {
 	if r != nil && r.left.Add(-1) == 0 {
 		r.arrived()
+	}
+}
+
+func (r *receipt) failed() {
+	if r != nil && !r.gone.Swap(true) {
+		r.lost()
 	}
 }
 
@@ -511,6 +526,7 @@ type incoming struct {
 		} `json:"sender_id"`
 		Content incomingContent `json:"content"`
 		ReplyTo *incomingReply  `json:"reply_to"`
+		Forward *struct{}       `json:"forward_info"` // set when it was forwarded
 	} `json:"message"`
 }
 
@@ -628,7 +644,7 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 			g.received(op, id, SourceChat, "text", m.Content.Text.Text)
 		}
 		g.take(k, user, SourceChat, "text", func() bool {
-			return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: m.Content.Text.Text, At: at, ReplyTo: reply}, sent)
+			return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: m.Content.Text.Text, At: at, ReplyTo: reply, Forwarded: m.Forward != nil}, sent)
 		})
 	case "messageVoiceNote":
 		if again == nil {
@@ -638,7 +654,7 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 		file, note := m.Content.VoiceNote.Voice, VoiceNote{Seconds: m.Content.VoiceNote.Duration, Waveform: m.Content.VoiceNote.Waveform, Message: id}
 		at = at.Add(-time.Duration(m.Content.VoiceNote.Duration) * time.Second) // when they began to speak
 		g.take(k, user, SourceVoice, "voice", func() bool {
-			return g.voiceNote(ctx, op, front.Msg{ID: id, Source: SourceVoice, At: at, ReplyTo: reply}, sent, file, note)
+			return g.voiceNote(ctx, op, front.Msg{ID: id, Source: SourceVoice, At: at, ReplyTo: reply, Forwarded: m.Forward != nil}, sent, file, note)
 		})
 	default:
 		text := m.Content.Caption.Text
@@ -651,7 +667,7 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 				return again != nil
 			}
 			g.take(k, user, SourceChat, "file", func() bool {
-				return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: text, At: at, ReplyTo: reply}, sent)
+				return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: text, At: at, ReplyTo: reply, Forwarded: m.Forward != nil}, sent)
 			})
 			return false
 		}
@@ -662,7 +678,7 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 					return false
 				}
 			}
-			msg := front.Msg{ID: id, Source: SourceChat, Text: strings.TrimSpace(text + "\n" + line), At: at, ReplyTo: reply}
+			msg := front.Msg{ID: id, Source: SourceChat, Text: strings.TrimSpace(text + "\n" + line), At: at, ReplyTo: reply, Forwarded: m.Forward != nil}
 			if a.ID != "" {
 				msg.Said, msg.Files = strings.TrimSpace(text), []front.File{front.FileOf(a)}
 			}
@@ -903,7 +919,7 @@ func (g *Gateway) voiceNote(ctx context.Context, op persona.Operator, m front.Ms
 // tell sends the operator a line of the gateway's own in the chat; false when
 // it certainly did not go out.
 func (g *Gateway) tell(ctx context.Context, op persona.Operator, text string) bool {
-	err := g.send(ctx, op, SourceChat, "", "", text, nil)
+	err := g.send(ctx, op, SourceChat, "", "", text, fate{})
 	if err == nil {
 		return true
 	}
@@ -943,7 +959,7 @@ func (g *Gateway) fetchVoice(ctx context.Context, file td.File) (pcm audio.PCM, 
 
 // sendVoice speaks text and sends it as a voice note, with the text, its
 // audio tags taken out, as the caption.
-func (g *Gateway) sendVoice(ctx context.Context, op persona.Operator, turn, note string, n int, text string, arrived func()) error {
+func (g *Gateway) sendVoice(ctx context.Context, op persona.Operator, turn, note string, n int, text string, f fate) error {
 	svc := g.cfg.Voice.Get()
 	if svc == nil || !svc.CanSpeak() {
 		return ErrNoVoiceNotes
@@ -971,7 +987,7 @@ func (g *Gateway) sendVoice(ctx context.Context, op persona.Operator, turn, note
 		return err
 	}
 	if note != "" {
-		g.queued(user, id, queued{op: op.ID, turn: turn, source: SourceVoice, kind: "voice", note: note, receipt: receiptOf(arrived, 1)})
+		g.queued(user, id, queued{op: op.ID, turn: turn, source: SourceVoice, kind: "voice", note: note, receipt: receiptOf(f, 1)})
 	}
 	data := map[string]any{"direction": "out", "kind": "voice", "message": id,
 		"duration_s": vn.Duration, "chars": len([]rune(text)), "cached": sp.Cached, "n": n}
@@ -1024,21 +1040,21 @@ func (g *Gateway) Deliver(ctx context.Context, op persona.Operator, d front.Deli
 	if d.Note {
 		note = d.Re
 	}
-	arrived := func() { d.Arrived(d.Target) }
+	f := fateOf(d, d.Target)
 	switch d.Target {
 	case SourceChat:
 		if len(d.Files) > 0 {
-			return g.sendFiles(ctx, op, turn, note, d.Text, d.Files, arrived)
+			return g.sendFiles(ctx, op, turn, note, d.Text, d.Files, f)
 		}
-		return g.send(ctx, op, SourceChat, turn, note, d.Text, arrived)
+		return g.send(ctx, op, SourceChat, turn, note, d.Text, f)
 	case SourceVoice:
-		return g.sendVoice(ctx, op, turn, note, d.N, d.Text, arrived)
+		return g.sendVoice(ctx, op, turn, note, d.N, d.Text, f)
 	case SourceCall, SourceVideoCall:
 		g.mu.Lock()
 		c := g.byOp[op.ID]
 		g.mu.Unlock()
 		if c != nil {
-			return c.say(ctx, turn, d.Text, arrived)
+			return c.say(ctx, turn, d.Text, f.arrived)
 		}
 		if d.Kind == front.KindCall {
 			return g.dial(ctx, op, note, d, turn)
@@ -1065,14 +1081,14 @@ func (g *Gateway) Hangup(_ context.Context, op persona.Operator, source, _ strin
 }
 
 // send sends text to the operator's chat; note is the brain's note it
-// carries, if any, and arrived, if not nil, is called once Telegram has all of it.
-func (g *Gateway) send(ctx context.Context, op persona.Operator, source, turn, note, text string, arrived func()) error {
+// carries, if any, and f hears what became of it.
+func (g *Gateway) send(ctx context.Context, op persona.Operator, source, turn, note, text string, f fate) error {
 	user, ok := g.userID(op.ID)
 	if !ok {
 		return ErrNotResolved
 	}
 	parts := splitText(text, maxTextUnits)
-	all := receiptOf(arrived, len(parts))
+	all := receiptOf(f, len(parts))
 	for i, part := range parts {
 		id, err := g.cfg.Client.SendText(ctx, user, part)
 		if err != nil {
@@ -1192,6 +1208,7 @@ func (g *Gateway) settle(q queued, v verdict) {
 		}
 		return
 	}
+	q.receipt.failed()
 	code, msg := v.ErrorCode, v.ErrorMessage
 	if v.Error != nil {
 		code, msg = v.Error.Code, v.Error.Message
@@ -1209,8 +1226,8 @@ const (
 )
 
 // sendFiles sends files to the operator's chat, the text as the caption of
-// a single file or on its own before several; arrived is send's.
-func (g *Gateway) sendFiles(ctx context.Context, op persona.Operator, turn, note, text string, files []attachment.Attachment, arrived func()) error {
+// a single file or on its own before several; then hears what became of the text.
+func (g *Gateway) sendFiles(ctx context.Context, op persona.Operator, turn, note, text string, files []attachment.Attachment, then fate) error {
 	if g.cfg.Attachments == nil {
 		return errors.New("telegram: files are off")
 	}
@@ -1224,7 +1241,7 @@ func (g *Gateway) sendFiles(ctx context.Context, op persona.Operator, turn, note
 	}
 	maybe := false // something of it may have gone out
 	if strings.TrimSpace(text) != "" {
-		if err := g.send(ctx, op, SourceChat, turn, note, text, arrived); err != nil {
+		if err := g.send(ctx, op, SourceChat, turn, note, text, then); err != nil {
 			return err
 		}
 		maybe = true
@@ -1251,7 +1268,7 @@ func (g *Gateway) sendFiles(ctx context.Context, op persona.Operator, turn, note
 		if note != "" { // the caption, or a file beside the text
 			q := queued{op: op.ID, turn: turn, source: SourceChat, kind: kind, note: note}
 			if caption != "" {
-				q.receipt = receiptOf(arrived, 1)
+				q.receipt = receiptOf(then, 1)
 			}
 			g.queued(user, id, q)
 		}

@@ -60,6 +60,12 @@ type Session struct {
 // ErrSessionChanged reports that the CLI switched sessions mid-run.
 var ErrSessionChanged = errors.New("claude: session id changed")
 
+// maxRetries is how often claude retries an overloaded or unreachable service
+// before it reports it, 10 times by default: someone waits for the answer, maybe
+// on a call. With a service that failed at once, claude 2.1.317 took 19 s for 5
+// retries and 171 s for 10.
+const maxRetries = "5"
+
 // Start starts a session.
 func Start(ctx context.Context, cfg Config, model, prompt string) (*Session, error) {
 	now := cfg.Now
@@ -91,6 +97,7 @@ func Start(ctx context.Context, cfg Config, model, prompt string) (*Session, err
 		headless.WithPartialMessages(),
 		headless.WithDir(dir),
 		headless.WithLogger(log),
+		headless.WithEnv("CLAUDE_CODE_MAX_RETRIES", maxRetries),
 	}
 	if model != "" {
 		opts = append(opts, headless.WithModel(model))

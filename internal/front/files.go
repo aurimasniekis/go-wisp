@@ -32,9 +32,6 @@ func FileOf(a attachment.Attachment) File {
 func Companion(operator, turn string, d Delivery, target string) trace.Item {
 	now := time.Now()
 	data := map[string]any{"kind": d.Kind, "target": target, "re": d.Re, "n": d.N, "text": d.Text}
-	if d.Copy {
-		data["copy"] = true
-	}
 	return trace.Item{ID: trace.NewID(now), TS: now, Trace: operator, Span: turn, Source: d.Target,
 		Actor: trace.Actor{Kind: trace.ActorRuntime, ID: "gateway"}, Type: ItemCompanion, Data: data}
 }

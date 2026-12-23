@@ -14,7 +14,7 @@
             "type": "string"
           },
           "operators": {
-            "description": "The operators an operator account sees",
+            "description": "The operators the account is linked to: those an operator account sees, and those an admin speaks for",
             "items": {
               "type": "string"
             },
@@ -1213,6 +1213,13 @@
             },
             "type": "array"
           },
+          "reminded_at": {
+            "additionalProperties": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "type": "object"
+          },
           "reminders": {
             "items": {
               "type": "string"
@@ -1366,6 +1373,13 @@
           "question": {
             "$ref": "#/components/schemas/BrainQuestion"
           },
+          "ran_out": {
+            "type": "string"
+          },
+          "ran_out_at": {
+            "format": "date-time",
+            "type": "string"
+          },
           "retries": {
             "format": "int64",
             "type": "integer"
@@ -1498,9 +1512,15 @@
             "format": "date-time",
             "type": "string"
           },
+          "by_other": {
+            "type": "boolean"
+          },
           "data": {
             "additionalProperties": {},
             "type": "object"
+          },
+          "forwarded": {
+            "type": "boolean"
           },
           "heard": {
             "type": "boolean"
@@ -6170,7 +6190,7 @@
             "description": "Error"
           }
         },
-        "summary": "Set an account's role and the operators it sees (the last admin stays one); needs a recent sign-in with the second factor",
+        "summary": "Set an account's role and the operators it is linked to (the last admin stays one); needs a recent sign-in with the second factor",
         "tags": [
           "Accounts"
         ]

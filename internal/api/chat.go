@@ -109,13 +109,17 @@ func registerChat(a huma.API, d *Deps) {
 			if err != nil {
 				return nil, fail(err)
 			}
+			own, err := d.isOperator(ctx, in.Operator)
+			if err != nil {
+				return nil, fail(err)
+			}
 			sent, again, err := g.SaidOnce(in.Operator, in.Body.Key, Actor(ctx), strings.TrimSpace(in.Body.Text), files)
 			if err != nil {
 				return nil, fail(err)
 			}
 			msg, done := sent.Message, sent.Done
 			if !again {
-				m := front.Msg{ID: msg.ID, Source: source, Text: text, At: msg.At, Said: msg.Text}
+				m := front.Msg{ID: msg.ID, Source: source, Text: text, At: msg.At, Said: msg.Text, ByOther: !own}
 				for _, f := range files {
 					m.Files = append(m.Files, front.FileOf(f))
 				}

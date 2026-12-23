@@ -274,7 +274,7 @@ func TestFailedRoutineRunEnds(t *testing.T) {
 		giveUp(t, r)
 	}
 	sessions := r.sup.Sessions()
-	if len(sessions) != 3 || r.brainStarts() != 12 || len(r.Notes()) != 3 {
+	if len(sessions) != 3 || r.brainStarts() != 12 || len(r.Notes()) != 1 {
 		t.Fatalf("sessions = %+v, starts = %d, notes = %+v", sessions, r.brainStarts(), r.Notes())
 	}
 	for _, s := range sessions {

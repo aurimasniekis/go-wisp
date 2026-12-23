@@ -39,7 +39,7 @@ func (s *Supervisor) addWorkerTools(srv *mcp.Server, t *tools) {
 	add(srv, "worker_status", "A worker's state: phase (starting, working, idle, blocked, finished, ...), turn count, pending permission requests and the rules granted so far.", t.workerStatus)
 	add(srv, "worker_read", "The text on a worker's screen, with history lines of scrollback (default 0, up to 2000): read it to see what it did, asks or shows.", t.workerRead)
 	add(srv, "worker_send", "Type a message for a worker, as a person at its terminal would: the next step, an answer to its question, a correction. It is queued when the worker is busy.", t.workerSend)
-	add(srv, "decide_permission", "Answer a worker's permission request. allow=true needs the operator's yes to your question about it, after the request came; always=true also allows the same kind of call for the rest of the job. A request nobody answers in time is denied.", t.decidePermission)
+	add(srv, "decide_permission", "Answer a worker's permission request. allow=true needs the operator's yes to your question about it, after the request came; always=true also allows the same kind of call for the rest of the job, when the question said so (ask with always=true). A request nobody answers in time is denied.", t.decidePermission)
 	add(srv, "worker_stop", "Stop a worker: interrupt it and end its program. Stop it when its job is done, abandoned or going wrong.", t.workerStop)
 }
 
@@ -226,7 +226,7 @@ type decideIn struct {
 	Worker     string `json:"worker" jsonschema:"the worker id"`
 	Permission string `json:"permission" jsonschema:"the request id from the permission wake, p..."`
 	Allow      bool   `json:"allow" jsonschema:"true only when the operator said yes"`
-	Always     bool   `json:"always,omitempty" jsonschema:"with allow: allow this kind of call for the rest of the job"`
+	Always     bool   `json:"always,omitempty" jsonschema:"with allow: allow this kind of call for the rest of the job; only when your question said so and they agreed to that"`
 }
 
 func (t *tools) decidePermission(_ context.Context, in decideIn) (any, error) {
@@ -238,22 +238,27 @@ func (t *tools) decidePermission(_ context.Context, in decideIn) (any, error) {
 	if i < 0 {
 		return nil, t.refuse("decide_permission", fmt.Errorf("no pending request %q (it may have timed out and been denied)", in.Permission))
 	}
+	always := in.Always
 	if in.Allow {
 		t.s.mu.Lock()
 		why := t.ss.notAnswered(in.Worker + "/" + in.Permission)
+		always = always && t.ss.perms[in.Worker+"/"+in.Permission].always
 		t.s.mu.Unlock()
 		if why != "" {
 			return nil, t.refuse("decide_permission", errors.New("allow needs the operator's answer: "+why))
 		}
 	}
-	if err := w.Decide(in.Worker, in.Permission, in.Allow, in.Always); err != nil {
+	if err := w.Decide(in.Worker, in.Permission, in.Allow, always); err != nil {
 		return nil, t.refuse("decide_permission", err)
 	}
 	if !in.Allow {
 		return "Denied.", nil
 	}
-	if in.Always {
+	if always {
 		return "Allowed, and for the rest of the job.", nil
+	}
+	if in.Always {
+		return "Allowed once. \"always\" was not taken, as your question did not say it was for the rest of the job. To get that, say so in your question about the next request of this kind (ask with always=true).", nil
 	}
 	return "Allowed once.", nil
 }

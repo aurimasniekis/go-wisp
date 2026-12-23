@@ -30,8 +30,10 @@ type answer struct {
 	Spoken       bool   `json:"spoken"`
 	New          bool   `json:"new"`
 	Job          string `json:"job"` // the note's, when it has a home
-	Asked        bool   `json:"asked"`
-	Copy         bool   `json:"copy"`
+	// Written by versions up to 0.2.0, which asked a question outside the app
+	// too: Asked is on the app's delivery of it, Copy on the other.
+	Asked bool `json:"asked"`
+	Copy  bool `json:"copy"`
 	// Files are as the item names them: the store has the rest of them.
 	Files []attachment.Attachment `json:"files"`
 	After struct {
@@ -53,8 +55,8 @@ func (o *dispatcher) toApp(ctx context.Context, a answer) (bool, error) {
 }
 
 func (a answer) delivery() delivery {
-	return delivery{front.Delivery{Kind: a.Kind, Target: a.Target, Re: a.Re, Note: !a.message, Text: a.Text, N: a.N, Spoken: a.Spoken,
-		Job: a.Job, Asked: a.Asked, Files: a.Files}, a.turn}
+	return delivery{Delivery: front.Delivery{Kind: a.Kind, Target: a.Target, Re: a.Re, Note: !a.message, Text: a.Text, N: a.N, Spoken: a.Spoken,
+		Job: a.Job, Files: a.Files}, turn: a.turn, askedOut: a.Asked}
 }
 
 // answersQuery takes the items first, which the id bounds. A message of another

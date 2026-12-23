@@ -93,9 +93,15 @@ A session is one headless Claude Code conversation (go-x `claude/headless`) with
 **A start that fails** (Docker refuses, the container is restarting, the process dies at once) is a failed
 turn: the session keeps what it holds. When the operator is waiting for an answer, it is rescued once, and then
 they are told the job stopped (below). The next turn gets the wakes no model saw: every message of the
-Front, unless the operator was told that the job stopped, and the last 20 of the others. So the operator's words are
-never dropped without telling them. The wakes that are left out are recorded as `brain.dropped`, so that nothing gives
-them again after a restart.
+Front, unless the operator was told that the job stopped, and 20 of the others. So the operator's words are
+never dropped without telling them. When there are more, those that came again since go first, then the oldest. One wake
+names what was left out (up to 20 names, then a number), so the session reads it, or the note below lists it. The wakes
+that are left out are recorded as `brain.dropped`, so that nothing gives them again after a restart.
+
+**A turn that fails after a good start** (an API error, a timeout) is tried again the same way, when the operator was not
+waiting for it and the turn told them nothing. The session gets its wakes again with a notice that its last turn on
+them failed, and that it is to check what it already did. When the turn sent a note, or finished the job, it is not
+repeated. When the operator was waiting, it is rescued ([Advisor](#advisor)).
 
 **Retries.** Wakes that nobody is told about (a reminder, a worker's report, an expired question, an event, a
 routine run) are tried again 1, 5 and 15 minutes after the failure before. When the third retry fails too, the
@@ -108,12 +114,16 @@ wake gets its own retries.
   start fails too, they begin again. A session that ends is not retried.
 - Any other wake during a wait also starts the session, with the wakes kept so far. If that start fails, it
   does not count, and the next retry stays when it was. A wake that joins late shares the retries that are left.
+- **Routines:** while a run waits for its retry, the next run on schedule takes its place, and the routine's next event
+  or state change joins it. Its retries go on as they were. The operator hears of the failure once per routine, and not
+  again until one of its runs works, also over a restart.
 - Retries of different sessions start at least 5 s apart, so sessions that failed together don't start all at
   once.
 - The count and the time of the next retry are saved with the session, so they go on after a restart. A saved
   time more than 15 minutes ahead (the clock was set back) is brought down to 15 minutes from the start.
 
-**Reopened.** A finished or failed session that a message reopens loses its old summary and outcome.
+**Reopened.** A finished or failed session that a message reopens loses its old summary and outcome. So does one whose
+message comes just as it ends.
 
 **A lost container.** When a start fails and the brain's container is gone (removed, or stopped and still stopped
 2 s later, so a restarting one is kept), wisp starts a new one, once per lost container, and the start runs there.
@@ -325,7 +335,7 @@ The `brain` MCP server is bound to the session that calls it.
 | Tool | |
 |---|---|
 | `note(kind, text, urgency, via, content, files)` | Tells the operator something through the Front. `kind` is `tell`, `call` (time-critical) or `hold` (for when they are free). `via` is a hint: `text`, `voice` or `call`. `content` is what the operator asked to get (a menu, a list, a draft), whole and in its original language, which the Front passes on as it is. `files` (up to 10 of the operator's file ids, not on `hold`) go with it ([Files](gateways.md#files)). |
-| `ask(question, urgency, default, wait_minutes, permissions)` | Asks one question (see [Questions](#questions)); refused after `finish`, as nothing would wait for the answer. `permissions` names the workers' requests it is about (see [Workers](#workers)). |
+| `ask(question, urgency, default, wait_minutes, permissions, always)` | Asks one question (see [Questions](#questions)); refused after `finish`, as nothing would wait for the answer. `permissions` names the workers' requests it is about, and `always` says that the question asks for the rest of the job (see [Workers](#workers)). |
 | `subscribe(subject, filter, note, repeat)` | Wakes the session on matching Pulse events, once by default. |
 | `watch_state(name, condition, note, repeat)` | Wakes the session when a state matches. |
 | `wake_at(at \| in_minutes \| cron, note)` | Wakes the session later. A timer wakes the session, not the operator; reminders for the operator are the reminders tool's job. |
@@ -351,7 +361,8 @@ operator it couldn't, it calls `stuck(problem, tried)`:
 - Its answer is the tool's result: what the operator most likely wants, and the next steps with the exact tools,
   or, if nothing can work, what to tell the operator honestly.
 - The turn's notes not sent yet (a note waits for the turn's end) are withdrawn, so the operator doesn't hear
-  "couldn't" before the session knows.
+  "couldn't" before the session knows. They count as never said: a turn that then fails, or says nothing more, is
+  rescued (below).
 - A session may ask `MaxAdvice` (2) times. `finish` with outcome `failed` is refused until it asked once.
 - `brain.advice` records the problem, the advice (or why there is none), the cost and the withdrawn notes.
 
@@ -361,7 +372,11 @@ its record, and the session is woken (origin `rescue`) with the advice, once (`M
 the operator's words of the failed one again, marked `again` (as are their words of a cut turn that a restart
 gives again, not those that only waited behind it), unless the job was already finished. A process that did
 not start counts as a failed turn. A message that only waits behind the turn doesn't count: it gets its own
-turn. If it still says
+turn. When the cause is a usage limit, the sign-in, missing credit or an overloaded or unreachable service, neither
+the advisor nor another turn could get further: there is no rescue, and the operator is told at once, as below. claude
+has retried an overloaded service by then (10 times, about 3 minutes).
+
+When the job told the operator something before, the rescue also says that words such as "thanks" need no answer: if it then ends without a note, that is its decision, and nobody is told anything. Otherwise, if it still says
 nothing, the runtime notes the Front that the job stopped without a result, and why: in plain words, saying that it
 was not done when it never had a turn, else that part of it may already be done (a first turn that a restart cut
 counts as one: it may have acted), and without
@@ -395,6 +410,8 @@ When a question expires:
   - **With a default:** "No answer by 10:40; go with your default: Tom Baker." The session does that and
     tells the operator what it did.
   - **Without a default:** the session drops the job or the step, says what was not done, and finishes.
+  - The operator is owed that word: when this turn fails or says nothing, the session is
+    [rescued](#advisor) like one with their message. A start that fails is retried instead ([Sessions](#sessions)).
 - An answer that arrives later still reaches the session on its thread. The session can then undo or redo
   what the default did.
 
@@ -542,7 +559,7 @@ Everything the brain does becomes an item in the same list as the Front's (see [
 | `brain.hold` | A subscription, watch or timer was added, fired, cancelled or dropped. |
 | `brain.end` | The session ended: summary, outcome (`failed` when it says so), whether it ended by itself, turns, cost. |
 | `brain.restored` | A stored session came back after a restart: its state, and whether its last turn was cut or its workers stopped. |
-| `brain.problem` | Something failed: a turn error, a refused tool call, MCP servers that did not connect. |
+| `brain.problem` | Something failed: a turn error, a refused tool call, MCP servers that did not connect, words of the operator's that did not count as the answer. |
 | `brain.remember` | The session called `remember`: the fact, evidence for the next dream ([Memory](memory.md)). |
 | `brain.advice` | The session called `stuck`: the problem, the advice or why there is none, the cost, the notes withdrawn. |
 | `brain.worker` | A worker started (with its goal), ended a turn, waits on a dialog, asks or was answered a permission, or ended. `worker` is its id, which names its recording. |
@@ -691,9 +708,10 @@ The brain's sessions stay headless; only workers are interactive.
       asked. A question the Front left out of its turn was not passed on. A question about a request stays open until the
       operator's own words come, written after that. Words they wrote before, and a task the Front hands over without a
       message of theirs, don't close it.
-    - **For an operator who uses the iOS app, every question counts by place.** Questions of the app's jobs are asked there
-      and outside it ([ios-app.md](ios-app.md#answers-stay-in-the-app)), so one that is answered can still look open in the
-      other place, and a "yes" there may be meant for it, not for what was asked since. An operator uses the app once they
+    - **For an operator who uses the iOS app, every question counts by place.** Questions of the app's jobs are asked
+      in the app only, those of other jobs elsewhere ([ios-app.md](ios-app.md#answers-stay-in-the-app)), and earlier
+      versions asked in both places. So another question can still look open where the operator writes, and a "yes" there
+      may be meant for it. An operator uses the app once they
       ever sent a message from it (`Config.ByPlace`, read before each turn from the app's log, which keeps that for good):
       from the first message on, for open questions too. A turn before which it can't be read counts it as so. For everybody else words
       from any place answer, as above. By place, a question is shown only once it has arrived there, which the
@@ -703,8 +721,9 @@ The brain's sessions stay headless; only workers are interactive.
       The operator is told too, by a note that wisp writes itself (`Supervisor.remind`): which question is still open, and
       how to answer it. That is a reply to that note or to the question, or words where it was asked; in a call, where
       nobody can reply to a message, it says to write; for one that arrived nowhere, that only a reply counts. With such
-      a note, the Front's envelope asks to name what the question is about. When a job of the app is written to from elsewhere, the
-      note goes outside the app as well. **One note for each question and place:** later words from that place get none,
+      a note, the Front's envelope asks to name what the question is about. It goes where the job's news goes. A job of the app
+      that is written to from elsewhere has its home there by then.
+      **One note for each question and place:** later words from that place get none,
       also after a restart, also while the first one is on its way, and also if it never arrives. The session is told every
       time, and also whether the operator is known to have been told: until a note for that place has arrived, it isn't
       told that they were. A reply to the note
@@ -726,6 +745,32 @@ The brain's sessions stay headless; only workers are interactive.
       longer knows) answers no question and allows no request. The open question stays open, a plain one too, and words
       sent without a reply answer it. Such a reply is not the "next words" after a given-up question
       either.
+    - **Whose question a plain "yes" answers.** The Front chooses the job that words go to, and can choose the wrong
+      one. So words that are no reply answer a question about a request only when no other job had a question they
+      may be meant for:
+      - one that was open when they were written, and was shown, or told again by a note of wisp's, **in the place where they
+        are written** (Telegram, the web chat, the app, a call) in the hour before. After an hour, or in another
+        place, it is not in the way: one unanswered question that waits a day must not cost a second "yes" all day.
+        Where it isn't known in which place it arrived, the time the Front passed it on counts for every place;
+      - one that ran out within the last hour with no words of the operator's since. When questions count by place, only
+        where it had arrived.
+
+      The same message given to two jobs answers at most one. Otherwise the question stays open, and one note
+      (`Supervisor.whichQuestion`) names both questions. Words written after that note has arrived count, and so does a
+      reply to the note or to the question. If yet another job's question is shown after the note, the next words are asked
+      about once more. The cost is one more "yes" while several jobs ask.
+    - **Words written too early.** When an answer doesn't count because of when it was written (before the question
+      arrived, or before words that came first), one note for each question tells the operator
+      to say it again if they meant it as the answer, and a
+      `brain.problem` item records it.
+    - **Only the operator's own words.** A message they forwarded answers no question and allows nothing; it is
+      something to read or to act on. Nor does a message in their web chat allow anything when the account that wrote it is
+      not linked to them ([console.md](console.md)), an admin's included: the question stays open, one note says so
+      and how to link an account of their own, and such words may still start and steer work, and answer a question that is not about a request. Both take back a
+      yes not yet used, as a reply to something else does.
+    - **A question that could not be delivered** anywhere, or that Telegram took and then reported as not
+      sent, counts as not shown (`Supervisor.Unshown`), so only a reply
+      or words after it is told again answer it.
     - **It can still take a yes back.** Their "no" may well be a reply to the question they just answered, which is
       closed by then. So every reply that doesn't answer the open question takes back each yes the session got and
       has not used: `decide_permission` says that words that came after it may take it back, and the session
@@ -785,7 +830,9 @@ The brain's sessions stay headless; only workers are interactive.
       the session's conversation is lost and a new one begins, and before Claude Code compacts a conversation (its
       `PreCompact` hook), also in the middle of a turn.
     - A question about a request that nobody answered is not listed to be asked again: the session is told to deny it.
-  - With `always`, the yes becomes a Claude Code session rule for the rest of the job: the rule Claude Code
+  - `always` is taken only when the question said so: `ask` with `always` asks for the rest of the job, and
+    `permissions` has to name the requests. After any other question `decide_permission` allows the request once and says that
+    `always` was not taken. With it, the yes becomes a Claude Code session rule for the rest of the job: the rule Claude Code
     suggested with the request, or the tool with the exact command.
 - **Lifetime.** A live worker keeps its session open (a session ends by itself only with nothing to wait for).
   Finishing the session stops its workers, and so does shutting serve down. Each worker's description is kept in

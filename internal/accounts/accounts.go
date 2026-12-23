@@ -78,7 +78,8 @@ type Account struct {
 	HasPassword bool   `json:"has_password"`
 	TwoFactor   bool   `json:"two_factor"`
 	Identities  int    `json:"identities" doc:"How many SSO identities are linked"`
-	// Operators are the operators an operator account sees.
+	// Operators are those it is linked to: the ones an operator account sees,
+	// and the ones an admin speaks for.
 	Operators []string  `json:"operators"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -472,6 +473,17 @@ func (s *Store) AccessOf(ctx context.Context, id string) (Access, error) {
 		a.Operators = append(a.Operators, op)
 	}
 	return a, rows.Err()
+}
+
+// Linked reports whether an account is linked to an operator. An admin sees
+// every operator, but is only taken for one they are linked to.
+func (s *Store) Linked(ctx context.Context, id, operator string) (bool, error) {
+	var ok bool
+	err := s.db.Read().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM account_operators WHERE account_id = ? AND operator = ?)`, id, operator).Scan(&ok)
+	if err != nil {
+		return false, fmt.Errorf("accounts: linked: %w", err)
+	}
+	return ok, nil
 }
 
 // SetAccess sets an account's role and linked operators. The last admin

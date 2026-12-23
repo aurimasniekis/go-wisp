@@ -20,6 +20,14 @@ func SetGatewayWait(d time.Duration) (restore func()) {
 	return func() { gatewayWait = old }
 }
 
+// SetFirstWait makes d how long after a start news waits for Telegram, until
+// restore is called.
+func SetFirstWait(d time.Duration) (restore func()) {
+	old := firstWait
+	firstWait = d
+	return func() { firstWait = old }
+}
+
 // Resumed returns once no resume is under way.
 func (m *Manager) Resumed() {
 	m.resuming.Lock()

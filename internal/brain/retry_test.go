@@ -446,7 +446,7 @@ func TestRetryKilledMidTurn(t *testing.T) {
 		}
 	}
 	r.advance(t, time.Minute)
-	if saved.State != StateActive || !saved.RetryAt.IsZero() || saved.Retries != 0 || len(saved.Pending) != 0 {
+	if saved.State != StateActive || !saved.RetryAt.IsZero() || saved.Retries != 1 || len(saved.Pending) != 0 {
 		t.Fatalf("saved during the turn: %+v", saved)
 	}
 }
