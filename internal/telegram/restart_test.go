@@ -97,3 +97,28 @@ func TestHeldLostAtAStop(t *testing.T) {
 		t.Errorf("sent %q", s)
 	}
 }
+
+// While an assistant is still starting a call is declined, and what a stop left
+// waits for it however long that takes.
+func TestSlowFirstStart(t *testing.T) {
+	old := holdFor
+	holdFor = 20 * time.Millisecond
+	t.Cleanup(func() { holdFor = old })
+	f := unresolved(t)
+	f.a.starting, f.a.resumed = true, make(chan struct{})
+	f.resolve(t)
+	f.g.Handle(t.Context(), textMessage(11, samUser, "hello"))
+	f.g.Handle(t.Context(), callUpdate(testCall, samUser, false, map[string]any{"@type": "callStatePending"}))
+	if c := f.a.itemsOf("telegram.call"); len(c) != 1 || data(c[0])["reason"] != "the assistant is still starting" {
+		t.Fatalf("call %+v", c)
+	}
+	time.Sleep(5 * holdFor)
+	if got := f.texts(); len(got) != 0 {
+		t.Fatalf("not waited for: %q", got)
+	}
+	f.a.mu.Lock()
+	f.a.starting = false
+	f.a.mu.Unlock()
+	close(f.a.resumed)
+	eventually(t, "the message", func() bool { return len(f.texts()) == 1 })
+}

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -233,6 +234,7 @@ type noAssistants struct{}
 func (noAssistants) Configured() []persona.Operator { return nil }
 func (noAssistants) Down(string) bool               { return false }
 func (noAssistants) Ready() bool                    { return true }
+func (noAssistants) Starting(string) bool           { return false }
 func (noAssistants) FirstResume() <-chan struct{}   { return nil }
 func (noAssistants) Missed(context.Context, int64) ([]int64, error) {
 	return nil, nil
@@ -337,6 +339,9 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
+	// What can take as long as an assistant takes to start, a pull of its
+	// image included, runs beside the loop and the account's start.
+	var beside sync.WaitGroup
 	// A shutdown must not wait for an assistant that is starting.
 	context.AfterFunc(ctx, lm.Interrupt)
 	start := func() error {
@@ -345,8 +350,23 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 			return fmt.Errorf("load the setup: %w", err)
 		}
 		if d.Telegram.Enabled {
-			if err := lm.Ensure(); err != nil {
-				log.Warn("live: start", "err", err)
+			ensured := make(chan struct{})
+			beside.Go(func() {
+				defer close(ensured)
+				if err := lm.Ensure(); err != nil {
+					log.Warn("live: start", "err", err)
+				}
+				// Who is down is known now.
+				select {
+				case late <- struct{}{}:
+				default:
+				}
+			})
+			// The gateway needs the operators, not their assistants.
+			select {
+			case <-lm.SetupRead():
+			case <-ensured:
+			case <-ctx.Done():
 			}
 		}
 		if err := svc.Reload(ctx); err != nil {
@@ -396,6 +416,7 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 				lm.Drain() // while the gateway still delivers
 				svc.Close()
 				_ = lm.Close()
+				beside.Wait()
 				p.App.Close()
 				return
 			case c := <-sub.C():
@@ -411,14 +432,16 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 					changed = time.After(2 * time.Second)
 				}
 			case <-late:
-				svc.Changed(ctx)
+				beside.Go(func() { svc.Changed(ctx) })
 			case <-restart:
 				restart = nil
 				attempt()
 			case <-changed:
 				changed = nil
-				lm.Changed(ctx)
-				svc.Changed(ctx)
+				beside.Go(func() {
+					lm.Changed(ctx)
+					svc.Changed(ctx)
+				})
 			}
 		}
 	}()

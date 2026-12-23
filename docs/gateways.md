@@ -28,6 +28,9 @@ setup, the Front, the brain and the hub, with deliveries routed to the gateways 
 - A call puts the rebuild off; after it the Telegram accounts are looked up again. Until it is done, for an operator whose Telegram account was changed, a call that
   is already going on is finished, everything else meant for Telegram goes to the web chat, and no new call is
   made. The same goes for a reply under way as the change is made.
+- The first start doesn't hold up the Telegram account: the login, the operators' accounts and setup changes go on
+  beside it, however long a pull of the brain's image takes. Until an operator's assistant is there, what they write
+  waits for it and their calls are declined.
 - An assistant that fails to start (Docker isn't up yet, say) is tried again until it does
   ([brain.md](brain.md), "When the assistant can't start").
 - Conversations are tracked as for the playground (`internal/conversation`), without the playground flag.

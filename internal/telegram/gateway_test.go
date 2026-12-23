@@ -282,10 +282,13 @@ type assistants struct {
 	noteErr  error         // SentNote fails with it
 	noteWait time.Duration // how long SentNote was last given
 	unready  bool          // the setup is not loaded
+	starting bool          // the assistant's first start is under way
 	resumed  chan struct{} // FirstResume's; nil: nothing was cut
 }
 
 func (a *assistants) Ready() bool { a.mu.Lock(); defer a.mu.Unlock(); return !a.unready }
+
+func (a *assistants) Starting(string) bool { a.mu.Lock(); defer a.mu.Unlock(); return a.starting }
 
 func (a *assistants) FirstResume() <-chan struct{} {
 	a.mu.Lock()

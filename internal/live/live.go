@@ -169,6 +169,9 @@ type Manager struct {
 	// setupLoaded says configured is a loaded setup's; under mu. resumed is
 	// closed once the first start's resume has ended.
 	setupLoaded bool
+	setupRead   chan struct{} // closed once it is
+	// firstPass says the first start is starting its assistants; under mu.
+	firstPass   bool
 	resumed     chan struct{}
 	resumedOnce sync.Once
 	// loaded, when a test sets it, runs once the first pass has its setup
@@ -256,7 +259,7 @@ func New(cfg Config) *Manager {
 		cfg.Now = time.Now
 	}
 	m := &Manager{cfg: cfg, runs: map[string]*run{}, gateways: map[string]Gateway{}, feeds: map[string]*pulsefeed.Feed{},
-		neverStarted: map[string]bool{}, resumed: make(chan struct{}),
+		neverStarted: map[string]bool{}, resumed: make(chan struct{}), setupRead: make(chan struct{}),
 		messagesLeft: map[string]bool{}, replacing: map[string]bool{}, line: map[string]chan struct{}{}}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.sending, m.giveUp = context.WithCancel(context.Background())
@@ -379,9 +382,26 @@ func (m *Manager) startFirst(ctx context.Context) (setup.Data, map[string]error,
 	}
 	m.mu.Lock()
 	m.tracker.Store(tr)
+	m.firstPass = true
 	m.mu.Unlock()
 	go tr.Run(ctx, time.Minute)
+	defer func() {
+		m.mu.Lock()
+		m.firstPass = false
+		m.mu.Unlock()
+	}()
 	return d, m.buildAll(d), nil
+}
+
+// SetupRead is closed once a start has read the setup: from then on Configured
+// has its operators, while their assistants may still be starting.
+func (m *Manager) SetupRead() <-chan struct{} { return m.setupRead }
+
+// Starting says the operator's assistant is at its first attempt to start.
+func (m *Manager) Starting(operator string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.failed[operator] == starting
 }
 
 // SetupUnreadable begins the line of Problems for a changed setup that can't be
@@ -496,11 +516,11 @@ func (m *Manager) Operators() []persona.Operator {
 
 // Configured returns the operators of the setup, by id, also those whose
 // assistant isn't running; like Operators it waits for assistants being
-// started.
+// replaced. It doesn't wait for the first start, which can take minutes.
 func (m *Manager) Configured() []persona.Operator {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.waitPass(func() bool { return !m.building && len(m.replacing) == 0 })
+	m.waitPass(func() bool { return (!m.building || m.firstPass) && len(m.replacing) == 0 })
 	by := map[string]persona.Operator{}
 	for _, o := range m.configured {
 		by[o.ID] = o

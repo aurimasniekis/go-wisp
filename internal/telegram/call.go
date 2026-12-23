@@ -165,13 +165,16 @@ func (g *Gateway) incoming(ctx context.Context, tc td.Call) {
 	g.mu.Lock()
 	busy, down := g.byOp[op.ID] != nil, g.down[tc.UserID]
 	g.mu.Unlock()
-	if busy || down || g.cfg.Calls == nil {
+	starting := g.cfg.Assistants.Starting(op.ID)
+	if busy || down || starting || g.cfg.Calls == nil {
 		why := "another call is going"
 		switch {
 		case g.cfg.Calls == nil:
 			why = "calls are off (NTgCalls is not loaded)"
 		case down:
 			why = "the assistant isn't running"
+		case starting:
+			why = "the assistant is still starting"
 		}
 		g.emit(op.ID, "", SourceCall, "telegram.call", map[string]any{"state": "declined", "direction": "in", "reason": why})
 		_ = g.cfg.Client.DiscardCall(ctx, tc.ID, td.Discard{})

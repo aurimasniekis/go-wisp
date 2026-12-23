@@ -47,6 +47,9 @@ type Assistants interface {
 	Configured() []persona.Operator
 	// Ready says the setup is loaded, so Configured has its operators.
 	Ready() bool
+	// Starting says the operator's assistant is at its first attempt to
+	// start: what is said waits for it, a call can't.
+	Starting(operator string) bool
 	// FirstResume is closed once what the assistants were answering when they
 	// last stopped has been given to them again; nil when there is none.
 	FirstResume() <-chan struct{}
@@ -330,12 +333,19 @@ func (g *Gateway) afterResume(ctx context.Context) {
 	go func() {
 		defer close(done)
 		if resumed != nil {
-			select {
-			case <-resumed:
-			case <-time.After(holdFor):
-				g.cfg.Log.Warn("telegram: the assistants are long in giving again what they were answering; not waiting any more")
-			case <-g.closing:
-				return
+			// A slow first start is waited out: nothing can be answered before
+			// it, and after it what was cut goes first.
+			for waiting := true; waiting; {
+				select {
+				case <-resumed:
+					waiting = false
+				case <-time.After(holdFor):
+					if waiting = g.starting(); !waiting {
+						g.cfg.Log.Warn("telegram: the assistants are long in giving again what they were answering; not waiting any more")
+					}
+				case <-g.closing:
+					return
+				}
 			}
 		}
 		g.recoverAll(ctx)
@@ -376,6 +386,18 @@ func (g *Gateway) userID(operator string) (int64, bool) {
 	defer g.mu.Unlock()
 	id, ok := g.userOf[operator]
 	return id, ok
+}
+
+// starting says an operator's assistant is still starting for the first time.
+func (g *Gateway) starting() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, o := range g.byUser {
+		if g.cfg.Assistants.Starting(o.ID) {
+			return true
+		}
+	}
+	return false
 }
 
 // Knows says the operator's account has been found, so they can be reached.
