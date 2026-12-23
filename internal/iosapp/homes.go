@@ -70,7 +70,7 @@ func (g *Gateway) Assign(ctx context.Context, operator string, tasks ...front.Ta
 	if len(change) == 0 {
 		return nil
 	}
-	return g.cfg.App.Write(ctx, operator, func(tx *applog.Tx) error {
+	err := g.cfg.App.Write(ctx, operator, func(tx *applog.Tx) error {
 		for _, t := range change {
 			if err := assign(tx, t); err != nil {
 				return err
@@ -78,6 +78,12 @@ func (g *Gateway) Assign(ctx context.Context, operator string, tasks ...front.Ta
 		}
 		return nil
 	})
+	threads := make([]string, len(change))
+	for i, t := range change {
+		threads[i] = t.Thread
+	}
+	g.dispatcher(operator).p.rehome(threads)
+	return err
 }
 
 // move is a task that may move its job.

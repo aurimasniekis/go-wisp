@@ -118,6 +118,8 @@ export function describe(it: Item): { title: string; text?: string; lang?: CodeL
       const r = (d.result ?? {}) as Record<string, unknown>
       return { title: `Turn ended · ${fmtCost(r.cost_usd as number)}${typeof r.duration === 'number' ? ` · ${fmtMs(r.duration / 1e6)}` : ''}`, text: str(d.error) || str(r.text) }
     }
+    case 'brain.turn_failed':
+      return { title: d.retry ? 'Turn failed, tried again at once' : 'Turn failed' }
     case 'brain.problem':
       return { title: 'Problem', text: [str(d.error) || str(d.refused), Array.isArray(d.mcp) ? d.mcp.map(str).join(', ') : ''].filter(Boolean).join(': ') }
     case 'brain.worker':

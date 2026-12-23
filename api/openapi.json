@@ -250,10 +250,10 @@
             "type": "string"
           },
           "data": {
-            "description": "A row (message), a read state (read), {up_to} (removed) or {progress} (ready)"
+            "description": "A row (message), a read state (read), {up_to} (removed), {progress} (ready) or a progress (progress)"
           },
           "type": {
-            "description": "message, read, removed or ready; later versions add others",
+            "description": "message, read, removed, ready or progress; later versions add others",
             "type": "string"
           }
         },
@@ -1232,6 +1232,12 @@
           },
           "text": {
             "type": "string"
+          },
+          "unarrived": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
           },
           "urgency": {
             "type": "string"

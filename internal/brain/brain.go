@@ -51,6 +51,9 @@ type Wake struct {
 	aside bool
 	// missed says aside is for that reason, and that the operator is told.
 	missed bool
+	// untold says of a missed one that the note to them about it is not known
+	// to have arrived, or was not written for its place.
+	untold bool
 	// expired are the words set aside from the question whose expiry this
 	// wake tells of: its turn gets them again.
 	expired []Wake
@@ -160,6 +163,9 @@ type Question struct {
 	// Reminded are the places whose words got such a note: one for each, not
 	// changed in place either.
 	Reminded []string `json:"reminded,omitempty"`
+	// Unarrived are those of Reminders that are not known to have arrived, each
+	// with the place of the words it was written for.
+	Unarrived map[string]string `json:"unarrived,omitempty"`
 	// Seen is when it arrived in each place, as far as known (Supervisor.Seen).
 	// The map isn't changed: views share it.
 	Seen map[string]time.Time `json:"seen,omitempty"`

@@ -143,7 +143,7 @@ func (d *Deps) appInfo(ctx context.Context) (AppInfo, error) {
 				info.Features = append(info.Features, featureVoice)
 			}
 		}
-		info.Features = append(info.Features, featureOthers)
+		info.Features = append(info.Features, featureProgress, featureOthers)
 	}
 	problems := []string{}
 	if s, ok := sd.Catalog.Source(front.SourceApp); !ok || s.Channel != front.ChannelApp {

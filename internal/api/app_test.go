@@ -95,7 +95,7 @@ func TestAppWhoAmI(t *testing.T) {
 	if info["contract"] != float64(1) {
 		t.Errorf("contract: %v", info["contract"])
 	}
-	if f, ok := info["features"].([]any); !ok || !slices.Equal(f, []any{"messages", "other_channels"}) {
+	if f, ok := info["features"].([]any); !ok || !slices.Equal(f, []any{"messages", "progress", "other_channels"}) {
 		t.Errorf("features: %v", info["features"])
 	}
 	acct := info["account"].(map[string]any)

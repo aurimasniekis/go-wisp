@@ -3,8 +3,8 @@
 **Status: design. Built so far: the log in the database (`internal/applog`), the `app` permission area with
 `GET /app`, the snapshot, history, read state, the event stream, files (upload, check, download, retention), sending
 text and files, groups, getting the answers with their files, voice messages both ways, the later answers of brain
-jobs, and what is said on Telegram and in the web chat.** This document is the contract for the iOS app and the design
-of the server side behind it.
+jobs, progress, and what is said on Telegram and in the web chat.** This document is the contract for the iOS app and
+the design of the server side behind it.
 Milestone 1 (chat with voice messages, images and files) is specified in full. For the milestones after it
 (topics and inner traffic, audio calls, a System tab) it only says what milestone 1 leaves room for.
 
@@ -443,7 +443,8 @@ take what is written, and then drops the connection.
 ```
 
 Each event is the whole state. At most one is open per chat. `since` is when this progress began: it stays the same
-through all its states.
+through all its states. `message` is left out when the server doesn't know the row. An `ended` event has the fields as
+they last were, with `holds` `false` and `outcome`.
 
 | `state` | What the server knows |
 |---|---|
@@ -464,6 +465,7 @@ through all its states.
   `queued` and gets a progress with a new id when it is its turn again).
   When an answer is several rows, the first ends it. The rest follow without a progress, a voice message after up to a
   minute.
+- A stream that fell so far behind that the server no longer knows how an id ended says `ended` with `replaced`.
 - **An ended id never opens again.** After a `message` row that names it, or its `ended`, ignore any later event or
   `ready` entry with that id: a repeat sent just before the end can arrive just after it.
 - **After a broken connection** `ready` decides: a progress that isn't in its list is over. The server doesn't send an
@@ -497,11 +499,19 @@ It ends at the first of these:
 - an answer of the job is stored: that row names it. If the job works on, a new progress begins;
 - its brain turn ends and has nothing for the operator, also when the job then waits for a timer, a worker or an event:
   `no_message`;
-- the Front turn for its answer says nothing: `no_message`;
+- the Front turn for its answer says nothing, or nothing that makes a message (an empty answer, a spoken one that is
+  only audio tags): `no_message`;
 - its brain turn fails and isn't tried again at once: `failed`;
 - the operator sends a message in the app: `replaced`. It comes back with a new id when no message of the operator
   waits or is being answered, if the job still waits for a turn, runs, or has an answer on the way;
-- another job changes: `replaced`. When that job's progress ends, a job still going on is shown again with a new id.
+- another job changes: `replaced`. When that job's progress ends, a job still going on is shown again with a new id;
+- what woke it gets no turn: `no_message` when its session had ended, else `failed`;
+- the Front tells its answer only outside the app, or as a call: `no_message`;
+- the operator moves the job to another channel: `replaced`;
+- the assistant or the app's source is removed: `failed`. A message's progress ends `delayed` then;
+- nothing ends it otherwise: `failed`, 30 minutes after an answer that no Front turn put into words, or after 2 hours
+  in which the server heard nothing of the job (twice the brain's `turn_timeout` when that is longer, as a turn can be
+  silent while a tool runs).
 
 With several jobs, the one that changed last is shown.
 
@@ -1430,11 +1440,18 @@ named only inside the text. Above all, the rows would need ids and times before 
 
 ### Progress
 
-It is kept in memory, one per chat, and fed by the items the assistant already emits: `operator.message`, `front.turn`,
-`front.block` with a task, `brain.wake`, `brain.turn`, `brain.turn_end` and `brain.note`. The tap only queues what it
-saw, so it never slows a turn. Every end the contract lists is one of these items, a stored delivery, or the return of
-`live.Manager.Message`. It opens a progress only for the oldest unanswered row of the app, never for a message or job of
-another channel, and turns `holds` off while `waiting` and after 5 minutes.
+It is kept in memory, one per chat. A message's is worked out from the log (the oldest unanswered row of the app, its
+transcript) and from the dispatcher (whether an assistant is there, and whether the message's Front turn has begun,
+seen from `operator.message` and `front.turn`). A job's is fed by the items the assistant emits: `brain.wake`,
+`brain.turn`, `brain.turn_end`, `brain.turn_failed` (a failed turn or start, and whether it is tried again at once),
+`brain.dropped`, `brain.note`, `brain.advice` (withdrawn notes) and the `front.block` items that answer its notes; its
+home is read from `app_jobs`. The tap only queues what it saw, so it never slows a turn. A row that ends a progress
+takes its id in the transaction that stores it. A progress is opened only for the oldest unanswered row of the app,
+never for a message or job of another channel, and `holds` is off while `waiting` and after 5 minutes.
+
+A stream takes the progress just before each read of the log, and sends it only when that read found nothing new: so
+whatever row the progress is about, or was ended by, has been sent. It repeats an open one by its own timer. Nothing
+of this writes to the database or waits for a stream.
 
 **Each end must come,** or a bubble stays for ever, and `holds` with it for its 5 minutes:
 - a brain turn has a time limit (`turn_timeout`), and so has each request to a speech provider (45 seconds);
@@ -1694,8 +1711,8 @@ One pull request per line. Each keeps main working on its own.
 | 6a | Text, answers and restarts, with the sources, their gateway and the guard. **Built.** | 1, 2 | States only move forward; `taken` comes from `front.turn`; `live` must let a turn cut by a stop be told from a failed one; the whole answer in one transaction, whose write reports an error, with `n` on the deliveries of every channel; `Ensure` at the start, and what [gateways.md](gateways.md) says about it. Answers over 16,000 code points are cut into messages. Until 9 a spoken answer was stored as text |
 | 6b | Files and groups in sends and answers. **Built.** `files` and `groups` are in `features`. No thumbnails yet: go-x has none | 5, 6a | The bound of an assistant's `photo`. Late rows of a group. Until 9 a send with a `voice` file was a 422 `validation_failed` |
 | 7 | Homes of jobs. **Built.** Jobs from before it have no home: what they say goes where news goes, until the operator writes to them from the app | 6a | A new job inherits the home; the task gap; 24 hours for its notes. A start also stores the deliveries that answer **notes**, with or without a home. Every question (`ask`): none given again once expired or ended, two deliveries with an item and `n` each, the outside one marked `copy`. `front.Msg.ReplyTo` for every reply, with the note's id from the row's `re` |
-| 8 | Progress | 4, 6b, 7 | One row of the app at a time, `holds` (`false` while `waiting`). Stored events first: `progress` is sent, like `ready`, only after a read that found nothing new. An ended id stays ended. The state `transcribing` comes only with 9 |
-| 9 | Voice messages both ways, and the rule in [voice.md](voice.md). **Built.** `voice` is in `features`. No `transcribing` progress: that comes with 8 | 6b | At most two are decoded at a time |
+| 8 | Progress. **Built.** `progress` is in `features`, `transcribing` included | 4, 6b, 7 | One row of the app at a time, `holds` (`false` while `waiting`). Stored events first: `progress` is sent, like `ready`, only after a read that found nothing new. An ended id stays ended |
+| 9 | Voice messages both ways, and the rule in [voice.md](voice.md). **Built.** `voice` is in `features`. `transcribing` progress came with 8 | 6b | At most two are decoded at a time |
 | 10 | The whole path as one test, and the walk-through run for real | 1 to 9 | The walk-through's web chat step needs 11 and is run with it |
 | 11 | `other_channels`: rows from Telegram and the web chat, and the rule in [voice.md](voice.md) for Telegram's voice notes. **Built.** `other_channels` is in `features` | 4, 6b, 7, 9 | Nothing on the way of a Telegram or web chat message but saving a voice note. The fields `said` and `files` of `operator.message`, `attachment` and `n` of `telegram.message`, the three new items; `gateway.companion` carries `copy`, and a marked one is skipped. Late items, repeats after a restart, the playground. Its changelog entry repeats that a token for `app` now reads Telegram and the web chat. Nothing before it waits for it |
 

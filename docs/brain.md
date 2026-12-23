@@ -523,6 +523,7 @@ Everything the brain does becomes an item in the same list as the Front's (see [
 | `brain.thinking` | The model's thinking. |
 | `brain.tool_call` | A tool call: name, input, output (its first 64 KB) or error, when it was asked for (`at`) and how long its result took (`duration_ms`). |
 | `brain.turn_end` | The turn's result: duration, process start, steps, tokens, cost, and any error. |
+| `brain.turn_failed` | A turn, or its start, failed and has been seen to: `retry` says that the session is tried again at once. |
 | `brain.note` | A note handed to the Front, questions included. |
 | `brain.ask_end` | A question closed: `answered`, `expired` (with the default applied, if any) or `dropped`. |
 | `brain.hold` | A subscription, watch or timer was added, fired, cancelled or dropped. |
@@ -688,10 +689,12 @@ The brain's sessions stay headless; only workers are interactive.
       "no" too, leave it open, as the operator may mean the question they still see there. The session is told that they don't answer it.
       The operator is told too, by a note that wisp writes itself (`Supervisor.remind`): which question is still open, and
       how to answer it. That is a reply to that note or to the question, or words where it was asked; in a call, where
-      nobody can reply to a message, it says to write; for one that arrived nowhere, that only a reply counts. It asks
-      whoever passes it on to name what the question is about. When a job of the app is written to from elsewhere, the
+      nobody can reply to a message, it says to write; for one that arrived nowhere, that only a reply counts. With such
+      a note, the Front's envelope asks to name what the question is about. When a job of the app is written to from elsewhere, the
       note goes outside the app as well. **One note for each question and place:** later words from that place get none,
-      also after a restart, and also if the first one never arrived. The session is told every time. A reply to the note
+      also after a restart, also while the first one is on its way, and also if it never arrives. The session is told every
+      time, and also whether the operator is known to have been told: until a note for that place has arrived, it isn't
+      told that they were. A reply to the note
       stays one to the question when the same message is heard again after it closed.
       **The cost:** they can't answer a question asked on Telegram with a plain "yes" in the web chat or in a call any more,
       also when no other question was ever open. One that arrived nowhere, or whose arrival was lost in a stop, takes only

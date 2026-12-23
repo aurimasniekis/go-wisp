@@ -31,6 +31,7 @@ const (
 	featureFiles    = "files"
 	featureGroups   = "groups"
 	featureVoice    = "voice"
+	featureProgress = "progress"
 	featureOthers   = "other_channels"
 )
 

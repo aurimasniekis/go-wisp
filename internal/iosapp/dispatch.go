@@ -40,6 +40,7 @@ type dispatcher struct {
 	sends atomic.Bool
 
 	begun chan struct{}
+	p     *progress
 
 	mu sync.Mutex
 	// given is the Front's id of the message it was given last, and span its
@@ -197,6 +198,9 @@ func (o *dispatcher) assistant(ctx context.Context) (bool, error) {
 	if !o.ensured {
 		has, err := setup.HasApp(ctx, o.g.cfg.DB.Read())
 		if err != nil || !has {
+			if err == nil {
+				o.p.assistant(false)
+			}
 			return false, err
 		}
 		o.ensured = true
@@ -204,11 +208,13 @@ func (o *dispatcher) assistant(ctx context.Context) (bool, error) {
 			o.g.log.Warn("iosapp: start the assistants", "err", err)
 		}
 	}
-	if !o.a.Has(o.operator) {
-		return false, nil
+	there := o.a.Has(o.operator)
+	if there {
+		src, ok := o.a.Source(o.operator, front.SourceApp)
+		there = ok && src.Channel == front.ChannelApp
 	}
-	src, ok := o.a.Source(o.operator, front.SourceApp)
-	return ok && src.Channel == front.ChannelApp, nil
+	o.p.assistant(there)
+	return there, nil
 }
 
 // finish brings the rows of a message to their end, or a step nearer to it.
@@ -279,6 +285,7 @@ func (o *dispatcher) give(ctx context.Context, rows []applog.Row) (time.Duration
 	case <-o.begun: // a late one of the turn before
 	default:
 	}
+	o.p.phase("") // it may wait for another turn
 	var out front.Output
 	over := make(chan struct{})
 	go func() {
@@ -288,6 +295,7 @@ func (o *dispatcher) give(ctx context.Context, rows []applog.Row) (time.Duration
 	for running := true; running; {
 		select {
 		case <-o.begun:
+			o.p.phase(row.Ref)
 			if err := o.state(ctx, rows, applog.StateTaken); err != nil {
 				o.g.log.Warn("iosapp: mark a message taken", "operator", o.operator, "err", err)
 			}
@@ -297,6 +305,7 @@ func (o *dispatcher) give(ctx context.Context, rows []applog.Row) (time.Duration
 	}
 	switch {
 	case live.Cut(err):
+		o.p.phase("")
 		return o.g.cfg.Poll, o.count(ctx, rows, 0)
 	case errors.Is(err, front.ErrNotStored):
 		o.unwritten = &out
@@ -304,6 +313,7 @@ func (o *dispatcher) give(ctx context.Context, rows []applog.Row) (time.Duration
 	case err != nil && out.Stored == nil: // not even the Front's own line
 		if there, aerr := o.assistant(ctx); aerr == nil && !there {
 			// A setup change took the app's source, or the assistant.
+			o.p.phase("")
 			return o.g.cfg.Poll, o.count(ctx, rows, 0)
 		}
 		o.g.log.Warn("iosapp: a turn without an answer", "operator", o.operator, "err", err)
@@ -392,14 +402,23 @@ func (o *dispatcher) expire(ctx context.Context, rows []applog.Row) error {
 
 // fail ends a message no turn will answer, and says so in the chat.
 func (o *dispatcher) fail(ctx context.Context, rows []applog.Row) error {
+	return o.giveLine(ctx, rows, notReached)
+}
+
+// giveLine fails the rows of a message and says why in the chat, which ends the
+// message's progress.
+func (o *dispatcher) giveLine(ctx context.Context, rows []applog.Row, line string) error {
 	row := rows[0]
-	return o.g.cfg.App.Write(ctx, o.operator, func(tx *applog.Tx) error {
+	ending := o.p.claim(row.Ref, "")
+	err := o.g.cfg.App.Write(ctx, o.operator, func(tx *applog.Tx) error {
 		for _, r := range rows {
 			if err := tx.Change(r.ID, func(r *applog.Row) { r.State = applog.StateFailed }); err != nil {
 				return fmt.Errorf("fail row %d: %w", r.ID, err)
 			}
 		}
-		_, err := tx.Insert(applog.Row{Chat: row.Chat, From: applog.FromSystem, ReplyTo: row.ID, Text: notReached, Format: "plain"})
+		_, err := tx.Insert(applog.Row{Chat: row.Chat, From: applog.FromSystem, ReplyTo: row.ID, Text: line, Format: "plain", Progress: ending})
 		return err
 	})
+	o.p.settle(ending, "", err == nil)
+	return err
 }
