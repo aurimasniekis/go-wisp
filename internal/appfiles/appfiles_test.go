@@ -595,6 +595,43 @@ func TestTelegramVoice(t *testing.T) {
 	}
 }
 
+// A voice note whose row never comes doesn't wait for good when its items are
+// never read: not past 30 days, and not past its day once the operator has left
+// the setup.
+func TestOrphanedVoiceNote(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		left       bool // the operator, the setup
+		keep, gone time.Duration
+	}{
+		{"never read", false, 29 * 24 * time.Hour, 2 * 24 * time.Hour},
+		{"the operator left the setup", true, 23 * time.Hour, 2 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			r.known = func(context.Context, string) (bool, error) { return !tc.left, nil }
+			f, err := r.KeepVoice(t.Context(), "alice", "tg-1", []byte("OggS"), 3, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, step := range []struct {
+				pass  time.Duration
+				there bool
+			}{{tc.keep, true}, {tc.gone, false}} {
+				r.pass(step.pass)
+				if err := r.Tidy(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := r.store.Get("alice", f.ID); (err == nil) != step.there {
+					t.Errorf("%s later, there %v: %v", step.pass, step.there, err)
+				}
+			}
+		})
+	}
+}
+
 // A clock that was ahead and is set right doesn't leave files that neither
 // Tidy nor a later upload can delete. A small step back deletes nothing.
 func TestAheadOfTheClock(t *testing.T) {

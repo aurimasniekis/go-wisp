@@ -10,12 +10,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/aurimasniekis/go-x/health"
 	"github.com/aurimasniekis/go-x/sqlitedb"
 
 	"github.com/aurimasniekis/go-wisp/internal/appfiles"
 	"github.com/aurimasniekis/go-wisp/internal/applog"
+	"github.com/aurimasniekis/go-wisp/internal/config"
 	"github.com/aurimasniekis/go-wisp/internal/iosapp"
+	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/store"
 )
 
 // keepAppLog prunes the events of the iOS app's log, at once and then every
@@ -40,6 +44,17 @@ func keepAppLog(ctx context.Context, l *applog.Log, log *slog.Logger) (stop func
 		}
 	}()
 	return func() { cancel(); <-done }
+}
+
+// knownOperator says whether the setup has the operator.
+func knownOperator(conn *store.DB) func(context.Context, string) (bool, error) {
+	return func(ctx context.Context, operator string) (bool, error) {
+		_, err := config.Get(ctx, conn.Read(), setup.KindOperator, operator)
+		if errors.Is(err, apperr.ErrNotFound) {
+			return false, nil
+		}
+		return err == nil, err
+	}
 }
 
 // appFilesCheck says when the store of the app's files is missing, and names

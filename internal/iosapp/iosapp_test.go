@@ -240,6 +240,9 @@ type options struct {
 	convWait time.Duration
 	// retry is the gateway's Retry; 20 ms when zero.
 	retry time.Duration
+	// slow is SlowFollow, and free the files' look for room on the disk.
+	slow time.Duration
+	free func(dir string) (uint64, error)
 }
 
 // homes is the gateway's keeping of homes, with before called first.
@@ -272,11 +275,11 @@ func run(t *testing.T, db *store.DB, m *model, o options) *wisp {
 	}
 	w := &wisp{app: app, items: trace.NewDBSink(db, nil), tg: &telegram{}}
 	w.store = attachment.New(filepath.Join(filepath.Dir(db.Path()), "attachments"))
-	w.files = appfiles.New(app, w.store, appfiles.Options{})
+	w.files = appfiles.New(app, w.store, appfiles.Options{Free: o.free})
 	w.gw = iosapp.New(iosapp.Config{DB: db, App: app, Files: w.files, Flush: w.items.Flush, Retry: cmp.Or(o.retry, 20*time.Millisecond),
 		Poll: 10 * time.Millisecond, GroupIdle: o.idle, GroupMax: o.most,
 		Voice: o.speech, HearLimit: o.hear, SpeakLimit: o.speak,
-		LaterLimit: o.later, ConversationWait: o.convWait})
+		LaterLimit: o.later, ConversationWait: o.convWait, SlowFollow: o.slow})
 	w.lm = live.New(live.Config{DB: db, Items: w.gw.Items(writes{w.items, o.at, &w.refuse}), Flush: w.items.Flush, Unwritten: w.items.Unwritten,
 		Homes: homes{w.gw, o.homes}, Workers: o.workers,
 		Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {

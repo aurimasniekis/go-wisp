@@ -74,6 +74,9 @@ type Config struct {
 	// ConversationWait is how long an item of another channel waits for its
 	// conversation to be stored; a minute when zero (tests set it).
 	ConversationWait time.Duration
+	// SlowFollow is how long a pass over the items of other channels can run
+	// before FollowProblem says so; 30 seconds when zero (tests set it).
+	SlowFollow time.Duration
 	// HoldLimit is how long one progress can hold the next message, NoteLimit
 	// how long a job's note can stay on its way, and JobLimit how long a job
 	// of which nothing is heard is shown (longer with a long turn_timeout); 5
@@ -98,6 +101,8 @@ type Gateway struct {
 	// decoding lets so few voice messages be decoded at once.
 	decoding chan struct{}
 	onDecode func() // runs while a voice message is decoded (tests)
+	// keepVoiceLimit is how long keeping a voice note may hold up its message.
+	keepVoiceLimit time.Duration
 
 	follower *follower
 
@@ -125,6 +130,9 @@ func New(cfg Config) *Gateway {
 	if cfg.ConversationWait == 0 {
 		cfg.ConversationWait = time.Minute
 	}
+	if cfg.SlowFollow == 0 {
+		cfg.SlowFollow = slowFollow
+	}
 	if cfg.GroupIdle == 0 {
 		cfg.GroupIdle = 30 * time.Second
 	}
@@ -149,7 +157,7 @@ func New(cfg Config) *Gateway {
 	if cfg.JobLimit == 0 {
 		cfg.JobLimit = jobLimit
 	}
-	g := &Gateway{cfg: cfg, log: cfg.Log, operators: map[string]*dispatcher{}, decoding: make(chan struct{}, hearing)}
+	g := &Gateway{cfg: cfg, log: cfg.Log, operators: map[string]*dispatcher{}, decoding: make(chan struct{}, hearing), keepVoiceLimit: keepVoiceLimit}
 	g.ctx, g.stop = context.WithCancel(context.Background())
 	g.follower = newFollower(g)
 	return g

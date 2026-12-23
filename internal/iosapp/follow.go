@@ -1,6 +1,7 @@
 package iosapp
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -39,6 +40,8 @@ const (
 	followLimit = time.Minute
 	// keepVoiceLimit is how long keeping a voice note may hold up its message.
 	keepVoiceLimit = 10 * time.Second
+	// slowFollow is how long a pass runs before the rows count as behind.
+	slowFollow = 30 * time.Second
 	// maxLive bounds the conversations remembered as the live assistants'.
 	maxLive = 10_000
 )
@@ -85,6 +88,8 @@ type follower struct {
 	live map[string]bool   // conversations of the live assistants
 	late map[string]string // per operator the oldest item written late
 	err  error
+	// passing is when the pass that runs now began; zero between passes.
+	passing time.Time
 }
 
 // reading is what the follower remembers of an operator's items.
@@ -98,6 +103,9 @@ type reading struct {
 	seen   map[string]bool // the items done with that the next read meets again
 	// waits is since when a conversation isn't stored.
 	waits map[string]time.Time
+	// failed is why the last read didn't work, and next when it is tried again.
+	failed error
+	next   time.Time
 }
 
 func newFollower(g *Gateway) *follower {
@@ -157,30 +165,43 @@ func (f *follower) sawAll(items []trace.Item, stored func(context.Context) error
 	}
 }
 
-// FollowProblem is why rows of other channels don't come at the moment.
+// FollowProblem is why rows of other channels don't come at the moment: what
+// failed, or that a pass is taking long, as on a database that hangs.
 func (g *Gateway) FollowProblem() error {
-	g.follower.mu.Lock()
-	defer g.follower.mu.Unlock()
-	return g.follower.err
+	f := g.follower
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err == nil && !f.passing.IsZero() {
+		if took := time.Since(f.passing); took > g.cfg.SlowFollow {
+			return fmt.Errorf("iosapp: behind: a pass has run for %s", took.Round(time.Second))
+		}
+	}
+	return f.err
 }
 
 func (f *follower) run() {
 	ctx := f.g.ctx
 	for ctx.Err() == nil {
-		waits, err := f.pass(ctx)
+		f.mu.Lock()
+		f.passing = time.Now()
+		f.mu.Unlock()
+		p, err := f.pass(ctx)
 		if ctx.Err() != nil {
 			return
 		}
 		f.mu.Lock()
-		f.err = err
+		f.err, f.passing = cmp.Or(err, errors.Join(p.failed...)), time.Time{}
 		f.mu.Unlock()
 		wake, wait := f.wake, f.g.cfg.Retry
 		switch {
 		case err != nil:
-			f.g.log.Warn("iosapp: messages of other channels aren't shown in the app; trying again", "in", wait, "err", err)
+			f.warn(err)
 			wake = nil // more items don't make it work
-		case waits:
+		case p.waits:
 			wait = min(wait, convLook)
+		}
+		if !p.again.IsZero() {
+			wait = max(0, min(wait, time.Until(p.again)))
 		}
 		select {
 		case <-ctx.Done():
@@ -190,38 +211,71 @@ func (f *follower) run() {
 	}
 }
 
-// pass reads what is new of every operator, and says whether an item waits for
-// its conversation.
-func (f *follower) pass(ctx context.Context) (waits bool, err error) {
+func (f *follower) warn(err error) {
+	f.g.log.Warn("iosapp: messages of other channels aren't shown in the app; trying again", "in", f.g.cfg.Retry, "err", err)
+}
+
+// passed is what came of a pass.
+type passed struct {
+	waits  bool      // an item waits for its conversation
+	failed []error   // of the operators whose items can't be read
+	again  time.Time // when the first of them is tried again; zero without
+}
+
+// pass reads what is new of every operator. One whose read failed is left out
+// until it is tried again, the others are read all the same. err is what stops
+// all of them.
+func (f *follower) pass(ctx context.Context) (p passed, err error) {
 	if !f.begun {
 		if err := f.g.cfg.App.BeginFollowing(ctx, f.made); err != nil {
-			return false, err
+			return p, err
 		}
 		f.begun = true
 	}
 	logs, err := f.g.cfg.App.Following(ctx)
 	if err != nil || len(logs) == 0 {
-		return false, err
+		return p, err
 	}
 	// Without the app's source nobody reads the log. It goes on from its
 	// position when the source is back.
 	if has, err := setup.HasApp(ctx, f.g.cfg.DB.Read()); err != nil || !has {
-		return false, err
+		return p, err
 	}
 	d, err := setup.FromResources(ctx, f.g.cfg.DB.Read())
 	if err != nil {
-		return false, err
+		return p, err
 	}
 	f.g.cfg.Flush() // the items that woke it are on their way
-	var errs []error
 	for _, l := range logs {
-		w, err := f.read(ctx, d, l)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("operator %s: %w", l.Operator, err))
+		r := f.reading(l)
+		if r.failed == nil || !time.Now().Before(r.next) {
+			w, err := f.read(ctx, d, l, r)
+			p.waits = p.waits || w
+			r.failed = nil
+			if err != nil && ctx.Err() == nil {
+				r.failed = fmt.Errorf("operator %s: %w", l.Operator, err)
+				r.next = time.Now().Add(f.g.cfg.Retry)
+				f.warn(r.failed)
+			}
 		}
-		waits = waits || w
+		if r.failed != nil {
+			p.failed = append(p.failed, r.failed)
+			if p.again.IsZero() || r.next.Before(p.again) {
+				p.again = r.next
+			}
+		}
 	}
-	return waits, errors.Join(errs...)
+	return p, nil
+}
+
+// reading is what is remembered of the items of l's operator.
+func (f *follower) reading(l applog.Following) *reading {
+	r := f.logs[l.Operator]
+	if r == nil {
+		r = &reading{begun: l.At, at: l.At, stored: l.At, seen: map[string]bool{}, waits: map[string]time.Time{}}
+		f.logs[l.Operator] = r
+	}
+	return r
 }
 
 // from is where a read begins, some way before the position: what has its rows
@@ -248,12 +302,7 @@ func (r *reading) from(l applog.Following, keep time.Duration, now time.Time) st
 }
 
 // read makes the rows of an operator's new items.
-func (f *follower) read(ctx context.Context, d setup.Data, l applog.Following) (waits bool, err error) {
-	r := f.logs[l.Operator]
-	if r == nil {
-		r = &reading{begun: l.At, at: l.At, stored: l.At, seen: map[string]bool{}, waits: map[string]time.Time{}}
-		f.logs[l.Operator] = r
-	}
+func (f *follower) read(ctx context.Context, d setup.Data, l applog.Following, r *reading) (waits bool, err error) {
 	f.mu.Lock()
 	if late, ok := f.late[l.Operator]; ok && (r.late == "" || late < r.late) {
 		r.late = late
@@ -712,7 +761,7 @@ func (g *Gateway) KeepVoice(ctx context.Context, operator string, v telegram.Voi
 	if g.cfg.Files == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, keepVoiceLimit)
+	ctx, cancel := context.WithTimeout(ctx, g.keepVoiceLimit)
 	type result struct {
 		file *front.File
 		err  error

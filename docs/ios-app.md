@@ -1411,6 +1411,8 @@ gives the assistant's row its `file` once both are there, whichever of the two i
 | Case | Then |
 |---|---|
 | The log can't be written (a full disk, a bug) | Only the follower stops, is a problem on the Health page (`app_log.other_channels`), and tries again every minute from its position. Telegram and the web chat go on |
+| The log of one operator can't be written | The same, for that operator alone: the others' rows go on as usual |
+| The database hangs, as on a lock another process holds | The Health page says so once a pass over the items has run for 30 seconds. Telegram is answered all the same |
 | wisp is killed after the item, before the row | The next start goes on from the position |
 | Killed after Telegram handed over a message, before its item was written | The gateway takes the message in again ([gateways.md](gateways.md#over-a-restart)), and its item gives the row |
 | Killed after an answer was sent, before its item was written | The assistant answers again, as today. The app shows the second answer. If a web chat message's item was lost, the message is lost to the app too, as it is to the console |
@@ -1559,7 +1561,7 @@ The log follows `conversations.keep`: not set, everything stays. Set, the hourly
   while a message still shows it. The rows, the event and the files' marks change in one transaction, and the bytes are
   deleted after it. What a crash leaves (bytes marked as gone, or a file from an app source without a record) is swept
   once it is an hour old; a voice note kept for the log whose row never came, once it is a day old and the follower has
-  read past its time.
+  read past its time or its operator has left the setup, and in any case after 30 days.
 - A file that was pruned between the brain's note and its delivery gives a row with `gone`, not a lost answer.
 - **A file missing anyway** (deleted by hand, or a backup without the data folder): the first download marks it
   `gone`, sends every row that names it and answers 410.
