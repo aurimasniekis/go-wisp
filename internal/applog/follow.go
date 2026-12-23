@@ -21,6 +21,7 @@ type Following struct {
 	Operator string
 	From     string // the items up to it give no rows
 	At       string // the newest one that was read
+	Inner    string // the items up to it give no inner rows; empty: none does
 }
 
 // begin has the logs that are open and not followed yet followed from the
@@ -49,7 +50,7 @@ func (l *Log) BeginFollowing(ctx context.Context, until string) error {
 
 // Following returns the logs that are followed.
 func (l *Log) Following(ctx context.Context) ([]Following, error) {
-	rows, err := l.db.Read().QueryContext(ctx, `SELECT operator, follow_from, followed FROM app_operators
+	rows, err := l.db.Read().QueryContext(ctx, `SELECT operator, follow_from, followed, inner_from FROM app_operators
 		WHERE opened_at IS NOT NULL AND follow_from <> '' ORDER BY operator`)
 	if err != nil {
 		return nil, fmt.Errorf("applog: %w", err)
@@ -58,7 +59,7 @@ func (l *Log) Following(ctx context.Context) ([]Following, error) {
 	var out []Following
 	for rows.Next() {
 		var f Following
-		if err := rows.Scan(&f.Operator, &f.From, &f.At); err != nil {
+		if err := rows.Scan(&f.Operator, &f.From, &f.At, &f.Inner); err != nil {
 			return nil, fmt.Errorf("applog: %w", err)
 		}
 		out = append(out, f)
@@ -101,10 +102,10 @@ func (l *Log) Follow(ctx context.Context, operator, at string, fn func(*Tx) erro
 // All of them repeat their indexes' conditions.
 const (
 	saidQuery = `SELECT ` + rowColumns + ` FROM app_messages INDEXED BY app_messages_ref
-		WHERE operator = ? AND ref = ? AND ref <> '' AND via <> '' AND sender = 'operator' AND written BETWEEN ? AND ? ORDER BY id`
+		WHERE operator = ? AND ref = ? AND ref <> '' AND kind = 'message' AND via <> '' AND sender = 'operator' AND written BETWEEN ? AND ? ORDER BY id`
 	askedQuery = `SELECT ` + rowColumns + ` FROM app_messages INDEXED BY app_messages_ref
-		WHERE operator = ? AND ref = ? AND ref <> '' AND sender = 'operator' ORDER BY id`
-	madeQuery  = `SELECT EXISTS (SELECT 1 FROM app_messages WHERE operator = ? AND ref = ? AND ref <> '' AND via <> '')`
+		WHERE operator = ? AND ref = ? AND ref <> '' AND kind = 'message' AND sender = 'operator' ORDER BY id`
+	madeQuery  = `SELECT EXISTS (SELECT 1 FROM app_messages WHERE operator = ? AND ref = ? AND ref <> '' AND kind = 'message' AND via <> '')`
 	firstQuery = `SELECT ` + rowColumns + ` FROM app_messages INDEXED BY app_messages_delivery
 		WHERE operator = ? AND turn = ? AND turn <> '' AND n = ? AND part = 1`
 )

@@ -29,7 +29,8 @@ const maxID = math.MaxInt32
 // always stays.
 const (
 	eventsFor = 30 * 24 * time.Hour
-	eventsMax = 100_000
+	eventsMax = 100_000 // of the chat
+	eventsAll = 400_000 // those of inner rows counted
 )
 
 var (
@@ -69,6 +70,7 @@ type Log struct {
 
 	keep  time.Duration
 	most  int
+	all   int
 	batch int // events pruned in one transaction
 
 	// afterCursor runs in a snapshot's read, between its cursor and the rest
@@ -77,6 +79,8 @@ type Log struct {
 
 	mu   sync.Mutex
 	wake map[string]chan struct{}
+	// inner are the operators whose log gets inner rows.
+	inner map[string]bool
 }
 
 // Options configures Open.
@@ -94,8 +98,13 @@ func Open(ctx context.Context, db *store.DB, o Options) (*Log, error) {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Log{db: db, accept: accept, now: o.Now, keep: eventsFor, most: eventsMax, batch: 1000,
-		wake: map[string]chan struct{}{}}, nil
+	l := &Log{db: db, accept: accept, now: o.Now, keep: eventsFor, most: eventsMax, all: eventsAll, batch: 1000,
+		wake: map[string]chan struct{}{}, inner: map[string]bool{}}
+	if err := l.loadInner(ctx); err != nil {
+		_ = accept.Close()
+		return nil, fmt.Errorf("applog: %w", err)
+	}
+	return l, nil
 }
 
 // Durable is the log's own handle on the database, for the little else the app

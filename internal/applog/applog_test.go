@@ -476,7 +476,12 @@ func TestLookupsUseIndexes(t *testing.T) {
 		{"app_messages_ref", madeQuery},
 		{"app_messages_delivery", firstQuery},
 		{"app_messages_re", answeredQuery},
-		{"app_messages_chat", pageQuery},
+		{"app_messages_talk", pageQuery},
+		{"app_messages_chat", allPageQuery},
+		{"app_messages_ref", innerQuery},
+		{"app_messages_sessions", sessionsQuery},
+		{"app_events_talk", talkEventsQuery},
+		{"app_events_operator", allEventsQuery},
 		{"app_files_picture", `SELECT file FROM app_files WHERE operator = ? AND picture = ? AND picture <> ''`},
 		{"app_files_unsent", `SELECT file FROM app_files WHERE operator = ? AND sent_at IS NULL AND gone_at IS NULL AND picture = '' ORDER BY created_at`},
 	} {

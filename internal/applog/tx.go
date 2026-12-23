@@ -13,7 +13,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/store"
 )
 
-// KindMessage is a row's kind.
+// KindMessage is the kind of the chat's rows. The others are inner rows.
 const KindMessage = "message"
 
 // Who a row is from.
@@ -78,6 +78,10 @@ type Row struct {
 	Re       string // a delivery: the Front's id of the message or note it answers
 	Turn     string // a delivery: its Front turn, its number there and the row's number in it
 	N, Part  int
+
+	// Of an inner row: the brain's job it belongs to, and Inner as JSON.
+	Job, Inner string
+	ChangedBy  string // a session's: the Stamp of the item that changed it last
 }
 
 // Group joins rows that belong together.
@@ -111,6 +115,9 @@ type Tx struct {
 	// before has the read state of each touched chat as it was.
 	before map[int64]ReadState
 	told   bool // it has an event
+	// held and threads are the inner rows and jobs it changes.
+	held    map[int64]*held
+	threads map[string]*heldThread
 }
 
 // Write runs fn in one transaction on the operator's log. fn may run more than
@@ -133,7 +140,8 @@ func (l *Log) write(ctx context.Context, db *store.DB, name, operator string, fn
 func (l *Log) transact(ctx context.Context, db *store.DB, name, operator string, fn func(*Tx) error) (told bool, err error) {
 	err = db.Tx(ctx, name, func(tx *store.Tx) error {
 		told = false
-		t := &Tx{ctx: ctx, tx: tx, operator: operator, now: l.now(), before: map[int64]ReadState{}}
+		t := &Tx{ctx: ctx, tx: tx, operator: operator, now: l.now(), before: map[int64]ReadState{},
+			held: map[int64]*held{}, threads: map[string]*heldThread{}}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO app_operators (operator) VALUES (?) ON CONFLICT DO NOTHING`, operator); err != nil {
 			return err
 		}
@@ -142,6 +150,9 @@ func (l *Log) transact(ctx context.Context, db *store.DB, name, operator string,
 			return err
 		}
 		if err := fn(t); err != nil {
+			return err
+		}
+		if err := t.flush(); err != nil {
 			return err
 		}
 		err := t.settle()
@@ -193,20 +204,25 @@ func (t *Tx) put(r *Row) error {
 	if r.Kind == "" {
 		r.Kind = KindMessage
 	}
-	if err := t.touch(r.Chat); err != nil {
-		return err
+	typ := eventInner // it changes no read state
+	if r.Kind == KindMessage {
+		typ = eventMessage
+		if err := t.touch(r.Chat); err != nil {
+			return err
+		}
 	}
 	if _, err := t.tx.ExecContext(t.ctx, `INSERT INTO app_messages (operator, `+rowColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.operator, r.ID, r.Chat, r.Kind, r.Rev, r.At.UnixMilli(), r.StoredAt.UnixMilli(), r.From, r.Via, r.ClientID,
 		orNull(r.ReplyTo), r.Text, r.Format, r.Group.Key, r.Group.Index, r.Group.Size, r.File, r.Transcript,
-		r.TranscriptReason, r.State, r.Progress, r.Ref, millis(r.Written), r.Tries, r.Re, r.Turn, r.N, r.Part, r.Heard); err != nil {
+		r.TranscriptReason, r.State, r.Progress, r.Ref, millis(r.Written), r.Tries, r.Re, r.Turn, r.N, r.Part, r.Heard,
+		r.Job, r.Inner, r.ChangedBy); err != nil {
 		return err
 	}
 	if err := t.markSent(r.File); err != nil {
 		return err
 	}
-	return t.event(eventMessage, r.ID)
+	return t.event(typ, r.ID)
 }
 
 // Change lets fn change a row's text, format, file, transcript, state,
@@ -323,7 +339,7 @@ func (t *Tx) settle() error {
 // rowColumns are the columns scanRow reads, in its order.
 const rowColumns = `id, chat, kind, rev, at, stored_at, sender, via, client_id, reply_to, text, format,
 	group_key, group_index, group_size, file, transcript, transcript_reason, state, progress,
-	ref, written, tries, re, turn, n, part, heard`
+	ref, written, tries, re, turn, n, part, heard, job, "inner", changed_by`
 
 func loadRow(ctx context.Context, tx *store.Tx, operator string, id int64) (Row, error) {
 	r, err := scanRow(tx.QueryRowContext(ctx, `SELECT `+rowColumns+` FROM app_messages WHERE operator = ? AND id = ?`, operator, id))
@@ -339,7 +355,7 @@ func scanRow(row interface{ Scan(...any) error }) (Row, error) {
 	var replyTo, written sql.NullInt64
 	err := row.Scan(&r.ID, &r.Chat, &r.Kind, &r.Rev, &at, &storedAt, &r.From, &r.Via, &r.ClientID, &replyTo, &r.Text, &r.Format,
 		&r.Group.Key, &r.Group.Index, &r.Group.Size, &r.File, &r.Transcript, &r.TranscriptReason, &r.State, &r.Progress,
-		&r.Ref, &written, &r.Tries, &r.Re, &r.Turn, &r.N, &r.Part, &r.Heard)
+		&r.Ref, &written, &r.Tries, &r.Re, &r.Turn, &r.N, &r.Part, &r.Heard, &r.Job, &r.Inner, &r.ChangedBy)
 	if err != nil {
 		return Row{}, err
 	}
@@ -350,10 +366,10 @@ func scanRow(row interface{ Scan(...any) error }) (Row, error) {
 	return r, nil
 }
 
-// unreadQuery repeats the condition of app_messages_unread, or SQLite reads
-// every row after the marker.
+// unreadQuery repeats the condition of app_messages_unread and names it, or
+// SQLite reads every message after the marker.
 const unreadQuery = `SELECT COUNT(*) FILTER (WHERE group_key = '') + COUNT(DISTINCT NULLIF(group_key, ''))
-	FROM app_messages WHERE operator = ? AND chat = ? AND id > ? AND kind = 'message' AND sender = 'assistant' AND via = ''`
+	FROM app_messages INDEXED BY app_messages_unread WHERE operator = ? AND chat = ? AND id > ? AND kind = 'message' AND sender = 'assistant' AND via = ''`
 
 func loadChat(ctx context.Context, tx *store.Tx, operator string, id int64) (Chat, error) {
 	c := Chat{ID: id}
