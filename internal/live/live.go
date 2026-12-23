@@ -812,6 +812,9 @@ func (m *Manager) send(ctx context.Context, r *run, out front.Output) {
 				}
 				m.elsewhere(r, d, source)
 			}
+			if d.Note {
+				d.Lost = func() { m.unshown(r, d.Re) }
+			}
 		}
 		err := m.deliver(ctx, r, d, out.Turn)
 		if err == nil {
@@ -819,8 +822,8 @@ func (m *Manager) send(ctx context.Context, r *run, out front.Output) {
 		}
 		m.problem(r, out.Turn, d, err)
 		lost := func() {
-			if b := r.a.Brain(); d.Note && b != nil {
-				b.Unshown(d.Re)
+			if d.Note {
+				m.unshown(r, d.Re)
 			}
 		}
 		alt := d
@@ -873,18 +876,34 @@ func (m *Manager) elsewhere(r *run, d front.Delivery, source string) {
 // has replaced it is told too. Only between r's last save and that is it lost,
 // and the note counts as not seen there.
 func (m *Manager) seen(r *run, source, note string) {
+	for _, b := range m.brains(r) {
+		b.Seen(source, note)
+	}
+}
+
+// unshown tells the brain that a note of r's could not be delivered, in the
+// same way as seen.
+func (m *Manager) unshown(r *run, note string) {
+	for _, b := range m.brains(r) {
+		b.Unshown(note)
+	}
+}
+
+// brains are r's brain, and that of the assistant that has replaced r.
+func (m *Manager) brains(r *run) []*brain.Supervisor {
 	m.mu.Lock()
 	current := m.runs[r.a.Operator.ID]
 	m.mu.Unlock()
-	if b := r.a.Brain(); b != nil {
-		b.Seen(source, note)
+	var out []*brain.Supervisor
+	for _, x := range []*run{r, current} {
+		if x == nil || x == r && len(out) > 0 {
+			continue
+		}
+		if b := x.a.Brain(); b != nil {
+			out = append(out, b)
+		}
 	}
-	if current == nil || current == r {
-		return
-	}
-	if b := current.a.Brain(); b != nil {
-		b.Seen(source, note)
-	}
+	return out
 }
 
 // Send sends the deliveries of a turn whose Message returned

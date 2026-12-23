@@ -189,12 +189,22 @@ type Delivery struct {
 	// the operator can see or hear it, with the source it arrived on: not when it
 	// is only queued, and never when it failed. It doesn't block.
 	Seen func(source string)
+	// Lost, when set, is for the gateway to call when a text it took is not sent
+	// after all, as Telegram can say later. It doesn't block either.
+	Lost func()
 }
 
 // Arrived calls Seen, when it is set, for a delivery that arrived on source.
 func (d Delivery) Arrived(source string) {
 	if d.Seen != nil {
 		d.Seen(source)
+	}
+}
+
+// NotSent calls Lost, when it is set, for a delivery that arrived nowhere.
+func (d Delivery) NotSent() {
+	if d.Lost != nil {
+		d.Lost()
 	}
 }
 

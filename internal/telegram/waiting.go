@@ -273,7 +273,7 @@ func (g *Gateway) recover(ctx context.Context, op persona.Operator, user int64) 
 		return
 	}
 	queued := g.inbox(op.ID, func() {
-		err := g.send(ctx, op, SourceChat, "", "", "I restarted before I could take in some of what you sent. Please send it again.", nil)
+		err := g.send(ctx, op, SourceChat, "", "", "I restarted before I could take in some of what you sent. Please send it again.", fate{})
 		if err != nil {
 			g.problem(op.ID, SourceChat, "send", err) // asked at the next start
 			if g.stopping() {

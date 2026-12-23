@@ -217,7 +217,7 @@ func (g *Gateway) dial(ctx context.Context, op persona.Operator, note string, d 
 			return
 		}
 		g.cfg.Assistants.Emit(front.Companion(op.ID, turn, d, SourceChat))
-		if err := g.send(context.Background(), op, SourceChat, "", note, text, func() { d.Arrived(SourceChat) }); err != nil {
+		if err := g.send(context.Background(), op, SourceChat, "", note, text, fateOf(d, SourceChat)); err != nil {
 			g.problem(op.ID, SourceChat, "send the unanswered call's line", err)
 		}
 	})
