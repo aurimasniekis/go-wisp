@@ -54,6 +54,3 @@ func (t *Tx) DropJob(thread string) error {
 
 // Row is Log.Row within a write.
 func (t *Tx) Row(id int64) (Row, error) { return loadRow(t.ctx, t.tx, t.operator, id) }
-
-// Operators are those who have a log.
-func (l *Log) Operators(ctx context.Context) ([]string, error) { return l.operators(ctx) }

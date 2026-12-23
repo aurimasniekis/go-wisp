@@ -15,6 +15,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
+	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
@@ -108,11 +109,17 @@ func (g *Gateway) Start(ctx context.Context, a Assistants) error {
 	if err != nil {
 		return err
 	}
-	ops, err := g.cfg.App.Operators(ctx)
-	for _, op := range ops {
-		g.start(op, slices.Contains(senders, op))
+	d, err := setup.FromResources(ctx, g.cfg.DB.Read())
+	if err != nil {
+		return err
 	}
-	return err
+	for _, op := range d.Operators {
+		g.start(op.ID, slices.Contains(senders, op.ID))
+	}
+	for _, op := range senders { // also one the setup has lost
+		g.start(op, true)
+	}
+	return nil
 }
 
 // Wake sees to an operator's messages: a send was stored.

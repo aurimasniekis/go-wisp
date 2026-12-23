@@ -33,7 +33,7 @@ type dispatcher struct {
 	// unwritten is what a turn answered whose items could not be written, so
 	// that nothing has come of it yet.
 	unwritten *front.Output
-	// late are notes that came into the log only after the brain was told that
+	// late are questions that came into the log only after the brain was told that
 	// they were shown, or in a run before: it is to be told again.
 	late []string
 

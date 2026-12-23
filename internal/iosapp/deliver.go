@@ -70,10 +70,22 @@ func (o *dispatcher) storeWaiting(ctx context.Context) error {
 // it can be seen only from now on, whatever the brain was told before.
 func (o *dispatcher) storeLate(ctx context.Context, d delivery) error {
 	stored, err := o.store(ctx, d)
-	if stored && d.Note && strings.TrimSpace(d.Text) != "" {
+	if stored && d.Note && strings.TrimSpace(d.Text) != "" && o.isQuestion(ctx, d.Re) {
 		o.late = append(o.late, d.Re)
 	}
 	return err
+}
+
+// isQuestion says whether the brain's note asks something; one that can't be
+// looked up may.
+func (o *dispatcher) isQuestion(ctx context.Context, note string) bool {
+	var is bool
+	err := o.g.cfg.DB.Read().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM items WHERE type = 'brain.note' AND +trace = ?
+		AND json_extract(data, '$.ID') = ? AND json_extract(data, '$.Kind') = 'ask')`, o.operator, note).Scan(&is)
+	if err != nil {
+		o.g.log.Warn("iosapp: look up a note", "operator", o.operator, "err", err)
+	}
+	return is || err != nil
 }
 
 // store makes the rows of a delivery to the app, in one transaction, unless it

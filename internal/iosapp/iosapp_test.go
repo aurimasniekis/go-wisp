@@ -62,6 +62,8 @@ type model struct {
 	envs  []string
 	// note, when set, answers a note, by its short id; else it is held back.
 	note func(id string) string
+	// noteText, when set, answers a note, by its short id and text.
+	noteText func(id, text string) string
 	// before, when set, runs as a turn with a message starts, with its context.
 	before func(ctx context.Context) error
 }
@@ -72,6 +74,12 @@ func (m *model) Turn(ctx context.Context, env string) (front.Answer, error) {
 	m.mu.Unlock()
 	var raw strings.Builder
 	for _, n := range noteRef.FindAllStringSubmatch(env, -1) {
+		if m.noteText != nil {
+			full := fullNote.FindAllStringSubmatch(env, -1)
+			i := slices.IndexFunc(full, func(f []string) bool { return f[1] == n[1] })
+			raw.WriteString(m.noteText(n[1], full[i][2]))
+			continue
+		}
 		if m.note != nil {
 			raw.WriteString(m.note(n[1]))
 			continue
@@ -200,7 +208,25 @@ type options struct {
 	// held doesn't start the gateway.
 	held bool
 	// brain is the brain's engine; idleBrain when nil.
-	brain brain.Engine
+	brain   brain.Engine
+	workers brain.Workers
+	// homes, when set, is called before homes are written; its error is theirs.
+	homes func(tasks []front.Task) error
+}
+
+// homes is the gateway's keeping of homes, with before called first.
+type homes struct {
+	*iosapp.Gateway
+	before func(tasks []front.Task) error
+}
+
+func (h homes) Assign(ctx context.Context, operator string, tasks ...front.Task) error {
+	if h.before != nil {
+		if err := h.before(tasks); err != nil {
+			return err
+		}
+	}
+	return h.Gateway.Assign(ctx, operator, tasks...)
 }
 
 func run(t *testing.T, db *store.DB, m *model, o options) *wisp {
@@ -219,7 +245,7 @@ func run(t *testing.T, db *store.DB, m *model, o options) *wisp {
 	w := &wisp{app: app, items: trace.NewDBSink(db, nil), tg: &telegram{}}
 	w.gw = iosapp.New(iosapp.Config{DB: db, App: app, Flush: w.items.Flush, Retry: 20 * time.Millisecond, Poll: 10 * time.Millisecond})
 	w.lm = live.New(live.Config{DB: db, Items: w.gw.Items(writes{w.items, o.at, &w.refuse}), Flush: w.items.Flush,
-		Homes: w.gw,
+		Homes: homes{w.gw, o.homes}, Workers: o.workers,
 		Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {
 			o.FrontStart = func(ctx context.Context, _, _ string) (front.Session, error) { return m, ctx.Err() }
 			o.StartBrain = func(context.Context, setup.Data, assistant.Lookup) (brain.Engine, func() error, error) {

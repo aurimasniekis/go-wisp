@@ -110,6 +110,11 @@ type rig struct {
 
 func newRig(t *testing.T, fn func(n int, text string, call func(string, map[string]any) string), answers ...string) *rig {
 	t.Helper()
+	return newRigWith(t, func(*hub.Config) {}, fn, answers...)
+}
+
+func newRigWith(t *testing.T, set func(*hub.Config), fn func(n int, text string, call func(string, map[string]any) string), answers ...string) *rig {
+	t.Helper()
 	d := setup.Default()
 	d.Operators = []persona.Operator{{ID: "me", Name: "Sam Rivera", CallAs: "Sam", Zone: "Europe/Vilnius"}}
 	c, p, o, err := d.For("me")
@@ -117,11 +122,13 @@ func newRig(t *testing.T, fn func(n int, text string, call func(string, map[stri
 		t.Fatal(err)
 	}
 	r := &rig{front: &frontScript{answers: answers}, items: &trace.Mem{}}
-	r.h, err = hub.New(hub.Config{
+	cfg := hub.Config{
 		Front:   front.Config{Catalog: c, Persona: p, Operator: o, Start: r.front.start, Sink: r.items},
 		Brain:   brain.Config{Engine: &brainEngine{fn: fn, n: map[string]int{}}},
 		Deliver: func(out front.Output) { r.mu.Lock(); r.out = append(r.out, out); r.mu.Unlock() },
-	})
+	}
+	set(&cfg)
+	r.h, err = hub.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,5 +432,48 @@ func TestNoTaskWhenNothingAnswered(t *testing.T) {
 	r.quiet(t)
 	if s := r.h.Brain().Sessions(); len(s) != 0 {
 		t.Fatalf("sessions = %+v, want none", s)
+	}
+}
+
+// TestAssign: where a job's answers go is recorded before the brain gets its
+// task. When that fails, a kept message's task waits for its gateway, and any
+// other's goes to the brain all the same.
+func TestAssign(t *testing.T) {
+	const answer = `<reply to="web_chat" re="m1">On it.</reply><task re="m1">buy milk</task>`
+	failed := errors.New("the disk is full")
+	for _, tc := range []struct {
+		name string
+		err  error
+		kept bool
+		jobs int
+	}{{"recorded", nil, true, 1}, {"failed, kept", failed, true, 0}, {"failed", failed, false, 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var h *hub.Hub
+			var got []front.Task
+			r := newRigWith(t, func(cfg *hub.Config) {
+				cfg.Assign = func(_ context.Context, tasks ...front.Task) error {
+					got = append(got, tasks...)
+					if n := len(h.Brain().Sessions()); n != 0 {
+						t.Errorf("the brain has %d jobs already", n)
+					}
+					return tc.err
+				}
+			}, func(int, string, func(string, map[string]any) string) {}, answer)
+			h = r.h
+			out, err := h.Handle(t.Context(), front.Input{Msgs: []front.Msg{{ID: "w1", Source: "web_chat", Text: "buy milk", Kept: tc.kept}}})
+			if waits := tc.err != nil && tc.kept; errors.Is(err, front.ErrNotStored) != waits || !waits && err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if len(got) != 1 || got[0].Source != "web_chat" || got[0].Re != "w1" {
+				t.Errorf("assigned %+v", got)
+			}
+			if n := len(h.Brain().Sessions()); n != tc.jobs {
+				t.Errorf("%d jobs, want %d", n, tc.jobs)
+			}
+			if told := len(out.Problems) > 0; told != (tc.err != nil && !tc.kept) {
+				t.Errorf("problems %q", out.Problems)
+			}
+			r.quiet(t)
+		})
 	}
 }
