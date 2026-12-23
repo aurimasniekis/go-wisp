@@ -4,11 +4,14 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -343,37 +346,40 @@ func TestAppStreamExpiresWhileOpen(t *testing.T) {
 	}
 }
 
+// openAll opens as many streams as an operator has places, oldest first.
+func openAll(c *client, path string) []*stream {
+	c.t.Helper()
+	open := make([]*stream, 16)
+	for i := range open {
+		open[i] = c.events(path)
+		open[i].untilReady()
+	}
+	return open
+}
+
+// A stream beyond the last place ends the oldest, and only that one.
 func TestAppStreamLimit(t *testing.T) {
 	t.Parallel()
-	c, _, _ := appStreamServer(t, 0, 0, 0)
-	var open []*stream
-	for range 16 {
-		s := c.events("/app/me/events?cursor=0-0")
-		s.untilReady()
-		open = append(open, s)
-	}
-	s := c.events("/app/me/events?cursor=0-0")
-	var body map[string]any
-	_ = json.NewDecoder(s.res.Body).Decode(&body)
-	if s.res.StatusCode != http.StatusTooManyRequests || body["code"] != "rate_limited" || s.res.Header.Get("Retry-After") != "30" {
-		t.Errorf("17th: %d %v Retry-After %q", s.res.StatusCode, body, s.res.Header.Get("Retry-After"))
-	}
-	// A cursor that can't be resumed is answered first.
+	c, l, _ := appStreamServer(t, 0, 0, 0)
+	open := openAll(c, "/app/me/events?cursor=0-0")
+	// A refused request ends none.
 	if st, _, body := c.do("GET", "/app/me/events?cursor=nonsense", nil); st != http.StatusGone {
 		t.Errorf("17th with a bad cursor: %d %v", st, body)
 	}
-	// A stream that is left gives its place back.
-	open[0].close()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		s := c.events("/app/me/events?cursor=0-0")
-		if s.res.StatusCode == http.StatusOK {
-			break
+	for _, oldest := range open[:2] {
+		c.events("/app/me/events?cursor=0-0").untilReady()
+		oldest.end("replaced")
+	}
+	// A stream that is left frees its place: the next one ends nothing.
+	open[2].close()
+	// The server notices a moment later.
+	time.Sleep(200 * time.Millisecond)
+	c.events("/app/me/events?cursor=0-0").untilReady()
+	appAnswer(t, l, "me", "Yes.")
+	for i, s := range open[3:] {
+		if f := s.next(); f.event != "message" {
+			t.Errorf("stream %d: %+v", i+3, f)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no place after one was left: %d", s.res.StatusCode)
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -400,10 +406,11 @@ func TestAppStreamPings(t *testing.T) {
 	comment()
 }
 
-// A HEAD request gets no stream and takes no place.
+// A HEAD request gets no stream, and takes no place from one.
 func TestAppStreamHead(t *testing.T) {
 	t.Parallel()
-	c, _, _ := appStreamServer(t, 0, 0, 0)
+	c, l, _ := appStreamServer(t, 0, 0, 0)
+	open := openAll(c, "/app/me/events?cursor=0-0")
 	for range 20 {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodHead, c.srv.URL+api.Prefix+"/app/me/events?cursor=0-0", nil)
 		if err != nil {
@@ -417,6 +424,12 @@ func TestAppStreamHead(t *testing.T) {
 		_ = res.Body.Close()
 		if res.StatusCode != http.StatusOK {
 			t.Fatalf("HEAD: %d", res.StatusCode)
+		}
+	}
+	appAnswer(t, l, "me", "Yes.")
+	for i, s := range open {
+		if f := s.next(); f.event != "message" {
+			t.Errorf("stream %d: %+v", i, f)
 		}
 	}
 }
@@ -536,27 +549,185 @@ func TestAppStreamSession(t *testing.T) {
 	s.end("unauthenticated")
 }
 
-func TestAppStreamEndsWithTheServer(t *testing.T) {
-	t.Parallel()
-	c, l, deps := appStreamServer(t, 0, 0, 0)
-	appAnswer(t, l, "me", "Yes.")
+// smallBuffers gives each connection a small send buffer, so that a client
+// that stops reading soon blocks the server's writes.
+type smallBuffers struct{ net.Listener }
+
+func (l smallBuffers) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if tcp, ok := c.(*net.TCPConn); ok {
+		err = tcp.SetWriteBuffer(4096)
+	}
+	return c, err
+}
+
+// serveStreams runs the API as serve does, so that a stop drains it.
+func serveStreams(t *testing.T, deps *api.Deps) (addr string, stop context.CancelFunc, done <-chan error) {
+	t.Helper()
 	h, _ := api.Handler(deps)
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var g httpserver.Group
-	g.AddListener("test", httpserver.New(h, httpserver.Config{}), ln)
+	g.AddListener("test", httpserver.New(h, httpserver.Config{}), smallBuffers{ln})
 	ctx, stop := context.WithCancel(t.Context())
-	defer stop()
-	done := make(chan error, 1)
-	go func() { done <- g.Run(ctx) }()
-	s := openStream(t, http.DefaultClient, "http://"+ln.Addr().String()+api.Prefix+"/app/me/events?cursor=0-0",
+	t.Cleanup(stop)
+	ran := make(chan error, 1)
+	go func() { ran <- g.Run(ctx) }()
+	return ln.Addr().String(), stop, ran
+}
+
+// stalledStream opens a stream over a log far larger than the buffers, reads
+// its status line and then nothing, and returns once the server's writes block.
+func stalledStream(t *testing.T, c *client, l *applog.Log, addr string) (net.Conn, *bufio.Reader) {
+	t.Helper()
+	for range 100 {
+		appAnswer(t, l, "me", strings.Repeat("long ", 3000))
+	}
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if err := conn.(*net.TCPConn).SetReadBuffer(4096); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(conn, "GET "+api.Prefix+"/app/me/events?cursor=0-0 HTTP/1.1\r\nHost: example.com\r\n"+
+		"Authorization: Bearer "+c.token+"\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(20 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	r := bufio.NewReader(conn)
+	if line, err := r.ReadString('\n'); err != nil || !strings.Contains(line, " 200 ") {
+		t.Fatalf("status: %q %v", line, err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	return conn, r
+}
+
+// A stalled stream that is replaced doesn't stay blocked in its write.
+func TestAppStreamReplacesAStalledOne(t *testing.T) {
+	t.Parallel()
+	c, l, deps := appStreamServer(t, 0, 0, 0)
+	addr, _, _ := serveStreams(t, deps)
+	conn, r := stalledStream(t, c, l, addr)
+	st, _, snapshot := c.do("GET", "/app/me/snapshot", nil)
+	cursor, _ := snapshot["cursor"].(string)
+	if st != http.StatusOK || cursor == "" {
+		t.Fatalf("snapshot: %d %v", st, snapshot)
+	}
+	for range 16 {
+		openStream(t, http.DefaultClient, "http://"+addr+api.Prefix+"/app/me/events?cursor="+cursor,
+			"Authorization", "Bearer "+c.token).untilReady()
+	}
+	// The blocked write is given up; only then does the client read again.
+	time.Sleep(3 * time.Second)
+	if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(r)
+	var timeout net.Error
+	if errors.As(err, &timeout) && timeout.Timeout() {
+		t.Fatalf("the replaced stream is still open after %d bytes", len(got))
+	}
+	if n := strings.Count(string(got), "event: message"); n >= 100 {
+		t.Errorf("%d messages: the write never blocked", n)
+	}
+}
+
+func TestAppStreamEndsWithTheServer(t *testing.T) {
+	t.Parallel()
+	c, l, deps := appStreamServer(t, 0, 0, 0)
+	appAnswer(t, l, "me", "Yes.")
+	addr, stop, done := serveStreams(t, deps)
+	s := openStream(t, http.DefaultClient, "http://"+addr+api.Prefix+"/app/me/events?cursor=0-0",
 		"Authorization", "Bearer "+c.token)
 	s.untilReady()
 	stop()
 	s.end("closing")
 	if err := <-done; err != nil {
 		t.Error(err)
+	}
+}
+
+// A stalled client doesn't hold up the server's stop.
+func TestAppStreamStopsWithAStalledClient(t *testing.T) {
+	t.Parallel()
+	c, l, deps := appStreamServer(t, 0, 0, 0)
+	addr, stop, done := serveStreams(t, deps)
+	stalledStream(t, c, l, addr)
+	start := time.Now()
+	stop()
+	err := <-done
+	if took := time.Since(start); took > 8*time.Second {
+		t.Errorf("the stop took %v: %v", took, err)
+	}
+}
+
+// The checks start on a fixed beat, however long each takes.
+func TestAppStreamChecksOnABeat(t *testing.T) {
+	t.Parallel()
+	const every, slow = 400 * time.Millisecond, 300 * time.Millisecond
+	c, _, deps := appStreamServer(t, every, 0, 0)
+	started := make(chan time.Time, 100)
+	api.SetAppStreamHooks(deps, func() {
+		started <- time.Now()
+		time.Sleep(slow)
+	}, nil)
+	c.events("/app/me/events?cursor=0-0").untilReady()
+	var first, last time.Time
+	for i := range 5 {
+		select {
+		case last = <-started:
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%d checks", i)
+		}
+		if i == 0 {
+			first = last
+		}
+	}
+	// Four beats; counted from each check's end they would take 2.8 s.
+	if took := last.Sub(first); took > 4*every+2*slow {
+		t.Errorf("5 checks started over %v", took)
+	}
+}
+
+// What is stored after a read and before the stream looks for changes is not
+// missed, and ready follows it.
+func TestAppStreamChangeDuringARead(t *testing.T) {
+	t.Parallel()
+	c, l, deps := appStreamServer(t, 0, 0, time.Hour)
+	var during atomic.Pointer[string]
+	api.SetAppStreamHooks(deps, nil, func() {
+		if text := during.Swap(nil); text != nil {
+			appAnswer(t, l, "me", *text)
+		}
+	})
+	text := func(f frame) string {
+		data, _ := f.envelope(t)["data"].(map[string]any)
+		s, _ := data["text"].(string)
+		return s
+	}
+
+	during.Store(new("first"))
+	s := c.events("/app/me/events?cursor=0-0")
+	before, _ := s.untilReady()
+	if !slices.ContainsFunc(before, func(f frame) bool { return text(f) == "first" }) {
+		t.Fatalf("before ready: %v", ids(before))
+	}
+	// The same for a read of an open stream.
+	during.Store(new("third"))
+	appAnswer(t, l, "me", "second")
+	for _, want := range []string{"second", "third"} {
+		f := s.next()
+		for f.event != "message" {
+			f = s.next()
+		}
+		if got := text(f); got != want {
+			t.Fatalf("%q, want %q", got, want)
+		}
 	}
 }

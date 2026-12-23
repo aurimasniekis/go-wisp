@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,29 +27,36 @@ import (
 
 const (
 	// appStreamCheck is how often an open stream repeats the checks of a new
-	// request. It is under the 15 s the app is promised, the check's own time
-	// and the reload of changed accounts included.
-	appStreamCheck = 10 * time.Second
+	// request. The checks start on a fixed beat, however long each one takes,
+	// so the end comes within the 15 s the app is promised, a slow check and
+	// the reload of changed accounts included.
+	appStreamCheck = 5 * time.Second
 	// appStreamPing is how often a comment line is sent.
 	appStreamPing = 15 * time.Second
 	// appStreamCheckLimit is how long one check may take; a check that hangs
-	// ends the stream with the reason error, still within the 15 s.
+	// ends the stream with the reason error, still within the 15 s. It is
+	// under appStreamCheck.
 	appStreamCheckLimit = 4 * time.Second
 	// appStreamReread is how often the log is read without a wake-up: one is
 	// lost when the answer to a commit is.
 	appStreamReread = 5 * time.Second
 	// appStreamWrite is how long one write may take, counted from when the
 	// connection takes no more data. On a quiet log the buffers still take what
-	// is sent, so a silent client keeps its place until the connection breaks.
+	// is sent, so a silent client keeps its place until the connection breaks or
+	// newer streams take it.
 	appStreamWrite = 30 * time.Second
-	// appStreamRetry is the Retry-After of too many streams.
-	appStreamRetry = 30 * time.Second
+	// appStreamLastWrite is what is left for writing once the server stops or
+	// the stream is replaced: a stalled client holds neither up.
+	appStreamLastWrite = time.Second
 	// appStreamBatch is how many events are read at once.
 	appStreamBatch = 100
 )
 
 // The reasons of an end event beyond those of sse.Guard.
-const appEndClosing = "closing"
+const (
+	appEndClosing  = "closing"
+	appEndReplaced = "replaced"
+)
 
 // AppEvent is the envelope of every event of the stream but end.
 type AppEvent struct {
@@ -68,34 +76,44 @@ type AppReady struct {
 	Progress []any `json:"progress"`
 }
 
-// appStreams counts the open streams of each operator. The zero value is
+// appStreams holds the open streams of each operator. The zero value is
 // ready; the durations are the defaults unless a test sets them.
 type appStreams struct {
-	mu   sync.Mutex
-	open map[string]int
+	mu sync.Mutex
+	// open has each operator's streams, oldest first. A stream's channel is
+	// closed when a newer one takes its place.
+	open map[string][]chan struct{}
 
 	check, ping, reread time.Duration
+	// checking runs at the start of each check, and afterRead after each read
+	// of the log, before the stream looks at what changed (tests).
+	checking, afterRead func()
 }
 
-// add takes a place among the operator's streams, or reports that all are
-// taken. The caller gives it back with the function returned.
-func (s *appStreams) add(operator string) (func(), bool) {
+// add takes a place among the operator's streams. When all are taken, the
+// oldest stream loses its place at once and its channel is closed. replaced is
+// the new stream's channel; done gives the place back.
+func (s *appStreams) add(operator string) (replaced <-chan struct{}, done func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.open[operator] >= appLimits.Streams {
-		return nil, false
-	}
 	if s.open == nil {
-		s.open = map[string]int{}
+		s.open = map[string][]chan struct{}{}
 	}
-	s.open[operator]++
-	return func() {
+	open := s.open[operator]
+	for len(open) >= appLimits.Streams {
+		close(open[0])
+		open = open[1:]
+	}
+	mine := make(chan struct{})
+	s.open[operator] = append(open, mine)
+	return mine, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.open[operator]--; s.open[operator] == 0 {
+		s.open[operator] = slices.DeleteFunc(s.open[operator], func(c chan struct{}) bool { return c == mine })
+		if len(s.open[operator]) == 0 {
 			delete(s.open, operator)
 		}
-	}, true
+	}
 }
 
 func registerAppStream(a huma.API, d *Deps) {
@@ -126,27 +144,22 @@ func registerAppStream(a huma.API, d *Deps) {
 		if !cursor.WellFormed() {
 			return nil, appCursorError(applog.ErrCursorUnknown)
 		}
-		// Taken before the read, so that no change falls in between.
-		changed := d.AppLog.Changed(in.Operator)
-		first, err := d.AppLog.After(ctx, in.Operator, cursor, appStreamBatch)
+		first, changed, err := d.appRead(ctx, in.Operator, cursor)
 		if err != nil {
 			return nil, appCursorError(err)
 		}
-		done, ok := d.appStreams.add(in.Operator)
-		if !ok {
-			return nil, fail(&apperr.Error{Code: apperr.CodeRateLimited, Message: "too many open streams", RetryAfter: appStreamRetry})
-		}
 		operator := in.Operator
 		return &huma.StreamResponse{Body: func(hctx huma.Context) {
-			defer done()
 			r, w := humago.Unwrap(hctx)
 			// The route also matches HEAD, which has no body: a stream for
-			// one would keep its place until the connection closes.
+			// one would keep a place until the connection closes.
 			if r.Method == http.MethodHead {
 				w.Header().Set("Content-Type", "text/event-stream")
 				return
 			}
-			d.appStream(r, w, operator, first, changed)
+			replaced, done := d.appStreams.add(operator)
+			defer done()
+			d.appStream(r, w, operator, first, changed, replaced)
 		}}, nil
 	})
 }
@@ -165,14 +178,26 @@ func appCursorError(err error) error {
 	return &humakit.ProblemError{Title: http.StatusText(http.StatusGone), Status: http.StatusGone, Code: code, Detail: detail}
 }
 
-// appStream writes the stream until the client leaves, the server stops or a
-// check fails. first is the page after the request's cursor, and changed was
-// taken before it was read.
-func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string, first applog.Page, changed <-chan struct{}) {
+// appRead reads the operator's events after cursor. changed is closed by any
+// change since before the read, so that none falls between it and the wait.
+func (d *Deps) appRead(ctx context.Context, operator string, cursor applog.Cursor) (page applog.Page, changed <-chan struct{}, err error) {
+	changed = d.AppLog.Changed(operator)
+	page, err = d.AppLog.After(ctx, operator, cursor, appStreamBatch)
+	if d.appStreams.afterRead != nil {
+		d.appStreams.afterRead()
+	}
+	return page, changed, err
+}
+
+// appStream writes the stream until the client leaves, the server stops, a
+// newer stream takes its place or a check fails. first is the page after the
+// request's cursor, and changed is that read's.
+func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string, first applog.Page, changed, replaced <-chan struct{}) {
 	ctx, cancel := context.WithCancel(r.Context())
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Time{})
-	sw, err := sse.NewWriter(&appStreamWriter{ResponseWriter: w, rc: rc})
+	out := &appStreamWriter{ResponseWriter: w, rc: rc}
+	sw, err := sse.NewWriter(out)
 	if err != nil {
 		cancel()
 		return
@@ -183,7 +208,25 @@ func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string
 	defer cancel()
 	wg.Go(func() {
 		defer cancel()
-		_ = sse.Guard{Check: d.appStreamAllowed(r, operator), Every: or(d.appStreams.check, appStreamCheck)}.Run(ctx, sw)
+		// Not Every: it counts from the end of the previous check.
+		beat := time.NewTicker(or(d.appStreams.check, appStreamCheck))
+		defer beat.Stop()
+		due := make(chan struct{})
+		wg.Go(func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-beat.C:
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case due <- struct{}{}:
+				}
+			}
+		})
+		_ = sse.Guard{Check: d.appStreamAllowed(r, operator), Signal: due}.Run(ctx, sw)
 	})
 	wg.Go(func() {
 		if sw.Heartbeat(ctx, or(d.appStreams.ping, appStreamPing)) != nil {
@@ -191,14 +234,34 @@ func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string
 		}
 	})
 
-	end := func(reason string) { _ = sw.Event(sse.EndEvent, "", map[string]string{"reason": reason}) }
 	stopping := httpserver.Draining(r.Context())
+	// A write that a stalled client blocks sees neither channel: it gets a
+	// deadline.
+	wg.Go(func() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-stopping:
+		case <-replaced:
+		}
+		out.hurry(appStreamLastWrite)
+	})
+	end := func(reason string) { _ = sw.Event(sse.EndEvent, "", map[string]string{"reason": reason}) }
+	// last ends a stream that has to go now; what it writes is hurried.
+	last := func(reason string) {
+		out.hurry(appStreamLastWrite)
+		end(reason)
+	}
 	reread := time.NewTicker(or(d.appStreams.reread, appStreamReread))
 	defer reread.Stop()
 	page, ready := first, false
 	for {
 		for _, e := range page.Events {
 			if ctx.Err() != nil {
+				return
+			}
+			if closed(replaced) {
+				last(appEndReplaced)
 				return
 			}
 			if err := sendAppEvent(sw, e); err != nil {
@@ -209,7 +272,10 @@ func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string
 		if page.More {
 			select {
 			case <-stopping:
-				end(appEndClosing)
+				last(appEndClosing)
+				return
+			case <-replaced:
+				last(appEndReplaced)
 				return
 			default:
 			}
@@ -227,14 +293,16 @@ func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string
 			case <-ctx.Done():
 				return
 			case <-stopping:
-				end(appEndClosing)
+				last(appEndClosing)
+				return
+			case <-replaced:
+				last(appEndReplaced)
 				return
 			case <-changed:
 			case <-reread.C:
 			}
 		}
-		changed = d.AppLog.Changed(operator)
-		if page, err = d.AppLog.After(ctx, operator, at, appStreamBatch); err != nil {
+		if page, changed, err = d.appRead(ctx, operator, at); err != nil {
 			// The events after the position can have been pruned under a slow
 			// reader. The app reconnects with its cursor, which is no later,
 			// and then gets the 410 cursor_expired.
@@ -284,6 +352,9 @@ func sendAppEvent(sw *sse.Writer, e applog.Event) error {
 // in the setup.
 func (d *Deps) appStreamAllowed(r *http.Request, operator string) func(context.Context) error {
 	return func(ctx context.Context) error {
+		if d.appStreams.checking != nil {
+			d.appStreams.checking()
+		}
 		ctx, cancel := context.WithTimeout(ctx, appStreamCheckLimit)
 		defer cancel()
 		account, err := d.SignIn.Recheck(r.WithContext(ctx), rbac.Permission{Object: "app", Action: "read"})
@@ -312,14 +383,40 @@ func (d *Deps) appStreamAllowed(r *http.Request, operator string) func(context.C
 }
 
 // appStreamWriter gives each write of a stream its deadline and lets nothing
-// follow the end event. sse.Writer calls it under its lock.
+// follow the end event. sse.Writer calls it under its lock; hurry is called
+// without it, while a write may be blocked.
 type appStreamWriter struct {
 	http.ResponseWriter
 	rc    *http.ResponseController
 	ended bool
+
+	mu sync.Mutex
+	// by is the deadline of everything still to be written, once set.
+	by time.Time
 }
 
 var errAppStreamEnded = errors.New("the stream has ended")
+
+// hurry gives all that is still to be written, a blocked write included, this
+// long. Only the first call counts.
+func (w *appStreamWriter) hurry(within time.Duration) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.by.IsZero() {
+		w.by = time.Now().Add(within)
+		_ = w.rc.SetWriteDeadline(w.by)
+	}
+}
+
+// deadline sets the connection's write deadline to t, unless hurried.
+func (w *appStreamWriter) deadline(t time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.by.IsZero() {
+		// An error means the writer has no deadlines, as in a recorder.
+		_ = w.rc.SetWriteDeadline(t)
+	}
+}
 
 // WriteString is what io.WriteString calls with a whole frame.
 func (w *appStreamWriter) WriteString(frame string) (int, error) {
@@ -327,8 +424,7 @@ func (w *appStreamWriter) WriteString(frame string) (int, error) {
 		return 0, errAppStreamEnded
 	}
 	w.ended = strings.HasPrefix(frame, "event: "+sse.EndEvent+"\n")
-	// An error means the writer has no deadlines, as in a recorder.
-	_ = w.rc.SetWriteDeadline(time.Now().Add(appStreamWrite))
+	w.deadline(time.Now().Add(appStreamWrite))
 	return w.Write([]byte(frame))
 }
 
@@ -338,6 +434,6 @@ func (w *appStreamWriter) FlushError() error {
 	if err := w.rc.Flush(); err != nil {
 		return err
 	}
-	_ = w.rc.SetWriteDeadline(time.Time{})
+	w.deadline(time.Time{})
 	return nil
 }

@@ -75,7 +75,9 @@ type Service struct {
 	backoff  *ratelimit.Backoff
 	recovery []byte
 	api      atomic.Pointer[webapi.API]
-	ssoErr   atomic.Pointer[string]
+	// checks is Recheck's sign-in API (see checker).
+	checks *webapi.API
+	ssoErr atomic.Pointer[string]
 	// oidcOpts are added to the OIDC client's options (tests).
 	oidcOpts []oidc.Option
 }
@@ -107,13 +109,17 @@ func New(ctx context.Context, cfg Config) (*Service, error) {
 		session.WithClock(cfg.Now), session.WithIDFunc(newID)); err != nil {
 		return nil, fmt.Errorf("signin: sessions: %w", err)
 	}
-	if s.tokens, err = token.NewManager[webapi.TokenScope](TokenFormat, sqlstore.Tokens[webapi.TokenScope](cfg.DB.DB),
+	store := sqlstore.Tokens[webapi.TokenScope](cfg.DB.DB)
+	if s.tokens, err = token.NewManager[webapi.TokenScope](TokenFormat, store,
 		token.WithHasher(cfg.Keyring.Hasher(secrets.PurposeToken)), token.WithClock(cfg.Now), token.WithIDFunc(newID)); err != nil {
 		return nil, fmt.Errorf("signin: tokens: %w", err)
 	}
 	s.backoff = ratelimit.NewBackoff(sqlstore.Backoff(cfg.DB.DB), ratelimit.WithClock(cfg.Now))
 	if s.recovery, err = recoveryKey(ctx, cfg.DB, cfg.Keyring); err != nil {
 		return nil, err
+	}
+	if s.checks, err = s.checker(store, newID); err != nil {
+		return nil, fmt.Errorf("signin: stream checks: %w", err)
 	}
 	if err := s.Reload(ctx); err != nil {
 		return nil, err
