@@ -329,6 +329,11 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 	if len(in.Msgs)+len(in.Notes) == 0 {
 		return Output{}, nil
 	}
+	// One limit for all the tries from here: see messageLimit. The starts run
+	// under ctx, each with its own startLimit. Ending a hung process is not
+	// counted in messageLimit either: it can add about 30 seconds to it.
+	mctx, cancel := context.WithTimeoutCause(ctx, messageLimit, errOutOfTime)
+	defer cancel()
 	if err := f.ensureSession(ctx); err != nil {
 		if ctx.Err() != nil {
 			f.keep(in) // the turn was ended before it began
@@ -392,7 +397,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 	f.emit(trace.Item{Span: t.span, Parent: f.sessionSpan, CausedBy: causes, Actor: f.actor(), Type: "front.turn",
 		Data: map[string]any{"envelope": text}})
 
-	ans, err := f.ask(ctx, text)
+	ans, err := f.ask(ctx, mctx, text)
 	f.emitAnswer(t, ans)
 	if cause, _ := claudefail.Of(err); err != nil && ctx.Err() == nil && cause != claudefail.UsageLimit {
 		// Once more on a fresh session, with a recap: the operator still gets
@@ -408,7 +413,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		text = f.memory(ctx) + f.takeRecap() + env.render()
 		f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.turn",
 			Data: map[string]any{"envelope": text, "retry": true}})
-		ans, err = f.ask(ctx, text)
+		ans, err = f.ask(ctx, mctx, text)
 		f.emitAnswer(t, ans)
 	}
 	if err != nil {
@@ -424,7 +429,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		attempts = append(attempts, attempt{raw: ans.Raw, problems: problems})
 		f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.rejected",
 			Data: map[string]any{"raw": ans.Raw, "problems": problems}})
-		ans, err = f.ask(ctx, retryText(problems))
+		ans, err = f.ask(ctx, mctx, retryText(problems))
 		f.emitAnswer(t, ans)
 		if err != nil {
 			return f.failed(ctx, t, blocks, err)
@@ -435,10 +440,10 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 	if len(problems) > 0 && len(unanswered(t, blocks)) > 0 {
 		// Still unanswered: advice from a stronger model, and one more try.
 		attempts = append(attempts, attempt{raw: ans.Raw, problems: problems})
-		if advice := f.advise(ctx, t, text, attempts); advice != "" {
+		if advice := f.advise(mctx, t, text, attempts); advice != "" {
 			f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.rejected",
 				Data: map[string]any{"raw": ans.Raw, "problems": problems, "advised": true}})
-			ans, err = f.ask(ctx, retryText(problems)+"\n<advice>"+bodyEscaper.Replace(advice)+"</advice>")
+			ans, err = f.ask(ctx, mctx, retryText(problems)+"\n<advice>"+bodyEscaper.Replace(advice)+"</advice>")
 			f.emitAnswer(t, ans)
 			if err != nil {
 				return f.failed(ctx, t, blocks, err)
