@@ -3,13 +3,13 @@
 **Status: milestone 1 is built.** This document is the contract for the iOS app and
 the design of the server side behind it.
 Milestone 1 (chat with voice messages, images and files) is specified in full, and so is the part of milestone 2 that
-comes first, [inner traffic](#inner-traffic), which isn't built yet. For the rest (topics, audio calls, a System
-tab) it only says what is kept free.
+comes first, [inner traffic](#inner-traffic). Of that the brain's work is built (`inner`); its workers and their
+terminals aren't yet. For the rest (topics, audio calls, a System tab) it only says what is kept free.
 
 It has three parts:
 1. [The contract](#the-contract): routes, shapes, events, limits, errors. The app can be built from this part alone.
 2. [The server](#the-server): how the server keeps those promises, and what was rejected.
-3. [Walk-through](#walk-through): the whole of milestone 1 with `curl`.
+3. [Walk-through](#walk-through): the whole of milestone 1, and the brain's work, with `curl`.
 
 ## In short
 
@@ -1794,8 +1794,9 @@ to the operator's own message waits for nothing.
 - **Nothing on a message's way writes them,** and only the second above waits for them.
 - **A broken inner row doesn't stop the chat's rows** that the same follower makes. When a transaction fails, and not
   because the database is locked or full, it is tried again at once without its inner rows. If that works, those are
-  left out for good, which is logged and shown on the Health page (`app_log.inner`). In every other case the follower
-  waits and tries again as today, inner rows included.
+  left out for good: `inner_from` moves past them, or the next start would read them again. It is logged and shown on
+  the Health page (`app_log.inner`) for 24 hours or until the next start. In every other case the follower waits and
+  tries again as today, inner rows included.
 - **A locked database** delays them like the other rows: the position hasn't moved, so nothing is lost. An item whose
   own write failed is lost, as today for the console: never a message, but a tool call that is missing, or a change of
   state. A row whose change was lost is right again with the job's next item, or [at the next start](#at-a-start).
@@ -2234,7 +2235,7 @@ One pull request per line. Each keeps main working on its own.
 | 9 | Voice messages both ways, and the rule in [voice.md](voice.md). **Built.** `voice` is in `features`. `transcribing` progress came with 8 | 6b | At most two are decoded at a time |
 | 10 | The whole path as one test, and the walk-through run for real. **Built** | 1 to 9 | The walk-through's web chat step needs 11 and is run with it |
 | 11 | `other_channels`: rows from Telegram and the web chat, and the rule in [voice.md](voice.md) for Telegram's voice notes. **Built.** `other_channels` is in `features` | 4, 6b, 7, 9 | Nothing on the way of a Telegram or web chat message but saving a voice note. The fields `said` and `files` of `operator.message`, `attachment` and `n` of `telegram.message`, the three new items; `gateway.companion` carries `copy`, and a marked one is skipped. Late items, repeats after a restart, the playground. Its changelog entry repeats that a token for `app` now reads Telegram and the web chat. Nothing before it waits for it |
-| 12 | `inner`: tasks, brain replies, sessions and tool calls, with everything they stand on. The items: a tool call written when it ends, `brain.paused`, `waits_for` in `brain.restored`, `unfinished`, `source` on a task. The migration, the follower, masking, the event type and its limits, sessions compared [at a start](#at-a-start). `inner=true` on history and the stream, a call's details, the text on the API tokens page. `inner` is in `features` | 11 | Large, and the hard one: it touches the brain's turn, the log and the follower at once. The app can show the brain's work with it. Without `inner=true` every answer but `GET /app` is byte for byte what it was, with inner rows in the database too. The measurements under [Inner rows](#inner-rows) are in the pull request. Its changelog entry says under "Upgrading" that [existing tokens read tool calls](#permission-and-scoping), and that the database changes |
+| 12 | `inner`: tasks, brain replies, sessions and tool calls, with everything they stand on. **Built.** The items: a tool call written when it ends, `brain.paused`, `waits_for` in `brain.restored`, `unfinished`, `source` on a task. The migration, the follower, masking, the event type and its limits, sessions compared [at a start](#at-a-start). `inner=true` on history and the stream, a call's details, the text on the API tokens page. `inner` is in `features` | 11 | Large, and the hard one: it touches the brain's turn, the log and the follower at once. The app can show the brain's work with it. Without `inner=true` every answer but `GET /app` is byte for byte what it was, with inner rows in the database too. The measurements under [Inner rows](#inner-rows) are in the pull request. Its changelog entry says under "Upgrading" that [existing tokens read tool calls](#permission-and-scoping), and that the database changes |
 | 13 | `workers` and `terminal`: the worker event `working`, kept off Pulse, and `pending` in the items; the worker's row, compared [at a start](#at-a-start) too; the terminal's stream on code shared with the console's; the text on the API tokens page | 12 | Medium: the terminal is a new route on recordings that exist. The console's recording page works as before. The bytes a phone puts together from a stream broken at any place are those of the recording. Its changelog entry says under "Upgrading" that [existing tokens show the terminals](#permission-and-scoping), and that the database changes |
 
 12 and 13 are [inner traffic](#inner-traffic), the first part of milestone 2. Each is complete with its tests, the
@@ -2284,7 +2285,8 @@ What the details of the contract also ask of the parts, each with a test:
 
 Against a local console with a setup that has a Front (`make serve`). It needs `curl`, `jq`, `ffmpeg` and a token for
 the area `app` from the console's API tokens page. It runs in `bash` and `zsh`. The
-voice step needs speech to text in the setup, and the web chat step a token with the area `chat` too.
+voice step needs speech to text in the setup, the web chat step a token with the area `chat` too, and the step with the
+brain's work a brain.
 
 ```sh
 [ -n "$ZSH_VERSION" ] && setopt interactive_comments
@@ -2349,6 +2351,17 @@ api -N --max-time 20 "$base/$op/events?cursor=$cursor" | grep '"transcript"'
 # Something said in the web chat shows up too (feature other_channels; the token also needs the area chat)
 json -d '{"text":"Hello from the web chat"}' "${base%/app}/chat/$op/messages" | jq .
 api -N --max-time 20 "$base/$op/events?cursor=$cursor" | grep '"via":"web"'
+
+# The brain's work (feature inner). The first request that asks for it begins it
+api "$base/$op/chats/1/messages?limit=1&inner=true" -o /dev/null
+json -d '{"client_id":"'$(number)'","written_at":"'$(now)'","text":"Have your brain run the command date, and tell me what it says"}' \
+  "$base/$op/messages" | jq .
+# a task, a session_start, a tool_call or more and a brain_reply, then the answer
+api -N --max-time 90 "$base/$op/events?cursor=$cursor&inner=true" | grep -Eo '"kind":"(task|brain_reply|session_[a-z]+|tool_call)"'
+call=$(api "$base/$op/chats/1/messages?limit=200&inner=true" | jq '[.messages[] | select(.kind == "tool_call")][-1].id')
+api "$base/$op/tools/$call" | jq .
+# nothing: who doesn't ask gets messages only
+api "$base/$op/chats/1/messages?limit=200" | jq -c '.messages[] | select(.kind != "message")'
 
 # Read state
 api "$base/$op/snapshot" | jq '.chats[0] | {read_up_to, taken_up_to, unread}'
