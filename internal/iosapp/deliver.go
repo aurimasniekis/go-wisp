@@ -75,9 +75,13 @@ func (o *dispatcher) store(ctx context.Context, d delivery) error {
 			return err
 		}
 	}
-	rows := o.rows(d)
+	files, err := o.shown(ctx, d)
+	if err != nil {
+		return err
+	}
+	rows := o.rows(d, files)
 	dropped := false
-	err := o.g.cfg.App.Write(ctx, o.operator, func(tx *applog.Tx) error {
+	err = o.g.cfg.App.Write(ctx, o.operator, func(tx *applog.Tx) error {
 		here, elsewhere, err := tx.Delivered(d.turn, d.N, d.Re)
 		if err != nil || here {
 			return err
@@ -95,6 +99,12 @@ func (o *dispatcher) store(ctx context.Context, d delivery) error {
 		for i := range rows {
 			rows[i].Chat, rows[i].ReplyTo = chat, reply
 		}
+		// A file's record and its row come together.
+		for _, f := range files {
+			if err := tx.ShowFile(f); err != nil {
+				return err
+			}
+		}
 		_, err = tx.Insert(rows...)
 		return err
 	})
@@ -104,22 +114,59 @@ func (o *dispatcher) store(ctx context.Context, d delivery) error {
 	return err
 }
 
+// shown are the records of a delivery's files. Without the app's files there
+// are none.
+func (o *dispatcher) shown(ctx context.Context, d delivery) ([]applog.File, error) {
+	if o.g.cfg.Files == nil {
+		return nil, nil
+	}
+	var out []applog.File
+	for _, a := range d.Files {
+		f, err := o.g.cfg.Files.Shown(ctx, o.operator, a)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
 // rows are a delivery's rows, without their chat. What is meant to be spoken
-// is a text, as the app can't play it yet, and a file is a line that names it.
-func (o *dispatcher) rows(d delivery) []applog.Row {
+// is a text, as the app can't play it yet. A long text is several messages, and
+// the files come with the last: a row each, the text on the first and all of
+// them one group.
+func (o *dispatcher) rows(d delivery, files []applog.File) []applog.Row {
 	text, format := d.Text, "markdown"
 	if d.Spoken {
 		text, format = speech.StripTags(text), "plain"
 	}
-	for _, f := range d.Files {
-		text = strings.TrimSpace(text + "\n\n" + f.Line())
+	if len(files) == 0 {
+		for _, f := range d.Files {
+			text = strings.TrimSpace(text + "\n\n" + f.Line())
+		}
 	}
-	if strings.TrimSpace(text) == "" {
-		return nil
+	var texts []string
+	if strings.TrimSpace(text) != "" {
+		texts = cut(text, maxText)
 	}
-	var out []applog.Row
-	for i, part := range cut(text, maxText) {
-		out = append(out, applog.Row{From: applog.FromAssistant, Text: part, Format: format, Re: d.Re, Turn: d.turn, N: d.N, Part: i + 1})
+	n := len(texts)
+	if len(files) > 0 {
+		n = max(n-1, 0) + len(files)
+	}
+	out := make([]applog.Row, n)
+	for i := range out {
+		out[i] = applog.Row{From: applog.FromAssistant, Re: d.Re, Turn: d.turn, N: d.N, Part: i + 1}
+		if i < len(texts) {
+			out[i].Text, out[i].Format = texts[i], format
+		}
+	}
+	first := n - len(files)
+	group := strings.ToLower(trace.NewID(time.Now()))
+	for i, f := range files {
+		out[first+i].File = f.ID
+		if len(files) > 1 {
+			out[first+i].Group = applog.Group{Key: group, Index: i, Size: len(files)}
+		}
 	}
 	return out
 }

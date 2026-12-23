@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	"github.com/aurimasniekis/go-x/sqlitedb"
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/aurimasniekis/go-wisp/internal/appfiles"
 	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/config"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
@@ -22,8 +24,12 @@ import (
 
 // Sending from the iOS app (docs/ios-app.md, "Sending").
 
-// featureMessages is the name GET /app lists sending and answers under.
-const featureMessages = "messages"
+// The names GET /app lists sending and answers, files, and groups under.
+const (
+	featureMessages = "messages"
+	featureFiles    = "files"
+	featureGroups   = "groups"
+)
 
 // AppSend is a message the app sends. A repeat of its client_id isn't checked
 // against this, only a new message is.
@@ -34,6 +40,16 @@ type AppSend struct {
 	Text      string    `json:"text,omitempty" maxLength:"8000"`
 	Format    string    `json:"format,omitempty" enum:"plain,markdown" default:"plain"`
 	ReplyTo   int64     `json:"reply_to,omitempty" minimum:"1" maximum:"2147483647" doc:"The row it answers"`
+	File      string    `json:"file,omitempty" doc:"A file this operator uploaded and no row has yet"`
+	// Group needs a File.
+	Group *AppSendGroup `json:"group,omitempty"`
+}
+
+// AppSendGroup joins the sends of several files into one message.
+type AppSendGroup struct {
+	Key   string `json:"key" pattern:"^[A-Za-z0-9-]{16,64}$" doc:"Random, and never used for another group"`
+	Index int    `json:"index" minimum:"0" maximum:"9" doc:"From 0, below size"`
+	Size  int    `json:"size" minimum:"2" maximum:"10"`
 }
 
 // AppSent is the answer to a send, the same for every repeat of it.
@@ -42,10 +58,46 @@ type AppSent struct {
 	Chat     int64  `json:"chat"`
 	At       string `json:"at"`
 	ClientID string `json:"client_id"`
+	// File is left with id, kind, size and gone once retention removed the
+	// message.
+	File *AppSentFile `json:"file,omitempty"`
 }
 
-func appSent(a applog.Accepted) AppSent {
-	return AppSent{ID: a.ID, Chat: a.Chat, At: a.At.UTC().Format(appTime), ClientID: strconv.FormatInt(a.ClientID, 10)}
+// AppSentFile is AppFile as a send's answer has it: it differs in what can be
+// left out.
+type AppSentFile struct {
+	ID           string        `json:"id"`
+	Kind         string        `json:"kind"`
+	Name         string        `json:"name,omitempty"`
+	MIME         string        `json:"mime,omitempty"`
+	DetectedMIME string        `json:"detected_mime,omitempty"`
+	Size         int64         `json:"size"`
+	Width        int           `json:"width,omitempty"`
+	Height       int           `json:"height,omitempty"`
+	Duration     *int64        `json:"duration,omitempty"`
+	Waveform     string        `json:"waveform,omitempty"`
+	Thumbnail    *AppThumbnail `json:"thumbnail,omitempty"`
+	Gone         bool          `json:"gone,omitempty"`
+}
+
+func appSent(a applog.Accepted) (AppSent, error) {
+	out := AppSent{ID: a.ID, Chat: a.Chat, At: a.At.UTC().Format(appTime), ClientID: strconv.FormatInt(a.ClientID, 10)}
+	if a.File == "" {
+		return out, nil
+	}
+	if err := json.Unmarshal([]byte(a.File), &out.File); err != nil {
+		return out, fail(fmt.Errorf("app: the stored answer's file: %w", err))
+	}
+	return out, nil
+}
+
+// answer is a send's answer with its status.
+func (d *Deps) answer(operator string, status int, a applog.Accepted) (int, AppSent, error) {
+	out, err := appSent(a)
+	if err != nil {
+		d.Log.Warn("app: send", "operator", operator, "err", err)
+	}
+	return status, out, err
 }
 
 // appInvalid is a 422 about one field of the body.
@@ -81,11 +133,15 @@ func registerAppSend(a huma.API, d *Deps) {
 		if sent, ok, err := d.AppLog.Sent(ctx, in.Operator, client); err != nil {
 			return nil, d.appStoreError(in.Operator, err)
 		} else if ok {
-			return &sendOut{http.StatusOK, appSent(sent)}, nil
+			out, err := appSent(sent)
+			return &sendOut{http.StatusOK, out}, err
 		}
 		s, err := checkSend(schemas, schema, client, body)
 		if err != nil {
 			return nil, err
+		}
+		if s.File != "" && d.AppFiles == nil {
+			return nil, errAppNoFiles.huma()
 		}
 		// Looked at in the send's transaction, so that a setup change comes
 		// before it or after it.
@@ -103,21 +159,52 @@ func registerAppSend(a huma.API, d *Deps) {
 				refused = errAppNotSetUp.huma()
 				return refused
 			}
-			return err
+			if err != nil || s.File == "" {
+				return err
+			}
+			// A missing store refuses every new send with a file.
+			return d.AppFiles.Missing(ctx)
+		}
+		// Looked at in the same transaction, after the file's record.
+		var lost string
+		if s.File != "" {
+			s.Intact = func(f applog.File) error {
+				lost = ""
+				err := d.AppFiles.Intact(in.Operator, f)
+				if errors.Is(err, appfiles.ErrGone) {
+					lost = f.ID
+				}
+				return err
+			}
+			s.Answer = func(f applog.File) (string, error) {
+				b, err := json.Marshal(appFile(f))
+				return string(b), err
+			}
 		}
 		// Two repeats that overlap both get here: the second finds the first.
 		sent, repeat, err := d.AppLog.Accept(ctx, in.Operator, s)
 		if refused != nil {
 			return nil, fail(refused)
 		}
+		if lost != "" {
+			// The file is marked gone, and every row that shows it is told of.
+			if _, f, err := d.AppFiles.Open(ctx, in.Operator, lost); err == nil {
+				_ = f.Close()
+			}
+		}
 		if err != nil {
-			return nil, d.appStoreError(in.Operator, err)
+			return nil, d.appSendError(in.Operator, err)
 		}
 		d.IOSApp.Wake(in.Operator)
+		status := http.StatusCreated
 		if repeat {
-			return &sendOut{http.StatusOK, appSent(sent)}, nil
+			status = http.StatusOK
 		}
-		return &sendOut{http.StatusCreated, appSent(sent)}, nil
+		status, out, err := d.answer(in.Operator, status, sent)
+		if err != nil {
+			return nil, err
+		}
+		return &sendOut{status, out}, nil
 	})
 	// Described only now, since Huma checks a body against what it finds here
 	// when the operation is registered.
@@ -166,8 +253,14 @@ func checkSend(schemas huma.Registry, schema *huma.Schema, client int64, body ma
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return applog.Send{}, fail(apperr.New(apperr.CodeInvalid, "the body has a value of the wrong type"))
 	}
-	if m.Text == "" {
-		return applog.Send{}, appInvalid("text", "a message needs a text")
+	hasFile := m.File != "" // an empty one counts as left out
+	switch {
+	case m.Text == "" && !hasFile:
+		return applog.Send{}, appInvalid("text", "a message needs a text or a file")
+	case m.Group != nil && !hasFile:
+		return applog.Send{}, appInvalid("group", "a group is of files")
+	case m.Group != nil && m.Group.Index >= m.Group.Size:
+		return applog.Send{}, appInvalid("group.index", "below size")
 	}
 	if m.Chat != applog.QuickChat {
 		return applog.Send{}, appLogError(applog.ErrNoChat)
@@ -176,7 +269,36 @@ func checkSend(schemas huma.Registry, schema *huma.Schema, client int64, body ma
 	if now := time.Now(); m.WrittenAt.After(now) {
 		m.WrittenAt = now
 	}
-	return applog.Send{ClientID: client, Chat: m.Chat, Written: m.WrittenAt, Text: m.Text, Format: m.Format, ReplyTo: m.ReplyTo}, nil
+	s := applog.Send{ClientID: client, Chat: m.Chat, Written: m.WrittenAt, Text: m.Text, Format: m.Format, ReplyTo: m.ReplyTo, File: m.File}
+	if s.Text == "" {
+		s.Format = "" // without a text it counts for nothing
+	}
+	if m.Group != nil {
+		s.Group = applog.Group{Key: m.Group.Key, Index: m.Group.Index, Size: m.Group.Size}
+	}
+	return s, nil
+}
+
+// appSendError is the answer to a send that stored nothing.
+func (d *Deps) appSendError(operator string, err error) error {
+	switch {
+	case errors.Is(err, applog.ErrNoFile):
+		return d.appFileError(appfiles.ErrUnknown).huma()
+	case errors.Is(err, applog.ErrFileGone), errors.Is(err, appfiles.ErrGone):
+		return (&appError{status: http.StatusGone, code: "file_gone",
+			detail: "the file waited too long, or the server's clock was set back, and was deleted"}).huma()
+	case errors.Is(err, appfiles.ErrMissing):
+		return d.appFileError(err).huma()
+	case errors.Is(err, applog.ErrFileTaken):
+		return fail(apperr.New(apperr.CodeConflict, "a message has this file"))
+	case errors.Is(err, applog.ErrFileVoice):
+		return appInvalid("file", "voice messages can't be sent yet")
+	case errors.Is(err, applog.ErrGroupSize):
+		return appInvalid("group.size", "the group's other rows have another size")
+	case errors.Is(err, applog.ErrGroupIndex):
+		return fail(apperr.New(apperr.CodeConflict, "the group's index is taken"))
+	}
+	return d.appStoreError(operator, err)
 }
 
 // appStoreError is the answer to a send that couldn't be stored: nothing was,

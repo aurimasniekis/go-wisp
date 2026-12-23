@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/aurimasniekis/go-wisp/internal/applog"
+	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
@@ -25,6 +27,8 @@ type answer struct {
 	N            int    `json:"n"`
 	Spoken       bool   `json:"spoken"`
 	New          bool   `json:"new"`
+	// Files are as the item names them: the store has the rest of them.
+	Files []attachment.Attachment `json:"files"`
 }
 
 // toApp says whether a is a delivery to the app, also once the setup has lost
@@ -40,16 +44,17 @@ func (o *dispatcher) toApp(ctx context.Context, a answer) (bool, error) {
 }
 
 func (a answer) delivery() delivery {
-	return delivery{front.Delivery{Kind: a.Kind, Target: a.Target, Re: a.Re, Text: a.Text, N: a.N, Spoken: a.Spoken}, a.turn}
+	return delivery{front.Delivery{Kind: a.Kind, Target: a.Target, Re: a.Re, Text: a.Text, N: a.N, Spoken: a.Spoken, Files: a.Files}, a.turn}
 }
 
 // answersQuery takes the items first, which the id bounds. The playground's
-// items share the operator's trace. An empty ref takes every message's.
+// items share the operator's trace. An empty ref takes every message's. The rows
+// of a group share a ref: each item still comes once.
 const answersQuery = `SELECT i.span, i.thread, i.data FROM items i
 	CROSS JOIN app_messages m ON m.operator = i.trace AND m.ref = json_extract(i.data, '$.re') AND m.ref <> ''
 	LEFT JOIN conversations c ON c.id = i.conversation
 	WHERE i.type = 'front.block' AND i.id >= ?1 AND +i.trace = ?2 AND (?3 = '' OR m.ref = ?3) AND COALESCE(c.playground, 0) = 0
-	ORDER BY i.id`
+	GROUP BY i.id ORDER BY i.id`
 
 // answers are the blocks that answer the message ref, or every message of the
 // app, as far back as a start looks.
@@ -126,11 +131,14 @@ func (o *dispatcher) closeTasks(ctx context.Context, ref string) error {
 		if a.Kind != front.KindTask {
 			continue
 		}
-		row, err := o.g.cfg.App.ByRef(ctx, o.operator, a.Re)
+		rows, err := o.g.cfg.App.AllByRef(ctx, o.operator, a.Re)
 		if err != nil {
 			return err
 		}
-		m, err := o.message(ctx, row)
+		if len(rows) == 0 {
+			return applog.ErrNoRow
+		}
+		m, err := o.message(ctx, rows)
 		if err != nil {
 			return err
 		}
