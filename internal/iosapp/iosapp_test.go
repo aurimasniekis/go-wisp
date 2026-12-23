@@ -419,6 +419,52 @@ func TestStopInTheTurn(t *testing.T) {
 	}
 }
 
+// TestSetupChangeInTheTurn: a setup change replaces the assistants while a
+// message of the app is answered and another waits. Both are answered once, in
+// their order, and none has failed or used up another try.
+func TestSetupChangeInTheTurn(t *testing.T) {
+	t.Parallel()
+	db := seeded(t)
+	turning, let := make(chan struct{}, 8), make(chan struct{})
+	w := run(t, db, &model{say: echo, before: func(ctx context.Context) error {
+		turning <- struct{}{}
+		select {
+		case <-let:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}}, options{})
+	w.send(t, 1, "one", 0)
+	<-turning
+	w.send(t, 2, "two", 0)
+	d, err := setup.Load(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Operators[0].CallAs = "Sam"
+	if err := setup.Save(t.Context(), setup.NewStores(db), d, "test"); err != nil {
+		t.Fatal(err)
+	}
+	changed := make(chan struct{})
+	go func() { defer close(changed); w.lm.Changed(context.Background()) }()
+	time.Sleep(50 * time.Millisecond) // the change waits for the turn
+	close(let)
+	<-changed
+	w.settled(t)
+	if got := w.told(t); !slices.Equal(got, []string{"Re: one", "Re: two"}) {
+		t.Errorf("told %q", got)
+	}
+	for _, r := range w.rows(t) {
+		if r.From == applog.FromOperator && (r.State != applog.StateDone || r.Tries != 1) {
+			t.Errorf("%q is %s after %d tries", r.Text, r.State, r.Tries)
+		}
+	}
+	if ops := w.lm.Operators(); len(ops) != 1 || ops[0].CallAs != "Sam" {
+		t.Errorf("the setup didn't change: %+v", ops)
+	}
+}
+
 // TestAnswerNotWritten: while an answer's items can't be written nothing comes
 // of it, and then all of it comes once, what goes to Telegram included.
 func TestAnswerNotWritten(t *testing.T) {
