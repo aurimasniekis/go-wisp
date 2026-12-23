@@ -84,9 +84,11 @@ var (
 type Files struct {
 	log   *applog.Log
 	store *attachment.Store
-	l     *slog.Logger
-	now   func() time.Time
-	free  func(dir string) (uint64, error)
+	// lookup is store.Lookup, but for a test.
+	lookup func(operator, id string) (*os.File, error)
+	l      *slog.Logger
+	now    func() time.Time
+	free   func(dir string) (uint64, error)
 
 	mu      sync.Mutex      // admission and the marker
 	running map[string]hold // the uploads under way, per operator
@@ -124,7 +126,7 @@ func New(log *applog.Log, store *attachment.Store, o Options) *Files {
 			return u.Avail, err
 		}
 	}
-	return &Files{log: log, store: store, l: o.Log, now: o.Now, free: o.Free,
+	return &Files{log: log, store: store, lookup: store.Lookup, l: o.Log, now: o.Now, free: o.Free,
 		running: map[string]hold{}, inspect: make(chan struct{}, 2)}
 }
 
@@ -375,12 +377,16 @@ func (f *Files) Open(ctx context.Context, operator, id string) (applog.File, *os
 	if err := f.Present(ctx); err != nil {
 		return rec, nil, err
 	}
-	file, err := f.store.Lookup(operator, id)
+	file, err := f.lookup(operator, id)
 	if errors.Is(err, fs.ErrNotExist) {
-		// The store may have gone since it was looked for.
+		// The store may have gone since it was looked for,
 		if err := f.Present(ctx); err != nil {
 			return rec, nil, err
 		}
+		// and may be back since the file was.
+		file, err = f.lookup(operator, id)
+	}
+	if errors.Is(err, fs.ErrNotExist) {
 		thumbs, err := f.log.LoseFile(ctx, operator, id)
 		if err != nil {
 			return rec, nil, err

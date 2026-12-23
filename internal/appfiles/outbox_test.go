@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -160,4 +161,25 @@ func TestIntactDamaged(t *testing.T) {
 	if err := r.Intact("alice", rec); !errors.Is(err, ErrDamaged) {
 		t.Errorf("a damaged description: %v", err)
 	}
+}
+
+// A store that is away exactly while the file is looked up, and back before the
+// marker is looked at again, loses no file.
+func TestOpenAwayForAMoment(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	rec := r.mustSave(t, document("a"), "text/plain", []byte("x"))
+	real, away := r.lookup, true
+	r.lookup = func(operator, id string) (*os.File, error) {
+		if away {
+			away = false
+			return nil, fs.ErrNotExist
+		}
+		return real(operator, id)
+	}
+	_, file, err := r.Open(t.Context(), "alice", rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = file.Close()
 }
