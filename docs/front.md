@@ -48,6 +48,18 @@ into the next one. Each turn runs these steps:
    ```
 
    - The status line is sent only when the status changed.
+   - A message sent as a reply (a Telegram reply) says to what. When the replied message carried a note of the
+     brain, the message has the note's job, kind and the first 100 characters of its text:
+     `<msg id="m5" … reply_thread="t1" reply_kind="ask" reply_text="Delete the old site?">yes</msg>` (no
+     `reply_thread` for a note without a job). So a "yes" goes to the job that asked, also with questions of other
+     jobs open. A note of a job the brain no longer has (a finished one, since pruned) has no `reply_thread`
+     either, so the Front starts a new job. A reply to a question that ran out unanswered has `reply_expired="yes"`
+     too: the brain's `brain.ask_end` item says so. The Front looks the note up in the operator's stored
+     `brain.note` items, so this holds after a restart of wisp or a settings change.
+     Otherwise the message has `reply="unknown"`: a reply to something else (the operator's own message, an answer
+     that carried no note, such as a question the Front asked by itself), to another operator's note, or one whose
+     note could not be looked up within 5 seconds. Which message carried which note is the gateway's to know
+     ([gateways.md](gateways.md)).
    - Message, note and thread ids are short (`m4`, `n2`, `t1`) and local to the session. The Front maps
      them to the gateway's and the jobs' own ids, so the model never sees a long id it could garble.
    - `<started>` is a receipt for a task the Front handed over on an earlier turn; it needs no answer.

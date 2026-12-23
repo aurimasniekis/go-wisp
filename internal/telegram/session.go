@@ -56,6 +56,10 @@ type SessionConfig struct {
 	// OnReady is called (in its own goroutine) each time the account is
 	// logged in and ready.
 	OnReady func(ctx context.Context)
+	// OnLogin is called when the account becomes ready through a new login,
+	// from the phone number on, not from a session kept in Dir. No update
+	// after it is handled until it returns.
+	OnLogin func()
 	Log     *slog.Logger
 }
 
@@ -104,8 +108,18 @@ func (s *Session) start() error {
 
 func (s *Session) loop(c *td.Client, done chan struct{}) {
 	defer close(done)
+	login := false // TDLib has asked for the phone number
 	for u := range c.Updates() {
 		if a, ok := td.AuthStateOf(u); ok {
+			switch a.Type {
+			case td.AuthWaitPhone:
+				login = true
+			case td.AuthReady:
+				if login && s.cfg.OnLogin != nil {
+					s.cfg.OnLogin()
+				}
+				login = false
+			}
 			s.auth(c, a)
 			continue
 		}

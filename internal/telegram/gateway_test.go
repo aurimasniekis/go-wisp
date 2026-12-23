@@ -56,6 +56,7 @@ type fakeClient struct {
 	held      map[int32]chan struct{} // Download of these waits, then fails
 	account   int64                   // wisp's own, as Account gives it
 	refuse    error                   // SendText fails with it
+	onSend    func(id int64)          // runs before SendText returns
 }
 
 func (f *fakeClient) Account() int64 {
@@ -80,15 +81,21 @@ func (f *fakeClient) Message(_ context.Context, user, id int64) (json.RawMessage
 
 func (f *fakeClient) SendText(_ context.Context, user int64, text string) (int64, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	if user != samUser {
+		f.mu.Unlock()
 		return 0, errors.New("wrong user")
 	}
 	if f.refuse != nil {
+		f.mu.Unlock()
 		return 0, f.refuse
 	}
 	f.sent = append(f.sent, text)
-	return int64(len(f.sent)), nil
+	id, then := int64(len(f.sent)), f.onSend
+	f.mu.Unlock()
+	if then != nil {
+		then(id)
+	}
+	return id, nil
 }
 
 func (f *fakeClient) SendVoiceNote(_ context.Context, user int64, v td.VoiceNote, caption string) (int64, error) {
@@ -246,6 +253,28 @@ type assistants struct {
 	down     bool          // the assistant failed to start
 	stale    bool          // what waits is too old
 	expired  bool          // or even older
+	noteErr  error         // SentNote fails with it
+	noteWait time.Duration // how long SentNote was last given
+}
+
+// SentNote is live.Manager's, over the recorded items.
+func (a *assistants) SentNote(ctx context.Context, op string, account int64, message string) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.noteWait = 0
+	if d, ok := ctx.Deadline(); ok {
+		a.noteWait = time.Until(d)
+	}
+	if a.noteErr != nil {
+		return "", a.noteErr
+	}
+	for _, it := range a.items {
+		if it.Trace == op && it.Type == itemNote && data(it)["account"] == account && data(it)["message"] == message {
+			note, _ := data(it)["note"].(string)
+			return note, nil
+		}
+	}
+	return "", nil
 }
 
 // Waiting is live.Manager's, over the recorded items.
@@ -948,8 +977,8 @@ func TestLongTextAndFailedSend(t *testing.T) {
 	}
 
 	// TDLib confirms the first and fails the second.
-	f.g.Handle(ctx, update("updateMessageSendSucceeded", map[string]any{"old_message_id": 1, "message": map[string]any{"id": 501}}))
-	f.g.Handle(ctx, update("updateMessageSendFailed", map[string]any{"old_message_id": 2, "message": map[string]any{"id": 2},
+	f.g.Handle(ctx, update("updateMessageSendSucceeded", map[string]any{"old_message_id": 1, "message": map[string]any{"id": 501, "chat_id": samUser}}))
+	f.g.Handle(ctx, update("updateMessageSendFailed", map[string]any{"old_message_id": 2, "message": map[string]any{"id": 2, "chat_id": samUser},
 		"error": map[string]any{"@type": "error", "code": 400, "message": "MESSAGE_TOO_LONG"}}))
 	f.g.Handle(ctx, update("updateMessageSendFailed", map[string]any{"old_message_id": 99, "error": map[string]any{"code": 400, "message": "x"}}))
 	probs := f.a.itemsOf("telegram.problem")

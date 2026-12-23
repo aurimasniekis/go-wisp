@@ -224,8 +224,11 @@ An operator whose assistant failed to start is an operator all the same: their m
 - **Replies.** A message the operator sends with Telegram's reply carries what it replies to
   ([brain.md](brain.md#workers)): a reply to a question answers that question and no other. The gateway remembers
   which of the last 1000 messages it sent carried a note of the brain (each part of a long one, a voice note, the
-  text of an unanswered call). It keeps this in memory only, so after a restart of wisp a reply to an earlier message
-  answers no question; the operator answers in a message of its own.
+  text of an unanswered call). Once Telegram confirms such a message, a `telegram.note` item records it, so that a
+  reply still finds its question after a restart of wisp; if those items can't be read within 2 s, the reply answers no
+  question. When wisp stops, or a settings change replaces the gateway,
+  before Telegram has confirmed a message, there is no item: a reply to it answers no question, and the operator
+  answers in a message of its own.
 - **Video calls** are taken as voice calls; `telegram_video_call` deliveries go to the call like
   `telegram_call`'s.
 
@@ -293,9 +296,10 @@ can lose it.
 `telegram.message` (in or out, the Telegram message id, kind: text, voice, file, and the length; never the
 text, which the turn's own items have), `telegram.call` (states: ringing, accepted, declined, connected,
 degraded with the side and the hang-up delay, recovered, barge_in, ended with the reason and duration),
-`telegram.file` (a file kept: its attachment id, kind, name, type and size), `telegram.ignored` (a message or call
-from someone who is not known to be an operator, in the `telegram` trace), `gateway.inbox` (see [Over a restart](#over-a-restart)) and
-`telegram.problem`. Items about an operator go in the operator's live conversation. Speech items are in
+`telegram.file` (a file kept: its attachment id, kind, name, type and size), `telegram.note` (a sent message that
+carried a note of the brain: its lasting Telegram message id, wisp's own account id and the note's id),
+`telegram.ignored` (a message or call from someone who is not known to be an operator, in the `telegram` trace),
+`gateway.inbox` (see [Over a restart](#over-a-restart)) and `telegram.problem`. Items about an operator go in the operator's live conversation. Speech items are in
 [voice.md](voice.md).
 
 ### Settings
