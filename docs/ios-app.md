@@ -382,10 +382,10 @@ id: 8124-c71hzz0b
 data: {"cursor":"8124-c71hzz0b","type":"message","at":"2030-01-02T10:00:07.450Z","data":{"id":1043,"rev":1,"kind":"message", …}}
 ```
 
-Every event but `end` has this envelope. Its `at` is the server's clock when the event was stored: order rows by their
-own `at` and id, not by it. **Store `cursor` after you have stored what the event says.** An event that
+Every event but `end` has this envelope. Its `at` is the server's clock when the event was stored, of `ready` when it
+is sent: order rows by their own `at` and id, not by it. **Store `cursor` after you have stored what the event says.** An event that
 isn't history (`ready`, `progress`) has no `id` line, and its `cursor` is that of the last stored event before it, so
-storing it is harmless.
+storing it is harmless. It can be higher than that of the last event the app received.
 
 | Event | `data` | Stored |
 |---|---|---|
@@ -407,7 +407,8 @@ storing it is harmless.
   `cursor_expired`, delete the local rows up to `removed_up_to`, take in what the snapshot has, and treat older local
   rows as possibly outdated until history has brought them again.
 - **Alive:** a comment line comes every 15 seconds, whatever else is sent. After 45 seconds without a byte, reconnect.
-- **Several streams** can be open, one per device. The 17th for an operator gets 429.
+- **Several streams** can be open, one per device. The 17th for an operator gets 429, so the app closes its old stream
+  before it opens a new one.
 
 **When the credential ends** while a stream is open, the server notices within 15 seconds and sends `end`. The
 reasons:
@@ -1400,7 +1401,9 @@ counts as failed (`error`), so the 15 seconds hold. A check of a browser session
 `GET /app`, so that one event alone never wipes a phone. Requests under way finish: they were allowed when they began.
 
 The stream also reads the log every 5 seconds without being woken: the wake-up is lost when the answer to a commit is.
-A write to a client that has stopped reading is given up after 30 seconds, which frees its place among the streams.
+A write is given up after 30 seconds, which frees the stream's place among the streams. They count from when the
+connection takes no more data, not from when the client stopped reading: on a quiet log the buffers still take what is
+sent, and a silent client keeps its place until the connection breaks.
 
 *Rejected:* a signal on revocation. It is faster, but expiry and a changed account need the timer anyway.
 

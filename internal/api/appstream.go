@@ -37,8 +37,9 @@ const (
 	// appStreamReread is how often the log is read without a wake-up: one is
 	// lost when the answer to a commit is.
 	appStreamReread = 5 * time.Second
-	// appStreamWrite is how long one write may take: a phone that stopped
-	// reading must not keep its place among the operator's streams.
+	// appStreamWrite is how long one write may take, counted from when the
+	// connection takes no more data. On a quiet log the buffers still take what
+	// is sent, so a silent client keeps its place until the connection breaks.
 	appStreamWrite = 30 * time.Second
 	// appStreamRetry is the Retry-After of too many streams.
 	appStreamRetry = 30 * time.Second
