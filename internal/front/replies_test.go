@@ -2,6 +2,7 @@ package front_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -142,4 +143,29 @@ func TestReplyNewSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	contains(t, s.last(), `reply_thread="t1" reply_kind="ask" reply_text="Delete the old site?">yes</msg>`)
+}
+
+// TestForwarded: a forwarded message is marked for the session, and its task
+// and its item keep who it is from.
+func TestForwarded(t *testing.T) {
+	f, s, mem := newFront(t, front.Declared, `<reply to="web_chat" re="m1">On it.</reply><task re="m1">deploy</task>`)
+	m := msg("w1", "web_chat", "yes")
+	m.Forwarded, m.ByOther = true, true
+	out, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{m}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	contains(t, s.last(), `<msg id="m1" source="web_chat" at="09:30:00" forwarded="yes">yes</msg>`)
+	if len(out.Tasks) != 1 || !out.Tasks[0].Forwarded || !out.Tasks[0].ByOther {
+		t.Errorf("tasks = %+v", out.Tasks)
+	}
+	for _, it := range mem.Items() {
+		if it.Type == "operator.message" {
+			raw, err := json.Marshal(it.Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			contains(t, string(raw), `"forwarded":true`, `"by_other":true`)
+		}
+	}
 }

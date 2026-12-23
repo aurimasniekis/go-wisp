@@ -84,6 +84,12 @@ type Msg struct {
 	// Quoted is the text of what ReplyTo names when that is no note: the Front
 	// is shown how it began.
 	Quoted string
+	// Forwarded says the operator forwarded it: the words may be someone
+	// else's, so they answer no question and allow nothing.
+	Forwarded bool
+	// ByOther says that someone else than the operator wrote it, in their
+	// chat: it allows nothing.
+	ByOther bool
 	// Said is Text without the lines that name files, and Files are those that
 	// are kept. They are for who shows the message elsewhere (docs/ios-app.md,
 	// "Rows from other channels"); the Front reads only Text.
@@ -210,6 +216,8 @@ type Task struct {
 	At time.Time
 	// ReplyTo is that message's Msg.ReplyTo.
 	ReplyTo string
+	// Forwarded and ByOther are that message's.
+	Forwarded, ByOther bool
 	// Source is where they said it; empty for a task that answers a note, which
 	// is of the job Job.
 	Source, Job string
@@ -477,7 +485,7 @@ func (f *Front) turn(ctx, mctx context.Context, in Input) (Output, error) {
 		if src, _ := f.cfg.Catalog.Source(m.Source); src.Live && !f.live[m.Source] {
 			f.setLive(m.Source, true, t.span) // a message from a call means the call is on
 		}
-		env.msgs = append(env.msgs, envMsg{id: id, source: m.Source, text: m.Text, at: m.At, sttConf: m.STTConf, reply: f.replyTo(ctx, m)})
+		env.msgs = append(env.msgs, envMsg{id: id, source: m.Source, text: m.Text, at: m.At, sttConf: m.STTConf, reply: f.replyTo(ctx, m), forwarded: m.Forwarded})
 	}
 	for _, n := range in.Notes {
 		if n.At.IsZero() {
@@ -642,6 +650,12 @@ func messageData(m Msg, short string, at time.Time) map[string]any {
 	}
 	if m.ReplyTo != "" {
 		d["reply_to"] = m.ReplyTo
+	}
+	if m.Forwarded {
+		d["forwarded"] = true
+	}
+	if m.ByOther {
+		d["by_other"] = true
 	}
 	if len(m.Files) > 0 {
 		d["said"], d["files"] = m.Said, m.Files
@@ -1169,6 +1183,7 @@ func (f *Front) apply(t *turn, blocks []Block, b Block, out *Output) {
 		task := Task{Re: ext, Text: b.Text, Job: note.Thread}
 		if isMsg {
 			task.Said, task.At, task.ReplyTo, task.Source = msg.Text, msg.At, msg.ReplyTo, msg.Source
+			task.Forwarded, task.ByOther = msg.Forwarded, msg.ByOther
 		}
 		if b.Thread != "" {
 			task.Thread = f.threadJob[b.Thread]

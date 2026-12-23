@@ -393,6 +393,7 @@ type incoming struct {
 		} `json:"sender_id"`
 		Content incomingContent `json:"content"`
 		ReplyTo *incomingReply  `json:"reply_to"`
+		Forward *struct{}       `json:"forward_info"` // set when it was forwarded
 	} `json:"message"`
 }
 
@@ -510,7 +511,7 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 			g.received(op, id, SourceChat, "text", m.Content.Text.Text)
 		}
 		g.take(k, user, SourceChat, "text", func() bool {
-			return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: m.Content.Text.Text, At: at, ReplyTo: reply}, sent)
+			return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: m.Content.Text.Text, At: at, ReplyTo: reply, Forwarded: m.Forward != nil}, sent)
 		})
 	case "messageVoiceNote":
 		if again == nil {
@@ -520,7 +521,7 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 		file, note := m.Content.VoiceNote.Voice, VoiceNote{Seconds: m.Content.VoiceNote.Duration, Waveform: m.Content.VoiceNote.Waveform, Message: id}
 		at = at.Add(-time.Duration(m.Content.VoiceNote.Duration) * time.Second) // when they began to speak
 		g.take(k, user, SourceVoice, "voice", func() bool {
-			return g.voiceNote(ctx, op, front.Msg{ID: id, Source: SourceVoice, At: at, ReplyTo: reply}, sent, file, note)
+			return g.voiceNote(ctx, op, front.Msg{ID: id, Source: SourceVoice, At: at, ReplyTo: reply, Forwarded: m.Forward != nil}, sent, file, note)
 		})
 	default:
 		text := m.Content.Caption.Text
@@ -533,7 +534,7 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 				return again != nil
 			}
 			g.take(k, user, SourceChat, "file", func() bool {
-				return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: text, At: at, ReplyTo: reply}, sent)
+				return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: text, At: at, ReplyTo: reply, Forwarded: m.Forward != nil}, sent)
 			})
 			return false
 		}
@@ -544,7 +545,7 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 					return false
 				}
 			}
-			msg := front.Msg{ID: id, Source: SourceChat, Text: strings.TrimSpace(text + "\n" + line), At: at, ReplyTo: reply}
+			msg := front.Msg{ID: id, Source: SourceChat, Text: strings.TrimSpace(text + "\n" + line), At: at, ReplyTo: reply, Forwarded: m.Forward != nil}
 			if a.ID != "" {
 				msg.Said, msg.Files = strings.TrimSpace(text), []front.File{front.FileOf(a)}
 			}

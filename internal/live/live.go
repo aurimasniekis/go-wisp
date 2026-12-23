@@ -774,6 +774,11 @@ func (m *Manager) send(ctx context.Context, r *run, out front.Output) {
 			continue
 		}
 		m.problem(r, out.Turn, d, err)
+		lost := func() {
+			if b := r.a.Brain(); d.Note && b != nil {
+				b.Unshown(d.Re)
+			}
+		}
 		alt := d
 		if d.Home != "" { // a call that can't be made
 			alt.Kind = front.KindSend
@@ -781,6 +786,7 @@ func (m *Manager) send(ctx context.Context, r *run, out front.Output) {
 		} else {
 			src, ok := r.a.Catalog.Source(d.Target)
 			if !ok || src.Companion == "" || src.Companion == d.Target {
+				lost()
 				continue
 			}
 			alt = r.to(alt, src.Companion)
@@ -790,6 +796,7 @@ func (m *Manager) send(ctx context.Context, r *run, out front.Output) {
 		}
 		if err := m.deliver(ctx, r, alt, out.Turn); err != nil {
 			m.problem(r, out.Turn, alt, err)
+			lost()
 		}
 	}
 	for _, source := range out.Hangup {

@@ -36,6 +36,7 @@ type envMsg struct {
 	at               time.Time
 	sttConf          float64
 	reply            *envReply // nil when not a reply
+	forwarded        bool
 }
 
 // envReply is the note a message was sent as a reply to; without a kind it is a
@@ -105,6 +106,9 @@ func (e envelope) render() string {
 		conf := ""
 		if m.sttConf > 0 {
 			conf = fmt.Sprintf(` stt_conf="%.2f"`, m.sttConf)
+		}
+		if m.forwarded {
+			conf += ` forwarded="yes"`
 		}
 		lines = append(lines, line{m.at, len(lines), fmt.Sprintf("<msg id=%q source=%q at=%q%s%s>%s</msg>",
 			attr(m.id), attr(m.source), m.at.Format(time.TimeOnly), conf, m.reply.attrs(), body(m.text))})

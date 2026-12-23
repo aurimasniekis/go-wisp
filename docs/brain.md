@@ -322,7 +322,7 @@ The `brain` MCP server is bound to the session that calls it.
 | Tool | |
 |---|---|
 | `note(kind, text, urgency, via, content, files)` | Tells the operator something through the Front. `kind` is `tell`, `call` (time-critical) or `hold` (for when they are free). `via` is a hint: `text`, `voice` or `call`. `content` is what the operator asked to get (a menu, a list, a draft), whole and in its original language, which the Front passes on as it is. `files` (up to 10 of the operator's file ids, not on `hold`) go with it ([Files](gateways.md#files)). |
-| `ask(question, urgency, default, wait_minutes, permissions)` | Asks one question (see [Questions](#questions)); refused after `finish`, as nothing would wait for the answer. `permissions` names the workers' requests it is about (see [Workers](#workers)). |
+| `ask(question, urgency, default, wait_minutes, permissions, always)` | Asks one question (see [Questions](#questions)); refused after `finish`, as nothing would wait for the answer. `permissions` names the workers' requests it is about, and `always` says that the question asks for the rest of the job (see [Workers](#workers)). |
 | `subscribe(subject, filter, note, repeat)` | Wakes the session on matching Pulse events, once by default. |
 | `watch_state(name, condition, note, repeat)` | Wakes the session when a state matches. |
 | `wake_at(at \| in_minutes \| cron, note)` | Wakes the session later. A timer wakes the session, not the operator; reminders for the operator are the reminders tool's job. |
@@ -546,7 +546,7 @@ Everything the brain does becomes an item in the same list as the Front's (see [
 | `brain.hold` | A subscription, watch or timer was added, fired, cancelled or dropped. |
 | `brain.end` | The session ended: summary, outcome (`failed` when it says so), whether it ended by itself, turns, cost. |
 | `brain.restored` | A stored session came back after a restart: its state, and whether its last turn was cut or its workers stopped. |
-| `brain.problem` | Something failed: a turn error, a refused tool call, MCP servers that did not connect. |
+| `brain.problem` | Something failed: a turn error, a refused tool call, MCP servers that did not connect, words of the operator's that did not count as the answer. |
 | `brain.remember` | The session called `remember`: the fact, evidence for the next dream ([Memory](memory.md)). |
 | `brain.advice` | The session called `stuck`: the problem, the advice or why there is none, the cost, the notes withdrawn. |
 | `brain.worker` | A worker started (with its goal), ended a turn, waits on a dialog, asks or was answered a permission, or ended. `worker` is its id, which names its recording. |
@@ -732,6 +732,22 @@ The brain's sessions stay headless; only workers are interactive.
       longer knows) answers no question and allows no request. The open question stays open, a plain one too, and words
       sent without a reply answer it. Such a reply is not the "next words" after a given-up question
       either.
+    - **Whose question a plain "yes" answers.** The Front chooses the job that words go to, and can choose the wrong
+      one. So words that are no reply answer a question about a request only when no other job had a question they
+      may be meant for: one that is open and was shown before them, or one that ran out within the last hour
+      with no words of the operator's since. The same message given to two jobs answers at most one. Otherwise the question stays
+      open, and one note (`Supervisor.whichQuestion`) names both questions. Words written after that note has arrived
+      count, and so does a reply to the note or to the question. The cost is one more "yes" while several jobs ask.
+    - **Words written too early.** When an answer doesn't count because of when it was written (before the question
+      arrived, or before words that came first), one note for each question tells the operator to say it again, and a
+      `brain.problem` item records it.
+    - **Only the operator's own words.** A message they forwarded answers no question and allows nothing; it is
+      something to read or to act on. Nor does a message in their web chat allow anything when the account that wrote it is
+      not linked to them ([console.md](console.md)), an admin's included: the question stays open, one note says so, and
+      such words may still start and steer work, and answer a question that is not about a request. Both take back a
+      yes not yet used, as a reply to something else does.
+    - **A question that could not be delivered** anywhere counts as not shown (`Supervisor.Unshown`), so only a reply
+      or words after it is told again answer it.
     - **It can still take a yes back.** Their "no" may well be a reply to the question they just answered, which is
       closed by then. So every reply that doesn't answer the open question takes back each yes the session got and
       has not used: `decide_permission` says that words that came after it may take it back, and the session
@@ -791,7 +807,9 @@ The brain's sessions stay headless; only workers are interactive.
       the session's conversation is lost and a new one begins, and before Claude Code compacts a conversation (its
       `PreCompact` hook), also in the middle of a turn.
     - A question about a request that nobody answered is not listed to be asked again: the session is told to deny it.
-  - With `always`, the yes becomes a Claude Code session rule for the rest of the job: the rule Claude Code
+  - `always` is taken only when the question said so: `ask` with `always` asks for the rest of the job, and
+    `permissions` has to name the requests. After any other question `decide_permission` allows the request once and says that
+    `always` was not taken. With it, the yes becomes a Claude Code session rule for the rest of the job: the rule Claude Code
     suggested with the request, or the tool with the exact command.
 - **Lifetime.** A live worker keeps its session open (a session ends by itself only with nothing to wait for).
   Finishing the session stops its workers, and so does shutting serve down. Each worker's description is kept in

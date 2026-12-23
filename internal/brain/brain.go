@@ -42,6 +42,15 @@ type Wake struct {
 	ReplyTo string `json:"reply_to,omitempty"`
 	// Place is where they said it (Config.Place).
 	Place string `json:"place,omitempty"`
+	// Forwarded says they forwarded Said, so it isn't their own words: it
+	// answers no question and allows nothing.
+	Forwarded bool `json:"forwarded,omitempty"`
+	// ByOther says someone else than the operator wrote Said, in their chat: it
+	// answers no question about a request and allows nothing.
+	ByOther bool `json:"by_other,omitempty"`
+	// refused says why the words don't answer the open question, for the turn's
+	// envelope (hear).
+	refused string
 	// elsewhere says the envelope marks it as a reply to something else than
 	// what was asked (session.repliesElsewhere).
 	elsewhere bool
@@ -172,6 +181,18 @@ type Question struct {
 	// aside are the operator's words that came while it was open and don't
 	// answer it (setAside).
 	aside []Wake
+	// always says that a yes to it allows the kind of call for the rest of the
+	// job.
+	always bool
+	// check stands for the note that asked them which question they meant
+	// (Supervisor.rival): from then on only words written after it arrived
+	// answer this question, or replies.
+	check *Question
+	// mistimed says they were told once that words didn't count because of when
+	// they were written.
+	mistimed bool
+	// byOther says they were told once that someone else's words don't count.
+	byOther bool
 }
 
 // Event is a Pulse event.

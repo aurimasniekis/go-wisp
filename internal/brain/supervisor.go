@@ -257,6 +257,15 @@ type session struct {
 	// unsaid is what owed, turnOwes and informed were before the first note in
 	// outbox: withdrawing the notes brings it back.
 	unsaid struct{ owed, turnOwes, informed bool }
+	// ranOut is the last question closed without an answer, and since the first
+	// words the operator wrote after that (Supervisor.rival). answerTo is the
+	// question that answer answered.
+	ranOut struct {
+		text  string
+		at    time.Time
+		since Wake
+	}
+	answerTo string
 	// rescuing says the running turn is a rescue.
 	rescuing bool
 	// rescueID is the id of the wake that rescue becomes.
@@ -351,6 +360,7 @@ func (s *Supervisor) restore() error {
 			state: v.State, subs: v.Subs, watches: v.Watches, timers: v.Timers, question: v.Question, claudeID: v.ClaudeID,
 			model: s.cfg.Model, summary: v.Summary, turns: v.Turns, notes: v.Notes, costUSD: v.CostUSD, lastErr: v.Error,
 			tries: v.Retries, owed: v.Owed, givenUp: v.GivenUp, unshown: v.Unshown}
+		ss.ranOut.text, ss.ranOut.at = v.RanOut, v.RanOutAt
 		ss.informed = v.State == StateDone && !v.Owed && v.Notes > 0 && !gaveUp(v.Summary)
 		// A rescue that waits is the session's one, after a restart too.
 		if slices.ContainsFunc(v.Pending, func(w Wake) bool { return w.Origin == OriginRescue }) {
@@ -677,7 +687,7 @@ func (s *Supervisor) emit(ss *session, typ string, data any, caused ...string) s
 // Task takes a task from the Front: a new job (New, with a thread id and an
 // session) or an answer or change for a job's thread.
 func (s *Supervisor) Task(t front.Task) error {
-	w := Wake{Origin: OriginFront, Thread: t.Thread, Text: t.Text, Said: t.Said, At: t.At, ReplyTo: t.ReplyTo, Place: s.place(t.Source)}
+	w := Wake{Origin: OriginFront, Thread: t.Thread, Text: t.Text, Said: t.Said, At: t.At, ReplyTo: t.ReplyTo, Place: s.place(t.Source), Forwarded: t.Forwarded, ByOther: t.ByOther}
 	if w.At.After(s.now()) {
 		w.At = time.Time{} // another machine's clock: now
 	}
@@ -1146,7 +1156,7 @@ func (s *Supervisor) run(ss *session) {
 				w.ReplyTo = ss.repliesTo(w, asked)
 				wakes[i].ReplyTo = w.ReplyTo
 				wakes[i].aside = ss.question.missed(w)
-				s.hear(ss, w)
+				wakes[i].refused = s.hear(ss, w)
 				wakes[i].elsewhere = ss.repliesElsewhere(w, asked)
 			}
 			if p, ok := w.Data["permission"].(string); ok && w.Origin == OriginWorker {
@@ -1635,6 +1645,10 @@ type SessionView struct {
 	// without an answer, while they wrote nothing after it: their next words
 	// may answer it, so they allow no permission.
 	GivenUp time.Time `json:"given_up_at,omitzero"`
+	// RanOut is the last question that was closed without an answer, and
+	// RanOutAt when, while the operator wrote nothing after it to any job.
+	RanOut   string    `json:"ran_out,omitempty"`
+	RanOutAt time.Time `json:"ran_out_at,omitzero"`
 	// Unshown are the notes of such questions the Front had not passed on: it
 	// may still do so, and their next words may then answer one.
 	Unshown []string `json:"unshown,omitempty"`
@@ -1692,6 +1706,9 @@ func (s *Supervisor) view(ss *session) SessionView {
 	}
 	v.Retries, v.RetryAt, v.Owed, v.GivenUp = ss.tries, ss.retryAt, ss.owed, ss.givenUp
 	v.Unshown = slices.Clone(ss.unshown)
+	if ss.ranOut.since.ID == "" {
+		v.RanOut, v.RanOutAt = ss.ranOut.text, ss.ranOut.at
+	}
 	v.Pending = append(append(v.Pending, ss.unseen...), ss.queue...)
 	v.Pending = slices.DeleteFunc(v.Pending, func(w Wake) bool { return w.past })
 	if ss.rescue != "" {

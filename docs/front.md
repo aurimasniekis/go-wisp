@@ -61,6 +61,8 @@ into the next one. Each turn runs these steps:
      note could not be looked up within 5 seconds. A reply in the iOS app to a row that carried no note adds that
      row's beginning as `reply_text`. Which message carried which note is the gateway's to know
      ([gateways.md](gateways.md)).
+   - A message the operator forwarded has `forwarded="yes"`: someone else may have written it, so it is something to
+     read, never their answer ([brain.md](brain.md#workers)).
    - Message, note and thread ids are short (`m4`, `n2`, `t1`) and local to the session. The Front maps
      them to the gateway's and the jobs' own ids, so the model never sees a long id it could garble.
    - `<started>` is a receipt for a task the Front handed over on an earlier turn; it needs no answer.

@@ -95,6 +95,9 @@ reloads. An old `/chat` link opens it.
 - A turn that fails is answered like any other, with the persona's line saying why
   ([front.md](front.md#the-turn-loop)). A system line, "That did not reach the assistant.", comes only when there is
   no such answer; neither carries the error's text, which goes to the log.
+- **Who writes:** what an account that is not linked to the operator writes here (an admin sees every chat) reaches the
+  assistant like any message, but allows nothing a worker asks for ([console.md](console.md)). The API
+  channel goes by the token's account.
 - Area `chat`: operators read and write the chats of the operators they see; the first message starts the live
   assistants if Telegram hasn't.
 
@@ -234,6 +237,8 @@ An operator whose assistant failed to start is an operator all the same: their m
 - **Voice notes** in are transcribed and passed on as `telegram_voice` messages; out they are spoken and sent
   as voice notes ([voice.md](voice.md#voice-notes)). One that can't be heard is answered in the chat, with a
   `telegram.problem` item; one that can't be spoken goes to `telegram_chat` instead.
+- **Forwarded messages** are passed on as such: they reach the assistant, but answer no question and allow nothing
+  ([brain.md](brain.md#workers)).
 - **Replies.** A message the operator sends with Telegram's reply carries what it replies to
   ([brain.md](brain.md#workers)): a reply to a question answers that question and no other. The gateway remembers
   which of the last 1000 messages it sent carried a note of the brain (each part of a long one, a voice note, the

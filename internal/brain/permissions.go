@@ -23,8 +23,9 @@ type permission struct {
 	// asked says a question named it: one that is open, was answered or was
 	// given up.
 	asked bool
-	// answered says the operator's words answered that question.
-	answered bool
+	// answered says the operator's words answered that question, always that
+	// the question said it was for the rest of the job.
+	answered, always bool
 	// late says their last words may have answered a question given up
 	// before, so it is to be asked about once more.
 	late bool
@@ -114,7 +115,7 @@ func (q *Question) givenAgain() []Wake {
 // they do see there. In a call both times are the clock's own, elsewhere only
 // whole seconds count (later).
 func (q *Question) missed(w Wake) bool {
-	if q == nil || !q.ByPlace || w.Said == "" || w.ReplyTo != "" {
+	if q == nil || !q.ByPlace || w.Said == "" || w.ReplyTo != "" || w.Forwarded || w.ByOther && len(q.Permissions) > 0 {
 		return false
 	}
 	at, ok := q.Seen[w.Place]
@@ -125,16 +126,20 @@ func (q *Question) missed(w Wake) bool {
 }
 
 // hear takes what a wake from the Front means for the open question and the
-// requests. s.mu is held.
-func (s *Supervisor) hear(ss *session, w Wake) {
+// requests. It returns what the session is to be told of words that don't
+// answer its question although they are no reply to another. s.mu is held.
+func (s *Supervisor) hear(ss *session, w Wake) string {
 	// It was taken when first heard: it takes none of its own yes back.
 	if ss.answeredWith(w) {
-		return
+		return ""
 	}
+	rival := s.rival(ss, w)
+	s.wrote(w)
 	q := ss.question
 	// Words sent as a reply answer what they reply to: no other question, and
-	// no request.
-	elsewhere := w.Said != "" && w.ReplyTo != "" && (q == nil || w.ReplyTo != q.Note)
+	// no request. Forwarded ones are not the operator's own, and someone
+	// else's allow nothing.
+	elsewhere := w.Said != "" && (w.Forwarded || w.ByOther && (q == nil || len(q.Permissions) > 0) || w.ReplyTo != "" && (q == nil || w.ReplyTo != q.Note))
 	// Words can arrive after others they wrote later.
 	overtaken := w.Said != "" && !later(w.At, ss.latest.At) && !sameMessage(w, ss.latest)
 	if w.Said != "" && later(w.At, ss.latest.At) {
@@ -153,12 +158,20 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 	if elsewhere {
 		if q != nil {
 			q.setAside(w)
+			if w.ByOther && !w.Forwarded && len(q.Permissions) > 0 {
+				if !q.byOther {
+					q.byOther = true
+					s.stillOpen(ss, q, w, "it was written in your chat by an account that isn't linked to you, and only you can allow this",
+						"To answer it, say the answer yourself, or reply to this message or to the question.")
+				}
+				return refusedNotice
+			}
 		}
-		return
+		return ""
 	}
 	if q.missed(w) {
 		q.setAside(w)
-		return // it stays open
+		return "" // it stays open
 	}
 	// Not the operator's words, or words from before they saw the question,
 	// don't answer it.
@@ -180,11 +193,21 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 		// which may be their "no".
 		if len(q.Permissions) > 0 && (!answers || overtaken) {
 			q.setAside(w)
-			return // it stays open
+			switch { // it stays open
+			case w.Said == "" || q.Shown.IsZero():
+				return ""
+			case !answers:
+				return s.mistimed(ss, q, w, "you wrote it before the question arrived")
+			}
+			return s.mistimed(ss, q, w, "it came in after a message you wrote later, or at the same time")
+		}
+		if len(q.Permissions) > 0 && w.ReplyTo == "" && (q.check != nil && !q.checked(w) || q.check == nil && rival != "") {
+			q.setAside(w)
+			return s.whichQuestion(ss, q, w, rival)
 		}
 		ss.question = nil
 		if answers {
-			ss.answer = w
+			ss.answer, ss.answerTo = w, q.Text
 		}
 		switch {
 		case !answers:
@@ -196,7 +219,7 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 		s.emit(ss, "brain.ask_end", map[string]any{"outcome": "answered", "question": q.Text, "note": q.Note, "answer": w.Text}, w.ID)
 	}
 	if !answers {
-		return
+		return ""
 	}
 	switch {
 	// A reply that answers here is one to the open question. It says what it
@@ -205,21 +228,115 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 	case q != nil && (w.ReplyTo != "" || ss.givenUp.IsZero()):
 		for k := range ss.perms {
 			named := slices.Contains(q.Permissions, k)
-			ss.perms[k] = permission{asked: named, answered: named}
+			ss.perms[k] = permission{asked: named, answered: named, always: named && q.always}
 		}
 	case !ss.givenUp.IsZero():
 		// They may answer the question that was given up, whatever was asked
 		// since. Words from before it was shown don't: its answer may still
 		// come.
-		if later(w.At, ss.givenUp) {
+		if later(w.At, ss.givenUp) && !w.ByOther {
 			ss.givenUp = time.Time{}
 		} else if q == nil {
-			return
+			return ""
 		}
 		for k, p := range ss.perms {
 			ss.perms[k] = permission{late: p.asked}
 		}
 	}
+	return ""
+}
+
+// rivalAge is how long a question that ran out can still be what plain words
+// were meant for.
+const rivalAge = time.Hour
+
+// rival returns a question of another job that plain words may be meant for:
+// an open one the operator was shown before them, or one closed without an
+// answer in the last hour with no words of theirs since. The Front chooses the
+// job words go to, and can choose the wrong one. Empty: there is none. s.mu is
+// held.
+func (s *Supervisor) rival(ss *session, w Wake) string {
+	if w.Said == "" || w.ReplyTo != "" || w.Forwarded || w.ByOther {
+		return ""
+	}
+	for _, th := range s.order {
+		x := s.sessions[th]
+		if x == ss {
+			continue
+		}
+		if q := x.question; q != nil && !q.Shown.IsZero() && !later(q.Shown, w.At) {
+			return q.Text
+		}
+		if r := x.ranOut; r.text != "" && s.now().Sub(r.at) <= rivalAge && (r.since.ID == "" || sameMessage(w, r.since)) {
+			return r.text
+		}
+		if x.answer.ReplyTo == "" && sameMessage(w, x.answer) {
+			return x.answerTo // the Front gave the message to both
+		}
+	}
+	return ""
+}
+
+// wrote notes the operator's own words: a question that ran out before them no
+// longer waits for its answer. s.mu is held.
+func (s *Supervisor) wrote(w Wake) {
+	if w.Said == "" || w.Forwarded || w.ByOther {
+		return
+	}
+	for _, x := range s.sessions {
+		if x.ranOut.text != "" && x.ranOut.since.ID == "" && later(w.At, x.ranOut.at) {
+			x.ranOut.since = w
+			s.markDirty(x)
+		}
+	}
+}
+
+// checked says w was written after the note that asked which question they
+// meant arrived, by the rules of the question itself.
+func (q *Question) checked(w Wake) bool {
+	c := *q.check
+	if c.ByPlace = q.ByPlace; c.ByPlace {
+		return !c.missed(w)
+	}
+	return !c.Shown.IsZero() && later(w.At, c.Shown)
+}
+
+// whichQuestion tells the operator once, naming the open question, that w does
+// not answer it as it may be meant for rival. It returns what the session is
+// told. s.mu is held.
+func (s *Supervisor) whichQuestion(ss *session, q *Question, w Wake, rival string) string {
+	if q.check == nil {
+		id := s.stillOpen(ss, q, w, fmt.Sprintf("it may be meant for another question: %s", rival),
+			"To answer the first one, say the answer again now, or reply to this message or to the question.")
+		q.check = &Question{Text: q.Text, Note: id}
+	}
+	return refusedNotice
+}
+
+// mistimed tells the operator once that w does not answer q because of when it
+// was written. It returns what the session is told. s.mu is held.
+func (s *Supervisor) mistimed(ss *session, q *Question, w Wake, why string) string {
+	if !q.mistimed && w.ReplyTo == "" {
+		q.mistimed = true
+		s.stillOpen(ss, q, w, why, "To answer it, say the answer again, or reply to this message or to the question.")
+	}
+	return refusedNotice
+}
+
+// stillOpen notes for the operator that q is still open, why w doesn't answer
+// it and what does, and records it. A reply to the note is one to q. It returns
+// the note's id. s.mu is held.
+func (s *Supervisor) stillOpen(ss *session, q *Question, w Wake, why, how string) string {
+	now := s.now()
+	// The Front passes it on as it is when it can't say it itself.
+	n := front.Note{ID: trace.NewID(now), Thread: ss.thread, Kind: front.NoteTell, Urgency: q.Urgency, At: now, Reminds: q.Note,
+		Text: fmt.Sprintf("This question is still open: %s\nThe message %q doesn't count as its answer, because %s.\n%s", q.Text, clip(w.Said, 100), strings.TrimRight(why, "."), how)}
+	q.Reminders = append(slices.Clip(q.Reminders), n.ID)
+	ss.notes++
+	s.emit(ss, "brain.problem", map[string]any{"error": "the operator's words don't answer the open question: " + why, "question": q.Text, "wake": w.ID}, w.ID)
+	s.emit(ss, "brain.note", n, w.ID)
+	ss.outbox = append(ss.outbox, n)
+	return n.ID
 }
 
 // repliesElsewhere says the session is to be told that w is a reply to
@@ -297,6 +414,9 @@ func (ss *session) takeBack() {
 // unanswered notes that q was closed without an answer: the operator's next
 // words may be the late one. s.mu is held.
 func (s *Supervisor) unanswered(ss *session, q *Question) {
+	if !q.Shown.IsZero() {
+		ss.setRanOut(q.Text, s.now())
+	}
 	at := q.Shown
 	if at.IsZero() {
 		at = s.now()
@@ -305,6 +425,20 @@ func (s *Supervisor) unanswered(ss *session, q *Question) {
 	if at.After(ss.givenUp) {
 		ss.givenUp = at
 	}
+}
+
+func (ss *session) setRanOut(text string, at time.Time) {
+	ss.ranOut.text, ss.ranOut.at, ss.ranOut.since = text, at, Wake{}
+}
+
+// Unshown takes Shown back for notes whose delivery failed: the operator can't
+// answer a question that has arrived nowhere.
+func (s *Supervisor) Unshown(notes ...string) {
+	s.questions(notes, func(q *Question) {
+		if len(q.Seen) == 0 {
+			q.Shown = time.Time{}
+		}
+	})
 }
 
 // Shown tells the brain that the Front has passed these notes on to the
@@ -356,9 +490,16 @@ func (s *Supervisor) questions(notes []string, change func(*Question)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, ss := range s.sessions {
-		if q := ss.question; q != nil && slices.Contains(notes, q.Note) {
+		q := ss.question
+		if q == nil {
+			continue
+		}
+		if slices.Contains(notes, q.Note) {
 			change(q)
 			s.markDirty(ss)
+		}
+		if q.check != nil && slices.Contains(notes, q.check.Note) {
+			change(q.check)
 		}
 	}
 }
@@ -456,6 +597,9 @@ func (s *Supervisor) shown(notes []string, late bool) {
 	defer s.mu.Unlock()
 	now := s.now()
 	for _, ss := range s.sessions {
+		if q := ss.question; q != nil && q.check != nil && (late || q.check.Shown.IsZero()) && slices.Contains(notes, q.check.Note) {
+			q.check.Shown = now
+		}
 		if q := ss.question; q != nil && (late && len(q.Seen) < 2 || q.Shown.IsZero()) && slices.Contains(notes, q.Note) {
 			q.Shown = now
 			if ss.givenUp.After(now) { // the clock was set back
@@ -466,6 +610,7 @@ func (s *Supervisor) shown(notes []string, late bool) {
 		left := slices.DeleteFunc(ss.unshown, func(n string) bool { return slices.Contains(notes, n) })
 		if len(left) < len(ss.unshown) {
 			ss.givenUp = now
+			ss.setRanOut("one that was closed before you saw it", now)
 			s.markDirty(ss)
 		}
 		ss.unshown = left
@@ -490,7 +635,9 @@ func (ss *session) notAnswered(name string) string {
 		return ""
 	case q != nil && slices.Contains(q.Permissions, name):
 		early := ""
-		if q.missed(ss.latest) {
+		if q.check != nil || q.mistimed || q.byOther {
+			early = " Words that may be meant for another job's question, that were written before yours arrived or before their latest reply to something else, or that someone else wrote in their chat, don't count: wisp has told them so, and how to answer."
+		} else if q.missed(ss.latest) {
 			early = " Words from where it had not arrived don't count: if such words just came, wisp tells them so, and how to answer, once for each place."
 		} else if !q.Shown.IsZero() && later(ss.latest.At, q.Shown) {
 			early = " Words they wrote before their latest reply to something else don't count either: if such words just came, tell them so with note, so that they answer again, as a message of its own or as a reply to the question."

@@ -155,6 +155,11 @@ An admin sets an account's role and operators on the Accounts page, or with `PUT
 first SSO sign-in creates is an operator account with no operators (it sees nothing until an admin links some),
 unless there is no admin yet. The last admin can't be made an operator or deleted.
 
+**Link an admin to the operator they are.** An admin sees every operator, but speaks only for those the account is linked
+to. In the web chat of any other operator, and with a token on the API channel, their words reach the assistant and
+allow no worker's permission request ([brain.md](brain.md#workers)). New admins have no link, so link your own
+account to your operator on the Accounts page to approve requests in the web chat. The iOS app doesn't check this yet.
+
 What an operator account may not see reads as missing: lists leave other operators out, and a conversation,
 feedback comment, playground or worker of another operator is `404`, as if it didn't exist. The iOS app's routes refuse an operator the setup no longer has, even when the account is still linked to it. The console hides
 the pages the role can't use (configuration, secrets, accounts, SSO providers, voice, Telegram, health, audit).

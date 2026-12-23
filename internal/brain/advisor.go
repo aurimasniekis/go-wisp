@@ -109,10 +109,15 @@ func (t *tools) stuck(ctx context.Context, in stuckIn) (any, error) {
 	// What this turn said so far would tell the operator it failed: it is
 	// withdrawn; tell them again once you know.
 	var withdrawn []string
+	var keep []front.Note
 	for _, n := range t.ss.outbox {
+		if n.Kind == front.NoteAsk || n.Reminds != "" {
+			keep = append(keep, n) // its question is open, and has to reach them
+			continue
+		}
 		withdrawn = append(withdrawn, n.ID)
 	}
-	t.ss.outbox = nil
+	t.ss.outbox = keep
 	t.ss.notes -= len(withdrawn)
 	if len(withdrawn) > 0 {
 		// They told the operator nothing: what was owed before them is again.
