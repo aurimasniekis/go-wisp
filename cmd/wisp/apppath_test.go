@@ -138,6 +138,9 @@ func (j pathJobTurns) Turn(ctx context.Context, env string) (brain.TurnResult, e
 	j.hold.wait(ctx)
 	tool, args := "ask", map[string]any{"question": pathQuestion, "wait_minutes": 30}
 	if strings.Contains(env, pathYes) {
+		if strings.Contains(env, pathQuestion) {
+			return brain.TurnResult{}, errors.New("the yes did not answer the question: it is still open")
+		}
 		tool, args = "note", map[string]any{"kind": "tell", "text": pathDone}
 	}
 	r, err := j.cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
@@ -638,6 +641,11 @@ func TestAppWholePath(t *testing.T) {
 	job := p.send(map[string]any{"text": pathJob})
 	var seen []pathEvent
 	seen = append(seen, p.open()...)
+	if !slices.ContainsFunc(seen, func(e pathEvent) bool {
+		return e.name == "message" && decodeAs[pathRow](t, e).ID == job
+	}) {
+		t.Error("the message sent while the stream was cut is missing before ready")
+	}
 	answered := func(e pathEvent) bool {
 		return e.name == "message" && says("On it.")(decodeAs[pathRow](t, e))
 	}
