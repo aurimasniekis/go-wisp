@@ -142,6 +142,7 @@ type Supervisor struct {
 
 	// dirty are the threads to save; dmu guards it and is never held while
 	// taking mu.
+	saving    sync.Mutex // held while sessions are saved, before every other lock
 	dmu       sync.Mutex
 	dirty     map[string]bool
 	saveKick  chan struct{}
@@ -453,9 +454,20 @@ func (s *Supervisor) saver() {
 	}
 }
 
+// saveNow returns once ss is saved as it is, or the save failed.
+func (s *Supervisor) saveNow(ss *session) {
+	if s.dirty != nil {
+		s.markDirty(ss)
+		s.save(false)
+	}
+}
+
 // save writes the dirty sessions' current state; the last save writes every
-// session's and seals the Supervisor.
+// session's and seals the Supervisor. One runs at a time, so that an older
+// state never replaces a newer one.
 func (s *Supervisor) save(last bool) {
+	s.saving.Lock()
+	defer s.saving.Unlock()
 	s.dmu.Lock()
 	threads := slices.Collect(maps.Keys(s.dirty))
 	clear(s.dirty)
@@ -464,6 +476,10 @@ func (s *Supervisor) save(last bool) {
 		return
 	}
 	s.mu.Lock()
+	if s.sealed {
+		s.mu.Unlock()
+		return // a turn that outlived the last save
+	}
 	if last {
 		// Under the same lock as the views: a message is either in them or
 		// refused.
@@ -1183,6 +1199,9 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	} else {
 		text = s.withMemory(ss, text)
 	}
+	// The item says that the session has these wakes, and nothing gives them again
+	// after a restart: so the session is safe first.
+	s.saveNow(ss)
 	s.cfg.Sink.Emit(trace.Item{ID: turnID, TS: s.now(), Trace: s.cfg.Operator, Span: turnID, CausedBy: ids, Thread: ss.thread,
 		Actor: trace.Actor{Kind: trace.ActorBrain, Model: ss.model, Session: resume}, Type: "brain.turn",
 		Data: map[string]any{"wakes": ids, "envelope": text, "resumed": resume != "" && startDur > 0}})

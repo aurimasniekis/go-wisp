@@ -152,7 +152,8 @@ one is gone and to check what was done before repeating it, carries the memory b
 
 A live assistant's sessions are kept in the main database (`brain_sessions`, `internal/brainstate`): purpose,
 state, holds, open question, Claude Code session id and counts, written after every change (each change emits
-an item, which marks the session to save) and once more when wisp stops. Its container's `/work` is a Docker
+an item, which marks the session to save) and once more when wisp stops. Before a turn's `brain.turn` item, which says
+that the brain has the turn's wakes, the session is saved with them: a kill between the two loses no job. Its container's `/work` is a Docker
 volume per operator (`wisp-brain-<operator>`), so the conversations survive as well. After a restart:
 
 - Sessions come back `idle`, `waiting` or `done` as they were; the next wake resumes the conversation.
