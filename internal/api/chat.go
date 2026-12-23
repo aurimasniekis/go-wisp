@@ -3,6 +3,7 @@ package api
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
@@ -85,7 +86,7 @@ func registerChat(a huma.API, d *Deps) {
 			Files  []string `json:"files,omitempty" maxItems:"10" doc:"Files uploaded with upload-attachment (f-...), sent with the text"`
 			Source string   `json:"source,omitempty" enum:"web_chat,api" default:"web_chat" doc:"The web chat, or the API channel (terse answers, for programs)"`
 			Wait   bool     `json:"wait,omitempty" doc:"Answer after the turn, with what the persona said (up to 2 minutes); otherwise at once, the answers arriving on the stream"`
-			Key    string   `json:"key,omitempty" maxLength:"64" doc:"A new random value per message, repeated when it is sent again after a lost answer: the message is then taken once and the first answer given. 409 with other text or files. Forgotten when the turn fails or wisp restarts"`
+			Key    string   `json:"key,omitempty" maxLength:"64" doc:"A new random value per message, repeated when it is sent again after a lost answer: the message is then taken once and the first answer given. 409 with other text or files. Forgotten when the turn fails without having started a job, unless a stop cut it, and when wisp restarts. The message's line carries it"`
 		}
 	}
 	huma.Register(a, op("send-chat", http.MethodPost, "/chat/{operator}/messages",
@@ -116,8 +117,12 @@ func registerChat(a huma.API, d *Deps) {
 					if err == nil {
 						return
 					}
-					// Sent again, it is to be taken again.
-					g.Forget(in.Operator, in.Body.Key, msg.ID)
+					// Sent again, it is to be taken again, unless the turn
+					// started a job all the same, or a stop cut it: the Front
+					// then answers it after the restart.
+					if len(turn.Tasks) == 0 && !errors.Is(err, context.Canceled) {
+						g.Forget(in.Operator, in.Body.Key, msg.ID)
+					}
 					// The error is for the log: a failed turn's delivery says it
 					// to the operator.
 					d.Log.Warn("chat: the message's turn failed", "operator", in.Operator, "source", source, "err", err)

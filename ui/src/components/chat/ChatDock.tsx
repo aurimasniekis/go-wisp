@@ -19,6 +19,8 @@ import { DEFAULT, MIN_H, MIN_W, useDock, type DockState, type Source } from './d
 import { useSeen } from './seen'
 
 type Message = Schemas['WebchatMessage']
+/** A send: the chat, the message, what the box held and the chips it takes, and the key it goes under. */
+type Sending = { operator: string; source: Source; text: string; typed: string; files: string[]; chips: string[]; key: string }
 type Conn = 'connecting' | 'live' | 'down'
 /** The operator's web chat as it arrives: the stream sends what this server keeps, then each new line. */
 function useChat(operator: string | null, source: Source) {
@@ -27,6 +29,8 @@ function useChat(operator: string | null, source: Source) {
   const visible = useTabVisible()
   const last = useRef(0)
   const ids = useRef(new Set<string>())
+  // The keys of the operator's lines that came, of every chat shown: a send under one of them arrived.
+  const arrived = useRef(new Set<string>())
   useEffect(() => {
     setMsgs([])
     last.current = 0
@@ -57,13 +61,14 @@ function useChat(operator: string | null, source: Source) {
           // Where to resume. The numbers only say that: after a restart of wisp a line it had can come again under a
           // new one, and with its clock set back new lines can have lower ones.
           last.current = m.seq
+          if (m.key) arrived.current.add(m.key)
           if (ids.current.has(m.id)) return
           ids.current.add(m.id)
           setMsgs((all) => [...all, m])
         }),
     })
   }, [operator, source, visible])
-  return { msgs, conn }
+  return { msgs, conn, arrived }
 }
 
 const channelName = (c: string) => c.charAt(0).toUpperCase() + c.slice(1)
@@ -119,7 +124,7 @@ export function ChatDock() {
   const mobile = useMediaQuery('(max-width: 48em)') ?? false
   const operators = useResources('operator')
   const operator = (state.operator && operators.data?.some((o) => o.id === state.operator) ? state.operator : operators.data?.[0]?.id) ?? null
-  const { msgs, conn } = useChat(operator, state.source)
+  const { msgs, conn, arrived } = useChat(operator, state.source)
   // What came while the window was closed; the first load counts as read. What was meant for another channel is new
   // until this browser has shown it (where it can't remember that, it counts as the rest does).
   const [read, setRead] = useState(0)
@@ -150,36 +155,45 @@ export function ChatDock() {
   }, [state.open])
   const files = useAttachments(operator, state.source)
   const drop = useDrop(files.add, !!operator)
-  // The key of each send that failed, by what was sent. Its answer may be all that was lost, so the same message sent
-  // again carries the same key and wisp takes it once. It is kept while the box still holds that text: the same words
-  // typed anew are a new message.
-  const failed = useRef(new Map<string, { text: string; key: string }>())
+  // Each send that failed, by what was sent. Its answer may be all that was lost, so the same message sent again carries
+  // the same key and wisp takes it once. It is kept while the box still holds that text, and until the line with its key
+  // comes: the same words typed anew, or sent after it arrived, are a new message.
+  const failed = useRef(new Map<string, Sending>())
   const content = (m: { operator: string; source: Source; text: string; files: string[] }) => JSON.stringify([m.operator, m.source, m.text, m.files])
+  // A message that wisp has: what was sent goes from the box.
+  const sent = (m: Sending) => {
+    failed.current.delete(content(m))
+    // Only what was sent goes: what was typed or attached meanwhile, for this chat or another, stays. In another chat
+    // the box holds that chat's text, so it is cleared only when it is exactly what was sent.
+    setText((t) => (isShown(m) ? unsent(t, m.typed) : t.trim() === m.text ? '' : t))
+    m.chips.forEach(files.remove)
+  }
   // What to send, and to which chat, is passed with the click: mutationFn is replaced only in an effect, after the send
   // button shows.
   const send = useMutation({
-    mutationFn: async (m: { operator: string; source: Source; text: string; typed: string; files: string[]; chips: string[]; key: string }) =>
+    mutationFn: async (m: Sending) =>
       unwrap(await api.POST('/chat/{operator}/messages', { params: { path: { operator: m.operator } }, body: { text: m.text, source: m.source, files: m.files.length ? m.files : undefined, key: m.key } })),
     onError: (e, m) => {
-      failed.current.set(content(m), { text: m.text, key: m.key })
-      // The composer says it, but not while the window is minimised.
-      if (!state.open) notifyError(e, 'Chat: the message was not sent')
+      // Its line can come before the failure does.
+      if (arrived.current.has(m.key)) return sent(m)
+      failed.current.set(content(m), m)
+      // The composer says it, but only in an open window that shows its chat.
+      if (!state.open || !isShown(m)) notifyError(e, 'Chat: the message was not sent')
     },
-    onSuccess: (_, m) => {
-      failed.current.delete(content(m))
-      // Only what was sent goes: what was typed or attached meanwhile, for this chat or another, stays. In another chat
-      // the box holds that chat's text, so it is cleared only when it is exactly what was sent.
-      setText((t) => (isShown(m) ? unsent(t, m.typed) : t.trim() === m.text ? '' : t))
-      m.chips.forEach(files.remove)
-    },
+    onSuccess: (_, m) => sent(m),
   })
+  useEffect(() => {
+    for (const m of failed.current.values()) if (arrived.current.has(m.key)) sent(m)
+    // sent is new on every render; what has arrived changes only with msgs.
+  }, [msgs]) // eslint-disable-line react-hooks/exhaustive-deps
   const isShown = (m: { operator: string; source: Source }) => m.operator === operator && m.source === state.source
   const waiting = msgs.length > 0 && msgs[msgs.length - 1].from === 'operator'
   const canSend = !!operator && (!!text.trim() || files.ids.length > 0) && !files.uploading && !send.isPending
   const submit = () => {
     if (!canSend) return
     const m = { operator, source: state.source, text: text.trim(), typed: text, files: files.ids, chips: files.items.filter((p) => p.att).map((p) => p.key) }
-    send.mutate({ ...m, key: failed.current.get(content(m))?.key ?? idempotencyKey() })
+    const kept = failed.current.get(content(m))?.key
+    send.mutate({ ...m, key: kept && !arrived.current.has(kept) ? kept : idempotencyKey() })
   }
   const edited = (value: string) => {
     setText(value)
@@ -276,7 +290,7 @@ export function ChatDock() {
         <div ref={end} />
       </Box>
       <Box className={classes.composer}>
-        <ErrorAlert error={send.variables && isShown(send.variables) ? send.error : null} />
+        <ErrorAlert error={send.variables && isShown(send.variables) && !arrived.current.has(send.variables.key) ? send.error : null} />
         <PendingChips items={files.items} onRemove={files.remove} />
         <Group gap={4} align="flex-end" wrap="nowrap">
           <AttachButton onFiles={files.add} disabled={!operator} />

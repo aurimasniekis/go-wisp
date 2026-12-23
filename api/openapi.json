@@ -4066,7 +4066,7 @@
             "type": "array"
           },
           "key": {
-            "description": "A new random value per message, repeated when it is sent again after a lost answer: the message is then taken once and the first answer given. 409 with other text or files. Forgotten when the turn fails or wisp restarts",
+            "description": "A new random value per message, repeated when it is sent again after a lost answer: the message is then taken once and the first answer given. 409 with other text or files. Forgotten when the turn fails without having started a job, unless a stop cut it, and when wisp restarts. The message's line carries it",
             "maxLength": 64,
             "type": "string"
           },
@@ -4971,6 +4971,9 @@
             "type": "string"
           },
           "id": {
+            "type": "string"
+          },
+          "key": {
             "type": "string"
           },
           "kind": {

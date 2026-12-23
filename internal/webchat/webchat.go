@@ -64,6 +64,9 @@ type Message struct {
 	For string `json:"for,omitempty"`
 	// Files are the files it carries (GET /attachments/{operator}/{id}).
 	Files []attachment.Attachment `json:"files,omitempty"`
+	// Key is the key an operator message was sent under: a sender that lost
+	// the answer sees by it that the message arrived.
+	Key string `json:"key,omitempty"`
 }
 
 // Gateway is the web channel's gateway. It is safe for concurrent use.
@@ -130,7 +133,8 @@ func (g *Gateway) SaidOnce(operator, key, by, text string, files []attachment.At
 		}
 		return first, true, nil
 	}
-	s = Sent{Message: g.append(l, Message{From: FromOperator, Text: text, By: by, Files: files}), Done: make(chan struct{})}
+	key = strings.Clone(key)
+	s = Sent{Message: g.append(l, Message{From: FromOperator, Text: text, By: by, Files: files, Key: key}), Done: make(chan struct{})}
 	if key == "" {
 		return s, false, nil
 	}
@@ -138,7 +142,6 @@ func (g *Gateway) SaidOnce(operator, key, by, text string, files []attachment.At
 		delete(l.sent, l.keys[0])
 		l.keys = l.keys[1:]
 	}
-	key = strings.Clone(key)
 	l.sent[key] = s
 	l.keys = append(l.keys, key)
 	return s, false, nil

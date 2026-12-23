@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -260,14 +261,14 @@ func (s *syncBuffer) String() string {
 }
 
 // TestChatKey: a message sent again under its key, as after a lost answer, is
-// taken once, unless its turn failed.
+// taken once, unless its turn failed with nothing done.
 func TestChatKey(t *testing.T) {
 	var lm *live.Manager
 	items := &trace.Mem{}
 	chat := webchat.New("web")
 	c := newServerWith(t, func(d *api.Deps) {
 		lm = live.New(live.Config{DB: d.DB, Items: items, Start: func(ctx context.Context, sd setup.Data, o assistant.Options) (*assistant.Assistant, error) {
-			o.FrontStart = func(context.Context, string, string) (front.Session, error) { return echo{}, nil }
+			o.FrontStart = func(context.Context, string, string) (front.Session, error) { return stoppable{}, nil }
 			o.State, o.Volume = nil, ""
 			return assistant.Start(ctx, sd, o)
 		}})
@@ -334,12 +335,85 @@ func TestChatKey(t *testing.T) {
 		t.Errorf("%d lines of the operator's, want 4", got)
 	}
 
-	// A message whose turn failed is taken again.
+	// The operator's line carries its key, for the page to see that a send
+	// whose answer it lost did arrive.
+	msgs, _ := chat.Messages("me", 0)
+	if line, _ := json.Marshal(msgs[0]); !strings.Contains(string(line), `"key":"k1"`) {
+		t.Errorf("the operator's line: %s", line)
+	}
+
+	// A stop cuts the turn: the Front keeps the message for after the
+	// restart, so the key is kept too.
 	lm.Drain()
-	_, lost, _ := send(map[string]any{"text": "book a table", "key": "k3", "wait": true})
+	_, cut, _ := send(map[string]any{"text": "book a table", "key": "k3", "wait": true})
 	_, retried, _ := send(map[string]any{"text": "book a table", "key": "k3", "wait": true})
-	if lost == "" || retried == lost {
-		t.Errorf("a failed message sent again: %q, then %q", lost, retried)
+	if cut == "" || retried != cut {
+		t.Errorf("a message a stop cut, sent again: %q, then %q", cut, retried)
+	}
+}
+
+// stoppable is echo whose turn, once ended, fails as claude's does.
+type stoppable struct{ echo }
+
+func (s stoppable) Turn(ctx context.Context, prompt string) (front.Answer, error) {
+	if err := ctx.Err(); err != nil {
+		return front.Answer{}, err
+	}
+	return s.echo.Turn(ctx, prompt)
+}
+
+// halfDone answers with a task and a stray word, and fails when asked again.
+type halfDone struct {
+	echo
+	asked *atomic.Int32
+}
+
+func (h halfDone) Turn(_ context.Context, prompt string) (front.Answer, error) {
+	if h.asked.Add(1)%2 == 0 {
+		return front.Answer{}, errors.New("asked again")
+	}
+	m := msgID.FindAllStringSubmatch(prompt, -1)
+	last := m[len(m)-1]
+	return front.Answer{Raw: fmt.Sprintf(`<reply to=%q re=%q>On it.</reply><task re=%q>book a table</task> stray`, last[2], last[1], last[1]), SessionID: "s1", Model: "test"}, nil
+}
+
+// TestChatKeyHalfDone: a turn that failed after it started a job is not done
+// again when its message is sent again.
+func TestChatKeyHalfDone(t *testing.T) {
+	var lm *live.Manager
+	items := &trace.Mem{}
+	asked := &atomic.Int32{}
+	c := newServerWith(t, func(d *api.Deps) {
+		lm = live.New(live.Config{DB: d.DB, Items: items, Start: func(ctx context.Context, sd setup.Data, o assistant.Options) (*assistant.Assistant, error) {
+			o.FrontStart = func(context.Context, string, string) (front.Session, error) { return halfDone{asked: asked}, nil }
+			o.State, o.Volume = nil, ""
+			return assistant.Start(ctx, sd, o)
+		}})
+		d.Live = lm
+		d.Chats = map[string]*webchat.Gateway{webchat.Source: webchat.New("web"), webchat.APISource: webchat.New("api")}
+		for _, g := range d.Chats {
+			lm.AddGateway(g)
+		}
+	})
+	t.Cleanup(func() { _ = lm.Close() })
+
+	var ids []any
+	for range 2 {
+		code, _, out := c.do(http.MethodPost, "/chat/me/messages", map[string]any{"text": "book a table", "key": "k1", "wait": true})
+		msg, _ := out["message"].(map[string]any)
+		if replies, _ := out["replies"].([]any); code != http.StatusOK || len(replies) == 0 {
+			t.Fatalf("send: %d %v", code, out)
+		}
+		ids = append(ids, msg["id"])
+	}
+	tasks := 0
+	for _, it := range items.Items() {
+		if data, _ := it.Data.(map[string]any); it.Type == "front.block" && data["kind"] == front.KindTask {
+			tasks++
+		}
+	}
+	if ids[0] != ids[1] || tasks != 1 {
+		t.Errorf("sent again: messages %v, %d tasks, want one of each", ids, tasks)
 	}
 }
 
@@ -383,6 +457,16 @@ func TestChatFailedTurn(t *testing.T) {
 	}
 	for _, source := range []string{webchat.Source, webchat.APISource} {
 		ask(source, "persona", "I didn't do that: something went wrong. Please ask me again.")
+	}
+	// Nothing was done, so sent again under its key it is taken again.
+	var ids []any
+	for range 2 {
+		_, _, out := c.do(http.MethodPost, "/chat/me/messages", map[string]any{"text": "book a table", "key": "k1", "wait": true})
+		msg, _ := out["message"].(map[string]any)
+		ids = append(ids, msg["id"])
+	}
+	if ids[0] == ids[1] {
+		t.Errorf("a failed message sent again was not taken: %v", ids)
 	}
 	// A turn ended before it began has no answer of the Front's.
 	lm.Drain()

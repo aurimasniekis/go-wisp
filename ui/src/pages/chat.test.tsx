@@ -323,6 +323,13 @@ describe('chat dock when the operator changes while a send is under way', () => 
     expect(message).toHaveValue('ok if you come at six')
   })
 
+  it('notifies of a failed send when another chat is shown', async () => {
+    const show = vi.spyOn(notifications, 'show')
+    const { answer } = await sendHeld(Response.json({ status: 500, title: 'Internal Server Error', detail: 'alice is away' }, { status: 500 }))
+    await answer()
+    await waitFor(() => expect(show).toHaveBeenCalledWith(expect.objectContaining({ title: 'Chat: the message was not sent', message: 'alice is away' })))
+  })
+
   it('shows a failed send only in its own chat', async () => {
     const { chat, pick, posts, answer } = await sendHeld(Response.json({ status: 500, title: 'Internal Server Error', detail: 'alice is away' }, { status: 500 }))
     await answer()
@@ -434,6 +441,38 @@ describe('chat dock when a send fails', () => {
     type('buy bread')
     await send()
     expect(posts()[2].key).not.toBe(posts()[0].key)
+  })
+
+  // The operator's line, as the stream brings it, with the key it was sent under.
+  const arrive = (text: string, key: string) => act(() => FakeEventSource.last('/chat/me/stream')!.emit('message', line(1, 'operator', text, { key })))
+
+  it('clears the text and the error once the line of a failed send arrives, and sends the next anew', async () => {
+    const { chat, message, type, send, posts } = await open(lost)
+    type('yes')
+    await send()
+    await within(chat).findByRole('alert')
+    arrive('yes', posts()[0].key)
+    await waitFor(() => expect(message).toHaveValue(''))
+    expect(within(chat).queryByRole('alert')).toBeNull()
+    type('yes')
+    await send()
+    expect(posts()[1].key).not.toBe(posts()[0].key)
+  })
+
+  it('says nothing when the line arrived before the send failed, and sends the next anew', async () => {
+    let fail = () => {}
+    const { chat, message, type, send, posts } = await open(() => new Promise((_, reject) => (fail = () => reject(new TypeError('Failed to fetch')))))
+    const show = vi.spyOn(notifications, 'show')
+    type('yes')
+    await send()
+    arrive('yes', posts()[0].key)
+    await act(async () => fail())
+    await waitFor(() => expect(message).toHaveValue(''))
+    expect(within(chat).queryByRole('alert')).toBeNull()
+    expect(show).not.toHaveBeenCalled()
+    type('yes')
+    await send()
+    expect(posts()[1].key).not.toBe(posts()[0].key)
   })
 
   it('says that it failed when the window was minimised meanwhile', async () => {
