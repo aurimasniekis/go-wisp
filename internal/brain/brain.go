@@ -46,7 +46,13 @@ type Wake struct {
 	// aside says the wake is one the closing turn of a question gets again, as
 	// it was set aside while the question was open.
 	aside bool
-	Data  map[string]any `json:"data,omitempty"`
+	// expired are the words set aside from the question whose expiry this
+	// wake tells of: its turn gets them again.
+	expired []Wake
+	// past marks a word given again with an expiry: it is not saved, as a
+	// restart forgets taken and would hear it as new.
+	past bool
+	Data map[string]any `json:"data,omitempty"`
 	// Ref is what caused it: a subscription, watch, timer or routine id.
 	Ref string `json:"ref,omitempty"`
 	// Note is the note that subscription, watch or timer carried.
