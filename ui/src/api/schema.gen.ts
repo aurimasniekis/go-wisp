@@ -1608,6 +1608,17 @@ export interface components {
             /** @description The channel it was said on, when that isn't the app */
             via?: string;
         };
+        AppSendGroup: {
+            /**
+             * Format: int64
+             * @description From 0, below size
+             */
+            index: number;
+            /** @description Random, and never used for another group */
+            key: string;
+            /** Format: int64 */
+            size: number;
+        };
         AppSent: {
             /**
              * Format: uri
@@ -1619,8 +1630,27 @@ export interface components {
             /** Format: int64 */
             chat: number;
             client_id: string;
+            file?: components["schemas"]["AppSentFile"];
             /** Format: int64 */
             id: number;
+        };
+        AppSentFile: {
+            detected_mime?: string;
+            /** Format: int64 */
+            duration?: number;
+            gone?: boolean;
+            /** Format: int64 */
+            height?: number;
+            id: string;
+            kind: string;
+            mime?: string;
+            name?: string;
+            /** Format: int64 */
+            size: number;
+            thumbnail?: components["schemas"]["AppThumbnail"];
+            waveform?: string;
+            /** Format: int64 */
+            width?: number;
         };
         AppServer: {
             id: string;
@@ -3948,11 +3978,14 @@ export interface operations {
                     chat?: number;
                     /** @description A random signed 64-bit integer in decimal; a repeat of it gets the first answer again */
                     client_id: string;
+                    /** @description A file this operator uploaded and no row has yet */
+                    file?: string;
                     /**
                      * @default plain
                      * @enum {string}
                      */
                     format?: "plain" | "markdown";
+                    group?: components["schemas"]["AppSendGroup"];
                     /**
                      * Format: int64
                      * @description The row it answers

@@ -316,6 +316,51 @@ func queryIDs(ctx context.Context, tx *store.Tx, query string, args ...any) ([]i
 	return out, rows.Err()
 }
 
+// sendable checks the file of a send in the transaction that stores it, so
+// that neither another send, a clean-up nor an expiry comes in between, and
+// returns what the answer keeps of it.
+func (t *Tx) sendable(s Send) (string, error) {
+	f, err := loadFile(t.ctx, t.tx, t.operator, s.File)
+	if err != nil {
+		return "", err
+	}
+	if f.Gone() {
+		return "", ErrFileGone
+	}
+	var sent bool
+	if err := t.tx.QueryRowContext(t.ctx, `SELECT sent_at IS NOT NULL FROM app_files WHERE operator = ? AND file = ?`,
+		t.operator, s.File).Scan(&sent); err != nil {
+		return "", err
+	}
+	switch {
+	case sent || f.Picture != "":
+		return "", ErrFileTaken
+	case f.Kind == "voice":
+		return "", ErrFileVoice
+	}
+	if s.Intact != nil {
+		if err := s.Intact(f); err != nil {
+			return "", err
+		}
+	}
+	if s.Answer == nil {
+		return "", nil
+	}
+	return s.Answer(f)
+}
+
+// ShowFile stores the record of a file the assistant sends, in the
+// transaction that stores its row, unless it has one. A GoneAt says that its
+// bytes were deleted before.
+func (t *Tx) ShowFile(f File) error {
+	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO app_files (operator, file, kind, name, mime, detected_mime, size,
+		width, height, duration, waveform, picture, created_at, gone_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (operator, file) DO NOTHING`,
+		t.operator, f.ID, f.Kind, f.Name, f.MIME, f.DetectedMIME, f.Size, orNull(int64(f.Width)), orNull(int64(f.Height)),
+		f.Duration, f.Waveform, f.Picture, t.now.UnixMilli(), millis(f.GoneAt))
+	return err
+}
+
 // markSent notes that a row names a file, the first time.
 func (t *Tx) markSent(file string) error {
 	if file == "" {

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aurimasniekis/go-wisp/internal/appfiles"
 	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
@@ -45,6 +46,12 @@ type Config struct {
 	DB *store.DB
 	// App is the app's log.
 	App *applog.Log
+	// Files are the app's files; without them a delivery's files are lines of
+	// its text.
+	Files *appfiles.Files
+	// GroupIdle is how long a group waits for its next row, and GroupMax how
+	// long in all; 30 seconds and 2 minutes when zero (tests set them).
+	GroupIdle, GroupMax time.Duration
 	// Flush waits until the items emitted so far are written to DB.
 	Flush func()
 	Log   *slog.Logger
@@ -82,6 +89,12 @@ func New(cfg Config) *Gateway {
 	}
 	if cfg.Poll == 0 {
 		cfg.Poll = 2 * time.Second
+	}
+	if cfg.GroupIdle == 0 {
+		cfg.GroupIdle = 30 * time.Second
+	}
+	if cfg.GroupMax == 0 {
+		cfg.GroupMax = 2 * time.Minute
 	}
 	g := &Gateway{cfg: cfg, log: cfg.Log, operators: map[string]*dispatcher{}}
 	g.ctx, g.stop = context.WithCancel(context.Background())

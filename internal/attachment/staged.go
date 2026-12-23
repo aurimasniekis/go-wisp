@@ -104,6 +104,9 @@ func (s *Store) Remove(operator, id string) error {
 	return os.RemoveAll(filepath.Join(s.Dir, operator, id))
 }
 
+// ErrDamaged is a file whose description was read and doesn't describe it.
+var ErrDamaged = errors.New("attachment: damaged description")
+
 // Lookup opens an attachment's file, and tells a file that is not there from
 // one that can't be read: the error wraps fs.ErrNotExist only for the former.
 func (s *Store) Lookup(operator, id string) (*os.File, error) {
@@ -117,7 +120,7 @@ func (s *Store) Lookup(operator, id string) (*os.File, error) {
 	}
 	var a Attachment
 	if err := json.Unmarshal(b, &a); err != nil || a.ID != id || a.Name != filepath.Base(a.Name) {
-		return nil, fmt.Errorf("attachment: %s: damaged description", id)
+		return nil, fmt.Errorf("attachment: %s: %w", id, ErrDamaged)
 	}
 	return os.Open(filepath.Join(dir, a.Name)) //nolint:gosec // from our own description
 }

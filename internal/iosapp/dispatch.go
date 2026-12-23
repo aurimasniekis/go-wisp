@@ -108,8 +108,15 @@ func (o *dispatcher) step() (time.Duration, error) {
 	if !open && o.tasksClosed {
 		return forever, nil
 	}
+	var rows []applog.Row
+	var more time.Duration // how long a group waits for more rows
+	if open {
+		if rows, more, err = o.batch(ctx, row); err != nil {
+			return 0, err
+		}
+	}
 	if open && age > giveUpAfter {
-		return now, o.expire(ctx, row)
+		return now, o.expire(ctx, rows)
 	}
 	there, err := o.assistant(ctx)
 	if err != nil {
@@ -125,7 +132,13 @@ func (o *dispatcher) step() (time.Duration, error) {
 		o.tasksClosed = true
 		return now, nil
 	}
-	return o.finish(ctx, row)
+	if !open {
+		return forever, nil
+	}
+	if more > 0 {
+		return more, nil // a new row ends the wait too
+	}
+	return o.finish(ctx, rows)
 }
 
 // unlessCut is an error as step's result: a missing assistant is waited for.
@@ -156,8 +169,9 @@ func (o *dispatcher) assistant(ctx context.Context) (bool, error) {
 	return ok && src.Channel == front.ChannelApp, nil
 }
 
-// finish brings a row to its end, or a step nearer to it.
-func (o *dispatcher) finish(ctx context.Context, row applog.Row) (time.Duration, error) {
+// finish brings the rows of a message to their end, or a step nearer to it.
+func (o *dispatcher) finish(ctx context.Context, rows []applog.Row) (time.Duration, error) {
+	row := rows[0]
 	// No answer is older than its message, which is given for giveUpAfter; the
 	// hour is for a clock set back.
 	answered, named, err := o.answered(ctx, row, trace.NewID(time.Now().Add(-giveUpAfter-time.Hour)))
@@ -172,11 +186,19 @@ func (o *dispatcher) finish(ctx context.Context, row applog.Row) (time.Duration,
 		if err := o.closeTasks(ctx, row.Ref); err != nil {
 			return o.unlessCut(err)
 		}
-		return now, o.state(ctx, row.ID, applog.StateDone)
-	case row.Tries >= maxTries:
-		return now, o.fail(ctx, row)
+		return now, o.state(ctx, rows, applog.StateDone)
+	case tries(rows) >= maxTries:
+		return now, o.fail(ctx, rows)
 	}
-	return o.give(ctx, row)
+	return o.give(ctx, rows)
+}
+
+// tries is how often the Front was given a message.
+func tries(rows []applog.Row) (n int) {
+	for _, r := range rows {
+		n = max(n, r.Tries)
+	}
+	return n
 }
 
 // answered says whether a message had its turn, with what the items from the id
@@ -193,15 +215,16 @@ func (o *dispatcher) answered(ctx context.Context, row applog.Row, from string) 
 
 // give gives the Front a message. The try counts from before that, so that one
 // that takes wisp down with it doesn't come back for ever.
-func (o *dispatcher) give(ctx context.Context, row applog.Row) (time.Duration, error) {
-	msg, err := o.message(ctx, row)
+func (o *dispatcher) give(ctx context.Context, rows []applog.Row) (time.Duration, error) {
+	row := rows[0]
+	msg, err := o.message(ctx, rows)
 	if err != nil {
 		return 0, err
 	}
 	if o.g.ctx.Err() != nil {
 		return forever, nil //nolint:nilerr // stopping: not a failure
 	}
-	if err := o.tries(ctx, row.ID, +1); err != nil {
+	if err := o.count(ctx, rows, +1); err != nil {
 		return 0, err
 	}
 	o.mu.Lock()
@@ -220,7 +243,7 @@ func (o *dispatcher) give(ctx context.Context, row applog.Row) (time.Duration, e
 	for running := true; running; {
 		select {
 		case <-o.begun:
-			if err := o.state(ctx, row.ID, applog.StateTaken); err != nil {
+			if err := o.state(ctx, rows, applog.StateTaken); err != nil {
 				o.g.log.Warn("iosapp: mark a message taken", "operator", o.operator, "err", err)
 			}
 		case <-over:
@@ -229,87 +252,107 @@ func (o *dispatcher) give(ctx context.Context, row applog.Row) (time.Duration, e
 	}
 	switch {
 	case live.Cut(err):
-		return o.g.cfg.Poll, o.tries(ctx, row.ID, -1)
+		return o.g.cfg.Poll, o.count(ctx, rows, 0)
 	case errors.Is(err, front.ErrNotStored):
 		o.unwritten = &out
 		return 0, err
 	case err != nil && out.Stored == nil: // not even the Front's own line
 		if there, aerr := o.assistant(ctx); aerr == nil && !there {
 			// A setup change took the app's source, or the assistant.
-			return o.g.cfg.Poll, o.tries(ctx, row.ID, -1)
+			return o.g.cfg.Poll, o.count(ctx, rows, 0)
 		}
 		o.g.log.Warn("iosapp: a turn without an answer", "operator", o.operator, "err", err)
-		return now, o.fail(ctx, row)
+		return now, o.fail(ctx, rows)
 	}
 	// What of the answer couldn't be stored comes before done.
 	if err := o.storeWaiting(ctx); err != nil {
 		return 0, err
 	}
-	return now, o.state(ctx, row.ID, applog.StateDone)
+	return now, o.state(ctx, rows, applog.StateDone)
 }
 
-// message is a row as the Front gets it, the same each time.
-func (o *dispatcher) message(ctx context.Context, row applog.Row) (front.Msg, error) {
-	m := front.Msg{ID: row.Ref, Source: front.SourceApp, Text: row.Text, At: row.Written, Kept: true}
-	if row.ReplyTo == 0 {
+// replying tells the Front what a message is a reply to.
+func (o *dispatcher) replying(ctx context.Context, m front.Msg, replyTo int64) (front.Msg, error) {
+	if replyTo == 0 {
 		return m, nil
 	}
-	named, err := o.g.cfg.App.Row(ctx, o.operator, row.ReplyTo)
+	named, err := o.g.cfg.App.Row(ctx, o.operator, replyTo)
 	if err != nil && !errors.Is(err, applog.ErrNoRow) {
 		return m, err
 	}
 	// The brain's note that the named row carried, or the message it answered:
 	// an id that is no note's answers no question.
 	m.ReplyTo, m.Quoted = named.Re, named.Text
+	if m.Quoted == "" && named.File != "" { // a file without a caption
+		f, err := o.g.cfg.App.File(ctx, o.operator, named.File)
+		if err != nil {
+			return m, err
+		}
+		m.Quoted = fileLine(f)
+	}
 	if m.ReplyTo == "" {
-		m.ReplyTo = "app-row-" + strconv.FormatInt(row.ReplyTo, 10)
+		m.ReplyTo = "app-row-" + strconv.FormatInt(replyTo, 10)
 	}
 	return m, nil
 }
 
-// tries counts a try, or takes one back.
-func (o *dispatcher) tries(ctx context.Context, id int64, by int) error {
-	return o.change(ctx, id, func(r *applog.Row) { r.Tries = max(0, r.Tries+by) })
+// count counts the try of a message, or with by 0 takes it back: rows are as
+// they were before it was counted. From the first try on they share the Front's
+// id.
+func (o *dispatcher) count(ctx context.Context, rows []applog.Row, by int) error {
+	n := tries(rows) + by
+	return o.change(ctx, rows, func(r *applog.Row) { r.Tries, r.Ref = n, rows[0].Ref })
 }
 
 // rank orders the states: one only ever moves forward.
 var rank = map[string]int{applog.StateQueued: 0, applog.StateTaken: 1, applog.StateDone: 2, applog.StateFailed: 2}
 
-func (o *dispatcher) state(ctx context.Context, id int64, state string) error {
-	return o.change(ctx, id, func(r *applog.Row) {
+func (o *dispatcher) state(ctx context.Context, rows []applog.Row, state string) error {
+	return o.change(ctx, rows, func(r *applog.Row) {
 		if rank[state] > rank[r.State] {
 			r.State = state
 		}
 	})
 }
 
-func (o *dispatcher) change(ctx context.Context, id int64, fn func(*applog.Row)) error {
-	return o.g.cfg.App.Write(ctx, o.operator, func(tx *applog.Tx) error { return tx.Change(id, fn) })
+// change changes the rows of a message together.
+func (o *dispatcher) change(ctx context.Context, rows []applog.Row, fn func(*applog.Row)) error {
+	return o.g.cfg.App.Write(ctx, o.operator, func(tx *applog.Tx) error {
+		for _, r := range rows {
+			if err := tx.Change(r.ID, fn); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // expire ends a row that is too old to be given. One that had its turn has not
 // failed, however long ago that was and also when it said nothing: what is
 // missing of the answer is stored. Its tasks are given only as far back as a
 // start looks (closeTasks).
-func (o *dispatcher) expire(ctx context.Context, row applog.Row) error {
-	answered, as, err := o.answered(ctx, row, "")
+func (o *dispatcher) expire(ctx context.Context, rows []applog.Row) error {
+	answered, as, err := o.answered(ctx, rows[0], "")
 	if err != nil {
 		return err
 	}
 	if !answered {
-		return o.fail(ctx, row)
+		return o.fail(ctx, rows)
 	}
 	if err := o.storeAll(ctx, as); err != nil {
 		return err
 	}
-	return o.state(ctx, row.ID, applog.StateDone)
+	return o.state(ctx, rows, applog.StateDone)
 }
 
-// fail ends a row no turn will answer, and says so in the chat.
-func (o *dispatcher) fail(ctx context.Context, row applog.Row) error {
+// fail ends a message no turn will answer, and says so in the chat.
+func (o *dispatcher) fail(ctx context.Context, rows []applog.Row) error {
+	row := rows[0]
 	return o.g.cfg.App.Write(ctx, o.operator, func(tx *applog.Tx) error {
-		if err := tx.Change(row.ID, func(r *applog.Row) { r.State = applog.StateFailed }); err != nil {
-			return fmt.Errorf("fail row %d: %w", row.ID, err)
+		for _, r := range rows {
+			if err := tx.Change(r.ID, func(r *applog.Row) { r.State = applog.StateFailed }); err != nil {
+				return fmt.Errorf("fail row %d: %w", r.ID, err)
+			}
 		}
 		_, err := tx.Insert(applog.Row{Chat: row.Chat, From: applog.FromSystem, ReplyTo: row.ID, Text: notReached, Format: "plain"})
 		return err

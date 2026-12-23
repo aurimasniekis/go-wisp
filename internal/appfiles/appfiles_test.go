@@ -543,7 +543,7 @@ func TestAheadOfTheClock(t *testing.T) {
 				first = f
 			}
 		}
-		r.pass(-aheadBy)
+		r.pass(-time.Minute)
 		if err := r.Tidy(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -565,6 +565,28 @@ func TestAheadOfTheClock(t *testing.T) {
 		r.mustSave(t, document("a"), "text/plain", []byte("x"))
 		if n := len(r.left(t)); n != UnsentFiles {
 			t.Errorf("%d folders", n)
+		}
+	})
+	// One file from a clock that was ahead makes room among files that are too
+	// young to.
+	t.Run("one ahead", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		var young []applog.File
+		for range UnsentFiles - 1 {
+			young = append(young, r.mustSave(t, document("a"), "text/plain", []byte("x")))
+		}
+		r.pass(30 * 24 * time.Hour)
+		ahead := r.mustSave(t, document("a"), "text/plain", []byte("x"))
+		r.pass(-30 * 24 * time.Hour)
+		r.mustSave(t, document("a"), "text/plain", []byte("x"))
+		if rec, err := r.log.File(t.Context(), "alice", ahead.ID); err != nil || !rec.Gone() {
+			t.Errorf("the one ahead: %+v %v", rec, err)
+		}
+		for _, f := range young {
+			if rec, err := r.log.File(t.Context(), "alice", f.ID); err != nil || rec.Gone() {
+				t.Fatalf("a young one: %+v %v", rec, err)
+			}
 		}
 	})
 	t.Run("tidy", func(t *testing.T) {

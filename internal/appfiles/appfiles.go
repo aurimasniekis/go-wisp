@@ -62,6 +62,8 @@ var (
 	ErrUnknown = errors.New("appfiles: unknown file")
 	// ErrGone is a file that was deleted for good.
 	ErrGone = errors.New("appfiles: the file is gone")
+	// ErrDamaged is a file whose stored bytes or description are wrong.
+	ErrDamaged = errors.New("appfiles: the file is damaged")
 	// ErrMissing says that the whole file store is missing.
 	ErrMissing = errors.New("appfiles: the file store is missing")
 	// ErrDiskFull says that the disk is nearly full.

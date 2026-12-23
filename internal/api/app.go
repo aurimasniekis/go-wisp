@@ -136,6 +136,9 @@ func (d *Deps) appInfo(ctx context.Context) (AppInfo, error) {
 	info := AppInfo{Contract: appContract, Features: []string{}, Operators: []AppOperator{}, Limits: appLimits}
 	if d.IOSApp != nil {
 		info.Features = append(info.Features, featureMessages)
+		if d.AppFiles != nil {
+			info.Features = append(info.Features, featureFiles, featureGroups)
+		}
 	}
 	problems := []string{}
 	if s, ok := sd.Catalog.Source(front.SourceApp); !ok || s.Channel != front.ChannelApp {
