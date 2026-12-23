@@ -101,10 +101,10 @@ into the next one. Each turn runs these steps:
      - So a process that hangs without a word gives the line after about 3 minutes (two turns of 90 seconds; about
        6 minutes if it hangs while the model thinks), for the messages of that turn; the ones that waited behind it
        take as long again if the next process hangs too.
-     - claude retries an overloaded or unreachable service before it reports it: about 3 minutes when the service
-       fails at once, over 5 when it is slow to fail or names a wait. The 6 minutes leave room for that. The turn is
-       then sent once more, in the time that is left, so the line comes after about 6 minutes, or after 10 when
-       the service is slow to fail.
+     - claude retries an overloaded or unreachable service before it reports it. In the Front it does so 5 times, not
+       its usual 10 (`CLAUDE_CODE_MAX_RETRIES`; a constant, and only the Front's: nobody waits on the line for the brain).
+       The turn is not sent again after that, so when the service fails at once the line comes after about 20 seconds.
+       It takes longer when the service is slow to fail or names a wait, within the limits above.
      - The line says that Claude didn't answer in time, unless claude said why, such as a retry it was on.
 3. **Parse.** The answer must be blocks and nothing else:
 
@@ -152,13 +152,15 @@ into the next one. Each turn runs these steps:
    | --- | --- | --- |
    | `usage_limit` | A rejected rate limit that names the limit or when it resets. | "I didn't do that: Claude's usage limit is reached and resets at 14:30. Please ask me again after that." Without a reset time: "… is reached. Please ask me again later." |
    | `sign_in` | The credential can't be read, or Claude has none or refuses it. | "I didn't do that: the Claude sign-in is missing or has expired. It has to be set up again before I can help." |
+   | `no_credit` | The API key's account has no credit left. | "I didn't do that: the Claude account has no credit left. It has to be topped up before I can help." |
    | `service` | Claude's service is overloaded, fails, turns requests away for a moment or can't be reached. | "I didn't do that: Claude's service is overloaded or can't be reached. Please ask me again in a few minutes." |
    | `no_answer` | A turn or start was cut (see Limits) and claude had not said why. | "I didn't do that: Claude didn't answer in time. Please ask me again in a few minutes." |
    | `not_installed` | Claude Code is not there, or can't run. | "I didn't do that: Claude Code is not installed or can't run on the server. It has to be set up before I can help." |
    | `other` | Anything else. | "I didn't do that: something went wrong. Please ask me again." |
 
    The reset time is in the operator's time zone, with the day when it is not today. A turn that fails is first
-   tried once more on a fresh session, except at a usage limit, which would only be met again. The message
+   tried once more on a fresh session, except at a usage limit, without credit or when the service is overloaded or
+   unreachable: that would only be met again. The message
    counts as answered: it is not given again after a restart. The cause (`cause`, `resets_at`) is in the
    `front.problem` and `front.fallback` items.
 

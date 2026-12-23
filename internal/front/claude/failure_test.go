@@ -116,16 +116,17 @@ func causeOf(mem *trace.Mem, typ string) (cause, resets any) {
 func TestFailedTurnSaysWhy(t *testing.T) {
 	t.Parallel()
 	const (
-		limit   = "I didn't do that: Claude's usage limit is reached"
-		signIn  = "I didn't do that: the Claude sign-in is missing or has expired. It has to be set up again before I can help."
-		service = "I didn't do that: Claude's service is overloaded or can't be reached. Please ask me again in a few minutes."
-		other   = "I didn't do that: something went wrong. Please ask me again."
+		limit    = "I didn't do that: Claude's usage limit is reached"
+		signIn   = "I didn't do that: the Claude sign-in is missing or has expired. It has to be set up again before I can help."
+		service  = "I didn't do that: Claude's service is overloaded or can't be reached. Please ask me again in a few minutes."
+		noCredit = "I didn't do that: the Claude account has no credit left. It has to be topped up before I can help."
+		other    = "I didn't do that: something went wrong. Please ask me again."
 	)
 	later := func(d time.Duration) []string { return usageLimit(failNow.Add(d)) }
 	for _, tc := range []struct {
 		name, cause, want string
 		lines             []string
-		starts            int // a usage limit gets no second session
+		starts            int // no second session where it can only fail again
 	}{
 		{"limit today", "usage_limit", limit + " and resets at 14:30. Please ask me again after that.", later(3 * time.Hour), 1},
 		{"limit tomorrow", "usage_limit", limit + " and resets tomorrow at 09:00. Please ask me again after that.", later(21*time.Hour + 30*time.Minute), 1},
@@ -135,10 +136,11 @@ func TestFailedTurnSaysWhy(t *testing.T) {
 		{"not logged in", "sign_in", signIn, apiError("authentication_failed", "raw: not logged in", 0), 2},
 		{"expired", "sign_in", signIn, apiError("authentication_failed", "raw: token expired", 401), 2},
 		{"organisation", "sign_in", signIn, apiError("oauth_org_not_allowed", "raw: org", 403), 2},
-		{"overloaded", "service", service, apiError("server_error", "raw: overloaded", 529), 2},
-		{"unreachable", "service", service, apiError("server_error", "raw: ECONNREFUSED", 0), 2},
+		{"overloaded", "service", service, apiError("server_error", "raw: overloaded", 529), 1},
+		{"unreachable", "service", service, apiError("server_error", "raw: ECONNREFUSED", 0), 1},
 		// A passing 429 rejects too, but names no limit and no reset time.
-		{"busy", "service", service, append([]string{limitEvent(`"status":"rejected"`)}, apiError("rate_limit", "raw: slow down", 429)...), 2},
+		{"busy", "service", service, append([]string{limitEvent(`"status":"rejected"`)}, apiError("rate_limit", "raw: slow down", 429)...), 1},
+		{"no credit", "no_credit", noCredit, apiError("billing_error", "raw: balance too low", 400), 1},
 		{"anything else", "other", other, apiError("invalid_request", "raw: bad", 400), 2},
 	} {
 		for _, source := range []string{"telegram_chat", "telegram_call"} {
@@ -148,6 +150,11 @@ func TestFailedTurnSaysWhy(t *testing.T) {
 				answeredWith(t, f, mem, source, tc.want)
 				if n := starts(t, fake); n != tc.starts {
 					t.Errorf("%d sessions, want %d", n, tc.starts)
+				}
+				if calls, err := fake.Calls(); err != nil {
+					t.Error(err)
+				} else if n, _ := calls[0].Getenv("CLAUDE_CODE_MAX_RETRIES"); n != "5" {
+					t.Errorf("claude retries %q times", n)
 				}
 				if strings.Contains(tc.want, "raw:") {
 					t.Error("raw error text in the line")

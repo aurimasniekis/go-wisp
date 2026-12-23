@@ -520,9 +520,11 @@ func (f *Front) turn(ctx, mctx context.Context, in Input) (Output, error) {
 
 	ans, err := f.ask(ctx, mctx, text)
 	f.emitAnswer(t, ans)
-	if cause, _ := claudefail.Of(err); err != nil && ctx.Err() == nil && cause != claudefail.UsageLimit {
+	if cause, _ := claudefail.Of(err); err != nil && ctx.Err() == nil && !(cause.Lasting() && cause != claudefail.SignIn) {
 		// Once more on a fresh session, with a recap: the operator still gets
-		// an answer. A usage limit would only be met again.
+		// an answer. A usage limit or missing credit would only be met again, and
+		// claude has retried an overloaded service itself. A new session reads the
+		// credential anew.
 		_ = f.fail(t, err)
 		if serr := f.ensureSession(ctx); serr != nil {
 			return f.failed(ctx, t, nil, serr)

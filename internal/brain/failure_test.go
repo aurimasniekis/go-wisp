@@ -25,6 +25,7 @@ func TestStoppedJobSaysWhy(t *testing.T) {
 		// t0's zone in the rig is Europe/Vilnius.
 		"usage limit": {claudefail.UsageLimit, t0.Add(48 * time.Hour), "because Claude's usage limit is reached and resets on "},
 		"sign-in":     {claudefail.SignIn, time.Time{}, "because the Claude sign-in is missing or has expired."},
+		"no credit":   {claudefail.NoCredit, time.Time{}, "because the Claude account has no credit left."},
 		"service":     {claudefail.Service, time.Time{}, "because Claude's service is overloaded or can't be reached."},
 		"anything":    {claudefail.Other, time.Time{}, "because something went wrong."},
 	} {
@@ -40,6 +41,14 @@ func TestStoppedJobSaysWhy(t *testing.T) {
 			if len(n) != 1 || !strings.Contains(n[0].Text, "stopped without a result") || !strings.Contains(n[0].Text, tc.want) ||
 				!strings.Contains(n[0].Text, "book a table") || strings.Contains(n[0].Text, "raw:") {
 				t.Fatalf("notes %+v", n)
+			}
+			// Another turn, and the advisor, would only fail again.
+			tries, asked := 1, 0
+			if tc.cause == claudefail.Other {
+				tries, asked = 2, 1
+			}
+			if len(r.envelopes("J1")) != tries || len(r.of("brain.advice")) != asked {
+				t.Errorf("%d turns, %d advices", len(r.envelopes("J1")), len(r.of("brain.advice")))
 			}
 			problems := r.of("brain.problem")
 			if len(problems) == 0 || problems[0].Data.(map[string]any)["cause"] != string(tc.cause) {

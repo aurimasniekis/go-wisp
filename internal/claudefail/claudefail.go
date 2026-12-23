@@ -17,6 +17,7 @@ type Cause string
 const (
 	UsageLimit Cause = "usage_limit" // the account's usage limit is reached
 	SignIn     Cause = "sign_in"     // no credential, or one Claude refuses
+	NoCredit   Cause = "no_credit"   // the API key's account has no credit left
 	Service    Cause = "service"     // Claude's service is overloaded, limiting requests or unreachable
 	// NotInstalled: there is no Claude Code to run, or it can't run.
 	NotInstalled Cause = "not_installed"
@@ -24,6 +25,12 @@ const (
 	NoAnswer Cause = "no_answer"
 	Other    Cause = "other"
 )
+
+// Lasting reports whether another try right away can only fail too: claude
+// retries an overloaded service itself before it reports it.
+func (c Cause) Lasting() bool {
+	return c == UsageLimit || c == SignIn || c == NoCredit || c == Service
+}
 
 // Error is a failure with a known cause. It reads as the error it wraps.
 type Error struct {
@@ -81,6 +88,8 @@ func (w *Watch) Fail(err error) error {
 	switch {
 	case w.apiError == "authentication_failed" || w.apiError == "oauth_org_not_allowed" || status == 401:
 		e.Cause = SignIn
+	case w.apiError == "billing_error":
+		e.Cause = NoCredit
 	case (w.apiError == "rate_limit" || status == 429) && w.atLimit():
 		e.Cause = UsageLimit
 		if w.limit.ResetsAt > 0 {
@@ -113,6 +122,8 @@ func Reason(err error, now time.Time, loc *time.Location) string {
 		return "Claude's usage limit is reached"
 	case SignIn:
 		return "the Claude sign-in is missing or has expired"
+	case NoCredit:
+		return "the Claude account has no credit left"
 	case Service:
 		return "Claude's service is overloaded or can't be reached"
 	case NoAnswer:

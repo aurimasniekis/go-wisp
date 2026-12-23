@@ -359,8 +359,11 @@ its record, and the session is woken (origin `rescue`) with the advice, once (`M
 the operator's words of the failed one again, marked `again` (as are their words of a cut turn that a restart
 gives again, not those that only waited behind it), unless the job was already finished. A process that did
 not start counts as a failed turn. A message that only waits behind the turn doesn't count: it gets its own
-turn. When the job told the operator something before, the rescue also says that words such as "thanks" need no
-answer: if it then ends without a note, that is its decision, and nobody is told anything. Otherwise, if it still says
+turn. When the cause is a usage limit, the sign-in, missing credit or an overloaded or unreachable service, neither
+the advisor nor another turn could get further: there is no rescue, and the operator is told at once, as below. claude
+has retried an overloaded service by then (10 times, about 3 minutes).
+
+When the job told the operator something before, the rescue also says that words such as "thanks" need no answer: if it then ends without a note, that is its decision, and nobody is told anything. Otherwise, if it still says
 nothing, the runtime notes the Front that the job stopped without a result, and why: in plain words, saying that it
 was not done when it never had a turn, else that part of it may already be done (a first turn that a restart cut
 counts as one: it may have acted), and without

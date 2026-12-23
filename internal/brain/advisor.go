@@ -258,7 +258,8 @@ const MaxRescue = 1
 // advice; after that the operator is told it stopped. A session the
 // operator is not waiting on needs nothing. One that told them something
 // before may leave later words (a "thanks") without an answer: its rescue
-// says so, and is the turn that decides. s.mu is held.
+// says so, and is the turn that decides. A failure that another turn, and the
+// advisor, would only meet again is told at once. s.mu is held.
 func (s *Supervisor) needsRescue(ss *session, why string, err error) {
 	if !ss.turnOwes {
 		return
@@ -268,7 +269,8 @@ func (s *Supervisor) needsRescue(ss *session, why string, err error) {
 		ss.owed = slices.ContainsFunc(ss.queue, func(w Wake) bool { return w.Origin == OriginFront })
 		return
 	}
-	if ss.rescued < MaxRescue || thanks {
+	cause, _ := claudefail.Of(err)
+	if !cause.Lasting() && (ss.rescued < MaxRescue || thanks) {
 		ss.rescue, ss.rescueID = why, trace.NewID(s.now())
 		ss.rescued++
 		return
