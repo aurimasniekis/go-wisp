@@ -140,7 +140,7 @@ or a resume under way included, and the load is tried again with the same delays
 once in 10 minutes, and the `assistants` check is degraded (`setup_unreadable`) until a setup loads.
 
 Every docker command of the start is bounded: the daemon has 30 s to answer (`docker version`), `docker run` has
-10 minutes, a first pull of the image included, and removing the container at shutdown has 30 s. A first pull that
+10 minutes, a first pull of the image included, and removing the container at shutdown has 30 s, the operators' containers all at once. A first pull that
 takes over 10 minutes is cut and tried again, so pull a large image beforehand. When a `docker run` is cut (by the
 limit, a setup change or shutdown), wisp removes its container, looking again 2 s later for one the daemon made
 after all. A container still left behind is removed when wisp starts again; when Docker is down at that start,

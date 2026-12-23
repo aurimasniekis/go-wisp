@@ -1176,10 +1176,20 @@ func (m *Manager) Close() error {
 	m.build.Lock()
 	m.build.Unlock() //nolint:staticcheck // the wait is the point
 	m.dropFeeds()
+	// At once: with a Docker that hangs, each removal takes its whole limit, and
+	// one after another they outlast the time a stop has.
+	var wg sync.WaitGroup
+	var errMu sync.Mutex
 	var errs []error
 	for _, r := range runs {
-		errs = append(errs, r.close())
+		wg.Go(func() {
+			err := r.close()
+			errMu.Lock()
+			defer errMu.Unlock()
+			errs = append(errs, err)
+		})
 	}
+	wg.Wait()
 	if tr := m.tracker.Load(); tr != nil {
 		tr.Close()
 	}
