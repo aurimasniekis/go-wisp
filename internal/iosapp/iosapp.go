@@ -169,6 +169,12 @@ func New(cfg Config) *Gateway {
 // given; Close waits for what is under way.
 func (g *Gateway) Start(ctx context.Context, a Assistants) error {
 	context.AfterFunc(ctx, g.stop)
+	// Read before an assistant runs and changes them.
+	if stored, err := g.sessions(ctx); err != nil {
+		g.log.Warn("iosapp: the brain's sessions can't be read; none is closed in the app's log", "err", err)
+	} else {
+		g.follower.start = &atStart{applog.Stamp(time.Now(), ""), stored}
+	}
 	g.mu.Lock()
 	g.assistants = a
 	for _, o := range g.operators {

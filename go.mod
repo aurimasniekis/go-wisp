@@ -42,6 +42,7 @@ require (
 	github.com/aurimasniekis/go-x/oggopus v0.1.0
 	github.com/aurimasniekis/go-x/pubsub v0.1.0
 	github.com/aurimasniekis/go-x/ratelimit v0.3.0
+	github.com/aurimasniekis/go-x/redact v0.1.2
 	github.com/aurimasniekis/go-x/spa v0.2.1
 	github.com/aurimasniekis/go-x/speech v0.1.0
 	github.com/aurimasniekis/go-x/sqlitedb v0.3.0
@@ -73,7 +74,6 @@ require (
 	github.com/aurimasniekis/go-x/claude/dialog v0.1.0 // indirect
 	github.com/aurimasniekis/go-x/claude/transcript v0.2.0 // indirect
 	github.com/aurimasniekis/go-x/fsguard v0.1.0 // indirect
-	github.com/aurimasniekis/go-x/redact v0.1.2 // indirect
 	github.com/aurimasniekis/go-x/s3 v0.1.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/bmatcuk/doublestar/v4 v4.6.1 // indirect

@@ -63,7 +63,7 @@ func (a answer) delivery() delivery {
 // note's. A guard's item is a delivery only when it has a number. The rows of a
 // group share a ref: each item still comes once.
 const answersQuery = `SELECT i.span, i.thread, i.data, m.id IS NOT NULL FROM items i
-	LEFT JOIN app_messages m ON m.operator = i.trace AND m.ref = json_extract(i.data, '$.re') AND m.ref <> '' AND m.via = ''
+	LEFT JOIN app_messages m ON m.operator = i.trace AND m.ref = json_extract(i.data, '$.re') AND m.ref <> '' AND m.kind = 'message' AND m.via = ''
 	LEFT JOIN conversations c ON c.id = i.conversation
 	WHERE (i.type = 'front.block' OR i.type = 'runtime.guard' AND json_extract(i.data, '$.n') IS NOT NULL)
 	AND i.id >= ?1 AND +i.trace = ?2 AND (?3 = '' OR m.ref = ?3) AND COALESCE(c.playground, 0) = 0
