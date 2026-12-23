@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -62,6 +63,9 @@ type SessionConfig struct {
 	// after it is handled until it returns.
 	OnLogin func()
 	Log     *slog.Logger
+	// meRetry is how soon the account is asked for again who it is, when
+	// TDLib did not say; a second when zero (tests).
+	meRetry time.Duration
 }
 
 // Session is the account's TDLib client and its login.
@@ -177,10 +181,6 @@ func (s *Session) auth(c *td.Client, a td.AuthState) {
 	}
 }
 
-// meRetry is how soon the account is asked for again who it is, when TDLib
-// did not say; a variable for the tests.
-var meRetry = time.Second
-
 // ready says who is logged in. Without the id nothing that waits can be read
 // again, so it is asked for until known.
 func (s *Session) ready(c *td.Client) {
@@ -193,7 +193,7 @@ func (s *Session) ready(c *td.Client) {
 	if s.cfg.OnReady != nil {
 		s.cfg.OnReady(s.ctx)
 	}
-	for wait := meRetry; err != nil; wait = min(2*wait, time.Minute) {
+	for wait := cmp.Or(s.cfg.meRetry, time.Second); err != nil; wait = min(2*wait, time.Minute) {
 		select {
 		case <-s.ctx.Done():
 			return

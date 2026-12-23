@@ -9,14 +9,11 @@ import (
 // Without the account's id nothing that waits can be read again: it is asked
 // for until known, and kept while TDLib closes.
 func TestAccountKnown(t *testing.T) {
-	old := meRetry
-	meRetry = 10 * time.Millisecond
-	t.Cleanup(func() { meRetry = old })
 	lib := newFakeTD()
 	lib.noMe = 2
 	ready := make(chan struct{}, 4)
 	s, err := OpenSession(t.Context(), SessionConfig{Lib: lib, Dir: t.TempDir(), Key: []byte("0123456789abcdef0123456789abcdef"),
-		Settings: Settings{APIID: 99}, APIHash: "hash", Version: "test", OnReady: func(context.Context) { ready <- struct{}{} }})
+		Settings: Settings{APIID: 99}, APIHash: "hash", Version: "test", meRetry: 10 * time.Millisecond, OnReady: func(context.Context) { ready <- struct{}{} }})
 	if err != nil {
 		t.Fatal(err)
 	}
