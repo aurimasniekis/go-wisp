@@ -326,8 +326,10 @@ func TestTaskWithLockedDatabase(t *testing.T) {
 	}
 	unlock := lock()
 	t.Cleanup(unlock)
-	now := time.Now()
-	w.lm.Emit(trace.Item{ID: trace.NewID(now), TS: now, Trace: "me", Type: "test"}) // waits for the lock
+	for range 6 { // each waits for the lock until SQLite gives up
+		now := time.Now()
+		w.lm.Emit(trace.Item{ID: trace.NewID(now), TS: now, Trace: "me", Type: "test"})
+	}
 	within(t, front.StoreWait+15*time.Second, "the task", func() {
 		err := w.lm.GiveTask(context.Background(), "me", front.Task{Re: "app-1", Thread: "job-1", New: true, Text: "Do it."})
 		if !errors.Is(err, context.DeadlineExceeded) {

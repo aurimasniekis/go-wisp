@@ -93,7 +93,8 @@ A session is one headless Claude Code conversation (go-x `claude/headless`) with
 **A start that fails** (Docker refuses, the container is restarting, the process dies at once) is a failed
 turn: the session keeps what it holds. When the operator is waiting for an answer, it is rescued once, and then
 they are told the job stopped (below). The next turn gets the wakes no model saw (the last 20; not the
-operator's own messages once they were told the job stopped).
+operator's own messages once they were told the job stopped). The wakes that are left out are recorded as
+`brain.dropped`, so that nothing gives them again after a restart.
 
 **Retries.** Wakes that nobody is told about (a reminder, a worker's report, an expired question, an event, a
 routine run) are tried again 1, 5 and 15 minutes after the failure before. When the third retry fails too, the
@@ -511,7 +512,7 @@ Everything the brain does becomes an item in the same list as the Front's (see [
 | `brain.wake` | A wake arrives: origin, subject, text, data, note. |
 | `brain.route` | The router placed a wake: the session and the rule (thread, subscription, watch, routine, new). |
 | `brain.unrouted` | A wake no session or routine wanted, and why. |
-| `brain.dropped` | Queued wakes that get no turn, as their session had ended: their ids and why. |
+| `brain.dropped` | Wakes that get no turn: their ids and why. Their session had ended; or its start failed, and the operator was told that the job stopped (their own messages) or more than 20 waited (the oldest). A task it names isn't given again after a restart ([ios-app.md](ios-app.md#after-a-restart)). |
 | `brain.turn` | A turn starts: the envelope. The span of everything below. |
 | `brain.thinking` | The model's thinking. |
 | `brain.tool_call` | A tool call: name, input, output (its first 64 KB) or error, when it was asked for (`at`) and how long its result took (`duration_ms`). |
