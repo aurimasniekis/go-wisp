@@ -1,0 +1,113 @@
+package iosapp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
+)
+
+// Closing the gaps a stop left (docs/ios-app.md, "After a restart"): the items
+// of an answer are written before anything comes of it, so what is missing of
+// it is found there.
+
+// answer is a front.block that answers a message of the app.
+type answer struct {
+	turn, thread string
+	Kind         string `json:"kind"`
+	Target       string `json:"target"`
+	Re           string `json:"re"`
+	Text         string `json:"text"`
+	N            int    `json:"n"`
+	New          bool   `json:"new"`
+}
+
+func (a answer) delivery() delivery {
+	return delivery{front.Delivery{Kind: a.Kind, Target: a.Target, Re: a.Re, Text: a.Text, N: a.N}, a.turn}
+}
+
+// answersQuery takes the items first, which the id bounds. The playground's
+// items share the operator's trace. An empty ref takes every message's.
+const answersQuery = `SELECT i.span, i.thread, i.data FROM items i
+	CROSS JOIN app_messages m ON m.operator = i.trace AND m.ref = json_extract(i.data, '$.re') AND m.ref <> ''
+	LEFT JOIN conversations c ON c.id = i.conversation
+	WHERE i.type = 'front.block' AND i.id >= ?1 AND +i.trace = ?2 AND (?3 = '' OR m.ref = ?3) AND COALESCE(c.playground, 0) = 0
+	ORDER BY i.id`
+
+// answers are the blocks that answer the message ref, or every message of the
+// app, as far back as a start looks.
+func (o *dispatcher) answers(ctx context.Context, ref string) ([]answer, error) {
+	o.g.cfg.Flush()
+	window := giveUpAfter
+	d, err := setup.FromResources(ctx, o.g.cfg.DB.Read())
+	if err != nil {
+		return nil, err
+	}
+	// An older row was removed on purpose.
+	if keep := d.Conversations.Keep; keep > 0 {
+		window = min(window, keep)
+	}
+	rows, err := o.g.cfg.DB.Read().QueryContext(ctx, answersQuery, trace.NewID(time.Now().Add(-window)), o.operator, ref)
+	if err != nil {
+		return nil, fmt.Errorf("iosapp: %w", err)
+	}
+	defer rows.Close()
+	var out []answer
+	for rows.Next() {
+		var a answer
+		var data string
+		if err := rows.Scan(&a.turn, &a.thread, &data); err != nil {
+			return nil, fmt.Errorf("iosapp: %w", err)
+		}
+		if err := json.Unmarshal([]byte(data), &a); err != nil {
+			return nil, fmt.Errorf("iosapp: %w", err)
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// closeDeliveries stores the deliveries of the last day that have no rows.
+func (o *dispatcher) closeDeliveries(ctx context.Context) error {
+	as, err := o.answers(ctx, "")
+	if err != nil {
+		return err
+	}
+	for _, a := range as {
+		if err := o.store(ctx, a.delivery()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// closeTasks gives the brain the tasks for ref, or for every message of the
+// last day, that it doesn't have: with the operator's own words and time.
+func (o *dispatcher) closeTasks(ctx context.Context, ref string) error {
+	as, err := o.answers(ctx, ref)
+	if err != nil {
+		return err
+	}
+	for _, a := range as {
+		if a.Kind != front.KindTask {
+			continue
+		}
+		row, err := o.g.cfg.App.ByRef(ctx, o.operator, a.Re)
+		if err != nil {
+			return err
+		}
+		m, err := o.message(ctx, row)
+		if err != nil {
+			return err
+		}
+		if err := o.a.GiveTask(ctx, o.operator, front.Task{Re: a.Re, Thread: a.thread, New: a.New, Text: a.Text,
+			Said: m.Text, At: m.At, ReplyTo: m.ReplyTo}); err != nil {
+			return err
+		}
+	}
+	return nil
+}

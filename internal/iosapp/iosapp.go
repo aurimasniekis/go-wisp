@@ -1,0 +1,220 @@
+// Package iosapp is the gateway of the iOS app (docs/ios-app.md, "From a send
+// to an answer"). The app's log is its inbox and its outbox: a dispatcher per
+// operator gives the messages waiting there to the live assistants, one turn
+// at a time, and a delivery becomes rows of the log, whether or not a phone is
+// connected. What a stop cut is taken up again at the next start.
+package iosapp
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/aurimasniekis/go-wisp/internal/applog"
+	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/persona"
+	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
+)
+
+const (
+	// giveUpAfter is how long a message waits for an assistant, and how far
+	// back a start looks for what a stop cut.
+	giveUpAfter = 24 * time.Hour
+	// maxTries is how often the Front is given one message.
+	maxTries = 3
+)
+
+// Assistants are the live assistants (live.Manager).
+type Assistants interface {
+	// Ensure starts them unless they run.
+	Ensure() error
+	Has(operator string) bool
+	Source(operator, source string) (front.Source, bool)
+	Message(ctx context.Context, operator string, m front.Msg) (front.Output, error)
+	// GiveTask gives the brain a task of an earlier turn, unless it has it.
+	GiveTask(ctx context.Context, operator string, t front.Task) error
+	Emit(it trace.Item)
+}
+
+// Config configures a Gateway.
+type Config struct {
+	DB *store.DB
+	// App is the app's log.
+	App *applog.Log
+	// Flush waits until the items emitted so far are written to DB.
+	Flush func()
+	Log   *slog.Logger
+	// Retry is how long what couldn't be stored waits for its next try, and
+	// Poll how often it looks whether an assistant is there; a minute and two
+	// seconds when zero (tests set them).
+	Retry, Poll time.Duration
+}
+
+// Gateway is the gateway of the channel ios for all operators.
+type Gateway struct {
+	cfg  Config
+	log  *slog.Logger
+	ctx  context.Context
+	stop context.CancelFunc
+	done sync.WaitGroup
+
+	mu         sync.Mutex
+	assistants Assistants // nil until Start
+	operators  map[string]*dispatcher
+	closed     bool
+}
+
+// New returns a Gateway. It takes deliveries at once, and gives the assistants
+// the operators' messages from Start on.
+func New(cfg Config) *Gateway {
+	if cfg.Log == nil {
+		cfg.Log = slog.New(slog.DiscardHandler)
+	}
+	if cfg.Flush == nil {
+		cfg.Flush = func() {}
+	}
+	if cfg.Retry == 0 {
+		cfg.Retry = time.Minute
+	}
+	if cfg.Poll == 0 {
+		cfg.Poll = 2 * time.Second
+	}
+	g := &Gateway{cfg: cfg, log: cfg.Log, operators: map[string]*dispatcher{}}
+	g.ctx, g.stop = context.WithCancel(context.Background())
+	return g
+}
+
+// Start takes up what waits in the log. Every gateway is registered with a by
+// then: for an operator who has sent something from the app it starts the
+// assistants, if the setup has the app's source.
+func (g *Gateway) Start(ctx context.Context, a Assistants) error {
+	g.mu.Lock()
+	g.assistants = a
+	for _, o := range g.operators {
+		g.run(o) // it was made for a delivery or a send before this
+	}
+	g.mu.Unlock()
+	ops, err := g.cfg.App.Senders(ctx)
+	for _, op := range ops {
+		g.Wake(op)
+	}
+	return err
+}
+
+// Wake sees to an operator's messages: a send was stored.
+func (g *Gateway) Wake(operator string) { g.dispatcher(operator) }
+
+// dispatcher returns the operator's dispatcher. The first call makes it, and
+// runs it once there are assistants.
+func (g *Gateway) dispatcher(operator string) *dispatcher {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	o := g.operators[operator]
+	if o == nil {
+		o = &dispatcher{g: g, operator: operator, kick: make(chan struct{}, 1), begun: make(chan struct{}, 1)}
+		g.operators[operator] = o
+		g.run(o)
+	}
+	return o
+}
+
+// run starts a dispatcher once there are assistants. g.mu is held.
+func (g *Gateway) run(o *dispatcher) {
+	if g.assistants == nil || g.closed || o.a != nil {
+		return
+	}
+	o.a = g.assistants
+	g.done.Go(o.run)
+}
+
+// Close stops the dispatchers and waits for them. The assistants are stopped
+// before it, which ends a turn under way.
+func (g *Gateway) Close() {
+	g.mu.Lock()
+	g.closed = true
+	g.mu.Unlock()
+	g.stop()
+	g.done.Wait()
+}
+
+// Channel is the app's channel.
+func (g *Gateway) Channel() string { return front.ChannelApp }
+
+// KeepsInbox says that the messages of the channel are the gateway's to give
+// again after a restart (live.Inbox).
+func (g *Gateway) KeepsInbox() {}
+
+// Deliver stores a delivery in the operator's log. It never fails: one that
+// can't be stored now is tried again until it can, or until a stop, after
+// which the next start finds it in the items.
+func (g *Gateway) Deliver(ctx context.Context, op persona.Operator, d front.Delivery, turn string) error {
+	g.dispatcher(op.ID).deliver(ctx, delivery{d, turn})
+	return nil
+}
+
+// Items passes the live assistants' items on to next and sees in them when a
+// turn with a message of the app begins.
+func (g *Gateway) Items(next trace.Sink) trace.Sink { return tap{g, next} }
+
+type tap struct {
+	g    *Gateway
+	next trace.Sink
+}
+
+func (t tap) Emit(it trace.Item) {
+	t.g.saw(it)
+	t.next.Emit(it)
+}
+
+func (t tap) EmitAll(items []trace.Item) (stored func(context.Context) error) {
+	for _, it := range items {
+		t.g.saw(it)
+	}
+	return trace.EmitAll(t.next, items)
+}
+
+func (g *Gateway) saw(it trace.Item) {
+	if it.Type != "operator.message" && it.Type != "front.turn" {
+		return
+	}
+	g.mu.Lock()
+	o := g.operators[it.Trace]
+	g.mu.Unlock()
+	if o != nil {
+		o.saw(it)
+	}
+}
+
+// saw notes that the turn with the message given last has begun: a front.turn
+// in the span of its operator.message. A message without one is of a turn that
+// never began. It must not block, a turn is under way.
+func (o *dispatcher) saw(it trace.Item) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	switch {
+	case it.Type == "operator.message":
+		d, _ := it.Data.(map[string]any)
+		if id, _ := d["id"].(string); id != "" && id == o.given {
+			o.span = it.Span
+		}
+	case o.span != "" && it.Span == o.span:
+		o.span = ""
+		select {
+		case o.begun <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// spoken says whether a source's words are for the ear, audio tags and all.
+func (g *Gateway) spoken(a Assistants, operator, source string) bool {
+	if a != nil && a.Has(operator) {
+		if s, ok := a.Source(operator, source); ok {
+			return s.Spoken()
+		}
+	}
+	return strings.HasSuffix(source, "_voice")
+}

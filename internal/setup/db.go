@@ -341,7 +341,7 @@ func Save(ctx context.Context, st Stores, d Data, from string) error {
 	if err := savePrompts(ctx, st.Prompts, by, d); err != nil {
 		return err
 	}
-	if err := st.Config.Replace(ctx, by, Kinds, Writes(d)); err != nil {
+	if err := st.Config.Replace(ctx, by, Kinds, Writes(d), markAppSources(ctx)); err != nil {
 		return err
 	}
 	whole, err := json.Marshal(d)

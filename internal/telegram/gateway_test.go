@@ -247,6 +247,7 @@ type assistants struct {
 	greeted  []string
 	greeting []string
 	items    []trace.Item
+	home     []front.Delivery // CallHome's
 	reply    func(m front.Msg) string
 	fail     error
 	lag      time.Duration // items are written in the background: how late
@@ -363,6 +364,13 @@ func (a *assistants) Greetings(string) []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.greeting
+}
+
+func (a *assistants) CallHome(_ context.Context, _ string, d front.Delivery, _ string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.home = append(a.home, d)
+	return nil
 }
 
 func (a *assistants) Emit(it trace.Item) { a.mu.Lock(); a.items = append(a.items, it); a.mu.Unlock() }

@@ -112,9 +112,13 @@ func (h *Hub) Brain() *brain.Supervisor { return h.brain }
 func (h *Hub) Front() *front.Front { return h.front }
 
 // Handle runs a Front turn for the operator's input and hands its tasks to
-// the brain. A task the brain refuses is added to the output's problems.
+// the brain. A task the brain refuses is added to the output's problems. With
+// front.ErrNotStored the tasks were not handed over.
 func (h *Hub) Handle(ctx context.Context, in front.Input) (front.Output, error) {
 	out, err := h.front.Handle(ctx, in)
+	if errors.Is(err, front.ErrNotStored) {
+		return out, err // nothing comes of the answer yet
+	}
 	h.shown(out) // notes given again come this way
 	// The tasks of what was answered go to the brain even when the turn then
 	// failed: the output carries their "On it." with the error. A turn that

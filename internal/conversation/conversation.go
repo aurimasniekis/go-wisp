@@ -241,6 +241,20 @@ func (t *Tracker) load(ctx context.Context) error {
 
 // Emit assigns the item's conversation and passes it on.
 func (t *Tracker) Emit(it trace.Item) {
+	t.cfg.Next.Emit(t.placed(it))
+}
+
+// EmitAll assigns the items' conversations and passes them on together.
+func (t *Tracker) EmitAll(items []trace.Item) (stored func(context.Context) error) {
+	out := make([]trace.Item, len(items))
+	for i, it := range items {
+		out[i] = t.placed(it)
+	}
+	return trace.EmitAll(t.cfg.Next, out)
+}
+
+// placed is the item with its conversation.
+func (t *Tracker) placed(it trace.Item) trace.Item {
 	if it.Conversation == "" {
 		t.mu.Lock()
 		if c := t.assignOpen(&it); c != nil {
@@ -253,7 +267,7 @@ func (t *Tracker) Emit(it trace.Item) {
 		}
 		t.mu.Unlock()
 	}
-	t.cfg.Next.Emit(it)
+	return it
 }
 
 // assignOpen assigns while the tracker is open. t.mu is held.

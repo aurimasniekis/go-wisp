@@ -1,0 +1,62 @@
+package live
+
+import (
+	"context"
+	"slices"
+
+	"github.com/aurimasniekis/go-wisp/internal/brain"
+	"github.com/aurimasniekis/go-wisp/internal/front"
+)
+
+// taskQuery finds a task the brain was given: a turn began for its wake, or it
+// refused it. A new task is known by its job and message, another one by its
+// words too: a turn can hand over several for one job.
+const taskQuery = `SELECT EXISTS (SELECT 1 FROM items w
+		WHERE w.type = 'brain.wake' AND w.thread = ?1 AND w.thread <> '' AND +w.trace = ?2
+		AND json_extract(w.data, '$.data.re') = ?3 AND (?4 OR json_extract(w.data, '$.text') = ?5)
+		AND EXISTS (SELECT 1 FROM items t, json_each(t.data, '$.wakes') j
+			WHERE t.type = 'brain.turn' AND t.thread = w.thread AND t.thread <> '' AND j.value = json_extract(w.data, '$.id')))
+	OR EXISTS (SELECT 1 FROM items u WHERE u.type = 'brain.unrouted' AND +u.trace = ?2
+		AND json_extract(u.data, '$.wake.thread') = ?1 AND json_extract(u.data, '$.wake.data.re') = ?3
+		AND json_extract(u.data, '$.wake.text') = ?5)`
+
+// GiveTask gives the operator's brain a task of an earlier turn, which a
+// restart may have kept from it; it does nothing when the brain has it. A task
+// the brain refuses is lost, as it is in the turn itself. The error is Cut when
+// there is no assistant to take it.
+func (m *Manager) GiveTask(ctx context.Context, operator string, t front.Task) error {
+	done := m.beginTurn()
+	defer done()
+	r, err := m.lockRun(operator)
+	if err != nil {
+		return &cutError{err}
+	}
+	defer r.turn.Unlock()
+	b := r.a.Brain()
+	if b == nil {
+		return nil
+	}
+	// The sessions first: a wake that leaves them has its turn's item by then.
+	for _, s := range b.Sessions() {
+		if s.Thread != t.Thread {
+			continue
+		}
+		if t.New || slices.ContainsFunc(s.Pending, func(w brain.Wake) bool { return w.Data["re"] == t.Re && w.Text == t.Text }) {
+			return nil
+		}
+	}
+	if m.cfg.Flush != nil {
+		m.cfg.Flush()
+	}
+	var has bool
+	if err := m.cfg.DB.Read().QueryRowContext(ctx, taskQuery, t.Thread, operator, t.Re, t.New, t.Text).Scan(&has); err != nil || has {
+		return err
+	}
+	if err := b.Task(t); err != nil {
+		if m.ctx.Err() != nil {
+			return &cutError{err}
+		}
+		m.cfg.Log.Warn("live: a task from before the restart", "operator", operator, "thread", t.Thread, "err", err)
+	}
+	return nil
+}

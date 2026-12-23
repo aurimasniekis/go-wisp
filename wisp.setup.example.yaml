@@ -82,6 +82,8 @@ mcp: {}
 #    deny: [delete_forever, empty_trash]
 
 # Also replaceable, as whole lists: sources, status, unsayable, register.
+# A sources list of your own must name ios_client and ios_client_voice too, or the iOS app can't send
+# (docs/ios-app.md, "Sources").
 # A status field can be computed from Pulse states and events with an expr-lang expression that picks one of its
 # values (docs/front.md, "Status from states and events"); replacing status replaces the whole list, values and all:
 #

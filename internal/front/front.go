@@ -78,7 +78,15 @@ type Msg struct {
 	// or nothing is known of it, any other text. Empty: not a reply. A reply
 	// answers no question but the one it replies to.
 	ReplyTo string
+	// Kept says that its gateway keeps it until it is answered, over restarts
+	// too: nothing comes of the answer before its items are written. When they
+	// can't be, Handle returns ErrNotStored with the output.
+	Kept bool
 }
+
+// ErrNotStored says that a turn answered, but its items could not be written:
+// its tasks and deliveries wait for Output.Stored.
+var ErrNotStored = errors.New("front: the answer's items could not be written")
 
 // Note is news or a question from a brain job.
 type Note struct {
@@ -132,6 +140,13 @@ type Delivery struct {
 	Bubble string // desktop bubble, when the source has one
 	// Files go with it: the files of the note it delivers.
 	Files []attachment.Attachment
+	// N is its number in the turn, from 1; its item carries it as n.
+	N int
+	// Home is the app's source that gets the text when a call can't be made;
+	// empty: the call's companion does.
+	Home string
+	// Stored is the turn's Output.Stored.
+	Stored func(context.Context) error
 }
 
 // Task is work for the brain.
@@ -166,6 +181,10 @@ type Output struct {
 	Hangup []string
 	// Problems lists what stayed wrong after the retries.
 	Problems []string
+	// Stored waits until the items of the answer are written, all of them or
+	// none, and returns the write's error; called again, it tries again. Nil
+	// when the turn has no answer.
+	Stored func(context.Context) error
 }
 
 // Config configures a Front.
@@ -235,6 +254,8 @@ type Front struct {
 	recap   bool
 	// memRev is the memory revision the session last saw.
 	memRev string
+	// held are the items of the answer being applied (hold).
+	held []trace.Item
 }
 
 // New returns a Front. The session starts with the first turn.
@@ -352,8 +373,27 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 			f.keep(in) // the turn was ended before it began
 			return Output{}, err
 		}
-		return f.failed(ctx, f.keep(in), nil, err)
+		return kept(ctx, in)(f.failed(ctx, f.keep(in), nil, err))
 	}
+	return kept(ctx, in)(f.turn(ctx, mctx, in))
+}
+
+// kept makes sure that the answer to a message its gateway keeps is written
+// before anything comes of it. A stop doesn't end that.
+func kept(ctx context.Context, in Input) func(Output, error) (Output, error) {
+	return func(out Output, err error) (Output, error) {
+		if out.Stored == nil || !slices.ContainsFunc(in.Msgs, func(m Msg) bool { return m.Kept }) {
+			return out, err
+		}
+		if serr := out.Stored(context.WithoutCancel(ctx)); serr != nil {
+			return out, errors.Join(fmt.Errorf("%w: %w", ErrNotStored, serr), err)
+		}
+		return out, err
+	}
+}
+
+// turn is Handle's turn, with a session. mctx bounds its tries.
+func (f *Front) turn(ctx, mctx context.Context, in Input) (Output, error) {
 	f.lastTurn = f.cfg.Now()
 	recap := f.takeRecap()
 
@@ -479,9 +519,10 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.check", Data: c})
 	}
 	for _, b := range blocks {
-		f.apply(t, b, &out)
+		f.apply(t, blocks, b, &out)
 	}
 	f.fileLeftovers(t, blocks, &out)
+	f.release(&out)
 	for _, p := range problems {
 		f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.problem", Data: map[string]any{"problem": p}})
 	}
@@ -681,9 +722,11 @@ func (f *Front) ensureSession(ctx context.Context) error {
 func (f *Front) failed(ctx context.Context, t *turn, blocks []Block, err error) (Output, error) {
 	out := Output{Turn: t.span}
 	if ctx.Err() == nil {
-		for _, b := range f.withFallback(t, blocks, err) {
-			f.apply(t, b, &out)
+		blocks = f.withFallback(t, blocks, err)
+		for _, b := range blocks {
+			f.apply(t, blocks, b, &out)
 		}
+		f.release(&out)
 		f.remember(t, out)
 	}
 	return out, f.fail(t, err)
@@ -738,12 +781,18 @@ func (f *Front) newID() string { return trace.NewID(f.cfg.Now()) }
 // emit sends an item and returns its id. Items without an actor are the
 // runtime's.
 func (f *Front) emit(it trace.Item) string {
+	it = f.stamp(it)
+	f.cfg.Sink.Emit(it)
+	return it.ID
+}
+
+// stamp gives an item its id, time and operator.
+func (f *Front) stamp(it trace.Item) trace.Item {
 	it.ID, it.TS, it.Trace = f.newID(), f.cfg.Now(), f.cfg.Operator.ID
 	if it.Actor.Kind == "" {
 		it.Actor = trace.Actor{Kind: trace.ActorRuntime}
 	}
-	f.cfg.Sink.Emit(it)
-	return it.ID
+	return it
 }
 
 // review parses an answer, picks targets in implied routing and returns the
@@ -1012,8 +1061,9 @@ func answered(t *turn, id string, blocks []Block) string {
 	return fmt.Sprintf("note %s needs a send or a call, or one none (got %d reply, %d none, %d send, %d call)", id, c[KindReply], c[KindNone], c[KindSend], c[KindCall])
 }
 
-// apply turns one valid block into a delivery or a task, after the guards.
-func (f *Front) apply(t *turn, b Block, out *Output) {
+// apply turns one valid block of blocks into a delivery or a task, after the
+// guards. Its items are held back until release.
+func (f *Front) apply(t *turn, blocks []Block, b Block, out *Output) {
 	c := f.cfg.Catalog
 	msg, isMsg := t.msgs[b.Re]
 	note := t.notes[b.Re]
@@ -1035,6 +1085,7 @@ func (f *Front) apply(t *turn, b Block, out *Output) {
 			task.Thread = f.threadJob[b.Thread]
 		} else {
 			task.New, task.Thread = true, f.newID()
+			data["new"] = true
 			f.receipts = append(f.receipts, receipt{re: b.Re, thread: f.shortThread(task.Thread)})
 		}
 		if b.As != "" {
@@ -1047,9 +1098,9 @@ func (f *Front) apply(t *turn, b Block, out *Output) {
 		item.Thread = task.Thread
 		out.Tasks = append(out.Tasks, task)
 	default:
-		d := Delivery{Kind: b.Kind, Target: b.Target, Re: ext, Note: !isMsg, Text: b.Text}
+		d := Delivery{Kind: b.Kind, Target: b.Target, Re: ext, Note: !isMsg, Text: b.Text, N: len(out.Deliveries) + 1}
 		guard := func(rule, kind, target string) {
-			f.emit(trace.Item{Span: t.span, Type: "runtime.guard", Source: target, Data: map[string]any{"rule": rule, "re": ext,
+			f.hold(trace.Item{Span: t.span, Type: "runtime.guard", Source: target, Data: map[string]any{"rule": rule, "re": ext,
 				"before": map[string]string{"kind": d.Kind, "target": d.Target}, "after": map[string]string{"kind": kind, "target": target}}})
 			d.Kind, d.Target = kind, target
 		}
@@ -1061,6 +1112,15 @@ func (f *Front) apply(t *turn, b Block, out *Output) {
 				guard("do not disturb: "+why, KindSend, c.Settings.QuietTo)
 			}
 		}
+		if target, rule := f.home(blocks, b, msg, isMsg, d); rule != "" {
+			guard(rule, d.Kind, target)
+		}
+		if isMsg && d.Kind == KindCall && c.app(msg.Source) {
+			d.Home = msg.Source
+			if src, _ := c.Source(msg.Source); src.Spoken() {
+				d.Home = src.Companion
+			}
+		}
 		if src, _ := c.Source(d.Target); b.HasBubble && src.BubbleMaxWords > 0 {
 			d.Bubble = b.Bubble
 			data["bubble"] = b.Bubble
@@ -1070,7 +1130,7 @@ func (f *Front) apply(t *turn, b Block, out *Output) {
 			data["files"] = fileRefs(note.Files)
 			t.filed[b.Re] = true
 		}
-		data["kind"], data["target"] = d.Kind, d.Target
+		data["kind"], data["target"], data["n"] = d.Kind, d.Target, d.N
 		item.Source = d.Target
 		out.Deliveries = append(out.Deliveries, d)
 	}
@@ -1079,7 +1139,7 @@ func (f *Front) apply(t *turn, b Block, out *Output) {
 		data["hangup"] = true
 	}
 	item.Data = data
-	f.emit(item)
+	f.hold(item)
 }
 
 func shorten(s string) string {

@@ -1,6 +1,7 @@
 package obs
 
 import (
+	"context"
 	"sync"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -68,6 +69,14 @@ type itemSink struct {
 func (s itemSink) Emit(it trace.Item) {
 	s.m.observe(it)
 	s.next.Emit(it)
+}
+
+// EmitAll counts the items and passes them on together.
+func (s itemSink) EmitAll(items []trace.Item) (stored func(context.Context) error) {
+	for _, it := range items {
+		s.m.observe(it)
+	}
+	return trace.EmitAll(s.next, items)
 }
 
 func num(d map[string]any, k string) (float64, bool) {

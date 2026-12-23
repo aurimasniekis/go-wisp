@@ -41,6 +41,14 @@ type Gateway interface {
 	Deliver(ctx context.Context, op persona.Operator, d front.Delivery, turn string) error
 }
 
+// Inbox is a gateway that keeps what the operator says on its channel until it
+// is answered, and gives it again itself after a restart: resume leaves its
+// messages alone.
+type Inbox interface {
+	Gateway
+	KeepsInbox()
+}
+
 // Config configures a Manager.
 type Config struct {
 	DB *store.DB
@@ -623,21 +631,41 @@ func (m *Manager) handle(ctx context.Context, operator string, in front.Input) (
 	r, err := m.lockRun(operator)
 	leave()
 	if err != nil {
-		return front.Output{}, err
+		return front.Output{}, &cutError{err}
 	}
 	out, err := r.a.Handle(tctx, in)
 	r.turn.Unlock()
+	if errors.Is(err, front.ErrNotStored) {
+		return out, err // nothing goes out before the answer is written
+	}
 	// A stop doesn't cut the delivery of what was answered, though ctx is the
 	// manager's own for a resumed message; Drain bounds the wait.
 	ctx = context.WithoutCancel(ctx)
 	if err != nil {
 		if len(out.Deliveries) > 0 {
 			m.send(ctx, r, out) // the fallback of a failed turn
+		} else if tctx.Err() != nil {
+			err = &cutError{err}
 		}
 		return out, err
 	}
 	m.send(ctx, r, out)
 	return out, nil
+}
+
+// cutError is a turn that didn't fail by itself: a stop ended it, or there was
+// no assistant to take it.
+type cutError struct{ err error }
+
+func (e *cutError) Error() string { return e.err.Error() }
+func (e *cutError) Unwrap() error { return e.err }
+
+// Cut says that err, from Message, is of a turn that didn't fail by itself: a
+// stop ended it, or the operator's assistant isn't there. It left no answer,
+// and what it was given can be given again.
+func Cut(err error) bool {
+	var c *cutError
+	return errors.As(err, &c)
 }
 
 // turnContext counts a turn until done is called, for Drain to wait for, and
@@ -706,12 +734,16 @@ func (m *Manager) send(ctx context.Context, r *run, out front.Output) {
 			continue
 		}
 		m.problem(r, out.Turn, d, err)
-		src, ok := r.a.Catalog.Source(d.Target)
-		if !ok || src.Companion == "" || src.Companion == d.Target {
-			continue
-		}
 		alt := d
-		alt.Target = src.Companion
+		if d.Home != "" { // a call that can't be made
+			alt.Kind, alt.Target = front.KindSend, d.Home
+		} else {
+			src, ok := r.a.Catalog.Source(d.Target)
+			if !ok || src.Companion == "" || src.Companion == d.Target {
+				continue
+			}
+			alt.Target = src.Companion
+		}
 		if err := m.deliver(ctx, r, alt, out.Turn); err != nil {
 			m.problem(r, out.Turn, alt, err)
 		}
@@ -721,6 +753,16 @@ func (m *Manager) send(ctx context.Context, r *run, out front.Output) {
 			m.problem(r, out.Turn, front.Delivery{Kind: "hangup", Target: source}, err)
 		}
 	}
+}
+
+// CallHome delivers what a call was to say, and nobody answered, to d.Home.
+func (m *Manager) CallHome(ctx context.Context, operator string, d front.Delivery, turn string) error {
+	r, err := m.get(operator)
+	if err != nil {
+		return err
+	}
+	d.Kind, d.Target = front.KindSend, d.Home
+	return m.deliver(ctx, r, d, turn)
 }
 
 // HangingUp is a gateway that can end a live source (a call) itself.
@@ -1086,6 +1128,16 @@ func (p publishing) Emit(it trace.Item) {
 	if o, ok := pulsefeed.FromItem(it); ok {
 		p.m.publish(it.Trace, o)
 	}
+}
+
+func (p publishing) EmitAll(items []trace.Item) (stored func(context.Context) error) {
+	stored = trace.EmitAll(p.m.cfg.Items, items)
+	for _, it := range items {
+		if o, ok := pulsefeed.FromItem(it); ok {
+			p.m.publish(it.Trace, o)
+		}
+	}
+	return stored
 }
 
 // publish queues an event on the operator's feed, when it publishes.

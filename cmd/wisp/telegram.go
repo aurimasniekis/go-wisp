@@ -245,6 +245,10 @@ func (noAssistants) SentNote(context.Context, string, int64, string) (string, er
 	return "", nil
 }
 
+func (noAssistants) CallHome(context.Context, string, front.Delivery, string) error {
+	return errors.New("no assistants")
+}
+
 // telegramLoad and the delays between the tries to start the gateway
 // (variables for the tests).
 var (

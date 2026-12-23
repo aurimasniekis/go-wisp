@@ -1,0 +1,278 @@
+package iosapp
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/aurimasniekis/go-x/speech"
+
+	"github.com/aurimasniekis/go-wisp/internal/applog"
+	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
+)
+
+// maxText is the longest text of a row, in code points.
+const maxText = 16_000
+
+// delivery is a delivery and its turn.
+type delivery struct {
+	front.Delivery
+	turn string
+}
+
+// deliver stores d, or keeps it for the dispatcher to try again. Behind one
+// that waits it waits too: the rows stay in order.
+func (o *dispatcher) deliver(ctx context.Context, d delivery) {
+	o.mu.Lock()
+	behind := len(o.waiting) > 0
+	o.mu.Unlock()
+	if !behind {
+		err := o.store(ctx, d)
+		if err == nil {
+			return
+		}
+		o.g.log.Warn("iosapp: a delivery couldn't be stored; trying again", "operator", o.operator, "err", err)
+	}
+	o.mu.Lock()
+	o.waiting = append(o.waiting, d)
+	o.mu.Unlock()
+	select {
+	case o.kick <- struct{}{}:
+	default:
+	}
+}
+
+// storeWaiting stores what deliver couldn't.
+func (o *dispatcher) storeWaiting(ctx context.Context) error {
+	for {
+		o.mu.Lock()
+		if len(o.waiting) == 0 {
+			o.mu.Unlock()
+			return nil
+		}
+		d := o.waiting[0]
+		o.mu.Unlock()
+		if err := o.store(ctx, d); err != nil {
+			return err
+		}
+		o.mu.Lock()
+		o.waiting = o.waiting[1:]
+		o.mu.Unlock()
+	}
+}
+
+// store makes the rows of a delivery to the app, in one transaction, unless it
+// has them. They are never there without the whole answer they came from: its
+// items are written first.
+func (o *dispatcher) store(ctx context.Context, d delivery) error {
+	if d.Kind == front.KindNone || d.Kind == front.KindTask || !o.toApp(d.Target) {
+		return nil
+	}
+	if d.Stored != nil {
+		if err := d.Stored(ctx); err != nil {
+			return err
+		}
+	}
+	rows := o.rows(d)
+	dropped := false
+	err := o.g.cfg.App.Write(ctx, o.operator, func(tx *applog.Tx) error {
+		here, elsewhere, err := tx.Delivered(d.turn, d.N, d.Re)
+		if err != nil || here {
+			return err
+		}
+		if dropped = elsewhere; dropped {
+			return nil
+		}
+		// A note has no home yet: it goes to the Quick Chat and answers no row.
+		chat, reply := int64(applog.QuickChat), int64(0)
+		if asked, err := tx.ByRef(d.Re); err == nil {
+			chat, reply = asked.Chat, asked.ID
+		} else if !errors.Is(err, applog.ErrNoRow) {
+			return err
+		}
+		for i := range rows {
+			rows[i].Chat, rows[i].ReplyTo = chat, reply
+		}
+		_, err = tx.Insert(rows...)
+		return err
+	})
+	if err == nil && dropped {
+		o.drop(d)
+	}
+	return err
+}
+
+// toApp says whether a target is the app's, also once the setup has lost it.
+func (o *dispatcher) toApp(target string) bool {
+	if target == front.SourceApp || target == front.SourceAppVoice {
+		return true
+	}
+	if o.a == nil || !o.a.Has(o.operator) {
+		return false
+	}
+	s, ok := o.a.Source(o.operator, target)
+	return ok && s.Channel == front.ChannelApp
+}
+
+// rows are a delivery's rows, without their chat. What is meant to be spoken
+// is a text, as the app can't play it yet, and a file is a line that names it.
+func (o *dispatcher) rows(d delivery) []applog.Row {
+	text, format := d.Text, "markdown"
+	if o.g.spoken(o.a, o.operator, d.Target) {
+		text, format = speech.StripTags(text), "plain"
+	}
+	for _, f := range d.Files {
+		text = strings.TrimSpace(text + "\n\n" + f.Line())
+	}
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	var out []applog.Row
+	for i, part := range cut(text, maxText) {
+		out = append(out, applog.Row{From: applog.FromAssistant, Text: part, Format: format, Re: d.Re, Turn: d.turn, N: d.N, Part: i + 1})
+	}
+	return out
+}
+
+// drop records a delivery that isn't shown because another turn has already
+// answered the same message.
+func (o *dispatcher) drop(d delivery) {
+	o.g.log.Warn("iosapp: a second answer dropped", "operator", o.operator, "re", d.Re)
+	if o.a == nil {
+		return
+	}
+	at := time.Now()
+	o.a.Emit(trace.Item{ID: trace.NewID(at), TS: at, Trace: o.operator, Span: d.turn, Source: d.Target,
+		Actor: trace.Actor{Kind: trace.ActorRuntime, ID: "iosapp"}, Type: "gateway.problem",
+		Data: map[string]any{"target": d.Target, "kind": d.Kind, "re": d.Re, "error": "dropped: another turn has answered it"}})
+}
+
+// cut cuts text into parts of at most limit code points, always in the same
+// places: between paragraphs, else between lines, else between words, else
+// anywhere. A code block that is cut is closed and opened again. limit is well
+// above the length of a fence.
+func cut(text string, limit int) []string {
+	var parts []string
+	head := "" // the line that opens the code block text begins in
+	for {
+		if utf8.RuneCountInString(head)+utf8.RuneCountInString(text) <= limit {
+			return append(parts, head+text)
+		}
+		at, open := cutAt(text, head, limit)
+		part := head + strings.TrimRight(text[:at], "\n")
+		if open != "" {
+			part += "\n" + fence(open)
+		}
+		if strings.TrimSpace(part) != "" {
+			parts = append(parts, part)
+		}
+		text, head = text[at:], open
+		if open == "" {
+			text = strings.TrimLeft(text, "\n")
+		}
+	}
+}
+
+// longFence is the longest line that is repeated to open a code block again.
+const longFence = 200
+
+// cutAt is where text is cut, in bytes, and the line that opens the code block
+// it is cut in, if any.
+func cutAt(text, head string, limit int) (at int, open string) {
+	state, blank, opened := head, false, false
+	paragraph, line, lineOpen := 0, 0, ""
+	used := utf8.RuneCountInString(head)
+	for pos := 0; ; {
+		// Room for the line that closes the block.
+		room := limit - used
+		if state != "" {
+			room -= utf8.RuneCountInString(fence(state)) + 1
+		}
+		if room < 0 {
+			break
+		}
+		if pos > 0 && !opened { // not right after the opening line: the block would be empty
+			line, lineOpen = pos, state
+			if blank && state == "" {
+				paragraph = pos
+			}
+		}
+		end := strings.IndexByte(text[pos:], '\n')
+		if end < 0 || utf8.RuneCountInString(text[pos:pos+end+1]) > room {
+			if paragraph == 0 && line == 0 {
+				return pos + words(text[pos:], room), state
+			}
+			break
+		}
+		l := text[pos : pos+end]
+		was := state
+		state = after(state, l)
+		opened, blank = was == "" && state != "", strings.TrimSpace(l) == ""
+		used += utf8.RuneCountInString(l) + 1
+		pos += end + 1
+	}
+	if paragraph > 0 {
+		return paragraph, ""
+	}
+	return line, lineOpen
+}
+
+// words is how much of s fits in room code points, in bytes: whole words when
+// there is a space, and never nothing.
+func words(s string, room int) int {
+	end, space, n := 0, 0, 0
+	for i, r := range s {
+		if n == max(1, room) {
+			break
+		}
+		n++
+		end = i + utf8.RuneLen(r)
+		if r == utf8.RuneError {
+			_, size := utf8.DecodeRuneInString(s[i:])
+			end = i + size
+		}
+		if r == ' ' {
+			space = end
+		}
+	}
+	if space > 0 {
+		return space
+	}
+	return end
+}
+
+// after is the state after a line: the line that opens the code block it is
+// in, with its line break, or "".
+func after(open, line string) string {
+	mark := marks(line)
+	switch {
+	case open == "" && mark != "" && (mark[0] == '~' || !strings.Contains(strings.TrimLeft(strings.TrimLeft(line, " "), "`"), "`")):
+		if utf8.RuneCountInString(line) > longFence {
+			line = mark
+		}
+		return line + "\n"
+	case open != "" && mark != "" && strings.HasPrefix(mark, fence(open)) && strings.Trim(strings.TrimSpace(line), mark[:1]) == "":
+		return ""
+	}
+	return open
+}
+
+// fence is the line that closes the block open opens.
+func fence(open string) string { return marks(strings.TrimSuffix(open, "\n")) }
+
+// marks are the backticks or tildes a code block's fence begins with, "" when
+// line is none.
+func marks(line string) string {
+	s := strings.TrimLeft(line, " ")
+	if len(line)-len(s) > 3 || s == "" || s[0] != '`' && s[0] != '~' {
+		return ""
+	}
+	n := len(s) - len(strings.TrimLeft(s, s[:1]))
+	if n < 3 {
+		return ""
+	}
+	return s[:n]
+}

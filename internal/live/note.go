@@ -29,8 +29,8 @@ const (
 // Expired when the brain's brain.ask_end item says it ran out.
 func (m *Manager) FindNote(ctx context.Context, operator, id string) (front.Note, error) {
 	var n front.Note
-	// An ordinary Telegram message's id: it carried no note.
-	if strings.HasPrefix(id, "tg-") {
+	// An ordinary message's id, Telegram's or the app's: it carried no note.
+	if strings.HasPrefix(id, "tg-") || strings.HasPrefix(id, "app-") {
 		return n, nil
 	}
 	data, err := m.storedValue(ctx, noteQuery, operator, id)

@@ -52,6 +52,8 @@ type Assistants interface {
 	// Greetings are the persona's lines for greeting a call.
 	Greetings(operator string) []string
 	Emit(it trace.Item)
+	// CallHome delivers what a call nobody answered was to say to d.Home.
+	CallHome(ctx context.Context, operator string, d front.Delivery, turn string) error
 	// Waiting are the operator's received messages not taken in yet.
 	Waiting(ctx context.Context, operator string) ([]front.Waiting, error)
 	// SentNote is the brain's note that the message sent to the operator from
@@ -834,7 +836,7 @@ func (g *Gateway) Deliver(ctx context.Context, op persona.Operator, d front.Deli
 			return c.say(ctx, turn, d.Text)
 		}
 		if d.Kind == front.KindCall {
-			return g.dial(ctx, op, note, d.Text)
+			return g.dial(ctx, op, note, d, turn)
 		}
 		return ErrNoCall
 	}

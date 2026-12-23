@@ -135,6 +135,12 @@ type Write struct {
 // already_exists, precondition_failed for a stale IfMatch, or what the check
 // reports.
 func (s *Store) Apply(ctx context.Context, by string, writes ...Write) ([]Resource, error) {
+	return s.ApplyWith(ctx, by, nil, writes...)
+}
+
+// ApplyWith is Apply with one more write in the same transaction, when with is
+// set.
+func (s *Store) ApplyWith(ctx context.Context, by string, with func(*store.Tx) error, writes ...Write) ([]Resource, error) {
 	out := make([]Resource, len(writes))
 	err := s.db.Tx(ctx, "config.apply", func(tx *store.Tx) error {
 		for i, w := range writes {
@@ -143,6 +149,11 @@ func (s *Store) Apply(ctx context.Context, by string, writes ...Write) ([]Resour
 				return err
 			}
 			out[i] = r
+		}
+		if with != nil {
+			if err := with(tx); err != nil {
+				return err
+			}
 		}
 		if s.check != nil {
 			return s.check(ctx, tx)
@@ -156,8 +167,9 @@ func (s *Store) Apply(ctx context.Context, by string, writes ...Write) ([]Resour
 }
 
 // Replace deletes every resource of the given kinds and writes the new ones,
-// in one transaction (wisp import, seeding).
-func (s *Store) Replace(ctx context.Context, by string, kinds []string, writes []Write) error {
+// in one transaction (wisp import, seeding), with one more write in it when
+// with is set.
+func (s *Store) Replace(ctx context.Context, by string, kinds []string, writes []Write, with func(*store.Tx) error) error {
 	return s.db.Tx(ctx, "config.replace", func(tx *store.Tx) error {
 		for _, k := range kinds {
 			rs, err := List(ctx, tx, k)
@@ -172,6 +184,11 @@ func (s *Store) Replace(ctx context.Context, by string, kinds []string, writes [
 		}
 		for _, w := range writes {
 			if _, err := s.apply(ctx, tx, by, w); err != nil {
+				return err
+			}
+		}
+		if with != nil {
+			if err := with(tx); err != nil {
 				return err
 			}
 		}
