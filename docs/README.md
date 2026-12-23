@@ -15,5 +15,5 @@ Design docs for Wisp: what each part does, why, and the decisions behind it. A p
   existing data folder.
 - [The iOS app](ios-app.md): the source and API for the iOS app: the contract, the durable message log and its event
   stream. Built so far: the log in the database, the `app` permission area, `GET /app`, the snapshot, history, read
-  state and the event stream; the rest is design.
+  state, the event stream, and files (upload, download, retention); the rest is design.
 - [Gateways](gateways.md): live assistants and the Telegram gateway (user account, voice notes, calls).

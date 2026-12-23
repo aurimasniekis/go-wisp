@@ -1,8 +1,9 @@
 # The iOS app: source and API
 
 **Status: design. Built so far: the log in the database (`internal/applog`), the `app` permission area with
-`GET /app`, and the snapshot, history, read state and the event stream. Nothing writes rows yet.** This document is the
-contract for the iOS app and the design of the server side behind it. Milestone 1 (chat with voice messages, images and files) is specified in full. For the milestones after it
+`GET /app`, the snapshot, history, read state, the event stream and files (upload, check, download, retention). Nothing
+writes rows yet.** This document is the contract for the iOS app and the design of the server side behind it.
+Milestone 1 (chat with voice messages, images and files) is specified in full. For the milestones after it
 (topics and inner traffic, audio calls, a System tab) it only says what milestone 1 leaves room for.
 
 It has three parts:
@@ -177,7 +178,9 @@ something is held back. Once the code is gone, it goes on by itself, with the sa
 - `operators` are those the account may use and that the setup still has, in the setup's order. An administrator sees
   all of the setup's. It can be empty.
 - `assistant.name` is the persona's display name for that operator.
-- `problems` has `not_set_up` or `files_missing` while they last, see [Needs a repair](#needs-a-repair). Often empty. Until the app's sources exist (part 6a under [Building it](#building-it)) it is always empty.
+- `problems` has `not_set_up` or `files_missing` while they last, see [Needs a repair](#needs-a-repair). Often empty.
+  Until the app's sources exist (part 6a under [Building it](#building-it)) it never has `not_set_up`; `files_missing`
+  needs an upload, which needs them, so until then the list is empty.
 - `credential.expires_at` is absent when the credential doesn't expire. Tokens last a year at most.
 - `credential.kind` is `token` for an API token and `session` for a browser session, which the app doesn't use. A session has no `expires_at`.
 - `features` lists only what this server has. Until a part of [Building it](#building-it) lands, its names are missing; the example above shows all of them.
@@ -697,6 +700,10 @@ if the app hadn't sent it.
 
 An empty file is a 422 `bad_file`, for every kind.
 
+A request is refused for the first of these that applies: no `Content-Length` (411), over 20 MiB (413), the header
+(422), no source for the app (503 `not_set_up`), a missing store (503 `files_missing`), the disk (507), the unsent
+limits (429).
+
 ### An upload without an answer
 
 The server refuses what it can before it reads the body: 401, 403, 404, 411, 413, 429, 503, 507 and a wrong header. It
@@ -714,7 +721,7 @@ reverse proxy it may see the answer, a 502, or nothing. So:
   after a 204, the app tells the operator and tries at most once an hour.
 
 **Time:** an upload may take 10 minutes in all (20 MiB at 35 KB/s), and is ended after 60 seconds without a byte. The
-answer is 408 `upload_timeout`, which again may only show as a broken connection. If the whole 10 minutes weren't
+answer is 408 `upload_timeout`, also to one that otherwise stops before its `Content-Length`, which again may only show as a broken connection. If the whole 10 minutes weren't
 enough, wait for a better connection: every try begins at the first byte.
 
 **An upload that broke off leaves nothing behind** and counts for nothing, from the moment the server notices. When
@@ -863,7 +870,8 @@ written the app normally misses nothing: the rows come afterwards.
 The pull requests that keep voice messages change the rule in [voice.md](voice.md). How long they are kept is under
 [Retention](#retention). For whoever uses the web chat and Telegram nothing changes.
 
-**Code:** `internal/applog` (the log, ids, events and files' records), `internal/iosapp` (the gateway: dispatcher,
+**Code:** `internal/applog` (the log, ids, events and files' records), `internal/appfiles` (uploads, their limits, the
+file store's marker and the sweep), `internal/iosapp` (the gateway: dispatcher,
 deliveries, progress, voice), and the routes in `internal/api`.
 
 ## Sources
@@ -952,6 +960,9 @@ now.
   can be far ahead of it, so what asks how long ago something was goes by `stored_at`: the 24 hours a row stays
   `queued` and the 24 hours whose [gaps are closed after a restart](#after-a-restart), a group's waits and its 10
   minutes (`app_groups`), and [retention](#retention). The app isn't shown it.
+- **A row whose `stored_at` is ahead of the clock** (the clock was ahead when it was stored) counts as old as the next
+  row, by id, whose `stored_at` isn't. While no such row follows, it stays. So it neither holds back
+  [retention](#retention) until the clock reaches it, nor goes before the rows after it are old enough.
 - **A group** reserves its ids at its first row and shares that row's time. Otherwise index 1 arriving first would
   sort before the caption, and a late row with a reserved low id and its own later time would break the rule.
 
@@ -1327,9 +1338,18 @@ like others. The app's extra data is in `app_files`.
 - **Checks:** the type is detected from the bytes, as today. The detected type, never the declared one, decides what a
   browser is shown and what the model gets as an image. The declared type is only returned to the app. The name loses
   folders and control characters; the id in a path must match the alphabet before any file is touched.
+- **The name** also loses the line and paragraph separators (U+2028, U+2029) and the bidirectional controls: they
+  break a line, or make a name read as another.
+- **`detected_mime`** goes by the bytes alone. It is left out where they can't tell the declared type from the one they
+  look like: any text under a text type, a zip under an `application/` type, Ogg under `video/ogg` or `audio/opus`,
+  WebM under `audio/webm` or Matroska, and an ISO media file (MP4, HEIC) under an `audio/`, `video/`, HEIC or AVIF
+  type. Under another type an ISO media file is what its major brand says.
+- **Sizes the server reads** are for a JPEG, PNG or GIF, by the header, with a JPEG's orientation tag applied. A WebP,
+  and a PNG whose tag turns or mirrors it, gets none.
 - **Images from the app are never decoded.** For pictures that don't come from the app (the assistant's, and those from
   other channels), the size is read from the header, and a thumbnail is made only up to 50 megapixels.
-- **Storage used up:** the unsent limits above, and uploads stop with 507 when the disk has less than 1 GiB free. An
+- **Storage used up:** the unsent limits above, and uploads stop with 507 when the disk has less than 1 GiB free,
+  counting what running uploads reserved as used. An
   upload reserves its `Content-Length` before its body is read, so that parallel ones can't pass a limit together. The
   console's cap on uploads running at once isn't applied to it: these limits take its place.
 - **Limits:** the app's upload and download are added to `routeLimits` in `internal/api/limits.go`, with the limits
@@ -1353,7 +1373,7 @@ The log follows `conversations.keep`: not set, everything stays. Set, the hourly
 (by `stored_at`), with their files and the operator's voice messages.
 
 - Rows go **oldest first and without gaps**, up to the first one that isn't finished. One `removed` event says up to
-  which id, and the app deletes its copies. Rows from other channels go by the same rule and in the same order.
+  which id, and the app deletes its copies. A large backlog goes in transactions of 1000 rows, each with its event. Rows from other channels go by the same rule and in the same order.
 - **Files go with the last row that names them, not by their own age.** A brain note can send any stored file, again
   and again, also one the operator sent. `attachment.Prune` leaves alone what `app_files` has. So a file isn't deleted
   while a message still shows it. The rows, the event and the files' marks change in one transaction, and the bytes are
@@ -1367,7 +1387,7 @@ The log follows `conversations.keep`: not set, everything stays. Set, the hourly
   store's root tells the two apart. wisp creates it only while `app_files` has no file that should be there. If it is
   missing later, downloads, uploads and new sends with a `file` answer 503 `files_missing`, nothing is marked, and the
   Health page names the file. After a restore without the data folder, whoever runs the server accepts the loss by creating the marker by
-  hand; the pull request adds that step to [deployment.md](deployment.md).
+  hand, see [deployment.md](deployment.md#backup).
 - A conversation in the console ends by its own rules, so it can outlast its rows here for a while. Conversations kept
   for their feedback keep their items, not the app's rows.
 - File ids stay in `app_files` for good, so 410 can be told from 404.
@@ -1491,7 +1511,7 @@ One pull request per line. Each keeps main working on its own.
 | 2 | The `app` area and `GET /app`. **Built** | | No sources yet. `features` starts empty: 6a, 6b, 8, 9 and 11 each add their names. `problems`. The text on the API tokens page: the area also reads what is said on Telegram and in the web chat. A removed operator answers 404: look in the setup, not only at the account's links |
 | 3 | Snapshot, history, read state. **Built** | 1, 2 | `removed_up_to`. The first snapshot sets `opened_at`. `unread` leaves out rows with `via`, and `taken_up_to` stops before a `queued` row |
 | 4 | The event stream. **Built** | 1, 2 | `sse.Guard` does the check of a credential. The guard also looks for the operator in the setup |
-| 5 | Files: upload, download, retention | 1, 2 | The check route, metadata that never refuses, the 60 seconds (`httpmw.ReadProgress`), the orientation reader. The marker file, `code` in the outer 413, reserving `Content-Length`, several rows per file, the field `file` of a row. Uploads answer 503 without `ios_client`, which comes in 6a: the tests add it to their setup |
+| 5 | Files: upload, download, retention. **Built.** A row gets its `file` by `Row.File`, which marks the file sent. `files` isn't in `features` yet: 6b adds it | 1, 2 | The check route, metadata that never refuses, the 60 seconds (`httpmw.ReadProgress`), the orientation reader. The marker file, `code` in the outer 413, reserving `Content-Length`, several rows per file, the field `file` of a row. Uploads answer 503 without `ios_client`, which comes in 6a: the tests add it to their setup |
 | 6a | Text, answers and restarts, with the sources, their gateway and the guard | 1, 2 | States only move forward; `taken` comes from `front.turn`; `live` must let a turn cut by a stop be told from a failed one; the whole answer in one transaction, whose write reports an error, with `n` on the deliveries of every channel; `Ensure` at the start, and what [gateways.md](gateways.md) says about it. Answers over 16,000 code points are cut into messages. Until 7 no note has a home, and until 9 a spoken answer is stored as text |
 | 6b | Files and groups in sends and answers | 5, 6a | The bound of an assistant's `photo`. Late rows of a group. Until then a send with `file` or `group` is a 422; until 9 one with a `voice` file is a 422 `validation_failed` |
 | 7 | Homes of jobs | 6a | A new job inherits the home; the task gap; 24 hours for its notes. Every question (`ask`): none given again once expired or ended, two deliveries with an item and `n` each, the outside one marked `copy`. `front.Msg.ReplyTo` for every reply, with the note's id from the row's `re` |

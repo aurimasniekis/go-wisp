@@ -15,6 +15,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/aurimasniekis/go-wisp/internal/accounts"
+	"github.com/aurimasniekis/go-wisp/internal/appfiles"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
@@ -39,13 +40,13 @@ const appTime = "2006-01-02T15:04:05.000Z"
 // appLimits are the app's limits (docs/ios-app.md, "Limits"). The app takes
 // them from GET /app.
 var appLimits = AppLimits{
-	FileBytes:    20 << 20,
+	FileBytes:    appfiles.MaxBytes,
 	GroupFiles:   10,
 	TextChars:    8000,
-	VoiceSeconds: 600,
-	UnsentFiles:  100,
-	UnsentBytes:  1 << 30,
-	UnsentDays:   7,
+	VoiceSeconds: appfiles.VoiceSeconds,
+	UnsentFiles:  appfiles.UnsentFiles,
+	UnsentBytes:  appfiles.UnsentBytes,
+	UnsentDays:   int(appfiles.UnsentFor / (24 * time.Hour)),
 	Streams:      16,
 }
 
@@ -131,13 +132,22 @@ func (d *Deps) appInfo(ctx context.Context) (AppInfo, error) {
 		return AppInfo{}, err
 	}
 	info := AppInfo{Contract: appContract, Features: []string{}, Operators: []AppOperator{}, Limits: appLimits}
+	problems := []string{}
+	if d.AppFiles != nil {
+		switch err := d.AppFiles.Present(ctx); {
+		case errors.Is(err, appfiles.ErrMissing):
+			problems = append(problems, "files_missing")
+		case err != nil:
+			d.Log.Warn("app: files", "err", err)
+		}
+	}
 	for _, o := range ops {
 		_, pe, _, err := sd.For(o.ID)
 		if err != nil {
 			d.Log.Warn("app: operator", "operator", o.ID, "err", err)
 			return AppInfo{}, apperr.New(apperr.CodeUnavailable, "the setup can't be read")
 		}
-		info.Operators = append(info.Operators, AppOperator{ID: o.ID, Name: o.Name, Assistant: AppAssistant{Name: pe.Name}, Problems: []string{}})
+		info.Operators = append(info.Operators, AppOperator{ID: o.ID, Name: o.Name, Assistant: AppAssistant{Name: pe.Name}, Problems: problems})
 	}
 	role := "operator"
 	if acc.All {

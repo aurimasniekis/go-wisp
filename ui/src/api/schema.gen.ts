@@ -178,6 +178,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/app/{operator}/files/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Whether an upload of the iOS app would be let in now; the upload is POST /app/{operator}/files */
+        post: operations["check-app-upload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/app/{operator}/snapshot": {
         parameters: {
             query?: never;
@@ -1410,6 +1427,47 @@ export interface components {
             /** @description message, read, removed or ready; later versions add others */
             type: string;
         };
+        AppFile: {
+            /** @description What the server found, when it is another type than mime */
+            detected_mime?: string;
+            /**
+             * Format: int64
+             * @description Whole seconds
+             */
+            duration?: number;
+            /** @description The bytes are deleted */
+            gone?: boolean;
+            /** Format: int64 */
+            height?: number;
+            id: string;
+            /** @description photo, document, audio, animation, voice or video */
+            kind: string;
+            mime: string;
+            name: string;
+            /** Format: int64 */
+            size: number;
+            thumbnail?: components["schemas"]["AppThumbnail"];
+            /** @description Of a voice message: 100 levels of 5 bits, base64 */
+            waveform?: string;
+            /**
+             * Format: int64
+             * @description As displayed; with height or not at all
+             */
+            width?: number;
+        };
+        AppFileCheck: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/AppFileCheck.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description The Content-Length the upload would have
+             */
+            size: number;
+        };
         AppGroup: {
             /** Format: int64 */
             index: number;
@@ -1511,6 +1569,7 @@ export interface components {
             /** Format: int64 */
             chat: number;
             client_id?: string;
+            file?: components["schemas"]["AppFile"];
             /** @description plain or markdown; there exactly when text is */
             format?: string;
             /** @description operator, assistant or system */
@@ -1552,6 +1611,15 @@ export interface components {
              * @description The server no longer has rows with this id or a lower one
              */
             removed_up_to: number;
+        };
+        AppThumbnail: {
+            /** Format: int64 */
+            height: number;
+            id: string;
+            /** Format: int64 */
+            size: number;
+            /** Format: int64 */
+            width: number;
         };
         AppTranscript: {
             reason?: string;
@@ -3782,6 +3850,42 @@ export interface operations {
                 content: {
                     "text/event-stream": components["schemas"]["AppEvent"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "check-app-upload": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The same header as the upload's: base64url without padding of a JSON object */
+                "X-Wisp-File"?: string;
+            };
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppFileCheck"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {

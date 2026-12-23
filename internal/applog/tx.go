@@ -55,6 +55,8 @@ type Row struct {
 	Progress         string
 
 	// What the app isn't shown.
+	Attachment *File // File's record, as rows that are read have it
+
 	StoredAt time.Time // the clock when it was stored, set by the log; At can be ahead of it
 	Ref      string    // the Front's message id, or the item the row was made from
 	Written  time.Time // the time the Front gets
@@ -162,6 +164,9 @@ func (t *Tx) Insert(rows ...Row) ([]Row, error) {
 			r.Ref, millis(r.Written), r.Tries, r.Re, r.Turn, r.N, r.Part); err != nil {
 			return nil, err
 		}
+		if err := t.markSent(r.File); err != nil {
+			return nil, err
+		}
 		if err := t.event(eventMessage, r.ID); err != nil {
 			return nil, err
 		}
@@ -198,6 +203,9 @@ func (t *Tx) Change(id int64, fn func(*Row)) error {
 		transcript = ?, transcript_reason = ?, state = ?, progress = ?, ref = ?, written = ?, tries = ? WHERE operator = ? AND id = ?`,
 		r.Text, r.Format, r.File, r.Transcript, r.TranscriptReason, r.State, r.Progress, r.Ref, millis(r.Written), r.Tries,
 		t.operator, id); err != nil {
+		return err
+	}
+	if err := t.markSent(r.File); err != nil {
 		return err
 	}
 	return t.event(eventMessage, id)

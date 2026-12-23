@@ -184,6 +184,9 @@ func read(ctx context.Context, tx *store.Tx, operator string, from Cursor, seq i
 			if err != nil {
 				return Page{}, err
 			}
+			if err := withFiles(ctx, tx, operator, &r); err != nil {
+				return Page{}, err
+			}
 			e.Message = &r
 		case eventRead:
 			c, err := loadChat(ctx, tx, operator, e.ref)

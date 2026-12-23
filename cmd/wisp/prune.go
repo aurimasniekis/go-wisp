@@ -7,6 +7,7 @@ import (
 
 	"github.com/aurimasniekis/go-x/audit"
 
+	"github.com/aurimasniekis/go-wisp/internal/appfiles"
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/auditlog"
 	"github.com/aurimasniekis/go-wisp/internal/conversation"
@@ -16,13 +17,14 @@ import (
 )
 
 // keepConversations deletes conversations past the conversations settings'
-// keep, with their items, their workers and the files sent as long ago,
-// every hour until ctx ends.
-func keepConversations(ctx context.Context, conn *store.DB, workers *worker.Manager, files *attachment.Store, log *auditlog.Log, l *slog.Logger) {
+// keep, with their items, their workers and the files sent as long ago, and
+// the iOS app's rows of that age with theirs, every hour until ctx ends. The
+// app's unsent files are tidied on the same round, whatever keep says.
+func keepConversations(ctx context.Context, conn *store.DB, workers *worker.Manager, files *attachment.Store, app *appfiles.Files, log *auditlog.Log, l *slog.Logger) {
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {
-		pruneOnce(ctx, conn, workers, files, log, l, time.Now())
+		pruneOnce(ctx, conn, workers, files, app, log, l, time.Now())
 		select {
 		case <-ctx.Done():
 			return
@@ -32,14 +34,28 @@ func keepConversations(ctx context.Context, conn *store.DB, workers *worker.Mana
 }
 
 // pruneOnce prunes what is due at now.
-func pruneOnce(ctx context.Context, conn *store.DB, workers *worker.Manager, files *attachment.Store, log *auditlog.Log, l *slog.Logger, now time.Time) {
+func pruneOnce(ctx context.Context, conn *store.DB, workers *worker.Manager, files *attachment.Store, app *appfiles.Files, log *auditlog.Log, l *slog.Logger, now time.Time) {
+	if app != nil {
+		if err := app.Tidy(ctx); err != nil && ctx.Err() == nil {
+			l.Warn("tidying the app's files failed", "err", err)
+		}
+	}
 	d, err := setup.FromResources(ctx, conn.Read())
 	if err != nil || d.Conversations.Keep <= 0 {
 		return
 	}
+	rows := 0
+	// The app's rows go first; attachments that its log still shows stay.
+	var keep func(operator, id string) bool
+	if app != nil {
+		if rows, err = app.Remove(ctx, now.Add(-d.Conversations.Keep)); err != nil {
+			l.Warn("pruning the app's log failed", "err", err)
+		}
+		keep = func(operator, id string) bool { return app.Keeps(ctx, operator, id) }
+	}
 	removed := 0
 	if files != nil {
-		if removed, err = files.Prune(now.Add(-d.Conversations.Keep)); err != nil {
+		if removed, err = files.Prune(now.Add(-d.Conversations.Keep), keep); err != nil {
 			l.Warn("pruning attachments failed", "err", err)
 		}
 	}
@@ -64,12 +80,12 @@ func pruneOnce(ctx context.Context, conn *store.DB, workers *worker.Manager, fil
 			break
 		}
 	}
-	if total.Conversations == 0 && removed == 0 {
+	if total.Conversations == 0 && removed == 0 && rows == 0 {
 		return
 	}
-	l.Info("pruned conversations", "conversations", total.Conversations, "items", total.Items, "workers", forgot, "attachments", removed, "keep", d.Conversations.Keep)
+	l.Info("pruned conversations", "conversations", total.Conversations, "items", total.Items, "workers", forgot, "attachments", removed, "app_rows", rows, "keep", d.Conversations.Keep)
 	_ = log.Recorder().Record(ctx, audit.Event{Action: "conversations.prune", Actor: audit.Actor{Kind: audit.KindSystem, Name: "retention"},
 		Target: audit.Target{Kind: "conversations"},
 		Details: map[string]any{"conversations": total.Conversations, "items": total.Items, "workers": forgot, "attachments": removed,
-			"keep": d.Conversations.Keep.String()}})
+			"app_rows": rows, "keep": d.Conversations.Keep.String()}})
 }

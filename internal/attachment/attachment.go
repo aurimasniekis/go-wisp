@@ -73,7 +73,7 @@ const metaFile = "meta.json"
 
 // Save copies r (at most MaxSize bytes) into a new attachment.
 func (s *Store) Save(a Attachment, r io.Reader) (Attachment, error) {
-	if a.Operator == "" || strings.ContainsAny(a.Operator, `/\`) || a.Operator == "." || a.Operator == ".." {
+	if !validOperator(a.Operator) {
 		return Attachment{}, fmt.Errorf("attachment: bad operator %q", a.Operator)
 	}
 	now := s.Now().UTC()
@@ -146,7 +146,7 @@ var preferredExt = map[string]string{
 
 // Get returns an attachment of the operator.
 func (s *Store) Get(operator, id string) (Attachment, error) {
-	if !validID(id) || strings.ContainsAny(operator, `/\`) || operator == "" || operator == "." || operator == ".." {
+	if !validID(id) || !validOperator(operator) {
 		return Attachment{}, ErrNotFound
 	}
 	b, err := os.ReadFile(filepath.Join(s.Dir, operator, id, metaFile)) //nolint:gosec // checked id and operator
@@ -182,6 +182,10 @@ func (s *Store) Path(operator, id string) (Attachment, string, error) {
 	return a, filepath.Join(s.Dir, operator, id, a.Name), nil
 }
 
+func validOperator(operator string) bool {
+	return operator != "" && !strings.ContainsAny(operator, `/\`) && operator != "." && operator != ".."
+}
+
 func validID(id string) bool {
 	if !strings.HasPrefix(id, "f-") || len(id) < 4 {
 		return false
@@ -194,8 +198,9 @@ func validID(id string) bool {
 	return true
 }
 
-// Prune removes attachments stored before cutoff and returns how many.
-func (s *Store) Prune(cutoff time.Time) (int, error) {
+// Prune removes attachments stored before cutoff and returns how many. It
+// leaves those keep says yes to, when there is a keep.
+func (s *Store) Prune(cutoff time.Time, keep func(operator, id string) bool) (int, error) {
 	ops, err := os.ReadDir(s.Dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
@@ -216,7 +221,7 @@ func (s *Store) Prune(cutoff time.Time) (int, error) {
 		}
 		for _, e := range ents {
 			a, err := s.Get(op.Name(), e.Name())
-			if err != nil || !a.At.Before(cutoff) {
+			if err != nil || !a.At.Before(cutoff) || (keep != nil && keep(op.Name(), e.Name())) {
 				continue
 			}
 			if err := os.RemoveAll(filepath.Join(s.Dir, op.Name(), e.Name())); err != nil {

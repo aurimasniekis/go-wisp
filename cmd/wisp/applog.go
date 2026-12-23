@@ -13,6 +13,7 @@ import (
 	"github.com/aurimasniekis/go-x/health"
 	"github.com/aurimasniekis/go-x/sqlitedb"
 
+	"github.com/aurimasniekis/go-wisp/internal/appfiles"
 	"github.com/aurimasniekis/go-wisp/internal/applog"
 )
 
@@ -38,6 +39,21 @@ func keepAppLog(ctx context.Context, l *applog.Log, log *slog.Logger) (stop func
 		}
 	}()
 	return func() { cancel(); <-done }
+}
+
+// appFilesCheck says when the store of the app's files is missing, and names
+// the file that would say it is there (docs/deployment.md, "Backup").
+func appFilesCheck(files *appfiles.Files) health.Check {
+	return health.Check{Name: "app_log.files", Func: func(ctx context.Context) error {
+		err := files.Present(ctx)
+		switch {
+		case errors.Is(err, appfiles.ErrMissing):
+			return health.Degrade("files_missing", fmt.Errorf("the file store is missing: %s is not there", files.Marker()))
+		case err != nil:
+			return health.Degrade("unknown", err)
+		}
+		return nil
+	}}
 }
 
 // appLogChecks are the health checks of the iOS app's log: its own handle on
