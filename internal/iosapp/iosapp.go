@@ -8,7 +8,6 @@ package iosapp
 import (
 	"context"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
@@ -153,7 +152,10 @@ func (g *Gateway) KeepsInbox() {}
 
 // Deliver stores a delivery in the operator's log. It never fails: one that
 // can't be stored now is tried again until it can, or until a stop, after
-// which the next start finds it in the items.
+// which the next start finds it in the items if it answers a message of the
+// app. It may run in the assistant's own loop that tells the brain's news, which
+// a setup change waits for: nothing on its way asks the live assistants
+// anything, and it waits no longer than front.StoreWait.
 func (g *Gateway) Deliver(ctx context.Context, op persona.Operator, d front.Delivery, turn string) error {
 	g.dispatcher(op.ID).deliver(ctx, delivery{d, turn})
 	return nil
@@ -211,14 +213,4 @@ func (o *dispatcher) saw(it trace.Item) {
 		default:
 		}
 	}
-}
-
-// spoken says whether a source's words are for the ear, audio tags and all.
-func (g *Gateway) spoken(a Assistants, operator, source string) bool {
-	if a != nil && a.Has(operator) {
-		if s, ok := a.Source(operator, source); ok {
-			return s.Spoken()
-		}
-	}
-	return strings.HasSuffix(source, "_voice")
 }

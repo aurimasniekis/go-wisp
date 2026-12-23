@@ -272,16 +272,26 @@ func (o *dispatcher) change(ctx context.Context, id int64, fn func(*applog.Row))
 	return o.g.cfg.App.Write(ctx, o.operator, func(tx *applog.Tx) error { return tx.Change(id, fn) })
 }
 
-// expire ends a row that is too old to be given.
+// expire ends a row that is too old to be given. One that had its turn has not
+// failed, however long ago that was and also when it said nothing: what is
+// missing of the answer is stored. Its tasks are given only as far back as a
+// start looks (closeTasks).
 func (o *dispatcher) expire(ctx context.Context, row applog.Row) error {
 	answered, err := o.g.cfg.App.Answered(ctx, o.operator, row.Ref)
 	if err != nil {
 		return err
 	}
-	if answered {
-		return o.state(ctx, row.ID, applog.StateDone)
+	as, err := o.answersFrom(ctx, row.Ref, "")
+	if err != nil {
+		return err
 	}
-	return o.fail(ctx, row)
+	if !answered && len(as) == 0 {
+		return o.fail(ctx, row)
+	}
+	if err := o.storeAll(ctx, as); err != nil {
+		return err
+	}
+	return o.state(ctx, row.ID, applog.StateDone)
 }
 
 // fail ends a row no turn will answer, and says so in the chat.

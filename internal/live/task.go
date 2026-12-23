@@ -8,14 +8,15 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/front"
 )
 
-// taskQuery finds a task the brain was given: a turn began for its wake, or it
+// taskQuery finds a task the brain was given: a turn began for its wake, the
+// wake was dropped (the operator was told that it wasn't done, say), or it
 // refused it. A new task is known by its job and message, another one by its
 // words too: a turn can hand over several for one job.
 const taskQuery = `SELECT EXISTS (SELECT 1 FROM items w
 		WHERE w.type = 'brain.wake' AND w.thread = ?1 AND w.thread <> '' AND +w.trace = ?2
 		AND json_extract(w.data, '$.data.re') = ?3 AND (?4 OR json_extract(w.data, '$.text') = ?5)
 		AND EXISTS (SELECT 1 FROM items t, json_each(t.data, '$.wakes') j
-			WHERE t.type = 'brain.turn' AND t.thread = w.thread AND t.thread <> '' AND j.value = json_extract(w.data, '$.id')))
+			WHERE t.type IN ('brain.turn', 'brain.dropped') AND t.thread = w.thread AND t.thread <> '' AND j.value = json_extract(w.data, '$.id')))
 	OR EXISTS (SELECT 1 FROM items u WHERE u.type = 'brain.unrouted' AND +u.trace = ?2
 		AND json_extract(u.data, '$.wake.thread') = ?1 AND json_extract(u.data, '$.wake.data.re') = ?3
 		AND json_extract(u.data, '$.wake.text') = ?5)`
@@ -23,7 +24,8 @@ const taskQuery = `SELECT EXISTS (SELECT 1 FROM items w
 // GiveTask gives the operator's brain a task of an earlier turn, which a
 // restart may have kept from it; it does nothing when the brain has it. A task
 // the brain refuses is lost, as it is in the turn itself. The error is Cut when
-// there is no assistant to take it.
+// there is no assistant to take it. The operator's turns wait for it, so it
+// waits no longer than front.StoreWait for the database.
 func (m *Manager) GiveTask(ctx context.Context, operator string, t front.Task) error {
 	done := m.beginTurn()
 	defer done()
@@ -32,6 +34,8 @@ func (m *Manager) GiveTask(ctx context.Context, operator string, t front.Task) e
 		return &cutError{err}
 	}
 	defer r.turn.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, front.StoreWait)
+	defer cancel()
 	b := r.a.Brain()
 	if b == nil {
 		return nil
@@ -45,8 +49,8 @@ func (m *Manager) GiveTask(ctx context.Context, operator string, t front.Task) e
 			return nil
 		}
 	}
-	if m.cfg.Flush != nil {
-		m.cfg.Flush()
+	if err := m.flush(ctx); err != nil {
+		return err
 	}
 	var has bool
 	if err := m.cfg.DB.Read().QueryRowContext(ctx, taskQuery, t.Thread, operator, t.Re, t.New, t.Text).Scan(&has); err != nil || has {

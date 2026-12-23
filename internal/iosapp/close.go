@@ -23,6 +23,7 @@ type answer struct {
 	Re           string `json:"re"`
 	Text         string `json:"text"`
 	N            int    `json:"n"`
+	Spoken       bool   `json:"spoken"`
 	New          bool   `json:"new"`
 }
 
@@ -39,7 +40,7 @@ func (o *dispatcher) toApp(ctx context.Context, a answer) (bool, error) {
 }
 
 func (a answer) delivery() delivery {
-	return delivery{front.Delivery{Kind: a.Kind, Target: a.Target, Re: a.Re, Text: a.Text, N: a.N}, a.turn}
+	return delivery{front.Delivery{Kind: a.Kind, Target: a.Target, Re: a.Re, Text: a.Text, N: a.N, Spoken: a.Spoken}, a.turn}
 }
 
 // answersQuery takes the items first, which the id bounds. The playground's
@@ -53,7 +54,6 @@ const answersQuery = `SELECT i.span, i.thread, i.data FROM items i
 // answers are the blocks that answer the message ref, or every message of the
 // app, as far back as a start looks.
 func (o *dispatcher) answers(ctx context.Context, ref string) ([]answer, error) {
-	o.g.cfg.Flush()
 	window := giveUpAfter
 	d, err := setup.FromResources(ctx, o.g.cfg.DB.Read())
 	if err != nil {
@@ -63,7 +63,13 @@ func (o *dispatcher) answers(ctx context.Context, ref string) ([]answer, error) 
 	if keep := d.Conversations.Keep; keep > 0 {
 		window = min(window, keep)
 	}
-	rows, err := o.g.cfg.DB.Read().QueryContext(ctx, answersQuery, trace.NewID(time.Now().Add(-window)), o.operator, ref)
+	return o.answersFrom(ctx, ref, trace.NewID(time.Now().Add(-window)))
+}
+
+// answersFrom is answers from the item id from on; "" is all there are.
+func (o *dispatcher) answersFrom(ctx context.Context, ref, from string) ([]answer, error) {
+	o.g.cfg.Flush()
+	rows, err := o.g.cfg.DB.Read().QueryContext(ctx, answersQuery, from, o.operator, ref)
 	if err != nil {
 		return nil, fmt.Errorf("iosapp: %w", err)
 	}

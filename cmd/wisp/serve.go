@@ -144,13 +144,8 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	stores := setup.Stores{DB: conn, Config: d.Config, Prompts: d.Prompts}
-	if err := setup.FillSettings(ctx, stores); err != nil {
+	if err := completeSetup(ctx, stores, log); err != nil {
 		return err
-	}
-	if added, err := setup.AddAppSources(ctx, stores); err != nil {
-		log.Warn("setup: the iOS app can't send yet; the next start tries again", "err", err)
-	} else if added {
-		log.Info("setup: the iOS app's sources were added")
 	}
 	dataDir := filepath.Dir(*dbPath)
 	if abs, err := filepath.Abs(*dbPath); err == nil {

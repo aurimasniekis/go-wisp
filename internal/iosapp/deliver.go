@@ -30,7 +30,9 @@ func (o *dispatcher) deliver(ctx context.Context, d delivery) {
 	behind := len(o.waiting) > 0
 	o.mu.Unlock()
 	if !behind {
-		err := o.store(ctx, d)
+		sctx, cancel := context.WithTimeout(ctx, front.StoreWait)
+		err := o.store(sctx, d)
+		cancel()
 		if err == nil {
 			return
 		}
@@ -106,7 +108,7 @@ func (o *dispatcher) store(ctx context.Context, d delivery) error {
 // is a text, as the app can't play it yet, and a file is a line that names it.
 func (o *dispatcher) rows(d delivery) []applog.Row {
 	text, format := d.Text, "markdown"
-	if o.g.spoken(o.a, o.operator, d.Target) {
+	if d.Spoken {
 		text, format = speech.StripTags(text), "plain"
 	}
 	for _, f := range d.Files {

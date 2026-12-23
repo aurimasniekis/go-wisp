@@ -736,13 +736,14 @@ func (m *Manager) send(ctx context.Context, r *run, out front.Output) {
 		m.problem(r, out.Turn, d, err)
 		alt := d
 		if d.Home != "" { // a call that can't be made
-			alt.Kind, alt.Target = front.KindSend, d.Home
+			alt.Kind = front.KindSend
+			alt = r.to(alt, d.Home)
 		} else {
 			src, ok := r.a.Catalog.Source(d.Target)
 			if !ok || src.Companion == "" || src.Companion == d.Target {
 				continue
 			}
-			alt.Target = src.Companion
+			alt = r.to(alt, src.Companion)
 		}
 		if err := m.deliver(ctx, r, alt, out.Turn); err != nil {
 			m.problem(r, out.Turn, alt, err)
@@ -775,8 +776,15 @@ func (m *Manager) CallHome(ctx context.Context, operator string, d front.Deliver
 	if err != nil {
 		return err
 	}
-	d.Kind, d.Target = front.KindSend, d.Home
-	return m.deliver(ctx, r, d, turn)
+	d.Kind = front.KindSend
+	return m.deliver(ctx, r, r.to(d, d.Home), turn)
+}
+
+// to is d for another target.
+func (r *run) to(d front.Delivery, target string) front.Delivery {
+	src, _ := r.a.Catalog.Source(target)
+	d.Target, d.Spoken = target, src.Spoken()
+	return d
 }
 
 // HangingUp is a gateway that can end a live source (a call) itself.

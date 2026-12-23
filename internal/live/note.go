@@ -61,15 +61,8 @@ func (m *Manager) storedValue(ctx context.Context, query, operator, id string) (
 	read := func() error { return m.cfg.DB.Read().QueryRowContext(ctx, query, operator, id).Scan(&v) }
 	err := read()
 	if errors.Is(err, sql.ErrNoRows) && m.cfg.Flush != nil {
-		written := make(chan struct{})
-		go func() {
-			m.cfg.Flush()
-			close(written)
-		}()
-		select {
-		case <-written:
-		case <-ctx.Done():
-			return "", ctx.Err()
+		if err := m.flush(ctx); err != nil {
+			return "", err
 		}
 		err = read()
 	}
@@ -77,6 +70,24 @@ func (m *Manager) storedValue(ctx context.Context, query, operator, id string) (
 		return "", nil
 	}
 	return v, err
+}
+
+// flush waits until the items emitted so far are written, or ctx ends.
+func (m *Manager) flush(ctx context.Context) error {
+	if m.cfg.Flush == nil {
+		return nil
+	}
+	written := make(chan struct{})
+	go func() {
+		m.cfg.Flush()
+		close(written)
+	}()
+	select {
+	case <-written:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // replyNote is FindNote for the Front of an assistant with the brain b. A job

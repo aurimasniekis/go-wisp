@@ -59,7 +59,8 @@ func (f *Front) fileLeftovers(t *turn, blocks []Block, out *Output) {
 		if src, ok := c.Source(target); ok && (src.Spoken() || src.Live) && src.Companion != "" {
 			target = src.Companion
 		}
-		d := Delivery{Kind: KindSend, Target: target, Re: n.ID, Note: true, Files: n.Files, N: len(out.Deliveries) + 1}
+		src, _ := c.Source(target)
+		d := Delivery{Kind: KindSend, Target: target, Re: n.ID, Note: true, Files: n.Files, N: len(out.Deliveries) + 1, Spoken: src.Spoken()}
 		f.hold(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "runtime.guard", Source: target, CausedBy: []string{t.cause[id]},
 			Data: map[string]any{"rule": "files go in writing", "re": n.ID, "after": map[string]string{"kind": d.Kind, "target": target}, "files": fileRefs(n.Files), "n": d.N}})
 		out.Deliveries = append(out.Deliveries, d)

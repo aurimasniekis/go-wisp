@@ -87,6 +87,11 @@ type Msg struct {
 	Kept bool
 }
 
+// StoreWait is how long a write may hold up what the operator's other channels
+// wait for too, their turn or the telling of news. What isn't stored by then is
+// tried again beside them.
+const StoreWait = 5 * time.Second
+
 // ErrNotStored says that a turn answered, but its items could not be written:
 // its tasks and deliveries wait for Output.Stored.
 var ErrNotStored = errors.New("front: the answer's items could not be written")
@@ -145,6 +150,10 @@ type Delivery struct {
 	Files []attachment.Attachment
 	// N is its number in the turn, from 1; its item carries it as n.
 	N int
+	// Spoken says that Target's output is heard, so Text can have audio tags.
+	// A gateway goes by it: it must not ask the live assistants for the source
+	// while it delivers, since a setup change they wait for waits for it.
+	Spoken bool
 	// Home is the app's source that gets the text when a call can't be made;
 	// empty: the call's companion does.
 	Home string
@@ -382,13 +391,16 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 }
 
 // kept makes sure that the answer to a message its gateway keeps is written
-// before anything comes of it. A stop doesn't end that.
+// before anything comes of it. A stop doesn't end that; StoreWait does, as the
+// operator's next turn waits for this one, whichever channel it is from.
 func kept(ctx context.Context, in Input) func(Output, error) (Output, error) {
 	return func(out Output, err error) (Output, error) {
 		if out.Stored == nil || !slices.ContainsFunc(in.Msgs, func(m Msg) bool { return m.Kept }) {
 			return out, err
 		}
-		if serr := out.Stored(context.WithoutCancel(ctx)); serr != nil {
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), StoreWait)
+		defer cancel()
+		if serr := out.Stored(sctx); serr != nil {
 			return out, errors.Join(fmt.Errorf("%w: %w", ErrNotStored, serr), err)
 		}
 		return out, err
@@ -1132,6 +1144,9 @@ func (f *Front) apply(t *turn, blocks []Block, b Block, out *Output) {
 			d.Files = note.Files
 			data["files"] = fileRefs(note.Files)
 			t.filed[b.Re] = true
+		}
+		if src, _ := c.Source(d.Target); src.Spoken() {
+			d.Spoken, data["spoken"] = true, true
 		}
 		data["kind"], data["target"], data["n"] = d.Kind, d.Target, d.N
 		item.Source = d.Target
