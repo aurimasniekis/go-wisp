@@ -356,8 +356,8 @@ func isTimeout(err error) bool {
 	return errors.As(err, &t) && t.Timeout()
 }
 
-// Open returns a file and its bytes: ErrUnknown, ErrGone or ErrMissing when it
-// can't. A file that turns out to be missing is marked gone, and every row that
+// Open returns a file and its bytes: ErrUnknown, ErrGone, ErrDamaged or
+// ErrMissing when it can't, and another error when it can't just now. A file that turns out to be missing is marked gone, and every row that
 // shows it is told of.
 func (f *Files) Open(ctx context.Context, operator, id string) (applog.File, *os.File, error) {
 	if !ValidID(id) {
@@ -388,16 +388,20 @@ func (f *Files) Open(ctx context.Context, operator, id string) (applog.File, *os
 		f.remove(operator, thumbs)
 		return rec, nil, ErrGone
 	}
+	if errors.Is(err, attachment.ErrDamaged) {
+		return rec, nil, fmt.Errorf("%w: %w", ErrDamaged, err)
+	}
 	if err != nil {
 		return rec, nil, fmt.Errorf("appfiles: %w", err)
 	}
 	st, err := file.Stat()
-	if err == nil && st.Size() != rec.Size {
-		err = errSize
-	}
 	if err != nil {
 		_ = file.Close()
-		return rec, nil, fmt.Errorf("appfiles: %s is damaged: %w", id, err)
+		return rec, nil, fmt.Errorf("appfiles: %w", err)
+	}
+	if st.Size() != rec.Size {
+		_ = file.Close()
+		return rec, nil, fmt.Errorf("%w: %s: %w", ErrDamaged, id, errSize)
 	}
 	return rec, file, nil
 }

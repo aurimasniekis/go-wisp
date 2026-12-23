@@ -318,35 +318,36 @@ func queryIDs(ctx context.Context, tx *store.Tx, query string, args ...any) ([]i
 
 // sendable checks the file of a send in the transaction that stores it, so
 // that neither another send, a clean-up nor an expiry comes in between, and
-// returns what the answer keeps of it.
-func (t *Tx) sendable(s Send) (string, error) {
+// returns what the answer keeps of it and whether it is a voice message.
+func (t *Tx) sendable(s Send) (answer string, voice bool, err error) {
 	f, err := loadFile(t.ctx, t.tx, t.operator, s.File)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if f.Gone() {
-		return "", ErrFileGone
+		return "", false, ErrFileGone
 	}
 	var sent bool
 	if err := t.tx.QueryRowContext(t.ctx, `SELECT sent_at IS NOT NULL FROM app_files WHERE operator = ? AND file = ?`,
 		t.operator, s.File).Scan(&sent); err != nil {
-		return "", err
+		return "", false, err
 	}
+	voice = f.Kind == "voice"
 	switch {
 	case sent || f.Picture != "":
-		return "", ErrFileTaken
-	case f.Kind == "voice":
-		return "", ErrFileVoice
+		return "", false, ErrFileTaken
+	case voice && (s.Text != "" || s.Group.Key != ""):
+		return "", false, ErrFileVoice
 	}
 	if s.Intact != nil {
 		if err := s.Intact(f); err != nil {
-			return "", err
+			return "", false, err
 		}
 	}
-	if s.Answer == nil {
-		return "", nil
+	if s.Answer != nil {
+		answer, err = s.Answer(f)
 	}
-	return s.Answer(f)
+	return answer, voice, err
 }
 
 // ShowFile stores the record of a file the assistant sends, in the

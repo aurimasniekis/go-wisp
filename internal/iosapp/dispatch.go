@@ -25,6 +25,7 @@ type dispatcher struct {
 	operator string
 	a        Assistants
 	kick     chan struct{} // a delivery waits to be stored
+	writing  chan struct{} // held by who stores what waits
 
 	// The goroutine's own.
 	deliveriesClosed bool // the gaps the last stop left, see close.go
@@ -68,7 +69,6 @@ func (o *dispatcher) run() {
 		select {
 		case <-o.g.ctx.Done():
 		case <-changed:
-		case <-o.kick:
 		case <-timer:
 		}
 	}
@@ -81,7 +81,10 @@ func (o *dispatcher) step() (time.Duration, error) {
 	ctx := context.Background()
 	// The gaps of the last run first, before the app gets anything new.
 	if !o.deliveriesClosed {
-		if err := o.closeDeliveries(ctx); err != nil {
+		o.writing <- struct{}{} // a spoken answer isn't made twice at once
+		err := o.closeDeliveries(ctx)
+		<-o.writing
+		if err != nil {
 			return 0, err
 		}
 		o.deliveriesClosed = true
@@ -115,7 +118,16 @@ func (o *dispatcher) step() (time.Duration, error) {
 			return 0, err
 		}
 	}
+	// A voice message without words has had its turn here: it gets a line.
+	if open && rows[0].Transcript == applog.TranscriptFailed {
+		return now, o.unheard(ctx, rows[0])
+	}
 	if open && age > giveUpAfter {
+		if rows[0].Transcript == applog.TranscriptPending {
+			return now, o.change(ctx, rows, func(r *applog.Row) {
+				r.Transcript, r.TranscriptReason = applog.TranscriptFailed, applog.ReasonUnavailable
+			})
+		}
 		return now, o.expire(ctx, rows)
 	}
 	there, err := o.assistant(ctx)
@@ -137,6 +149,11 @@ func (o *dispatcher) step() (time.Duration, error) {
 	}
 	if more > 0 {
 		return more, nil // a new row ends the wait too
+	}
+	// It keeps its place: what was sent after it waits. Its transcript ends
+	// the wait, or giveUpAfter does.
+	if rows[0].Transcript == applog.TranscriptPending {
+		return giveUpAfter - age + time.Millisecond, nil
 	}
 	return o.finish(ctx, rows)
 }

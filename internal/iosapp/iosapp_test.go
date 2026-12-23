@@ -25,6 +25,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
+	"github.com/aurimasniekis/go-wisp/internal/voice"
 	"github.com/aurimasniekis/go-wisp/migrations"
 )
 
@@ -207,6 +208,11 @@ type options struct {
 	brain brain.Engine
 	// idle and most are how long a group waits for its rows.
 	idle, most time.Duration
+	// speech is the voice service; hear and speak are its limits.
+	speech      *voice.Holder
+	hear, speak time.Duration
+	// later is how long an unreadable voice message is tried again.
+	later time.Duration
 }
 
 func run(t *testing.T, db *store.DB, m *model, o options) *wisp {
@@ -226,7 +232,9 @@ func run(t *testing.T, db *store.DB, m *model, o options) *wisp {
 	w.store = attachment.New(filepath.Join(filepath.Dir(db.Path()), "attachments"))
 	w.files = appfiles.New(app, w.store, appfiles.Options{})
 	w.gw = iosapp.New(iosapp.Config{DB: db, App: app, Files: w.files, Flush: w.items.Flush, Retry: 20 * time.Millisecond,
-		Poll: 10 * time.Millisecond, GroupIdle: o.idle, GroupMax: o.most})
+		Poll: 10 * time.Millisecond, GroupIdle: o.idle, GroupMax: o.most,
+		Voice: o.speech, HearLimit: o.hear, SpeakLimit: o.speak,
+		LaterLimit: o.later})
 	w.lm = live.New(live.Config{DB: db, Items: w.gw.Items(writes{w.items, o.at, &w.refuse}), Flush: w.items.Flush, Unwritten: w.items.Unwritten,
 		Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {
 			o.FrontStart = func(ctx context.Context, _, _ string) (front.Session, error) { return m, ctx.Err() }
