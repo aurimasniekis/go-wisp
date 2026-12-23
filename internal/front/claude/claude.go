@@ -7,6 +7,7 @@ package claude
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -116,11 +117,16 @@ func (s *Session) Turn(ctx context.Context, text string) (front.Answer, error) {
 		return front.Answer{}, fmt.Errorf("claude: send: %w", err)
 	}
 	s.watch.Begin()
-	a, cum, err := read(s.s.Turn(ctx), &s.watch, t0, s.now, s.lastCost)
+	l := &life{ctx: ctx}
+	a, cum, err := read(s.s.Turn(ctx), &s.watch, l, t0, s.now, s.lastCost)
 	if cum > 0 {
 		s.lastCost = cum
 	}
 	if err != nil {
+		// A turn cut while claude retried has its cause all the same.
+		if cause, _ := claudefail.Of(err); l.retrying && ctx.Err() != nil && cause == claudefail.Other {
+			err = &claudefail.Error{Cause: claudefail.Service, Err: err}
+		}
 		return a, err
 	}
 	a.SessionID = s.s.SessionID()
@@ -137,6 +143,58 @@ func (s *Session) Close() error {
 	return errors.Join(s.s.Close(), os.RemoveAll(s.dir))
 }
 
+// life follows what claude is doing in one turn, to tell the Front how long
+// a silence to expect (front.Alive).
+type life struct {
+	ctx context.Context // the turn's
+	// retrying: the last request failed and no answer has come since.
+	retrying bool
+	// thinking: a thinking block is open.
+	thinking bool
+}
+
+// thinkingExtra is how much longer claude may be silent while the model
+// thinks: the API may leave the text of the thinking out, and promises no
+// interval for its pings. A compaction needs none: claude repeats its status
+// every 30 s while it compacts (claude 2.1.317).
+const thinkingExtra = 90 * time.Second
+
+// see reports one of claude's messages.
+func (l *life) see(m headless.Message) {
+	var wait time.Duration
+	switch m := m.(type) {
+	case *headless.APIRetry:
+		l.retrying = true
+		wait = time.Duration(m.RetryDelayMS) * time.Millisecond
+	case *headless.StreamEvent:
+		l.retrying = false
+		var e struct {
+			Type  string `json:"type"`
+			Block struct {
+				Type string `json:"type"`
+			} `json:"content_block"`
+		}
+		if json.Unmarshal(m.Event, &e) != nil {
+			break
+		}
+		switch e.Type {
+		case "content_block_start":
+			l.thinking = e.Block.Type == "thinking" || e.Block.Type == "redacted_thinking"
+		case "content_block_stop":
+			l.thinking = false
+		}
+	case *headless.AssistantMessage:
+		// One with an error is claude's own report of a failed request.
+		if m.Error == "" {
+			l.retrying = false
+		}
+	}
+	if l.thinking {
+		wait += thinkingExtra
+	}
+	front.Alive(l.ctx, wait)
+}
+
 // firstWords matches output whose first block has started its body, or a
 // self-closing none, which says nothing.
 var firstWords = regexp.MustCompile(`^\s*<[a-z]+[^>]*[^/]>\s*\S|^\s*<[a-z]+[^>]*/>`)
@@ -144,7 +202,7 @@ var firstWords = regexp.MustCompile(`^\s*<[a-z]+[^>]*[^/]>\s*\S|^\s*<[a-z]+[^>]*
 // read reads one turn's messages up to the result. It returns the
 // session's cumulative cost too: total_cost_usd counts the whole session,
 // so a turn's cost is the difference.
-func read(msgs func(func(headless.Message, error) bool), watch *claudefail.Watch, t0 time.Time, now func() time.Time, lastCost float64) (front.Answer, float64, error) {
+func read(msgs func(func(headless.Message, error) bool), watch *claudefail.Watch, l *life, t0 time.Time, now func() time.Time, lastCost float64) (front.Answer, float64, error) {
 	var a front.Answer
 	var cum float64
 	var texts []string
@@ -155,6 +213,7 @@ func read(msgs func(func(headless.Message, error) bool), watch *claudefail.Watch
 			return a, cum, watch.Fail(fmt.Errorf("claude: turn: %w", err))
 		}
 		watch.See(m)
+		l.see(m)
 		switch m := m.(type) {
 		case *headless.SystemInit:
 			a.Model = m.Model

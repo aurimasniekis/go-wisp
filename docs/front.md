@@ -68,10 +68,22 @@ into the next one. Each turn runs these steps:
      live sources again, and gets a `<recap>` before its first envelope: the last 12 lines of the conversation
      (the operator's messages, brain notes with their threads, and what was delivered), marked as answered.
      The `front.restart` item records why.
-   - **Limits.** A turn that has no answer after 4 minutes, and a start that takes more than 2, is cut and the
-     process ended, so a hanging one doesn't keep every later message waiting. A cut turn counts as a failed
-     session: it is sent once more to a fresh one, and then the operator hears that Claude's service can't be
-     reached. claude's own retries of an overloaded or unreachable service take about 3 minutes and fit.
+   - **Limits.** A hanging process is cut and ended, so it doesn't keep every later message waiting: a turn
+     in which claude writes nothing for 90 seconds, a turn that is not done after 6 minutes, and a start that takes
+     more than 2 minutes.
+     - A wait before a retry that claude announced is added to the 90 seconds. While a thinking block is open,
+       claude may be silent for 3 minutes; anything it writes, a ping of the service too, starts them again. A
+       compaction of the context needs no more time: claude repeats its status every 30 seconds. The 6 minutes
+       always hold.
+     - A first turn that is cut counts as a failed session and is sent once more to a fresh one. A start, a format
+       retry or an advised retry that is cut is not sent again: the messages get their line at once.
+     - So a process that hangs without a word gives the line after about 3 minutes (two turns of 90 seconds; about
+       6 minutes if it hangs while the model thinks), for the messages of that turn; the ones that waited behind it
+       take as long again if the next process hangs too.
+     - claude retries an overloaded or unreachable service before it reports it: about 3 minutes when the service
+       fails at once, over 5 when it is slow to fail or names a wait. The 6 minutes leave room for that. The turn is
+       then sent once more, so the line can take twice as long.
+     - The line says that Claude didn't answer in time, unless claude said why, such as a retry it was on.
 3. **Parse.** The answer must be blocks and nothing else:
 
    ```text
@@ -117,6 +129,7 @@ into the next one. Each turn runs these steps:
    | `usage_limit` | A rejected rate limit that names the limit or when it resets. | "I didn't do that: Claude's usage limit is reached and resets at 14:30. Please ask me again after that." Without a reset time: "… is reached. Please ask me again later." |
    | `sign_in` | The credential can't be read, or Claude has none or refuses it. | "I didn't do that: the Claude sign-in is missing or has expired. It has to be set up again before I can help." |
    | `service` | Claude's service is overloaded, fails, turns requests away for a moment or can't be reached. | "I didn't do that: Claude's service is overloaded or can't be reached. Please ask me again in a few minutes." |
+   | `no_answer` | A turn or start was cut (see Limits) and claude had not said why. | "I didn't do that: Claude didn't answer in time. Please ask me again in a few minutes." |
    | `not_installed` | Claude Code is not there, or can't run. | "I didn't do that: Claude Code is not installed or can't run on the server. It has to be set up before I can help." |
    | `other` | Anything else. | "I didn't do that: something went wrong. Please ask me again." |
 

@@ -35,7 +35,7 @@ func (f *Front) failureReply(err error) string {
 		return line + "Please ask me again later."
 	case cause == claudefail.SignIn:
 		return line + "It has to be set up again before I can help."
-	case cause == claudefail.Service:
+	case cause == claudefail.Service, cause == claudefail.NoAnswer:
 		return line + "Please ask me again in a few minutes."
 	case cause == claudefail.NotInstalled:
 		return line + "It has to be set up before I can help."
