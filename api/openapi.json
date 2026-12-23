@@ -3275,6 +3275,33 @@
         ],
         "type": "object"
       },
+      "ListString": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/ListString.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "next_before": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "ListThread": {
         "additionalProperties": false,
         "properties": {
@@ -7940,6 +7967,47 @@
           }
         },
         "summary": "Check an MCP server now: connect with its secrets and list its tools (a stdio server's command runs on this host)",
+        "tags": [
+          "Configuration"
+        ]
+      }
+    },
+    "/config/operator/{id}/old-data": {
+      "get": {
+        "operationId": "operator-old-data",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListString"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "What is already kept under an id that no operator has: an operator added under it gets all of it back",
         "tags": [
           "Configuration"
         ]

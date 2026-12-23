@@ -171,6 +171,7 @@ func Describe(version string) huma.API {
 func register(a huma.API, d *Deps) {
 	registerSystem(a, d)
 	registerConfig(a, d)
+	registerOldData(a, d)
 	registerPrompts(a, d)
 	registerSecrets(a, d)
 	registerConversations(a, d)

@@ -1,7 +1,7 @@
 import { Alert, Button, Group, SegmentedControl, Stack, Text, TextInput } from '@mantine/core'
 import { IconDeviceFloppy, IconRefresh, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { api, check, ifMatch, unwrap, type Resource } from '@/api/client'
 import { keys } from '@/api/keys'
 import { type FormField } from '@/lib/forms'
@@ -19,7 +19,7 @@ import { SaveLock } from './SaveLock'
  * else saved meanwhile is a conflict to reload, never overwritten; `latest` (the live list) tells it early. Without
  * `base` it creates a resource: the id is typed and `template` fills the document until it is edited.
  */
-export function DocEditor({ kind, base, latest, template, noun, onSaved, onDeleted, allowDelete = false, form }: {
+export function DocEditor({ kind, base, latest, template, noun, onSaved, onDeleted, allowDelete = false, form, idNote }: {
   kind: string
   /** The kind's form (lib/forms.ts); without one the document is edited as JSON only. */
   form?: FormField
@@ -30,6 +30,8 @@ export function DocEditor({ kind, base, latest, template, noun, onSaved, onDelet
   onSaved?: (r: Resource) => void
   onDeleted?: () => void
   allowDelete?: boolean
+  /** Shown under a new resource's id. */
+  idNote?: (id: string) => ReactNode
 }) {
   const qc = useQueryClient()
   const [opened, setOpened] = useState(base)
@@ -94,6 +96,7 @@ export function DocEditor({ kind, base, latest, template, noun, onSaved, onDelet
               if (!touched && template) setText(pretty(template(v)))
             }} />
         )}
+        {isNew && !idError && idNote?.(id.trim())}
         {stale && (
           <Alert color="time" title="Changed since you opened it" icon={<IconRefresh size={16} />}>
             <Group justify="space-between" gap="xs">

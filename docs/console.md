@@ -165,6 +165,11 @@ What an operator account may not see reads as missing: lists leave other operato
 feedback comment, playground or worker of another operator is `404`, as if it didn't exist. The iOS app's routes refuse an operator the setup no longer has, even when the account is still linked to it. The console hides
 the pages the role can't use (configuration, secrets, accounts, SSO providers, voice, Telegram, health, audit).
 
+**Don't give an operator's id to another person.** Removing an operator from the setup removes nothing kept under
+its id: account links, conversations, brain sessions, memory, the iOS app's history and attachments stay. An operator
+added under the id again gets all of it back, and the accounts linked before see the operator at once. The console
+says so when such an id is typed for a new operator (`GET /api/v1/config/operator/{id}/old-data`).
+
 Browser requests go through the session middleware (cookie, CSRF, same origin). A request with an
 `Authorization: Bearer` header goes through the token middleware instead, with no cookies and no CSRF; Terralink
 takes tokens only.
