@@ -15,11 +15,15 @@ import (
 	"github.com/aurimasniekis/go-wisp/migrations"
 )
 
-// somebody is an assistant that only says whether it is there.
+// somebody is an assistant that only says whether it is there, and what its
+// turn_timeout is.
 type somebody struct {
 	Assistants
-	gone bool
+	gone    bool
+	timeout time.Duration
 }
+
+func (s *somebody) TurnTimeout(string) time.Duration { return s.timeout }
 
 func (s *somebody) Has(string) bool { return !s.gone }
 
@@ -239,6 +243,103 @@ func TestJobProgressEnds(t *testing.T) {
 				t.Fatalf("the id is back: %+v", q)
 			}
 		})
+	}
+}
+
+// A job's answer that makes no row ends its progress too.
+func TestJobAnswerWithoutRow(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, target, text string
+		spoken             bool
+	}{
+		{"an empty answer", front.SourceApp, "", false},
+		{"a voice answer without words", front.SourceAppVoice, "[laughs]", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			k := track(t)
+			p := working(k)
+			k.emit(noteOf("t1", "n1"), turnEnd("t1", ""))
+			k.emit(block("n1", front.KindSend, tc.target))
+			k.open(ProgressNoteReceived)
+			if err := k.g.Deliver(t.Context(), operator(), front.Delivery{Kind: front.KindSend, Target: tc.target, Re: "n1",
+				Note: true, Job: "t1", N: 1, Text: tc.text, Spoken: tc.spoken}, "turn-1"); err != nil {
+				t.Fatal(err)
+			}
+			k.over(p.ID, OutcomeNoMessage)
+			rows, _, err := k.g.cfg.App.History(t.Context(), "me", applog.QuickChat, 0, 10)
+			if err != nil || len(rows) != 0 {
+				t.Fatalf("rows %+v, %v", rows, err)
+			}
+		})
+	}
+}
+
+// The reply of a commit was lost: the rows are there and the note still is on
+// its way. Delivering it again ends the progress.
+func TestJobAnswerAlreadyThere(t *testing.T) {
+	t.Parallel()
+	k := track(t)
+	p := working(k)
+	k.emit(noteOf("t1", "n1"), turnEnd("t1", ""))
+	k.open(ProgressNoteReceived)
+	if err := k.g.cfg.App.Write(t.Context(), "me", func(tx *applog.Tx) error {
+		_, err := tx.Insert(applog.Row{Chat: applog.QuickChat, From: applog.FromAssistant, Re: "n1", Turn: "turn-1", N: 1,
+			Part: 1, Text: "News.", Format: "markdown", Progress: p.ID})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	k.open(ProgressNoteReceived)
+	if err := k.g.Deliver(t.Context(), operator(), front.Delivery{Kind: front.KindSend, Target: front.SourceApp, Re: "n1",
+		Note: true, Job: "t1", N: 1, Text: "News."}, "turn-1"); err != nil {
+		t.Fatal(err)
+	}
+	k.over(p.ID, OutcomeNoMessage)
+}
+
+// A turn says nothing while a tool runs: with a long turn_timeout a job is
+// waited for longer.
+func TestJobLimitFollowsTurnTimeout(t *testing.T) {
+	t.Parallel()
+	k := track(t)
+	p := working(k)
+	k.g.cfg.JobLimit, k.a.timeout = time.Nanosecond, time.Hour
+	if q := k.open(ProgressWorking); q.ID != p.ID {
+		t.Fatalf("progress %+v", q)
+	}
+	k.a.timeout = 0
+	k.over(p.ID, OutcomeFailed)
+}
+
+// A lower row completes a group, and was given before the progress looked: it
+// is the same progress. Another send has its own.
+func TestGroupKeepsProgress(t *testing.T) {
+	t.Parallel()
+	k := track(t)
+	k.o.p.assistant(true)
+	set := func(id int64, ref, group string, tries int) Progress {
+		t.Helper()
+		k.o.p.mu.Lock()
+		defer k.o.p.mu.Unlock()
+		k.o.p.set(look{row: &applog.Row{ID: id, Chat: applog.QuickChat, Ref: ref, Tries: tries, Group: applog.Group{Key: group}}})
+		return k.o.p.open.Progress
+	}
+	first := set(11, "b", "g1", 0)
+	if p := set(10, "a", "g1", 1); p.ID != first.ID || p.Message != 10 {
+		t.Fatalf("progress %+v, was %+v", p, first)
+	}
+	if p := set(10, "a", "g1", 1); p.ID != first.ID {
+		t.Fatalf("progress %+v, was %+v", p, first)
+	}
+	second := set(12, "c", "g2", 1)
+	third := set(13, "d", "", 0)
+	if second.ID == first.ID || third.ID == second.ID {
+		t.Fatalf("two sends share a progress: %s, %s, %s", first.ID, second.ID, third.ID)
+	}
+	if back := set(10, "a", "g1", 1); back.ID == first.ID {
+		t.Fatal("an ended id is back")
 	}
 }
 

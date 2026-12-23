@@ -35,6 +35,8 @@ type Assistants interface {
 	Ensure() error
 	Has(operator string) bool
 	Source(operator, source string) (front.Source, bool)
+	// TurnTimeout is the longest a brain turn may take, 0 for the default.
+	TurnTimeout(operator string) time.Duration
 	Message(ctx context.Context, operator string, m front.Msg) (front.Output, error)
 	// Send sends what a turn said whose Message returned front.ErrNotStored.
 	Send(ctx context.Context, operator string, out front.Output) error
@@ -71,8 +73,8 @@ type Config struct {
 	GroupIdle, GroupMax time.Duration
 	// HoldLimit is how long one progress can hold the next message, NoteLimit
 	// how long a job's note can stay on its way, and JobLimit how long a job
-	// of which nothing is heard is shown; 5 minutes, 30 minutes and 2 hours
-	// when zero (tests set them).
+	// of which nothing is heard is shown (longer with a long turn_timeout); 5
+	// minutes, 30 minutes and 2 hours when zero (tests set them).
 	HoldLimit, NoteLimit, JobLimit time.Duration
 	// Flush waits until the items emitted so far are written to DB.
 	Flush func()

@@ -11,7 +11,9 @@ import (
 
 	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/brain"
+	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/iosapp"
+	"github.com/aurimasniekis/go-wisp/internal/setup"
 )
 
 // progress waits for an open progress in state.
@@ -258,7 +260,7 @@ func TestProgressOfAFailedJob(t *testing.T) {
 		for {
 			select {
 			case b.let <- struct{}{}:
-			case <-time.After(5 * time.Second):
+			case <-t.Context().Done():
 				return
 			}
 		}
@@ -270,5 +272,95 @@ func TestProgressOfAFailedJob(t *testing.T) {
 	rows := w.answersOf(t)
 	if len(rows) != 1 || rows[0].Progress != p.ID || !strings.Contains(rows[0].Text, "without a result") {
 		t.Errorf("rows %+v", rows)
+	}
+}
+
+// held is a job brain whose turns begin only once let; a cut ends one that
+// waits.
+type held struct {
+	*jobBrain
+	turning, let chan struct{}
+}
+
+func (h held) Start(ctx context.Context, spec brain.StartSpec) (brain.Conversation, error) {
+	c, err := h.jobBrain.Start(ctx, spec)
+	if err != nil || spec.Servers["brain"] == nil {
+		return c, err
+	}
+	return heldJob{c, h}, nil
+}
+
+type heldJob struct {
+	brain.Conversation
+	h held
+}
+
+func (j heldJob) Turn(ctx context.Context, env string) (brain.TurnResult, error) {
+	j.h.turning <- struct{}{}
+	select {
+	case <-j.h.let:
+		return j.Conversation.Turn(ctx, env)
+	case <-ctx.Done():
+		return brain.TurnResult{}, ctx.Err()
+	}
+}
+
+// A setup change cuts a job's running turn. With the app's source kept the job
+// keeps its progress; without it the progress fails, and the job has a new one
+// once the source is back.
+func TestProgressOverASetupChange(t *testing.T) {
+	t.Parallel()
+	for _, removed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("source removed %t", removed), func(t *testing.T) {
+			t.Parallel()
+			db := seeded(t)
+			with, err := setup.Load(t.Context(), db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			with.Operators[0].CallAs = "Sam"
+			with.Brain.TurnTimeout = time.Hour
+			without := with
+			without.Catalog.Sources = slices.DeleteFunc(slices.Clone(with.Catalog.Sources),
+				func(s front.Source) bool { return s.Channel == front.ChannelApp })
+			b := held{tells("News."), make(chan struct{}, 16), make(chan struct{})}
+			w := run(t, db, passing(), options{brain: b})
+			change := func(d setup.Data) {
+				t.Helper()
+				if err := setup.Save(t.Context(), setup.NewStores(db), d, "test"); err != nil {
+					t.Fatal(err)
+				}
+				w.lm.Changed(t.Context())
+			}
+			w.send(t, 1, "new job", 0)
+			<-b.turning
+			w.settled(t)
+			p := w.progress(t, iosapp.ProgressWorking)
+			if removed {
+				change(without)
+				if outcome := w.ended(t, p.ID); outcome != iosapp.OutcomeFailed {
+					t.Errorf("ended %q", outcome)
+				}
+				change(with)
+			} else {
+				change(with)
+			}
+			<-b.turning // the cut turn again
+			if got := w.lm.TurnTimeout("me"); got != time.Hour {
+				t.Errorf("turn_timeout %s", got)
+			}
+			q := w.progress(t, iosapp.ProgressWorking)
+			if (q.ID == p.ID) == removed {
+				t.Fatalf("progress %+v, was %+v", q, p)
+			}
+			close(b.let)
+			if outcome := w.ended(t, q.ID); outcome != "" {
+				t.Errorf("ended %q", outcome)
+			}
+			w.quiet(t)
+			if got := w.named(t); !slices.Equal(got, []string{q.ID}) {
+				t.Errorf("rows name %q, want %q", got, q.ID)
+			}
+		})
 	}
 }

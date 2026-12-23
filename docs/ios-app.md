@@ -498,7 +498,8 @@ It ends at the first of these:
 - an answer of the job is stored: that row names it. If the job works on, a new progress begins;
 - its brain turn ends and has nothing for the operator, also when the job then waits for a timer, a worker or an event:
   `no_message`;
-- the Front turn for its answer says nothing: `no_message`;
+- the Front turn for its answer says nothing, or nothing that makes a message (an empty answer, a spoken one that is
+  only audio tags): `no_message`;
 - its brain turn fails and isn't tried again at once: `failed`;
 - the operator sends a message in the app: `replaced`. It comes back with a new id when no message of the operator
   waits or is being answered, if the job still waits for a turn, runs, or has an answer on the way;
@@ -508,7 +509,8 @@ It ends at the first of these:
 - the operator moves the job to another channel: `replaced`;
 - the assistant or the app's source is removed: `failed`. A message's progress ends `delayed` then;
 - nothing ends it otherwise: `failed`, 30 minutes after an answer that no Front turn put into words, or after 2 hours
-  in which the server heard nothing of the job.
+  in which the server heard nothing of the job (twice the brain's `turn_timeout` when that is longer, as a turn can be
+  silent while a tool runs).
 
 With several jobs, the one that changed last is shown.
 
@@ -1691,7 +1693,7 @@ One pull request per line. Each keeps main working on its own.
 | 6a | Text, answers and restarts, with the sources, their gateway and the guard. **Built.** | 1, 2 | States only move forward; `taken` comes from `front.turn`; `live` must let a turn cut by a stop be told from a failed one; the whole answer in one transaction, whose write reports an error, with `n` on the deliveries of every channel; `Ensure` at the start, and what [gateways.md](gateways.md) says about it. Answers over 16,000 code points are cut into messages. Until 9 a spoken answer was stored as text |
 | 6b | Files and groups in sends and answers. **Built.** `files` and `groups` are in `features`. No thumbnails yet: go-x has none | 5, 6a | The bound of an assistant's `photo`. Late rows of a group. Until 9 a send with a `voice` file was a 422 `validation_failed` |
 | 7 | Homes of jobs. **Built.** Jobs from before it have no home: what they say goes where news goes, until the operator writes to them from the app | 6a | A new job inherits the home; the task gap; 24 hours for its notes. A start also stores the deliveries that answer **notes**, with or without a home. Every question (`ask`): none given again once expired or ended, two deliveries with an item and `n` each, the outside one marked `copy`. `front.Msg.ReplyTo` for every reply, with the note's id from the row's `re` |
-| 8 | Progress. **Built.** `progress` is in `features`, `transcribing` included | 4, 6b, 7 | One row of the app at a time, `holds` (`false` while `waiting`). Stored events first: `progress` is sent, like `ready`, only after a read that found nothing new. An ended id stays ended. The state `transcribing` comes only with 9 |
+| 8 | Progress. **Built.** `progress` is in `features`, `transcribing` included | 4, 6b, 7 | One row of the app at a time, `holds` (`false` while `waiting`). Stored events first: `progress` is sent, like `ready`, only after a read that found nothing new. An ended id stays ended |
 | 9 | Voice messages both ways, and the rule in [voice.md](voice.md). **Built.** `voice` is in `features`. `transcribing` progress came with 8 | 6b | At most two are decoded at a time |
 | 10 | The whole path as one test, and the walk-through run for real | 1 to 9 | The walk-through's web chat step needs 11 and is run with it |
 | 11 | `other_channels`: rows from Telegram and the web chat, and the rule in [voice.md](voice.md) for Telegram's voice notes | 4, 6b, 7, 9 | Nothing on the way of a Telegram or web chat message but saving a voice note. The fields `said` and `files` of `operator.message`, `attachment` and `n` of `telegram.message`, the three new items; `gateway.companion` carries `copy`, and a marked one is skipped. Late items, repeats after a restart, the playground. Its changelog entry repeats that a token for `app` now reads Telegram and the web chat. Nothing before it waits for it |

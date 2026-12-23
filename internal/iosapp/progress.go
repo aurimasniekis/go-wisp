@@ -40,7 +40,9 @@ const (
 	// holdLimit is how long one progress can say to hold the next message.
 	holdLimit = 5 * time.Minute
 	// noteLimit and jobLimit end what nothing else does: a note that no Front
-	// turn put into words, and a job of which nothing more is heard.
+	// turn put into words, and a job of which nothing more is heard. A brain
+	// turn says nothing while a tool runs, so jobLimit gives way to twice
+	// turn_timeout when that is longer.
 	noteLimit = 30 * time.Minute
 	jobLimit  = 2 * time.Hour
 	// endedKept is how many ended progresses a stream can still look up.
@@ -354,7 +356,8 @@ func (p *progress) claim(ref, note string) string {
 }
 
 // settle ends a claim: with stored the row is there, and names the progress id.
-// note is the note that now has its row, if the row answers one.
+// note is a note whose delivery is through, if stored: its rows are there, or
+// it gets none.
 func (p *progress) settle(id, note string, stored bool) {
 	p.mu.Lock()
 	p.gen++
@@ -416,6 +419,8 @@ type look struct {
 	row      *applog.Row // the oldest open message of the app
 	answered bool
 	jobs     bool // there is an assistant for the jobs' answers
+	// silent is how long a job of which nothing is heard is shown.
+	silent time.Duration
 }
 
 // follow keeps the progress up to date, until a stop.
@@ -483,6 +488,10 @@ func (p *progress) reconcile(ctx context.Context) (bool, error) {
 	p.mu.Lock()
 	some := len(p.jobs) > 0
 	p.mu.Unlock()
+	l.silent = o.g.cfg.JobLimit
+	if some {
+		l.silent = max(l.silent, 2*o.a.TurnTimeout(o.operator))
+	}
 	if l.row == nil && some && o.a.Has(o.operator) { // it may wait for a setup change
 		src, ok := o.a.Source(o.operator, front.SourceApp)
 		l.jobs = ok && src.Channel == front.ChannelApp
@@ -499,7 +508,7 @@ func (p *progress) reconcile(ctx context.Context) (bool, error) {
 			j.looked, j.home = true, home
 		}
 	}
-	p.expire()
+	p.expire(l.silent)
 	if p.open == nil || !p.open.claimed {
 		p.set(l)
 	}
@@ -512,8 +521,8 @@ func (p *progress) reconcile(ctx context.Context) (bool, error) {
 }
 
 // expire drops what nothing else ended. p.mu is held.
-func (p *progress) expire() {
-	noted, silent := p.o.g.cfg.NoteLimit, p.o.g.cfg.JobLimit
+func (p *progress) expire(silent time.Duration) {
+	noted := p.o.g.cfg.NoteLimit
 	for thread, j := range p.jobs {
 		for note, at := range j.notes {
 			if time.Since(at) >= noted {
@@ -563,12 +572,13 @@ func (p *progress) set(l look) {
 }
 
 // same says that two slots are one progress: of the same job, or of the same
-// message, also when a row of its group arrived that has a lower id.
+// message, also when a row of its group arrived that has a lower id. That row
+// may have been given already when it is first looked at.
 func (s *slot) same(o *slot) bool {
 	if s.thread != "" || o.thread != "" {
 		return s.thread == o.thread
 	}
-	return s.ref == o.ref || s.group != "" && s.group == o.group && s.untried && o.untried
+	return s.ref == o.ref || s.group != "" && s.group == o.group && s.untried
 }
 
 // message is the progress of the oldest open message, if it has one.
