@@ -5,6 +5,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -115,17 +116,25 @@ func stallFront(t *testing.T, s *stall) *front.Front {
 
 func advisedFront(t *testing.T, s *stall, advise advisor) *front.Front {
 	t.Helper()
+	f, _ := advisedFrontMem(t, s, advise)
+	return f
+}
+
+// advisedFrontMem is advisedFront, also returning the items it emits.
+func advisedFrontMem(t *testing.T, s *stall, advise advisor) (*front.Front, *trace.Mem) {
+	t.Helper()
 	d := setup.Default()
 	d.Operators = []persona.Operator{{ID: "me", Name: "Sam Rivera", CallAs: "Sam"}}
 	c, p, o, err := d.For("me")
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := front.New(front.Config{Catalog: c, Persona: p, Operator: o, Start: s.start, Sink: &trace.Mem{}, Advise: advise})
+	mem := &trace.Mem{}
+	f, err := front.New(front.Config{Catalog: c, Persona: p, Operator: o, Start: s.start, Sink: mem, Advise: advise})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return f
+	return f, mem
 }
 
 // cutLine is what a message gets when its turn was cut.
@@ -322,6 +331,46 @@ func TestMessageLimit(t *testing.T) {
 			})
 		})
 	}
+	// The line of a cut by the shared limit names it, once for the message.
+	t.Run("format retry says the shared limit ran out", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			st := &stall{plans: []plan{{answers: []reply{after(5*m, refused), hung}}}}
+			f, mem := advisedFrontMem(t, st, nil)
+			out, _ := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("a", "web_chat", "hi")}})
+			if !slices.Equal(texts(out), []string{cutLine}) {
+				t.Errorf("%q, want %q", texts(out), cutLine)
+			}
+			const ran = "the 10m0s for the message ran out"
+			var problems []string
+			for _, it := range mem.Items() {
+				if it.Type == "front.problem" {
+					data, _ := it.Data.(map[string]any)
+					p, _ := data["problem"].(string)
+					problems = append(problems, p)
+				}
+			}
+			if !slices.ContainsFunc(problems, func(p string) bool { return strings.Contains(p, ran) }) {
+				t.Errorf("problems %q, want one saying %q", problems, ran)
+			}
+		})
+	})
+	// The first message is answered with a task; the shared limit cuts the
+	// format retry for the second. The first keeps its task, the second
+	// gets its line once.
+	t.Run("a task kept when the shared limit cuts the next", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			taskAnswer := reply{raw: `<reply to="web_chat" re="m1">Sure.</reply><task re="m1">water the plants</task>`}
+			st := &stall{plans: []plan{{answers: []reply{after(5*m, taskAnswer), hung}}}}
+			f := advisedFront(t, st, nil)
+			began := time.Now()
+			out, _ := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("a", "web_chat", "water them"), msg("b", "web_chat", "and the cat")}})
+			if took := time.Since(began); !slices.Equal(texts(out), []string{"Sure.", cutLine}) || len(out.Tasks) != 1 || took != 10*m {
+				t.Errorf("%q with %d tasks after %s, want %q with 1 task after %s", texts(out), len(out.Tasks), took, []string{"Sure.", cutLine}, 10*m)
+			}
+		})
+	})
 }
 
 // TestWarmHangs: a warm-up that never returns is given up, so it doesn't keep
