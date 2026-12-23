@@ -206,5 +206,11 @@ func page(ctx context.Context, tx *store.Tx, operator string, chat, before int64
 		out = out[:n]
 	}
 	slices.Reverse(out)
+	rows.Close() // before the next query of this transaction
+	for i := range out {
+		if err := withFiles(ctx, tx, operator, &out[i]); err != nil {
+			return nil, false, err
+		}
+	}
 	return out, more, nil
 }

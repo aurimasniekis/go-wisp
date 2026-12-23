@@ -49,7 +49,7 @@ func TestStore(t *testing.T) {
 	if _, err := s.Save(attachment.Attachment{Operator: "../x"}, strings.NewReader("x")); err == nil {
 		t.Error("a bad operator saved")
 	}
-	n, err := s.Prune(now.Add(time.Second))
+	n, err := s.Prune(now.Add(time.Second), nil)
 	if err != nil || n != 2 {
 		t.Fatalf("pruned %d, %v", n, err)
 	}

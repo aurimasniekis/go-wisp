@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"net/http"
 	"time"
 
@@ -39,7 +38,9 @@ const uploadPattern = "POST " + Prefix + "/attachments/{operator}"
 // is registered through limited.
 var routeLimits = map[string]limits{
 	uploadPattern: uploadLimits,
-	"GET " + Prefix + "/attachments/{operator}/{id}":      downloadLimits,
+	"GET " + Prefix + "/attachments/{operator}/{id}": downloadLimits,
+	appUploadPattern:                                      uploadLimits,
+	appDownloadPattern:                                    downloadLimits,
 	"GET " + Prefix + "/audio/{id}":                       downloadLimits,
 	"GET " + Prefix + "/workers/{id}/recording/asciicast": downloadLimits,
 }
@@ -91,10 +92,8 @@ func LimitBodies(usual int64) func(http.Handler) http.Handler {
 
 // tooLarge answers 413 with what the limit is.
 func tooLarge(detail string) httpmw.ErrorFunc {
-	return func(w http.ResponseWriter, _ *http.Request, status int) {
-		w.Header().Set("Content-Type", "application/problem+json")
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(huma.ErrorModel{Title: http.StatusText(status), Status: status, Detail: detail})
+	return func(w http.ResponseWriter, r *http.Request, _ int) {
+		writeProblem(w, r, apperr.New(apperr.CodeTooLarge, "%s", detail))
 	}
 }
 
