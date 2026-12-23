@@ -96,6 +96,9 @@ type Deps struct {
 	Attachments *attachment.Store
 	// MCP checks the MCP servers; nil turns its endpoints off.
 	MCP *mcpcheck.Checker
+
+	// appStreams counts the iOS app's open event streams.
+	appStreams appStreams
 }
 
 // Config is the OpenAPI description's configuration.
@@ -167,6 +170,7 @@ func register(a huma.API, d *Deps) {
 	registerMemory(a, d)
 	registerApp(a, d)
 	registerAppLog(a, d)
+	registerAppStream(a, d)
 }
 
 // --- authentication ---

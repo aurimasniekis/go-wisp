@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -30,6 +31,13 @@ const Start Cursor = "0-0"
 func cursor(seq int64, nonce string) Cursor {
 	return Cursor(strconv.FormatInt(seq, 10) + "-" + nonce)
 }
+
+// wellFormed is how a cursor the log gave looks.
+var wellFormed = regexp.MustCompile(`^(0-0|[1-9][0-9]{0,18}-[0-9a-z]{8})$`)
+
+// WellFormed reports whether c looks like a cursor the log gives. One that
+// doesn't is unknown, whatever number it begins with.
+func (c Cursor) WellFormed() bool { return wellFormed.MatchString(string(c)) }
 
 // Event is one change. It shows what changed as it is when the event is read,
 // so a later change can already be in it. Exactly one of Message, Read and
