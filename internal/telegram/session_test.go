@@ -17,6 +17,8 @@ type fakeTD struct {
 	out  chan string
 	sent []map[string]any
 	n    int32
+	// noMe is how many times getMe fails.
+	noMe int
 }
 
 func newFakeTD() *fakeTD { return &fakeTD{out: make(chan string, 1024)} }
@@ -70,6 +72,14 @@ func (f *fakeTD) Send(client int32, request string) {
 		f.push(client, ok)
 		f.auth(client, "authorizationStateReady", nil)
 	case "getMe":
+		f.mu.Lock()
+		fail := f.noMe > 0
+		f.noMe--
+		f.mu.Unlock()
+		if fail {
+			f.push(client, map[string]any{"@type": "error", "code": 500, "message": "later", "@extra": req["@extra"]})
+			return
+		}
 		f.push(client, map[string]any{"@type": "user", "id": 42, "first_name": "Wisp", "last_name": "",
 			"usernames": map[string]any{"active_usernames": []string{"wisp_bot_account"}}, "@extra": req["@extra"]})
 	case "logOut":

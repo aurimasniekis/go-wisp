@@ -56,6 +56,7 @@ type fakeClient struct {
 	held      map[int32]chan struct{} // Download of these waits, then fails
 	account   int64                   // wisp's own, as Account gives it
 	refuse    error                   // SendText fails with it
+	read      func(id int64) error    // Message fails with what it says
 	onSend    func(id int64)          // runs before SendText returns
 	failFrom  int                     // texts and files fail with failWith from this send on
 	failWith  error
@@ -75,6 +76,14 @@ func (f *fakeClient) Account() int64 {
 }
 
 func (f *fakeClient) Message(_ context.Context, user, id int64) (json.RawMessage, error) {
+	f.mu.Lock()
+	read := f.read
+	f.mu.Unlock()
+	if read != nil {
+		if err := read(id); err != nil {
+			return nil, err
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	u, ok := f.history[id]
@@ -272,6 +281,35 @@ type assistants struct {
 	expired  bool          // or even older
 	noteErr  error         // SentNote fails with it
 	noteWait time.Duration // how long SentNote was last given
+	unready  bool          // the setup is not loaded
+	resumed  chan struct{} // FirstResume's; nil: nothing was cut
+}
+
+func (a *assistants) Ready() bool { a.mu.Lock(); defer a.mu.Unlock(); return !a.unready }
+
+func (a *assistants) FirstResume() <-chan struct{} {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.resumed
+}
+
+// Missed is live.Manager's, over the recorded items.
+func (a *assistants) Missed(_ context.Context, user int64) (ids []int64, _ error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	told := map[any]bool{}
+	for _, it := range a.items {
+		if it.Type == itemMissed && data(it)["user"] == user {
+			told[data(it)["message"]] = true
+		}
+	}
+	for _, it := range a.items {
+		id, ok := data(it)["message"].(int64)
+		if it.Type == "telegram.ignored" && ok && data(it)["user"] == user && !told[id] {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
 }
 
 // SentNote is live.Manager's, over the recorded items.
@@ -330,7 +368,12 @@ func (a *assistants) Waiting(_ context.Context, op string) ([]front.Waiting, err
 	return out, nil
 }
 
-func (a *assistants) Configured() []persona.Operator { return a.Operators() }
+func (a *assistants) Configured() []persona.Operator {
+	if !a.Ready() {
+		return nil
+	}
+	return a.Operators()
+}
 
 func (a *assistants) Down(string) bool { a.mu.Lock(); defer a.mu.Unlock(); return a.down }
 

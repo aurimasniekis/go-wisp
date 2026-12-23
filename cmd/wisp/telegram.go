@@ -232,6 +232,11 @@ type noAssistants struct{}
 
 func (noAssistants) Configured() []persona.Operator { return nil }
 func (noAssistants) Down(string) bool               { return false }
+func (noAssistants) Ready() bool                    { return true }
+func (noAssistants) FirstResume() <-chan struct{}   { return nil }
+func (noAssistants) Missed(context.Context, int64) ([]int64, error) {
+	return nil, nil
+}
 func (noAssistants) Message(context.Context, string, front.Msg) (front.Output, error) {
 	return front.Output{}, errors.New("no assistants")
 }

@@ -166,6 +166,11 @@ type Manager struct {
 
 	// build is held while assistants are started or replaced.
 	build sync.Mutex
+	// setupLoaded says configured is a loaded setup's; under mu. resumed is
+	// closed once the first start's resume has ended.
+	setupLoaded bool
+	resumed     chan struct{}
+	resumedOnce sync.Once
 	// loaded, when a test sets it, runs once the first pass has its setup
 	// and before there is a tracker.
 	loaded func()
@@ -251,7 +256,7 @@ func New(cfg Config) *Manager {
 		cfg.Now = time.Now
 	}
 	m := &Manager{cfg: cfg, runs: map[string]*run{}, gateways: map[string]Gateway{}, feeds: map[string]*pulsefeed.Feed{},
-		neverStarted: map[string]bool{},
+		neverStarted: map[string]bool{}, resumed: make(chan struct{}),
 		messagesLeft: map[string]bool{}, replacing: map[string]bool{}, line: map[string]chan struct{}{}}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.sending, m.giveUp = context.WithCancel(context.Background())
@@ -332,8 +337,22 @@ func (m *Manager) Start(ctx context.Context) error {
 	}
 	// A change that came before there was a tracker waits for this.
 	m.rebuildIfChanged(ctx)
-	go m.resume(ctx, started, before, false)
+	go func() {
+		defer m.resumedOnce.Do(func() { close(m.resumed) })
+		m.resume(ctx, started, before, false)
+	}()
 	return errors.Join(errs...)
+}
+
+// FirstResume is closed once what the assistants were answering when they last
+// stopped has been given to them again.
+func (m *Manager) FirstResume() <-chan struct{} { return m.resumed }
+
+// Ready says the setup is loaded, so Configured has its operators.
+func (m *Manager) Ready() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.setupLoaded
 }
 
 // startFirst makes the conversation tracker and runs the first pass, with the

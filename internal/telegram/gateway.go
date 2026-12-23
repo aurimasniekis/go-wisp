@@ -45,6 +45,14 @@ type Assistants interface {
 	// Configured are the operators of the setup, also those whose assistant
 	// isn't running: their messages are not a stranger's.
 	Configured() []persona.Operator
+	// Ready says the setup is loaded, so Configured has its operators.
+	Ready() bool
+	// FirstResume is closed once what the assistants were answering when they
+	// last stopped has been given to them again; nil when there is none.
+	FirstResume() <-chan struct{}
+	// Missed are the ids of user's messages that were let go before their
+	// account was found, and that they were not told of.
+	Missed(ctx context.Context, user int64) ([]int64, error)
 	// Down says the operator's assistant failed to start.
 	Down(operator string) bool
 	Message(ctx context.Context, operator string, m front.Msg) (front.Output, error)
@@ -150,6 +158,8 @@ type Gateway struct {
 	closed  bool
 	// shut says that Close has closed the inboxes too: it ends the calls first.
 	shut bool
+	// closing is closed by Close: nothing waits for the assistants then.
+	closing chan struct{}
 	// down are the operators whose assistant had failed to start at the last
 	// Resolve: their calls are declined.
 	down map[int64]bool
@@ -165,8 +175,12 @@ type Gateway struct {
 	// gate is held while a message or call is taken, so that what was held
 	// goes first; it guards what follows.
 	gate sync.Mutex
-	// holding: no Resolve has finished, and the limit has not passed.
-	holding    bool
+	// holding: messages are held: no Resolve has finished, or what a stop left
+	// waiting is not yet read again, and the limit has not passed.
+	holding bool
+	// known says the accounts are found, while messages are still held behind
+	// what a stop left: calls are not.
+	known      bool
 	held       []td.Update
 	heldBy     map[int64]int // how many of held are each sender's
 	expiry     *time.Timer
@@ -223,7 +237,7 @@ func NewGateway(cfg GatewayConfig) *Gateway {
 	}
 	return &Gateway{cfg: cfg, byUser: map[int64]persona.Operator{}, userOf: map[string]int64{}, allowed: map[int64]bool{},
 		inboxes: map[string]chan func(){}, calls: map[int32]*call{}, byOp: map[string]*call{}, sending: map[sentID]queued{},
-		early: map[sentID]verdict{}, told: map[string]time.Time{}, holding: true, resolving: make(chan struct{}, 1)}
+		early: map[sentID]verdict{}, told: map[string]time.Time{}, holding: true, resolving: make(chan struct{}, 1), closing: make(chan struct{})}
 }
 
 // Channel is the sources' channel the gateway serves.
@@ -233,6 +247,9 @@ func (g *Gateway) Channel() string { return "telegram" }
 // reports those it could not find.
 func (g *Gateway) Resolve(ctx context.Context) error {
 	var errs []error
+	// Before the setup is loaded there are no operators to find: that is not
+	// having found them. Asked before Configured, which may only then be full.
+	ready := g.cfg.Assistants.Ready()
 	byUser, userOf, allowed := map[int64]persona.Operator{}, map[string]int64{}, map[int64]bool{}
 	down := map[int64]bool{}
 	for _, o := range g.cfg.Assistants.Configured() {
@@ -250,7 +267,7 @@ func (g *Gateway) Resolve(ctx context.Context) error {
 		}
 		errs = append(errs, fmt.Errorf("telegram: operator %s (%s): %w", o.ID, o.Telegram, err))
 	}
-	found := len(errs) == 0
+	found := len(errs) == 0 && ready
 	for _, a := range g.cfg.Settings.Allow {
 		p, err := ParsePeer(a)
 		if err == nil {
@@ -266,19 +283,85 @@ func (g *Gateway) Resolve(ctx context.Context) error {
 	g.gate.Lock()
 	g.mu.Lock()
 	g.byUser, g.userOf, g.allowed, g.found, g.down = byUser, userOf, allowed, found, down
-	closed := g.closed
-	if !closed {
+	closed, holding := g.closed, g.holding
+	if !closed && !holding {
 		g.cfg.claims.watch(g, func() { g.recoverAll(rctx) })
 	}
 	g.mu.Unlock()
-	if !closed && g.holding {
-		g.unhold(rctx, true)
+	first := !closed && holding && ready && !g.known
+	if first {
+		g.known = true
+		g.unholdCalls(rctx)
 	}
 	g.gate.Unlock()
-	g.tellMissed(rctx)
-	// What a stop left waiting.
-	g.recoverAll(rctx)
+	switch {
+	case first:
+		g.afterResume(rctx)
+	case !closed && !holding:
+		g.tellMissed(rctx)
+		// What a stop left waiting.
+		go g.recoverAll(rctx)
+	}
 	return errors.Join(errs...)
+}
+
+// readWait is how long Resolve waits for what a stop left to be read, so that
+// it is usually in place when Resolve returns.
+const readWait = 2 * time.Second
+
+// afterResume takes in what a stop left waiting, then what is held, once the
+// assistants have given again what they were answering at the stop: that is
+// older than both. It does not wait for that here, as they may in turn wait
+// for Resolve to return.
+func (g *Gateway) afterResume(ctx context.Context) {
+	resumed := g.cfg.Assistants.FirstResume()
+	wait := time.Duration(0)
+	if resumed != nil {
+		select {
+		case <-resumed:
+			resumed = nil
+		default:
+		}
+	}
+	if resumed == nil {
+		wait = readWait
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if resumed != nil {
+			select {
+			case <-resumed:
+			case <-time.After(holdFor):
+				g.cfg.Log.Warn("telegram: the assistants are long in giving again what they were answering; not waiting any more")
+			case <-g.closing:
+				return
+			}
+		}
+		g.recoverAll(ctx)
+		g.gate.Lock()
+		g.mu.Lock()
+		closed := g.closed
+		if !closed {
+			g.cfg.claims.watch(g, func() { g.recoverAll(ctx) })
+		}
+		g.mu.Unlock()
+		if !closed {
+			if g.holding {
+				g.unhold(ctx, true)
+			}
+		}
+		g.gate.Unlock()
+		if !closed {
+			g.tellMissed(ctx)
+		}
+	}()
+	if wait > 0 {
+		select {
+		case <-done:
+		case <-time.After(wait):
+		}
+	}
 }
 
 func (g *Gateway) operator(userID int64) (persona.Operator, bool) {
@@ -1159,6 +1242,9 @@ func (g *Gateway) sendFiles(ctx context.Context, op persona.Operator, turn, note
 // Close ends the calls and stops taking input.
 func (g *Gateway) Close() {
 	g.mu.Lock()
+	if !g.closed {
+		close(g.closing)
+	}
 	g.closed = true
 	calls := make([]*call, 0, len(g.calls))
 	for _, c := range g.calls {

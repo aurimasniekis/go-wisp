@@ -180,15 +180,17 @@ reason). Operators that could not be found are listed on the console page.
 
 Telegram can bring messages, written while wisp was down, before the operators' accounts are found, when nobody can
 tell an operator from a stranger. Until the first look for the accounts has finished, messages and calls are held,
-in memory only, and then taken in the order they came. A stranger's is ignored like any other. Messages of groups
+in memory only, and then taken in the order they came. A look made before the setup is loaded doesn't count. Held
+calls are taken as soon as the accounts are found; held messages wait a moment longer, behind what a stop left
+([Over a restart](#over-a-restart)). A stranger's is ignored like any other. Messages of groups
 and channels, and wisp's own, are never taken and so not held.
 
 At most 1000 are held, and 50 of one sender, for at most two minutes from the first. What is over a limit, or still
 held when the gateway closes, is let go: a `telegram.ignored` item keeps who sent it, its id and kind, never its
 content, and it is not read again. Once that sender turns out to be an operator, they are asked once to send it
 again. The senders are remembered in memory, until every operator's account is found and the operators among them
-were told; after a restart of wisp only the items are left. The item has the message's id only while an operator's
-account is not found. The same request is made after an operator's account could not be found at a look and is found
+were told. The item has the message's id only while an operator's account is not found; after a restart of wisp,
+an operator with such an item of the last day is asked too, and a `telegram.missed` item says they were. The same request is made after an operator's account could not be found at a look and is found
 at a later one.
 
 An operator whose assistant failed to start is an operator all the same: their messages are answered as below
@@ -285,9 +287,11 @@ A message is handled one at a time per operator, and downloading a file or heari
 that a stop need not lose it, nor what waits behind it, a message with something to take in gets a `gateway.inbox`
 item before anything is done with it (the Telegram message id, its kind, the sender's id and wisp's own account id,
 never its text or its file), and another once the gateway is done with it. What a stop cut short stays open. When
-the account is back, the open messages the Front has not had (no `operator.message`; those are answered as in
+the account is back and the assistants have given again what they were answering at the stop (at most two minutes are
+waited for that), the open messages the Front has not had (no `operator.message`; those are answered as in
 [brain.md](brain.md#restarts)) are read again from Telegram and taken in as usual; a file saved before the stop is
-not saved again. After a change of the settings or a secret, the new gateway also takes what the old one gave up.
+not saved again. They go before what arrived meanwhile. While TDLib doesn't say which account is wisp's own, it is
+asked again, up to once a minute, and nothing is read until it does. After a change of the settings or a secret, the new gateway also takes what the old one gave up.
 
 - One older than 15 minutes, taken up three times already, that Telegram can't give, that now holds nothing to take
   in, or that arrived before wisp knew its own account id: the operator is asked to send it again, in the chat.
@@ -318,6 +322,7 @@ that was kept), `gateway.untaken` (a message that no assistant took, also of the
 would have, and the line), `gateway.companion` (a call's text that goes to the chat instead), `telegram.note` (a sent message that
 carried a note of the brain: its lasting Telegram message id, wisp's own account id and the note's id),
 `telegram.ignored` (a message or call from someone who is not known to be an operator, in the `telegram` trace),
+`telegram.missed` (an operator was asked to send again a message let go before their account was found),
 `gateway.inbox` (see [Over a restart](#over-a-restart)) and `telegram.problem`. Items about an operator go in the operator's live conversation. Speech items are in
 [voice.md](voice.md).
 

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/telegram/td"
 )
@@ -161,29 +162,65 @@ func (s *Session) auth(c *td.Client, a td.AuthState) {
 		s.set(SessionStatus{State: StateUnsupported, Hint: "Telegram asks for " + strings.TrimPrefix(a.Type, "authorizationStateWait") +
 			": finish the sign-up in a Telegram app first, then log in here"})
 	case td.AuthReady:
-		go func() {
-			me, err := c.Me(s.ctx)
-			st := SessionStatus{State: StateReady}
-			if err == nil {
-				m := &Me{ID: me.ID, Name: strings.TrimSpace(me.FirstName + " " + me.LastName)}
-				if me.Usernames != nil && len(me.Usernames.Active) > 0 {
-					m.Username = me.Usernames.Active[0]
-				}
-				st.Me = m
-			}
-			s.set(st)
-			if s.cfg.OnReady != nil {
-				s.cfg.OnReady(s.ctx)
-			}
-		}()
+		go s.ready(c)
 	case td.AuthLoggingOut:
 		s.set(SessionStatus{State: StateLoggingOut})
 	case td.AuthClosing, td.AuthClosed:
-		s.set(SessionStatus{State: StateClosed})
+		// Me stays: what is still being handled is this account's. A log-out
+		// has cleared it.
+		s.mu.Lock()
+		s.status = SessionStatus{State: StateClosed, Me: s.status.Me}
+		s.mu.Unlock()
 		if a.Type == td.AuthClosed {
 			go s.restart(c)
 		}
 	}
+}
+
+// meRetry is how soon the account is asked for again who it is, when TDLib
+// did not say; a variable for the tests.
+var meRetry = time.Second
+
+// ready says who is logged in. Without the id nothing that waits can be read
+// again, so it is asked for until known.
+func (s *Session) ready(c *td.Client) {
+	me, err := c.Me(s.ctx)
+	st := SessionStatus{State: StateReady}
+	if err == nil {
+		st.Me = meOf(me)
+	}
+	s.set(st)
+	if s.cfg.OnReady != nil {
+		s.cfg.OnReady(s.ctx)
+	}
+	for wait := meRetry; err != nil; wait = min(2*wait, time.Minute) {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		me, err = c.Me(s.ctx)
+		s.mu.Lock()
+		current := s.c == c && s.status.State == StateReady
+		if current && err == nil {
+			s.status.Me = meOf(me)
+		}
+		s.mu.Unlock()
+		if !current {
+			return
+		}
+		if err == nil && s.cfg.OnReady != nil {
+			s.cfg.OnReady(s.ctx)
+		}
+	}
+}
+
+func meOf(u td.User) *Me {
+	m := &Me{ID: u.ID, Name: strings.TrimSpace(u.FirstName + " " + u.LastName)}
+	if u.Usernames != nil && len(u.Usernames.Active) > 0 {
+		m.Username = u.Usernames.Active[0]
+	}
+	return m
 }
 
 // restart starts a new client after TDLib closed one (a log-out), so the

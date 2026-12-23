@@ -20,6 +20,9 @@ const (
 // they are resume's), oldest first. One is Stale once it is older than what
 // resume answers, or was given maxTries times.
 func (m *Manager) Waiting(ctx context.Context, operator string) ([]front.Waiting, error) {
+	if m.cfg.Flush != nil {
+		m.cfg.Flush() // what ended a message may be on its way
+	}
 	now := time.Now()
 	since := now.Add(-waitingAge)
 	// Ids are in time order: bounding them keeps the search for what ended a
@@ -33,7 +36,7 @@ func (m *Manager) Waiting(ctx context.Context, operator string) ([]front.Waiting
 		FROM items i
 		WHERE i.trace = ? AND i.type = 'gateway.inbox' AND i.id >= ? AND i.ts >= ? AND json_extract(i.data, '$.done') IS NULL
 		AND json_extract(i.data, '$.message') IS NOT NULL
-		AND NOT EXISTS (SELECT 1 FROM items d WHERE d.trace = i.trace AND d.type = 'gateway.inbox' AND d.id >= ? AND d.ts >= i.ts
+		AND NOT EXISTS (SELECT 1 FROM items d WHERE d.trace = i.trace AND d.type = 'gateway.inbox' AND d.id >= ?
 			AND json_extract(d.data, '$.done') AND json_extract(d.data, '$.message') = json_extract(i.data, '$.message')
 			AND json_extract(d.data, '$.account') IS json_extract(i.data, '$.account'))
 		AND NOT EXISTS (SELECT 1 FROM items b WHERE b.trace = i.trace AND b.type = 'operator.message' AND b.id >= ? AND b.ts >= i.ts
