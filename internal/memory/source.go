@@ -135,12 +135,13 @@ func evidence(id string, at time.Time, typ, source, conv, data string) (dreamer.
 	var d struct {
 		Text string `json:"text"`
 		Kind string `json:"kind"`
+		Copy bool   `json:"copy"` // the same question, asked in a second place
 	}
 	if err := json.Unmarshal([]byte(data), &d); err != nil {
 		return dreamer.Evidence{}, false
 	}
 	text := strings.TrimSpace(d.Text)
-	if text == "" {
+	if text == "" || d.Copy {
 		return dreamer.Evidence{}, false
 	}
 	ev := dreamer.Evidence{ID: id, Source: SourceName, At: at, Meta: map[string]string{"conversation": conv}}

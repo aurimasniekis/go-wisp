@@ -1,8 +1,8 @@
 # The iOS app: source and API
 
 **Status: design. Built so far: the log in the database (`internal/applog`), the `app` permission area with
-`GET /app`, the snapshot, history, read state, the event stream, files (upload, check, download, retention), and sending
-text and getting the answers.** This document is the contract for the iOS app and the design of the server side behind it.
+`GET /app`, the snapshot, history, read state, the event stream, files (upload, check, download, retention), sending
+text and getting the answers, and the later answers of brain jobs.** This document is the contract for the iOS app and the design of the server side behind it.
 Milestone 1 (chat with voice messages, images and files) is specified in full. For the milestones after it
 (topics and inner traffic, audio calls, a System tab) it only says what milestone 1 leaves room for.
 
@@ -20,9 +20,8 @@ It has three parts:
 - The app catches up with a snapshot, one event stream that resumes from a cursor, and history that pages backwards.
 - A send is stored before it is answered, carries the app's client id for good, and is answered by the assistant once,
   restarts included.
-- What the operator asks in the app is answered in the app, a brain job's later answer included. **That later answer
-  comes with part 7** of [Building it](#building-it): until then only the Front's direct answer is in the app, and what
-  the job says later goes where news goes, to Telegram as a rule.
+- What the operator asks in the app is answered in the app, a brain job's later answer included. A job's question that
+  expires is asked outside the app too, on Telegram as a rule, until the app has push.
 - The app also shows what is said on Telegram and in the web chat. It only shows it: nothing is sent to the app instead
   of there, and what is said in the app isn't shown there.
 
@@ -1130,8 +1129,11 @@ only 15 minutes, and an app's message may be older.)
 the last 24 hours (less, if `conversations.keep` is shorter: an older row was removed on purpose):
 
 - **Deliveries:** each one in the items for channel `ios` that has no rows is stored, with its files: answers to
-  messages **and to notes**, blocks and leftover files. A spoken one is encoded again, or becomes text. For a note, the
-  brain is told that it was `Shown`, or it wouldn't take the operator's answer to a question.
+  messages **and to notes**, blocks and leftover files. A spoken one is encoded again, or becomes text. For a
+  question, the brain is told that it was `Shown` only now, before it gets any words from the app: a yes written before
+  that doesn't count. The same holds for a question whose row could not be written at first and waited for its next try.
+  An operator who never sent anything from the app gets the deliveries too, without that starting the assistants,
+  unless a question is among them.
 - **Tasks:** each `task` block for an app message, or for a note of a job with a home, is given to the brain, unless
   the brain has it: its stored session holds a wake for that message or note, or a `brain.turn` began for one. Nor is
   one given that the brain dropped (`brain.dropped`): when a follow-up's job can't start, the operator is told that it
@@ -1160,7 +1162,7 @@ that was waiting for a Front turn isn't lost either:
 
 | Killed | At the next start |
 |---|---|
-| Before a block names the note | `live`'s resume gives it to the Front again. It looks back 15 minutes, too little here: a note of a job with a home counts for 24 hours. After the third try its text is stored as it is, as the Front's own fallback does. A question isn't given again after its `Expires` or its `brain.ask_end`: the job's next note says what happened |
+| Before a block names the note | `live`'s resume gives it to the Front again. It looks back 15 minutes, too little here: a note of a job with a home counts for 24 hours. After the third try its text is stored as it is, as the Front's own fallback does. A question isn't given again after its `Expires` or its `brain.ask_end`, whether its job has a home or not: the job's next note says what happened |
 | After | The deliveries and tasks are closed as above |
 
 A power cut can also take the last commits of the database, always the newest first. So it leaves one of the states
@@ -1233,9 +1235,15 @@ the app. The job's other notes (`tell`, `hold`, `call`) have no deadline and fol
 **A job's home** is a row of `app_jobs`, written *before* the brain gets the task, on every task the Front hands over:
 - a message of the app sets the job's home to its chat, also when the job was begun elsewhere;
 - a message from another source removes it: the answer goes where today's routing says. Except when it answers a
-  question that was asked in both places (`asked_out`, set by that delivery and cleared by the next task): then the home
-  stays;
-- a task for a note leaves its job's home as it is, and a *new* job begun for that note inherits it.
+  question that was asked in both places: then the home stays. `asked_out` is the id of that question's row, set with
+  the row and cleared by the operator's next words for the job, from anywhere. A reply counts as the answer only when it
+  names that question's note, words without a reply always;
+- a task for a note leaves its job's home as it is, `asked_out` too, and a *new* job begun for that note inherits it.
+
+If the home can't be written, the task of a message of the app waits and is tried again, as an answer that can't be
+stored is. A task from any other channel goes to the brain all the same, and the failure is among the turn's problems: the
+job's answers then go to the home it had before. If a home can't be read within 5 seconds, that note goes where one
+without a home goes.
 
 **After a restart** the job's home is read from `app_jobs`, as is everything else; nothing about it is only in memory.
 The job's own session is saved after it, so in a power cut the home is never lost while the job survives.
@@ -1567,9 +1575,9 @@ One pull request per line. Each keeps main working on its own.
 | 3 | Snapshot, history, read state. **Built** | 1, 2 | `removed_up_to`. The first snapshot sets `opened_at`. `unread` leaves out rows with `via`, and `taken_up_to` stops before a `queued` row |
 | 4 | The event stream. **Built** | 1, 2 | `sse.Guard` does the check of a credential. The guard also looks for the operator in the setup |
 | 5 | Files: upload, download, retention. **Built.** A row gets its `file` by `Row.File`, which marks the file sent. `files` isn't in `features` yet: 6b adds it | 1, 2 | The check route, metadata that never refuses, the 60 seconds (`httpmw.ReadProgress`), the orientation reader. The marker file, `code` in the outer 413, reserving `Content-Length`, several rows per file, the field `file` of a row. Uploads answer 503 without `ios_client`, which comes in 6a: the tests add it to their setup |
-| 6a | Text, answers and restarts, with the sources, their gateway and the guard. **Built.** What a job says later goes where a note goes until 7. In a setup that names an app source for news, a note's text does reach the app, and its files come as a line of text until 6b. Such news can be lost until 7: a start stores only what answers a message of the app, so a kill after the news' items and before its row, or a stop while its write is tried again, loses it | 1, 2 | States only move forward; `taken` comes from `front.turn`; `live` must let a turn cut by a stop be told from a failed one; the whole answer in one transaction, whose write reports an error, with `n` on the deliveries of every channel; `Ensure` at the start, and what [gateways.md](gateways.md) says about it. Answers over 16,000 code points are cut into messages. Until 7 no note has a home, and until 9 a spoken answer is stored as text |
+| 6a | Text, answers and restarts, with the sources, their gateway and the guard. **Built.** The files of a note come as a line of text until 6b | 1, 2 | States only move forward; `taken` comes from `front.turn`; `live` must let a turn cut by a stop be told from a failed one; the whole answer in one transaction, whose write reports an error, with `n` on the deliveries of every channel; `Ensure` at the start, and what [gateways.md](gateways.md) says about it. Answers over 16,000 code points are cut into messages. Until 9 a spoken answer is stored as text |
 | 6b | Files and groups in sends and answers | 5, 6a | The bound of an assistant's `photo`. Late rows of a group. Until then a send with `file` or `group` is a 422; until 9 one with a `voice` file is a 422 `validation_failed` |
-| 7 | Homes of jobs | 6a | A new job inherits the home; the task gap; 24 hours for its notes. A start also stores the deliveries that answer **notes**, with or without a home, which 6a leaves out. Every question (`ask`): none given again once expired or ended, two deliveries with an item and `n` each, the outside one marked `copy`. `front.Msg.ReplyTo` for every reply, with the note's id from the row's `re` |
+| 7 | Homes of jobs. **Built.** Jobs from before it have no home: what they say goes where news goes, until the operator writes to them from the app | 6a | A new job inherits the home; the task gap; 24 hours for its notes. A start also stores the deliveries that answer **notes**, with or without a home. Every question (`ask`): none given again once expired or ended, two deliveries with an item and `n` each, the outside one marked `copy`. `front.Msg.ReplyTo` for every reply, with the note's id from the row's `re` |
 | 8 | Progress | 4, 6b, 7 | One row of the app at a time, `holds` (`false` while `waiting`). Stored events first: `progress` is sent, like `ready`, only after a read that found nothing new. An ended id stays ended. The state `transcribing` comes only with 9 |
 | 9 | Voice messages both ways, and the rule in [voice.md](voice.md) | 6b | At most two are decoded at a time |
 | 10 | The whole path as one test, and the walk-through run for real | 1 to 9 | The walk-through's web chat step needs 11 and is run with it |

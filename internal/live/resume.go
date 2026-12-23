@@ -123,9 +123,9 @@ func (m *Manager) unanswered(ctx context.Context, operator string, now, before t
 // hasHomes says whether any job of the operator has a home that counts: the
 // setup still has the app's source.
 func (m *Manager) hasHomes(ctx context.Context, operator string) (bool, error) {
-	var any bool
-	err := m.cfg.DB.Read().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_jobs WHERE operator = ?)`, operator).Scan(&any)
-	if err != nil || !any {
+	var some bool
+	err := m.cfg.DB.Read().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_jobs WHERE operator = ?)`, operator).Scan(&some)
+	if err != nil || !some {
 		return false, err
 	}
 	return setup.HasApp(ctx, m.cfg.DB.Read())

@@ -184,12 +184,15 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
   playground's, not one the Front was given three times already, and not a note the brain withdrew before it
   reached the Front (it asked for advice: `brain.advice`'s `withdrawn`) (`internal/live/resume.go`). A Telegram
   message the stop cut before it reached the Front is read again by the gateway
-  ([gateways.md](gateways.md#over-a-restart)).
+  ([gateways.md](gateways.md#over-a-restart)). A question isn't given again once it expired or was closed
+  (`brain.ask_end`): the job's next note says what came of it. A note of a job that was asked in the iOS app counts for
+  24 hours, and is passed on as it is after the third try ([ios-app.md](ios-app.md#after-a-restart)).
 - **A setup change** rebuilds the assistants. It waits for the operator's own turns, but ends a turn about the
   brain's notes: the new assistant's Front gets the unanswered notes as above. What an ended assistant's Front
   had already said is still delivered.
 - **A question given again** to the Front (after a restart or a setup change) counts as shown to the operator
-  from when it is then passed on ([workers](#workers)). A plain question stored without that time can also be
+  from when it is then passed on ([workers](#workers)); one that reached only the iOS app's log late, from when it did
+  (`Supervisor.ShownLate`). A plain question stored without that time can also be
   answered by words written after it was asked, as one stored by an earlier version must be. Such a question, when
   closed that way before it was passed on, counts as one the operator had not seen: their first answer after it is
   told doesn't allow a permission request.

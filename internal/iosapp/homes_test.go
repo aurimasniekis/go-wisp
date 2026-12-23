@@ -21,6 +21,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/internal/worker"
 )
 
@@ -723,6 +724,71 @@ func TestQuestionSeenLate(t *testing.T) {
 	time.Sleep(1100 * time.Millisecond)
 	w.send(t, 2, "yes", w.rows(t)[1].ID)
 	w.heard(t, []string{"Delete it?", "Deleted."}, nil)
+}
+
+// TestNewsWaitingAtAStop: news that couldn't be stored, and still waited when
+// wisp was stopped, is in the app after the next start.
+func TestNewsWaitingAtAStop(t *testing.T) {
+	t.Parallel()
+	db := seeded(t)
+	m := newsToTheApp(t, db)
+	db, lock := locked(t, db)
+	var w *wisp
+	var before, after atomic.Int32
+	unlock, tried := make(chan func(), 1), make(chan struct{})
+	w = run(t, db, m, options{brain: tells("News."), at: func(step string) {
+		switch {
+		case step == "before delivery 1" && before.Add(1) == 2:
+			w.jobDone(t)
+			w.items.Flush()
+			unlock <- lock()
+		case step == "after delivery 1" && after.Add(1) == 2:
+			close(tried)
+		}
+	}})
+	w.send(t, 1, "do it", 0)
+	var open func()
+	within(t, 20*time.Second, "the job", func() { open = <-unlock })
+	defer open()
+	within(t, 20*time.Second, "the delivery", func() { <-tried })
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); w.stop(t) }()
+	time.Sleep(200 * time.Millisecond)
+	if got := w.told(t); !slices.Equal(got, []string{"On it."}) {
+		t.Fatalf("it was stored: %q", got)
+	}
+	open()
+	within(t, 30*time.Second, "the stop", func() { <-stopped })
+	w = run(t, db, m, options{})
+	w.heard(t, []string{"On it.", "News."}, nil)
+}
+
+// TestFilesAfterAKill: files that went out by themselves are found in the item
+// of their guard, and come in the chat of their job.
+func TestFilesAfterAKill(t *testing.T) {
+	t.Parallel()
+	db := seeded(t)
+	at := time.Now().Add(-time.Hour)
+	if err := trace.Insert(t.Context(), db, trace.Item{ID: trace.NewID(at), TS: at, Trace: "me", Span: "turn-1", Type: "runtime.guard", Source: front.SourceApp,
+		Data: map[string]any{"rule": "files go in writing", "re": "note-1", "n": 2, "job": "job-1",
+			"after": map[string]string{"kind": front.KindSend, "target": front.SourceApp},
+			"files": []map[string]any{{"id": "f-1", "name": "plan.pdf", "mime": "application/pdf", "size": 3}}}}); err != nil {
+		t.Fatal(err)
+	}
+	// A guard's item of a block's own delivery is none.
+	if err := trace.Insert(t.Context(), db, trace.Item{ID: trace.NewID(at), TS: at, Trace: "me", Span: "turn-1", Type: "runtime.guard", Source: front.SourceApp,
+		Data: map[string]any{"rule": "answers stay in the app", "re": "note-1", "after": map[string]string{"kind": front.KindSend, "target": front.SourceApp}}}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		w := run(t, db, passing(), options{})
+		waitFor(t, "the file", func() bool { return len(w.told(t)) > 0 })
+		time.Sleep(50 * time.Millisecond)
+		if got := w.told(t); len(got) != 1 || !strings.Contains(got[0], "plan.pdf") {
+			t.Errorf("told %q", got)
+		}
+		w.stop(t)
+	}
 }
 
 // TestAssign: which task gives a job a home, keeps it and takes it away.
