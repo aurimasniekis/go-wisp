@@ -11,7 +11,6 @@ import (
 
 	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/store"
-	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
 
 // DefaultKeep is how long a done or failed session is kept, so the
@@ -72,23 +71,7 @@ func (s *Store) Load(ctx context.Context) ([]brain.SessionView, error) {
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("brainstate: load: %w", err)
 	}
-	for _, v := range out {
-		if q := v.Question; q != nil && !q.Twice {
-			if q.Twice, err = s.askedTwice(ctx, *q); err != nil {
-				return nil, fmt.Errorf("brainstate: load: %w", err)
-			}
-		}
-	}
 	return out, nil
-}
-
-// askedTwice says whether the Front has put q in two places: a kill can come
-// after that and before the session is saved.
-func (s *Store) askedTwice(ctx context.Context, q brain.Question) (twice bool, err error) {
-	err = s.db.Read().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM items WHERE type = 'front.block' AND id >= ? AND +trace = ?
-		AND json_extract(data, '$.re') = ? AND json_extract(data, '$.copy'))`,
-		trace.NewID(q.Asked.Add(-time.Minute)), s.operator, q.Note).Scan(&twice)
-	return twice, err
 }
 
 // Save writes the sessions in one transaction.

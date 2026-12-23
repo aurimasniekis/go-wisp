@@ -1261,7 +1261,9 @@ the app. The job's other notes (`tell`, `hold`, `call`) have no deadline and fol
   the job's next question, if it is written after that one was shown *there*, in the same place.
 - **Shown there:** the brain keeps a time for each place that has the question. Words count from then on, if they are
   no reply. Without a time they count for nothing: the question stays open, and the job is told that they don't answer
-  it, but that a "no" in them counts. A reply that names the question always counts, as it proves that they saw it. A
+  it, but that a "no" in them counts. The operator is told as well, by a note that names the question and says how to
+  answer it: with a reply to that note or to the question, or where it was asked. When they wrote outside the app, that
+  note goes there too, not to the app alone. A reply that names the question always counts, as it proves that they saw it. A
   copy is shown
 
   | Place | When |
@@ -1274,12 +1276,18 @@ the app. The job's other notes (`tell`, `hold`, `call`) have no deadline and fol
   In a call that nobody answers only the text that follows it is shown, on Telegram once that is confirmed. A call is a
   place of its own: a question asked in it isn't in the chat. The times are the server's. A phone that is offline doesn't
   have what is stored or confirmed yet; nobody can tell that.
+- **This holds for every question of an operator who ever sent a message from the app,** one asked only on Telegram or
+  only in the app too: an older question may still look open in the other place. The sign is their row in `app_sends`, which is kept for good
+  and written with the first message, so it is right after a restart, after retention, and for that message itself. If
+  it can't be read, the rule holds. The app in the setup is no sign, as the default setup has it.
+  **The cost:** such an operator can't answer a question asked on Telegram with a plain "yes" in the web chat or in a
+  call any more. For an operator who never used the app nothing changes: words from any channel answer.
 - **A question asked only in the app** (a setup that names it for news) also counts as shown once its row is stored.
-  From then on words from any channel can answer it, as with every question that has one place.
 - **After a stop** a time is there or missing, never too early. A missing one comes back for the app at the start. For
   Telegram it doesn't: there the question then takes a reply, if Telegram had confirmed it before the stop
-  ([gateways.md](gateways.md)), and otherwise it is answered in the app. The same holds for a copy that Telegram
-  confirms while a setup change replaces the assistant.
+  ([gateways.md](gateways.md)), and otherwise it is answered in the app. While a setup change
+  replaces the assistant, a copy that arrives is told to the old brain, which saves it for the new one, and to the new one
+  once it runs. Only what arrives between the two is lost in the same way.
 - **A message of the app whose `reply_to` names a question that isn't the open one answers no question.** The task
   carries that to the brain. So a "yes" on the unmarked copy of an old question can't allow what the next one asks.
   The rule and its check are the brain's, the same for Telegram ([brain.md](brain.md)): the gateway only sets
@@ -1296,7 +1304,8 @@ the app. The job's other notes (`tell`, `hold`, `call`) have no deadline and fol
   question that was asked in both places: then the home stays. `asked_out` is the id of that question's row, set with
   the row and cleared by the operator's next words for the job, from anywhere. It counts until the question ends: once it
   ran out or was closed, words from elsewhere take the job there. A reply counts as the answer only when it
-  names that question's note, words without a reply always. This is decided once for a message and a job, also when the
+  names that question's note, words without a reply always; one to the note that says that the question is still open
+  answers it too, but takes the job there. This is decided once for a message and a job, also when the
   assistant makes several tasks of it;
 - a task for a note leaves its job's home as it is, `asked_out` too, and a *new* job begun for that note inherits it.
 
@@ -1633,6 +1642,10 @@ audio are generated.
 - A question asked in both places and answered in the app stays on Telegram without a mark.
 - A "yes" meant for an earlier question but written after the job's next one was shown in the same place counts for the
   next one, when it isn't sent as a reply. That holds in the app and on Telegram.
+- Speaking before a question asked in a call has been played to its very end cuts it: it never counts as shown in that
+  call, and no plain answer there closes it.
+- At a start the missing audio of spoken news is made one after another, for up to 2 minutes each when the provider
+  hangs, and the operator's waiting messages wait for that.
 - News or a question that the assistant sends in two blocks, as text and as a voice note say, comes twice in the app.
 - A question that ran out while wisp was down, and whose items were written before the stop, still comes to the app and
   looks like a new one. An answer to it allows nothing.

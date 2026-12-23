@@ -22,6 +22,11 @@ func (g *Gateway) Home(ctx context.Context, operator, job string) (string, error
 	return j.Source, err
 }
 
+// Used says whether the operator ever sent a message from the app.
+func (g *Gateway) Used(ctx context.Context, operator string) (bool, error) {
+	return g.cfg.App.Used(ctx, operator)
+}
+
 // Assign sets the homes of the tasks' jobs. It writes nothing for an operator
 // whose jobs have nothing to do with the app.
 func (g *Gateway) Assign(ctx context.Context, operator string, tasks ...front.Task) error {

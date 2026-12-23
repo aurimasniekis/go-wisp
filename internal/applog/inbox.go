@@ -64,6 +64,15 @@ func (l *Log) Senders(ctx context.Context) ([]string, error) {
 	return out, rows.Err()
 }
 
+// Used says whether the operator ever sent a message from the app. The answers to
+// sends are kept for good, and each is written with its message.
+func (l *Log) Used(ctx context.Context, operator string) (yes bool, err error) {
+	if err := l.db.Read().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_sends WHERE operator = ?)`, operator).Scan(&yes); err != nil {
+		return false, fmt.Errorf("applog: %w", err)
+	}
+	return yes, nil
+}
+
 // openRowQuery repeats the condition of app_messages_open, which SQLite can't
 // use without it. storedQuery is when the next row was stored whose clock
 // wasn't ahead.

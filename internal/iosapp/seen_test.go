@@ -158,6 +158,26 @@ func TestUnseenOnTelegram(t *testing.T) {
 	}
 }
 
+// slowNews is Telegram that takes each of texts only once its goOn is called; in
+// tells that it has come. It is made after the run, whose stop waits for it.
+func slowNews(t *testing.T, texts ...string) (tg *hooked, in map[string]chan struct{}, goOn map[string]func()) {
+	t.Helper()
+	in, goOn = map[string]chan struct{}{}, map[string]func(){}
+	let := map[string]chan struct{}{}
+	for _, s := range texts {
+		in[s], let[s] = make(chan struct{}), make(chan struct{})
+		goOn[s] = sync.OnceFunc(func() { close(let[s]) })
+		t.Cleanup(goOn[s])
+	}
+	return &hooked{before: func(text string) error {
+		if c := in[text]; c != nil {
+			close(c)
+			<-let[text]
+		}
+		return nil
+	}}, in, goOn
+}
+
 // TestUnseenInTheApp: the second question waits behind other news of its turn
 // that is slow to go out on Telegram, so the app doesn't have it: a yes there
 // allows nothing.
@@ -165,19 +185,7 @@ func TestUnseenInTheApp(t *testing.T) {
 	t.Parallel()
 	f := &workers{}
 	w := run(t, seeded(t), passing(), options{brain: allows(f), workers: f, held: true})
-	in, let, goOn := map[string]chan struct{}{}, map[string]chan struct{}{}, map[string]func(){}
-	for _, s := range []string{"Other 1.", "Other 2."} {
-		in[s], let[s] = make(chan struct{}), make(chan struct{})
-		goOn[s] = sync.OnceFunc(func() { close(let[s]) })
-		t.Cleanup(goOn[s]) // before the run's stop, which waits for it
-	}
-	tg := &hooked{before: func(text string) error {
-		if c := in[text]; c != nil {
-			close(c)
-			<-let[text]
-		}
-		return nil
-	}}
+	tg, in, goOn := slowNews(t, "Other 1.", "Other 2.")
 	w.startWith(t, tg)
 	w.send(t, 1, "new deploy", 0)
 	waitFor(t, "a start", func() bool { return slices.Contains(w.told(t), "Started.") })
@@ -298,7 +306,7 @@ func TestTwoOperators(t *testing.T) {
 	}
 	waitFor(t, "it on Telegram", func() bool { return len(open("me").Seen) == 2 })
 	time.Sleep(second)
-	if q := open("you"); !q.Twice || len(q.Seen) != 1 {
+	if q := open("you"); len(q.Seen) != 1 {
 		t.Fatalf("the other's question %+v", q)
 	}
 	say := func(op, id string) {
@@ -330,12 +338,12 @@ func (g *perOperator) Deliver(ctx context.Context, op persona.Operator, d front.
 
 // TestKilledBetweenTheCopies: only one place has the question as wisp is killed.
 // After the restart words from the other one leave it open, also when the kill
-// came before the brain had saved that it was asked twice.
+// came before the brain had saved that it was shown.
 func TestKilledBetweenTheCopies(t *testing.T) {
 	t.Parallel()
 	for name, prepare := range map[string]string{
 		"saved":     "",
-		"not saved": `UPDATE brain_sessions SET doc = json_remove(doc, '$.question.twice', '$.question.seen', '$.question.shown')`,
+		"not saved": `UPDATE brain_sessions SET doc = json_remove(doc, '$.question.seen', '$.question.shown')`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -379,7 +387,7 @@ func TestKilledBetweenTheCopies(t *testing.T) {
 			w.answers(t, thread, "telegram_chat", time.Now())
 			time.Sleep(second)
 			q := w.sessions()[0].Question
-			if q == nil || !q.Twice {
+			if q == nil || !q.ByPlace {
 				t.Fatalf("a yes on Telegram: question %+v", q)
 			}
 			if _, ok := q.Seen["telegram"]; ok || q.Seen["ios"].IsZero() {

@@ -239,24 +239,16 @@ func (h *Hub) tell(ctx context.Context, notes []front.Note) {
 // shown tells the brain which notes the Front passed on in words: not one it
 // left out, or of which only the files go out. It is told before they are
 // delivered: an answer can't come sooner, and a call's delivery lasts until it
-// has been spoken. Of a question asked in two places that isn't enough: each
-// copy counts from when its gateway says that it arrived (front.Delivery.Seen).
-// So does any question that goes to the iOS app, which can have it minutes later,
-// once it is spoken.
+// has been spoken. For an operator who uses the iOS app that isn't enough: a
+// question counts in each place from when its gateway says that it arrived
+// (front.Delivery.Seen). So does any question that goes to the app, which can
+// have it minutes later, once it is spoken.
 func (h *Hub) shown(out front.Output) {
-	var ids, twice []string
+	var ids []string
 	for _, d := range out.Deliveries {
-		if d.Note && strings.TrimSpace(d.Text) != "" {
-			if h.place(d.Target) != front.ChannelApp {
-				ids = append(ids, d.Re)
-			}
-			if d.Copy {
-				twice = append(twice, d.Re)
-			}
+		if d.Note && strings.TrimSpace(d.Text) != "" && h.place(d.Target) != front.ChannelApp {
+			ids = append(ids, d.Re)
 		}
-	}
-	if len(twice) > 0 {
-		h.brain.Twice(twice...)
 	}
 	if len(ids) > 0 {
 		h.brain.Shown(ids...)

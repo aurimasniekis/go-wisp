@@ -1798,13 +1798,13 @@ export interface components {
             /** Format: date-time */
             expires: string;
             note: string;
+            reminders?: string[];
             seen?: {
                 [key: string]: string;
             };
             /** Format: date-time */
             shown?: string;
             text: string;
-            twice?: boolean;
             urgency: string;
         };
         BrainRoutineView: {

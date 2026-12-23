@@ -49,6 +49,8 @@ type Wake struct {
 	// it was set aside while the question was open, or one from where the open
 	// question can't be seen (Question.missed).
 	aside bool
+	// missed says aside is for that reason, and that the operator is told.
+	missed bool
 	// expired are the words set aside from the question whose expiry this
 	// wake tells of: its turn gets them again.
 	expired []Wake
@@ -148,9 +150,13 @@ type Question struct {
 	// Shown is when the Front passed it on (Supervisor.Shown); zero until
 	// then. The operator can't answer it before.
 	Shown time.Time `json:"shown,omitzero"`
-	// Twice says it is asked in two places (Supervisor.Twice). Then words that
-	// aren't a reply to it answer it only where they could see it.
-	Twice bool `json:"twice,omitempty"`
+	// ByPlace says that words that aren't a reply to it answer it only where the
+	// operator could see it (Config.ByPlace). Not stored: each turn asks again.
+	ByPlace bool `json:"-"`
+	// Reminders are the notes that said it is still open (Supervisor.remind): a
+	// reply to one is a reply to the question. The slice isn't changed: views
+	// share it.
+	Reminders []string `json:"reminders,omitempty"`
 	// Seen is when it arrived in each place, as far as known (Supervisor.Seen).
 	// The map isn't changed: views share it.
 	Seen map[string]time.Time `json:"seen,omitempty"`

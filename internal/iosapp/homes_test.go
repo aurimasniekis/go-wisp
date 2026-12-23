@@ -101,6 +101,8 @@ func passing() *model {
 			return fmt.Sprintf(`<none re=%[1]q why="handed over"/><task re=%[1]q%[2]s>%[3]s</task>`, id, thread, text)
 		},
 		noteText: func(id, text string) string {
+			// The Front may not copy a long note.
+			text, _, _ = strings.Cut(strings.TrimPrefix(text, "This question is "), "\n")
 			return fmt.Sprintf(`<send to="telegram_chat" re=%q>%s</send>`, id, text)
 		},
 	}

@@ -69,6 +69,8 @@ type Options struct {
 	// Home is front.Config.Home, and Assign hub.Config.Assign.
 	Home   func(ctx context.Context, job string) (string, error)
 	Assign func(ctx context.Context, tasks ...front.Task) error
+	// UsesApp is brain.Config.ByPlace.
+	UsesApp func(ctx context.Context) (bool, error)
 	// KeepSession keeps the Front's session however long it is idle (the
 	// playground's lasts until it is cleared).
 	KeepSession bool
@@ -207,7 +209,7 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 		Brain: brain.Config{Engine: eng, Model: d.Brain.Model, Location: loc, TurnTimeout: d.Brain.TurnTimeout,
 			ParallelTurns: containerLimits().turns(),
 			AskWait:       d.Brain.AskWait, Routines: d.Brain.Routines, Prompt: d.BrainPrompt, PromptRef: d.Prompts[prompts.Brain],
-			Workers: o.Workers, Attachments: o.Attachments, Store: o.State, MCP: d.Brain.MCP, ServiceTools: o.ServiceTools, Memory: mem}})
+			Workers: o.Workers, Attachments: o.Attachments, Store: o.State, ByPlace: o.UsesApp, MCP: d.Brain.MCP, ServiceTools: o.ServiceTools, Memory: mem}})
 	if err != nil {
 		_ = stop()
 		return nil, err

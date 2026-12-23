@@ -122,6 +122,9 @@ type Note struct {
 	// Files go to the operator with the note's first written delivery, or
 	// on their own when it has none.
 	Files []attachment.Attachment
+	// Outside says that it goes outside the iOS app too when its job has a home
+	// there, as a question does.
+	Outside bool `json:",omitempty"`
 	// Expired says that the question ran out unanswered. Config.FindNote sets
 	// it; it is not part of the note as stored.
 	Expired bool `json:"-"`
@@ -167,7 +170,8 @@ type Delivery struct {
 	// app (Config.Home).
 	Job string
 	// Asked says that it is the app's copy of a question that is asked outside
-	// the app too, by the delivery after it; that one is marked Copy.
+	// the app too. The delivery outside, after it, is marked Copy, also that of
+	// a note with Outside.
 	Asked, Copy bool
 	// Stored is the turn's Output.Stored.
 	Stored func(context.Context) error
@@ -1180,12 +1184,13 @@ func (f *Front) apply(t *turn, blocks []Block, b Block, out *Output) {
 				guard("do not disturb: "+why, KindSend, c.Settings.QuietTo)
 			}
 		}
+		both := note.Kind == NoteAsk || note.Outside
 		home := t.homes[note.ID]
 		if home != "" {
 			d.Job = note.Thread
 			home = f.inHome(home, cmp.Or(b.As, f.threadAs[note.Thread]), note.Urgency)
 		}
-		if home == "" || note.Kind == NoteAsk {
+		if home == "" || both {
 			// A question that expires is asked outside the app too, as the app
 			// can't notify: there it goes where any other job's would.
 			if target, rule := f.home(blocks, b, msg, isMsg, d); rule != "" {
@@ -1197,15 +1202,15 @@ func (f *Front) apply(t *turn, blocks []Block, b Block, out *Output) {
 			if isMsg && d.Kind == KindCall && c.app(msg.Source) {
 				d.Home = c.inForm(msg.Source, false)
 			}
-		case d.Kind == KindCall && note.Kind != NoteAsk:
+		case d.Kind == KindCall && !both:
 			d.Home = c.inForm(home, false)
-		case note.Kind != NoteAsk || c.app(d.Target):
+		case !both || c.app(d.Target):
 			if d.Target != home {
 				guard("answers stay in the app", KindSend, home)
 			}
 		default:
 			copied := d
-			copied.Kind, copied.Target, copied.Asked = KindSend, home, true
+			copied.Kind, copied.Target, copied.Asked = KindSend, home, note.Kind == NoteAsk
 			f.deliver(t, item, data, b, copied, out)
 			d.N, d.Copy = d.N+1, true
 		}

@@ -98,6 +98,8 @@ type Homes interface {
 	Home(ctx context.Context, operator, job string) (source string, err error)
 	// Assign sets the homes of the tasks' jobs, before the brain gets them.
 	Assign(ctx context.Context, operator string, tasks ...front.Task) error
+	// Used says whether the operator ever sent a message from the app.
+	Used(ctx context.Context, operator string) (bool, error)
 }
 
 // turnWait bounds how long a stop waits for the turns under way. Their
@@ -397,11 +399,13 @@ func (m *Manager) newRun(ctx context.Context, d setup.Data, operator string) (*r
 	}
 	var home func(context.Context, string) (string, error)
 	var assign func(context.Context, ...front.Task) error
+	var usesApp func(context.Context) (bool, error)
 	if h := m.cfg.Homes; h != nil {
 		home = func(ctx context.Context, job string) (string, error) { return h.Home(ctx, operator, job) }
 		assign = func(ctx context.Context, tasks ...front.Task) error { return h.Assign(ctx, operator, tasks...) }
+		usesApp = func(ctx context.Context) (bool, error) { return h.Used(ctx, operator) }
 	}
-	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: m.tracker.Load(), Brain: true, FindNote: findNote, Home: home, Assign: assign,
+	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: m.tracker.Load(), Brain: true, FindNote: findNote, Home: home, Assign: assign, UsesApp: usesApp,
 		Deliver: deliver, NoteTurn: m.turnContext, Lookup: m.cfg.Lookup, SecretCheck: m.cfg.SecretCheck, Workers: m.cfg.Workers,
 		Attachments: m.cfg.Attachments, State: brainstate.New(m.cfg.DB, operator), Volume: "wisp-brain-" + volumeName(operator), ServiceTools: m.cfg.ServiceTools, Memory: m.cfg.Memory, Log: m.cfg.Log})
 	if err != nil {
@@ -753,7 +757,7 @@ func (m *Manager) lockRun(operator string) (*run, error) {
 func (m *Manager) send(ctx context.Context, r *run, out front.Output) {
 	for _, d := range out.Deliveries {
 		if d.Note && strings.TrimSpace(d.Text) != "" {
-			d.Seen = func(source string) { m.seen(r.a.Operator.ID, source, d.Re) }
+			d.Seen = func(source string) { m.seen(r, source, d.Re) }
 		}
 		err := m.deliver(ctx, r, d, out.Turn)
 		if err == nil {
@@ -782,17 +786,22 @@ func (m *Manager) send(ctx context.Context, r *run, out front.Output) {
 	}
 }
 
-// seen tells the operator's brain that a note arrived on source. A gateway calls
-// it while it delivers, so it waits for no turn and no setup change: while one
-// replaces the assistant nothing is told, and the note counts as not seen there.
-func (m *Manager) seen(operator, source, note string) {
+// seen tells the brain that a note of r's arrived on source. A gateway calls it
+// while it delivers, so it waits for no turn and no setup change. While one
+// replaces the assistant, r's brain still saves it for the next; the one that
+// has replaced it is told too. Only between r's last save and that is it lost,
+// and the note counts as not seen there.
+func (m *Manager) seen(r *run, source, note string) {
 	m.mu.Lock()
-	r := m.runs[operator]
+	current := m.runs[r.a.Operator.ID]
 	m.mu.Unlock()
-	if r == nil {
+	if b := r.a.Brain(); b != nil {
+		b.Seen(source, note)
+	}
+	if current == nil || current == r {
 		return
 	}
-	if b := r.a.Brain(); b != nil {
+	if b := current.a.Brain(); b != nil {
 		b.Seen(source, note)
 	}
 }

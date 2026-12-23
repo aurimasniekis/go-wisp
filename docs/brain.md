@@ -153,7 +153,8 @@ one is gone and to check what was done before repeating it, carries the memory b
 A live assistant's sessions are kept in the main database (`brain_sessions`, `internal/brainstate`): purpose,
 state, holds, open question, Claude Code session id and counts, written after every change (each change emits
 an item, which marks the session to save) and once more when wisp stops. Before a turn's `brain.turn` item, which says
-that the brain has the turn's wakes, the session is saved with them: a kill between the two loses no job. Its container's `/work` is a Docker
+that the brain has the turn's wakes, the session is saved with them: a kill between the two loses no job. A stop cuts that
+save and the turn with it, unrecorded: the last save has the wakes, and the next start gives them once. Its container's `/work` is a Docker
 volume per operator (`wisp-brain-<operator>`), so the conversations survive as well. After a restart:
 
 - Sessions come back `idle`, `waiting` or `done` as they were; the next wake resumes the conversation.
@@ -194,8 +195,7 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
   had already said is still delivered.
 - **A question given again** to the Front (after a restart or a setup change) counts as shown to the operator
   from when it is then passed on ([workers](#workers)); one that reached only the iOS app's log late, from when it did
-  (`Supervisor.ShownLate`). Of a question [asked in two places](#workers) the times of each place are stored with it.
-  That it was asked twice is also read from the Front's items, as a kill can come before the session is saved. A plain question stored without that time can also be
+  (`Supervisor.ShownLate`). The [times of each place](#workers) are stored with it. A plain question stored without that time can also be
   answered by words written after it was asked, as one stored by an earlier version must be. Such a question, when
   closed that way before it was passed on, counts as one the operator had not seen: their first answer after it is
   told doesn't allow a permission request.
@@ -677,12 +677,21 @@ The brain's sessions stay headless; only workers are interactive.
       asked. A question the Front left out of its turn was not passed on. A question about a request stays open until the
       operator's own words come, written after that. Words they wrote before, and a task the Front hands over without a
       message of theirs, don't close it.
-    - **A question asked in two places** (a job of the iOS app asks there and outside it,
-      [ios-app.md](ios-app.md#answers-stay-in-the-app)) is shown in each only once its copy has arrived there, which the
+    - **For an operator who uses the iOS app, every question counts by place.** Questions of the app's jobs are asked there
+      and outside it ([ios-app.md](ios-app.md#answers-stay-in-the-app)), so one that is answered can still look open in the
+      other place, and a "yes" there may be meant for it, not for what was asked since. An operator uses the app once they
+      ever sent a message from it (`Config.ByPlace`, read before each turn from the app's log, which keeps that for good):
+      from the first message on, for open questions too. While it can't be read, it counts as so. For everybody else words
+      from any place answer, as above. By place, a question is shown only once it has arrived there, which the
       gateway says (`front.Delivery.Seen`, `Supervisor.Seen`): not one that failed or is still on its way. Words that
       are no reply answer it only when they were written after it was shown in the place they come from. All others, a
       "no" too, leave it open, as the operator may mean the question they still see there. The session is told that they don't answer it.
-      A reply to the question counts wherever it was sent. The sources of a channel are one place, and every call is
+      The operator is told too, by a note that wisp writes itself (`Supervisor.remind`): which question is still open, and to
+      reply to that note or to the question, or to answer where it was asked. When a job of the app is written to from
+      elsewhere, the note goes outside the app as well.
+      **The cost:** they can't answer a question asked on Telegram with a plain "yes" in the web chat or in a call any more,
+      also when no other question was ever open. One that arrived nowhere, or whose arrival was lost in a stop, takes only
+      a reply until it runs out. A reply to the question counts wherever it was sent. The sources of a channel are one place, and every call is
       another (`front.Catalog.Place`). In a call the times are compared exactly, as both are wisp's own.
     - After a question was closed without an answer, the operator's next words may be the late answer to it. That is one
       that was given up, dropped with its session, or, when it was not about a request, closed by words written before

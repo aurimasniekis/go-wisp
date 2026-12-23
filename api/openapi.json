@@ -1207,6 +1207,12 @@
           "note": {
             "type": "string"
           },
+          "reminders": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "seen": {
             "additionalProperties": {
               "format": "date-time",
@@ -1220,9 +1226,6 @@
           },
           "text": {
             "type": "string"
-          },
-          "twice": {
-            "type": "boolean"
           },
           "urgency": {
             "type": "string"

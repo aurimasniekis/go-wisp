@@ -1,6 +1,7 @@
 package brain
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/internal/worker"
 )
 
@@ -93,12 +95,12 @@ func (q *Question) givenAgain() []Wake {
 	return out
 }
 
-// missed says that w can't answer q, which is asked in two places: it is no
-// reply, and q had not arrived where they wrote it by then. They may answer what
+// missed says that w can't answer q, which counts by place: it is no reply, and
+// q had not arrived where they wrote it by then. They may answer what
 // they do see there. In a call both times are the clock's own, elsewhere only
 // whole seconds count (later).
 func (q *Question) missed(w Wake) bool {
-	if q == nil || !q.Twice || w.Said == "" || w.ReplyTo != "" {
+	if q == nil || !q.ByPlace || w.Said == "" || w.ReplyTo != "" {
 		return false
 	}
 	at, ok := q.Seen[w.Place]
@@ -157,8 +159,8 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 			shown = q.Asked
 		}
 	}
-	// Of two places it is known by now that they saw it (missed).
-	answers := w.Said != "" && (q == nil || q.Twice || !shown.IsZero() && later(w.At, shown))
+	// By place it is known by now that they saw it (missed).
+	answers := w.Said != "" && (q == nil || q.ByPlace || !shown.IsZero() && later(w.At, shown))
 	if q != nil {
 		// What overtook them while it is open was a reply to something else,
 		// which may be their "no".
@@ -303,12 +305,6 @@ func (s *Supervisor) ShownLate(source string, notes ...string) {
 	s.shown(notes, true)
 }
 
-// Twice tells the brain, before Shown, that a question among these notes goes to
-// two places. From then on Seen says where it can be answered.
-func (s *Supervisor) Twice(notes ...string) {
-	s.questions(notes, func(q *Question) { q.Twice = true })
-}
-
 // Seen tells the brain that these notes have arrived on source: a question among
 // them can be answered from there by words written from now on. The first time
 // counts.
@@ -343,12 +339,59 @@ func (s *Supervisor) place(source string) string {
 	return s.cfg.Place(source)
 }
 
+// byPlace says whether questions count only where they have arrived. It is read
+// anew before each turn until it is so: the operator's first message from the iOS
+// app may have come since. s.mu is not held.
+func (s *Supervisor) byPlace() bool {
+	if s.cfg.ByPlace == nil || s.placed.Load() {
+		return s.placed.Load()
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, front.StoreWait)
+	defer cancel()
+	yes, err := s.cfg.ByPlace(ctx)
+	if err != nil {
+		if s.ctx.Err() == nil {
+			s.cfg.Log.Warn("brain: whether the operator uses the iOS app; questions count by place", "err", err)
+		}
+		return true
+	}
+	if yes {
+		s.placed.Store(true)
+	}
+	return yes
+}
+
+// remind tells the operator that the open question still is, when words among
+// wakes can't answer it only because of where they were written (missed): they
+// may take it for answered. A note of the session's own could be left out. s.mu
+// is held.
+func (s *Supervisor) remind(ss *session, wakes []Wake) {
+	q, last := ss.question, -1
+	for i, w := range wakes {
+		if w.Origin == OriginFront && !w.taken && q.missed(w) {
+			wakes[i].missed, last = true, i
+		}
+	}
+	if last < 0 {
+		return
+	}
+	w, now := wakes[last], s.now()
+	// The Front passes it on as it is when it can't say it itself.
+	n := front.Note{ID: trace.NewID(now), Thread: ss.thread, Kind: front.NoteTell, Urgency: q.Urgency, At: now, Outside: w.Place != front.ChannelApp,
+		Text: fmt.Sprintf("This question is still open: %s\nThe message %q doesn't count as its answer, because the question had not arrived yet where it was written. "+
+			"To answer it, reply to this message or to the question, or write the answer again where the question was asked.", q.Text, clip(w.Said, 100))}
+	q.Reminders = append(slices.Clip(q.Reminders), n.ID)
+	ss.notes++
+	s.emit(ss, "brain.note", n, w.ID)
+	ss.outbox = append(ss.outbox, n)
+}
+
 func (s *Supervisor) shown(notes []string, late bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
 	for _, ss := range s.sessions {
-		if q := ss.question; q != nil && (late && !q.Twice || q.Shown.IsZero()) && slices.Contains(notes, q.Note) {
+		if q := ss.question; q != nil && (late && len(q.Seen) < 2 || q.Shown.IsZero()) && slices.Contains(notes, q.Note) {
 			q.Shown = now
 			if ss.givenUp.After(now) { // the clock was set back
 				ss.givenUp = now
@@ -383,7 +426,7 @@ func (ss *session) notAnswered(name string) string {
 	case q != nil && slices.Contains(q.Permissions, name):
 		early := ""
 		if q.missed(ss.latest) {
-			early = " It is asked in two places, and words from where it had not arrived don't count: if such words just came, tell them so with note, so that they answer again, as a reply to the question."
+			early = " Words from where it had not arrived don't count: if such words just came, they are being told so, and how to answer."
 		} else if !q.Shown.IsZero() && later(ss.latest.At, q.Shown) {
 			early = " Words they wrote before their latest reply to something else don't count either: if such words just came, tell them so with note, so that they answer again, as a message of its own or as a reply to the question."
 		}
