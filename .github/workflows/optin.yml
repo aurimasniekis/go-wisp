@@ -1,6 +1,7 @@
 # The tests that are skipped unless asked for, because they need a real herdr core, the Telegram libraries or the
 # brain's image. None needs a credential: those that do (WISP_TEST_CLAUDE, WISP_MEMORY_SMOKE) are not run. Versions
-# come from the Dockerfile, so they are what the images ship. A test that skips fails its job.
+# come from the Dockerfile, so they are what the images ship. A test that skips fails its job, and so does one that is
+# not run: each job needs the PASS line of every test it names (a renamed test runs nothing and says "no tests to run").
 name: opt-in tests
 
 on:
@@ -51,7 +52,10 @@ jobs:
         shell: bash
         run: |
           go test -count=1 -v -run '^TestRealCore' ./internal/worker | tee "$RUNNER_TEMP/test.log"
-          if grep -e '--- SKIP' "$RUNNER_TEMP/test.log"; then exit 1; fi
+          if grep -e '--- SKIP' -e 'no tests to run' "$RUNNER_TEMP/test.log"; then exit 1; fi
+          for t in TestRealCoreKEK TestRealCore TestRealCoreCrash; do
+            grep -q -- "--- PASS: $t " "$RUNNER_TEMP/test.log" || { echo "$t did not pass" >&2; exit 1; }
+          done
 
   native:
     runs-on: ubuntu-24.04
@@ -70,7 +74,10 @@ jobs:
             apt-get install -y --no-install-recommends libc++1 libc++abi1 libssl3t64 libunwind-19 zlib1g
             go test -count=1 -v -run "^(TestNative|TestABI)\$" ./internal/telegram/td ./internal/telegram/ntg
           ' | tee "$RUNNER_TEMP/test.log"
-          if grep -e '--- SKIP' "$RUNNER_TEMP/test.log"; then exit 1; fi
+          if grep -e '--- SKIP' -e 'no tests to run' "$RUNNER_TEMP/test.log"; then exit 1; fi
+          for t in TestNative TestABI; do
+            grep -q -- "--- PASS: $t " "$RUNNER_TEMP/test.log" || { echo "$t did not pass" >&2; exit 1; }
+          done
 
   containers:
     runs-on: ubuntu-24.04
@@ -89,4 +96,7 @@ jobs:
         run: |
           go test -count=1 -v -run '^(TestReplacesRemovedContainer|TestRemoveStaleContainers)$' ./internal/assistant |
             tee "$RUNNER_TEMP/test.log"
-          if grep -e '--- SKIP' "$RUNNER_TEMP/test.log"; then exit 1; fi
+          if grep -e '--- SKIP' -e 'no tests to run' "$RUNNER_TEMP/test.log"; then exit 1; fi
+          for t in TestReplacesRemovedContainer TestRemoveStaleContainers; do
+            grep -q -- "--- PASS: $t " "$RUNNER_TEMP/test.log" || { echo "$t did not pass" >&2; exit 1; }
+          done
