@@ -59,6 +59,9 @@ type Config struct {
 	// Flush, when set, waits until the items emitted so far are written to
 	// DB: what the Front has answered is read from there.
 	Flush func()
+	// Probe says whether Docker can be used again, for an assistant whose
+	// brain couldn't start; assistant.DockerAvailable when nil.
+	Probe func(ctx context.Context) error
 	// Unwritten, when set, says that items which tell what the brain already
 	// has couldn't be written yet (trace.DBSink): GiveTask waits for them.
 	Unwritten func() bool
@@ -171,7 +174,9 @@ type Manager struct {
 	setupLoaded bool
 	setupRead   chan struct{} // closed once it is
 	// firstPass says the first start is starting its assistants; under mu.
-	firstPass   bool
+	firstPass bool
+	// probing says awaitBrain runs; under mu.
+	probing     bool
 	resumed     chan struct{}
 	resumedOnce sync.Once
 	// loaded, when a test sets it, runs once the first pass has its setup
@@ -248,6 +253,9 @@ func New(cfg Config) *Manager {
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
+	}
+	if cfg.Probe == nil {
+		cfg.Probe = assistant.DockerAvailable
 	}
 	if cfg.Items == nil {
 		cfg.Items = trace.Discard
@@ -408,6 +416,10 @@ func (m *Manager) Starting(operator string) bool {
 // loaded: the assistants go on with the one before it.
 const SetupUnreadable = "the changed setup can't be loaded"
 
+// BrainDown begins the line of Problems for an assistant that answers without
+// its brain, as Docker is unavailable.
+const BrainDown = "its brain didn't start"
+
 // Problems are what keeps the operators' assistants from working fully: an
 // assistant that didn't start, and MCP servers its brain was started
 // without; by operator. A first start that didn't get to the operators is
@@ -426,6 +438,9 @@ func (m *Manager) Problems() map[string][]string {
 		out[id] = append(out[id], "the assistant didn't start: "+why)
 	}
 	for id, r := range m.runs {
+		if err := r.a.BrainDown; err != nil {
+			out[id] = append(out[id], BrainDown+": "+err.Error())
+		}
 		for _, s := range r.a.Skipped {
 			out[id] = append(out[id], "its brain runs without an MCP server: "+s)
 		}
@@ -457,14 +472,15 @@ func (m *Manager) newRun(ctx context.Context, d setup.Data, operator string) (*r
 		assign = func(ctx context.Context, tasks ...front.Task) error { return h.Assign(ctx, operator, tasks...) }
 		usesApp = func(ctx context.Context) (bool, error) { return h.Used(ctx, operator) }
 	}
-	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: m.tracker.Load(), Brain: true, FindNote: findNote, Home: home, Assign: assign, UsesApp: usesApp,
+	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: m.tracker.Load(), Brain: true, FrontAlone: true, FindNote: findNote, Home: home, Assign: assign, UsesApp: usesApp,
 		Deliver: deliver, NoteTurn: m.turnContext, Lookup: m.cfg.Lookup, SecretCheck: m.cfg.SecretCheck, Workers: m.cfg.Workers,
 		Attachments: m.cfg.Attachments, State: brainstate.New(m.cfg.DB, operator), Volume: "wisp-brain-" + volumeName(operator), ServiceTools: m.cfg.ServiceTools, Memory: m.cfg.Memory, Log: m.cfg.Log})
 	if err != nil {
 		return nil, err
 	}
 	r.a = a
-	if p := a.Operator.Pulse; p != nil {
+	// Without the brain the feed stays away: what it reads is for the brain.
+	if p := a.Operator.Pulse; p != nil && a.BrainDown == nil {
 		lookup, log := m.cfg.Lookup, m.cfg.Log.With("operator", operator)
 		connect := func(ctx context.Context) (pulsefeed.Source, error) {
 			name := strings.TrimSuffix(strings.TrimPrefix(p.Creds, "${"), "}")
@@ -499,6 +515,50 @@ func (m *Manager) register(operator string, r *run) {
 		go func() { defer close(r.feedDone); r.feed.Run(fctx) }()
 	}
 	m.runs[operator] = r
+	if r.a.BrainDown != nil {
+		m.cfg.Log.Warn("live: the brain didn't start; the assistant answers without it", "operator", operator, "err", r.a.BrainDown)
+		if !m.probing && !m.closed {
+			m.probing = true
+			m.retries.Add(1)
+			go m.awaitBrain()
+		}
+	}
+}
+
+// awaitBrain waits, after growing delays, for Docker to be usable again, and
+// then rebuilds the assistants as a setup change does: when nobody is on a
+// call. It ends once every assistant has its brain.
+func (m *Manager) awaitBrain() {
+	defer m.retries.Done()
+	warned := m.cfg.Now() // register logs the first failure
+	for delay := retryFirst; ; delay = min(2*delay, retryMax) {
+		select {
+		case <-m.ctx.Done():
+			return
+		case <-m.cfg.After(delay):
+		}
+		m.mu.Lock()
+		missing := m.underway > 0
+		for _, r := range m.runs {
+			missing = missing || r.a.BrainDown != nil
+		}
+		m.probing = missing
+		m.mu.Unlock()
+		if !missing {
+			return
+		}
+		if err := m.cfg.Probe(m.ctx); err != nil {
+			if m.cfg.Now().Sub(warned) >= warnEvery {
+				warned = m.cfg.Now()
+				m.cfg.Log.Warn("live: the brains still can't start", "err", err)
+			}
+			continue
+		}
+		m.mu.Lock()
+		m.changed = true
+		m.mu.Unlock()
+		m.rebuildPutOff(m.ctx)
+	}
 }
 
 // Operators returns the running operators, by id.

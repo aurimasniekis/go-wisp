@@ -499,7 +499,7 @@ func assistantsCheck(lm *live.Manager) health.Check {
 		failed, unreadable := false, false
 		for _, id := range slices.Sorted(maps.Keys(all)) {
 			for _, why := range all[id] {
-				failed = failed || strings.HasPrefix(why, "the assistant didn't start")
+				failed = failed || strings.HasPrefix(why, "the assistant didn't start") || strings.HasPrefix(why, live.BrainDown)
 				unreadable = unreadable || strings.HasPrefix(why, live.SetupUnreadable)
 				if id != "" { // "" is a start that didn't get to the operators
 					why = "operator " + id + ": " + why

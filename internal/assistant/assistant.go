@@ -51,6 +51,9 @@ type Options struct {
 	Sink trace.Sink
 	// Brain runs the brain when the setup names its image.
 	Brain bool
+	// FrontAlone starts the Front without its brain when Docker is unavailable
+	// (Assistant.BrainDown), rather than fail.
+	FrontAlone bool
 	// Deliver receives the output of the turns the brain's notes cause.
 	Deliver func(front.Output)
 	// NoteTurn begins each of those turns (hub.Config.NoteTurn).
@@ -106,6 +109,9 @@ type Assistant struct {
 	// Skipped are the brain's MCP servers left out at the start, each with
 	// why (a secret not set, say).
 	Skipped []string
+	// BrainDown is why the brain isn't there, when the Front runs without it
+	// (Options.FrontAlone); nil otherwise.
+	BrainDown error
 
 	handler interface {
 		Handle(ctx context.Context, in front.Input) (front.Output, error)
@@ -194,7 +200,19 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	}
 	eng, stop, err := start(ctx, d, o.Lookup)
 	if err != nil {
-		return nil, fmt.Errorf("brain: %w", err)
+		err = fmt.Errorf("brain: %w", err)
+		if !o.FrontAlone || !errors.Is(err, ErrDockerUnavailable) {
+			return nil, err
+		}
+		// The operator is still answered, and told that no work can be done.
+		fcfg.NoWork = true
+		f, ferr := front.New(fcfg)
+		if ferr != nil {
+			return nil, ferr
+		}
+		a.handler, a.front, a.BrainDown = f, f, err
+		a.startStatus(ctx)
+		return a, nil
 	}
 	// Recorded only for a brain that started: a failed start is tried again
 	// and again.

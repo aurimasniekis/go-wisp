@@ -136,9 +136,12 @@ func within(t *testing.T, what string, f func()) {
 
 type startFunc = func(context.Context, setup.Data, assistant.Options) (*assistant.Assistant, error)
 
-// realStart is assistant.Start with a scripted Front.
+// realStart is assistant.Start with a scripted Front. It fails as a whole
+// without Docker: what a failed start does is looked at with it, and the
+// start of the Front alone in brainless_test.go.
 func realStart(sess *script) startFunc {
 	return func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {
+		o.FrontAlone = false
 		o.FrontStart = func(context.Context, string, string) (front.Session, error) { return sess, nil }
 		return assistant.Start(ctx, d, o)
 	}

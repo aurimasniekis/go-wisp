@@ -23,6 +23,9 @@ import (
 // refused.
 const FallbackReply = "Sorry, I got stuck on that one. Could you say it again?"
 
+// noWorkReply is FallbackReply while no work can be started (Config.NoWork).
+const noWorkReply = "I can't get that done right now. Ask me again later."
+
 // failureReply answers an operator's message when the session failed with err.
 // It is read aloud on a call too.
 func (f *Front) failureReply(err error) string {
@@ -109,6 +112,9 @@ func (f *Front) fallback(t *turn, blocks []Block, err error) []Block {
 		var b Block
 		if m, ok := t.msgs[id]; ok {
 			text := FallbackReply
+			if f.cfg.NoWork {
+				text = noWorkReply
+			}
 			if err != nil {
 				text = f.failureReply(err)
 			}
