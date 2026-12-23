@@ -34,3 +34,28 @@ func SetAppStreamHooks(d *Deps, checking, afterRead func()) {
 // SetAppStreamRefused runs f in a check of an open stream that refuses, before
 // it looks at the credential again.
 func SetAppStreamRefused(d *Deps, f func()) { d.appStreams.refused = f }
+
+// SetAppTerminalBegun runs f in a terminal stream after its start was sent.
+func SetAppTerminalBegun(d *Deps, f func()) { d.appTerminals.afterRead = f }
+
+// AppTerminals is how many places the operator's terminal streams hold.
+func AppTerminals(d *Deps, operator string) int {
+	d.appTerminals.mu.Lock()
+	defer d.appTerminals.mu.Unlock()
+	return len(d.appTerminals.open[operator])
+}
+
+// HoldRecordingReads takes all turns to read recordings, and has who waits for
+// one give up after wait. release gives them back.
+func HoldRecordingReads(d *Deps, wait time.Duration) (release func()) {
+	d.appReads.wait = wait
+	turns := d.appReads.turns()
+	for range cap(turns) {
+		turns <- struct{}{}
+	}
+	return func() {
+		for range cap(turns) {
+			<-turns
+		}
+	}
+}

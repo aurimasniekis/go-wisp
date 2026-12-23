@@ -65,7 +65,7 @@ const followedQuery = `SELECT i.id, i.ts, i.span, i.type, i.source, i.thread, i.
 			AND json_extract(i.data, '$.direction') = 'out' AND json_extract(i.data, '$.kind') = 'voice'
 		OR i.type = 'telegram.call' AND json_extract(i.data, '$.state') = 'ended'
 		OR ?4 <> '' AND i.id > ?4 AND i.type IN ('brain.note', 'brain.advice', 'brain.session', 'brain.wake', 'brain.turn',
-			'brain.paused', 'brain.restored', 'brain.turn_end', 'brain.end', 'brain.tool_call'))
+			'brain.paused', 'brain.restored', 'brain.turn_end', 'brain.end', 'brain.tool_call', 'brain.worker'))
 	ORDER BY i.id LIMIT ?5`
 
 // followed are the types of the items the follower looks at.

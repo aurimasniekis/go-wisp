@@ -170,6 +170,46 @@ func TestWorkerTurnWakesTheSession(t *testing.T) {
 	}
 }
 
+// A worker's items name what it still waits for, oldest first, and one that
+// works again wakes nobody.
+func TestWorkerItemsPending(t *testing.T) {
+	fw := newFakeWorkers()
+	r := newRig(t, Config{Workers: fw})
+	r.on("deploy the site", func(t *testing.T, n int, _ string, call func(string, string, map[string]any) string) {
+		if n == 1 {
+			call("brain", "start_worker", map[string]any{"goal": "Deploy the site."})
+		}
+	})
+	r.task(t, front.Task{Thread: "J1", New: true, Text: "deploy the site"})
+	pending := func(ids ...string) {
+		fw.mu.Lock()
+		defer fw.mu.Unlock()
+		fw.ws["w-1"].Pending = nil
+		for _, id := range ids {
+			fw.ws["w-1"].Pending = append(fw.ws["w-1"].Pending, worker.Permission{ID: id, Summary: "Bash: " + id})
+		}
+	}
+	last := func() (ids []string) {
+		items := r.of("brain.worker")
+		list, _ := data(t, items[len(items)-1])["pending"].([]any)
+		for _, p := range list {
+			ids = append(ids, p.(map[string]any)["summary"].(string))
+		}
+		return ids
+	}
+	pending("ls", "rm")
+	fw.event(worker.EventDecided, "w-1", nil)
+	if got := last(); !slices.Equal(got, []string{"Bash: ls", "Bash: rm"}) {
+		t.Errorf("pending = %q", got)
+	}
+	pending()
+	fw.event(worker.EventWorking, "w-1", nil)
+	r.quiet(t)
+	if got := last(); got != nil || data(t, r.of("brain.worker")[len(r.of("brain.worker"))-1])["event"] != "working" {
+		t.Errorf("pending = %q", got)
+	}
+}
+
 func afterTurn(t *testing.T, text string, call func(string, string, map[string]any) string) {
 	{
 		if !strings.Contains(text, "<workers>w-1</workers>") {

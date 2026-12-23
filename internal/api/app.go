@@ -51,6 +51,7 @@ var appLimits = AppLimits{
 	UnsentBytes:  appfiles.UnsentBytes,
 	UnsentDays:   int(appfiles.UnsentFor / (24 * time.Hour)),
 	Streams:      16,
+	Terminals:    4,
 }
 
 // AppInfo is GET /app: what this server can do for the iOS app, who is asking
@@ -110,6 +111,7 @@ type AppLimits struct {
 	UnsentBytes  int64 `json:"unsent_bytes"`
 	UnsentDays   int   `json:"unsent_days"`
 	Streams      int   `json:"streams"`
+	Terminals    int   `json:"terminals" doc:"Open terminal streams per operator, apart from streams"`
 }
 
 func registerApp(a huma.API, d *Deps) {
@@ -144,6 +146,9 @@ func (d *Deps) appInfo(ctx context.Context) (AppInfo, error) {
 			}
 		}
 		info.Features = append(info.Features, featureProgress, featureOthers, featureInner)
+		if d.Workers != nil {
+			info.Features = append(info.Features, featureWorkers, featureTerminal)
+		}
 	}
 	problems := []string{}
 	if s, ok := sd.Catalog.Source(front.SourceApp); !ok || s.Channel != front.ChannelApp {

@@ -209,11 +209,8 @@ func (d *Deps) workerStream(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, workerErr(err))
 		return
 	}
-	// Subscribe before reading what is stored, so nothing falls between.
-	v := m.Hub().Subscribe(id, 0)
+	v, fsys := followRecording(m, id)
 	defer v.Close()
-	fsys := os.DirFS(m.RecordingDir(id))
-	m.Flush(id)
 	tail, err := recording.Tail(fsys, TailBytes)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		writeProblem(w, r, err)
@@ -235,16 +232,17 @@ func (d *Deps) workerStream(w http.ResponseWriter, r *http.Request) {
 	if err := sendTail(tail, info.Live()); err != nil {
 		return
 	}
-	after := tail.LastSeq
 	if !info.Live() || ended(tail.Records) {
 		_ = sw.Event(sse.EndEvent, "", map[string]string{"reason": "ended"})
 		return
 	}
-	// catchUp sends the stored records above after; with too many it starts
-	// the viewer afresh from the tail.
-	catchUp := func() error {
+	join := &recordingJoin{v: v, after: tail.LastSeq, send: func(rec recording.Record) error {
+		return sw.Event("record", strconv.FormatUint(rec.Seq, 10), rec)
+	}}
+	// With too many records missed it starts the viewer afresh from the tail.
+	join.catchUp = func() error {
 		m.Flush(id)
-		res, err := recording.Read(fsys, after)
+		res, err := recording.Read(fsys, join.after)
 		if err != nil {
 			return err
 		}
@@ -253,14 +251,14 @@ func (d *Deps) workerStream(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return err
 			}
-			after = t.LastSeq
+			join.after = t.LastSeq
 			return sendTail(t, true)
 		}
 		for _, rec := range res.Records {
-			if err := sw.Event("record", strconv.FormatUint(rec.Seq, 10), rec); err != nil {
+			if err := join.send(rec); err != nil {
 				return err
 			}
-			after = rec.Seq
+			join.after = rec.Seq
 		}
 		return nil
 	}
@@ -272,27 +270,16 @@ func (d *Deps) workerStream(w http.ResponseWriter, r *http.Request) {
 			return
 		case rec, ok := <-v.C:
 			if !ok { // the recording ended
-				if catchUp() == nil {
+				if join.catchUp() == nil {
 					_ = sw.Event(sse.EndEvent, "", map[string]string{"reason": "ended"})
 				}
 				return
 			}
-			if rec.Seq <= after {
-				continue
-			}
-			if v.TakeLagged() || rec.Seq != after+1 {
-				if err := catchUp(); err != nil {
-					return
-				}
-				if rec.Seq <= after {
-					continue
-				}
-			}
-			if err := sw.Event("record", strconv.FormatUint(rec.Seq, 10), rec); err != nil {
+			closed, err := join.take(rec)
+			if err != nil {
 				return
 			}
-			after = rec.Seq
-			if rec.Kind == recording.KindClose {
+			if closed {
 				_ = sw.Event(sse.EndEvent, "", map[string]string{"reason": "ended"})
 				return
 			}

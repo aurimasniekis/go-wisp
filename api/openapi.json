@@ -470,6 +470,11 @@
             "format": "int64",
             "type": "integer"
           },
+          "terminals": {
+            "description": "Open terminal streams per operator, apart from streams",
+            "format": "int64",
+            "type": "integer"
+          },
           "text_chars": {
             "format": "int64",
             "type": "integer"
@@ -499,7 +504,8 @@
           "unsent_files",
           "unsent_bytes",
           "unsent_days",
-          "streams"
+          "streams",
+          "terminals"
         ],
         "type": "object"
       },
@@ -634,7 +640,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "message; with inner=true also task, brain_reply, session_start, session_end and tool_call; later versions add others",
+            "description": "message; with inner=true also task, brain_reply, session_start, session_end, tool_call and worker; later versions add others",
             "type": "string"
           },
           "note": {
@@ -676,6 +682,9 @@
           "via": {
             "description": "The channel it was said on, when that isn't the app",
             "type": "string"
+          },
+          "worker": {
+            "$ref": "#/components/schemas/ApplogInnerWorker"
           }
         },
         "required": [
@@ -861,6 +870,54 @@
         ],
         "type": "object"
       },
+      "AppTerminalStart": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/AppTerminalStart.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "cols": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "live": {
+            "description": "Whether the worker still runs",
+            "type": "boolean"
+          },
+          "position": {
+            "description": "The bytes of output before what follows",
+            "format": "int64",
+            "type": "integer"
+          },
+          "prelude": {
+            "contentEncoding": "base64",
+            "description": "Restores modes that output before position had set",
+            "type": "string"
+          },
+          "reset": {
+            "description": "Empty the terminal, size it, write prelude and go on from position",
+            "type": "boolean"
+          },
+          "rows": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "position",
+          "reset",
+          "cols",
+          "rows",
+          "live"
+        ],
+        "type": "object"
+      },
       "AppThumbnail": {
         "additionalProperties": false,
         "properties": {
@@ -1015,6 +1072,11 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "workers": {
+            "description": "The workers it started",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -1076,6 +1138,67 @@
         },
         "required": [
           "name",
+          "started_at"
+        ],
+        "type": "object"
+      },
+      "ApplogInnerWorker": {
+        "additionalProperties": false,
+        "properties": {
+          "ended_at": {
+            "type": "string"
+          },
+          "goal": {
+            "description": "Its first message",
+            "type": "string"
+          },
+          "goal_cut": {
+            "type": "boolean"
+          },
+          "id": {
+            "description": "w-…, for its terminal",
+            "type": "string"
+          },
+          "report": {
+            "description": "Its result, or its last word on how it goes",
+            "type": "string"
+          },
+          "report_cut": {
+            "type": "boolean"
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "state": {
+            "description": "running, waiting, finished, stopped or failed",
+            "type": "string"
+          },
+          "taken_over": {
+            "description": "A person has its terminal, in the console",
+            "type": "boolean"
+          },
+          "turns": {
+            "description": "Turns it has ended",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "waits_for": {
+            "description": "With waiting: brain, permission, answer, dialog or sign_in",
+            "type": "string"
+          },
+          "wants": {
+            "description": "With permission and answer: what it asks, masked",
+            "type": "string"
+          },
+          "wants_cut": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "turns",
           "started_at"
         ],
         "type": "object"
@@ -7068,6 +7191,92 @@
           }
         },
         "summary": "A tool call's input and output for the iOS app",
+        "tags": [
+          "App"
+        ]
+      }
+    },
+    "/app/{operator}/workers/{worker}/terminal": {
+      "get": {
+        "operationId": "stream-app-worker-terminal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The worker id, w-…",
+            "in": "path",
+            "name": "worker",
+            "required": true,
+            "schema": {
+              "description": "The worker id, w-…",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The position the app has; 0 or without it, nothing",
+            "explode": false,
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "description": "The position the app has; 0 or without it, nothing",
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How much of the past a new start brings at most, in bytes",
+            "explode": false,
+            "in": "query",
+            "name": "tail",
+            "schema": {
+              "default": 262144,
+              "description": "How much of the past a new start brings at most, in bytes",
+              "format": "int64",
+              "maximum": 1048576,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Like from, when the query has none",
+            "in": "header",
+            "name": "Last-Event-ID",
+            "schema": {
+              "description": "Like from, when the query has none",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppTerminalStart"
+                }
+              }
+            },
+            "description": "Server-sent events: start (AppTerminalStart), output, size, gap and end"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "A worker's terminal for the iOS app: what it showed from a position on, then what it shows",
         "tags": [
           "App"
         ]

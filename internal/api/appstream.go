@@ -180,14 +180,14 @@ type appPlace struct {
 // and only without one the operator's oldest, loses its place at once and its
 // channel is closed. replaced is the new stream's channel; done gives the place
 // back.
-func (s *appStreams) add(operator, by string) (replaced <-chan struct{}, done func()) {
+func (s *appStreams) add(operator, by string, most int) (replaced <-chan struct{}, done func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.open == nil {
 		s.open = map[string][]appPlace{}
 	}
 	open := s.open[operator]
-	for len(open) >= appLimits.Streams {
+	for len(open) >= most {
 		i := max(0, slices.IndexFunc(open, func(p appPlace) bool { return p.by == by }))
 		close(open[i].replaced)
 		open = slices.Delete(open, i, i+1)
@@ -256,7 +256,7 @@ func registerAppStream(a huma.API, d *Deps) {
 				w.Header().Set("Content-Type", "text/event-stream")
 				return
 			}
-			replaced, done := d.appStreams.add(operator, by)
+			replaced, done := d.appStreams.add(operator, by, appLimits.Streams)
 			defer done()
 			d.appStream(r, w, operator, in.wanted(), appRead{first, changed, progress, progressed}, replaced)
 		}}, nil
@@ -314,10 +314,20 @@ func (d *Deps) appRead(ctx context.Context, operator string, cursor applog.Curso
 	return page, changed, err
 }
 
-// appStream writes the stream, with inner rows or without, until the client
-// leaves, the server stops, a newer stream takes its place or a check fails. first is the page after the
-// request's cursor, with what was there before it.
-func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string, inner bool, first appRead, replaced <-chan struct{}) {
+// appConn is an open stream of the app: the guard and the heartbeat that run
+// beside it, and how it ends.
+type appConn struct {
+	ctx      context.Context
+	cancel   context.CancelFunc
+	sw       *sse.Writer
+	out      *appStreamWriter
+	wg       sync.WaitGroup
+	stopping <-chan struct{}
+	replaced <-chan struct{}
+}
+
+// openAppConn starts an event stream for the operator. Its caller closes it.
+func (d *Deps) openAppConn(r *http.Request, w http.ResponseWriter, operator string, replaced <-chan struct{}) (*appConn, error) {
 	ctx, cancel := context.WithCancel(r.Context())
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Time{})
@@ -325,19 +335,16 @@ func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string
 	sw, err := sse.NewWriter(out)
 	if err != nil {
 		cancel()
-		return
+		return nil, err
 	}
-	var wg sync.WaitGroup
-	// Nothing may write once the handler has returned.
-	defer wg.Wait()
-	defer cancel()
-	wg.Go(func() {
+	c := &appConn{ctx: ctx, cancel: cancel, sw: sw, out: out, stopping: httpserver.Draining(r.Context()), replaced: replaced}
+	c.wg.Go(func() {
 		defer cancel()
 		// Not Every: it counts from the end of the previous check.
 		beat := time.NewTicker(or(d.appStreams.check, appStreamCheck))
 		defer beat.Stop()
 		due := make(chan struct{})
-		wg.Go(func() {
+		c.wg.Go(func() {
 			for {
 				select {
 				case <-ctx.Done():
@@ -353,30 +360,67 @@ func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string
 		})
 		_ = sse.Guard{Check: d.appStreamAllowed(r, operator), Signal: due}.Run(ctx, sw)
 	})
-	wg.Go(func() {
+	c.wg.Go(func() {
 		if sw.Heartbeat(ctx, or(d.appStreams.ping, appStreamPing)) != nil {
 			cancel()
 		}
 	})
-
-	stopping := httpserver.Draining(r.Context())
 	// A write that a stalled client blocks sees neither channel: it gets a
 	// deadline.
-	wg.Go(func() {
+	c.wg.Go(func() {
 		select {
 		case <-ctx.Done():
 			return
-		case <-stopping:
+		case <-c.stopping:
 		case <-replaced:
 		}
 		out.hurry(appStreamLastWrite)
 	})
-	end := func(reason string) { _ = sw.Event(sse.EndEvent, "", map[string]string{"reason": reason}) }
-	// last ends a stream that has to go now; what it writes is hurried.
-	last := func(reason string) {
-		out.hurry(appStreamLastWrite)
-		end(reason)
+	return c, nil
+}
+
+// close stops what runs beside the stream. Nothing may write once the handler
+// has returned.
+func (c *appConn) close() {
+	c.cancel()
+	c.wg.Wait()
+}
+
+func (c *appConn) end(reason string) {
+	_ = c.sw.Event(sse.EndEvent, "", map[string]string{"reason": reason})
+}
+
+// last ends a stream that has to go now; what it writes is hurried.
+func (c *appConn) last(reason string) {
+	c.out.hurry(appStreamLastWrite)
+	c.end(reason)
+}
+
+// going ends a stream that was replaced or whose server stops, and says
+// whether it did.
+func (c *appConn) going() bool {
+	switch {
+	case closed(c.replaced):
+		c.last(appEndReplaced)
+	case closed(c.stopping):
+		c.last(appEndClosing)
+	default:
+		return false
 	}
+	return true
+}
+
+// appStream writes the stream, with inner rows or without, until the client
+// leaves, the server stops, a newer stream takes its place or a check fails. first is the page after the
+// request's cursor, with what was there before it.
+func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string, inner bool, first appRead, replaced <-chan struct{}) {
+	c, err := d.openAppConn(r, w, operator, replaced)
+	if err != nil {
+		return
+	}
+	defer c.close()
+	ctx, sw, stopping := c.ctx, c.sw, c.stopping
+	end, last := c.end, c.last
 	reread := time.NewTicker(or(d.appStreams.reread, appStreamReread))
 	defer reread.Stop()
 	read, ready := first, false
@@ -392,14 +436,9 @@ func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string
 			if ctx.Err() != nil {
 				return
 			}
-			if closed(replaced) {
-				last(appEndReplaced)
-				return
-			}
 			// The write limit of a stop already runs: end while there is
 			// time for it.
-			if closed(stopping) {
-				last(appEndClosing)
+			if c.going() {
 				return
 			}
 			if err := sendAppEvent(sw, e); err != nil {

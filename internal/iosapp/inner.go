@@ -50,13 +50,14 @@ const (
 	itemTurnEnd  = "brain.turn_end"
 	itemEnd      = "brain.end"
 	itemToolCall = "brain.tool_call"
+	itemWorker   = "brain.worker"
 )
 
 // innerType says whether items of the type only make inner rows. A task's
 // front.block does too, but its type doesn't say so.
 func innerType(typ string) bool {
 	switch typ {
-	case itemNote, itemAdvice, itemSession, itemWake, itemTurn, itemPaused, itemRestored, itemTurnEnd, itemEnd, itemToolCall:
+	case itemNote, itemAdvice, itemSession, itemWake, itemTurn, itemPaused, itemRestored, itemTurnEnd, itemEnd, itemToolCall, itemWorker:
 		return true
 	}
 	return false
@@ -200,7 +201,7 @@ func (f *follower) inner(ctx context.Context, d setup.Data, l applog.Following, 
 	switch {
 	case l.Inner == "":
 		return skip, true // from the next pass on, perhaps
-	case it.id <= l.Inner, it.thread == "":
+	case it.id <= l.Inner, it.thread == "", it.typ == itemWorker && it.id <= l.Workers:
 		return change{}, true
 	}
 	t, asks := it.task()
@@ -242,6 +243,8 @@ func (f *follower) inner(ctx context.Context, d setup.Data, l applog.Following, 
 		do, err = f.withdrawn(it)
 	case it.typ == itemToolCall:
 		do, err = f.toolCall(it)
+	case it.typ == itemWorker:
+		do, err = f.worker(it)
 	case it.typ == itemTurnEnd:
 		do, err = f.turnEnd(it)
 	case it.typ == itemEnd:
@@ -556,8 +559,8 @@ func endSession(tx *applog.Tx, th *applog.Thread, it entry, by, summary string, 
 	if !th.StartedAt.IsZero() {
 		s.StartedAt = stamp(th.StartedAt)
 	}
-	tools, active := th.Tools, th.ActiveMS
-	s.Tools, s.ActiveMS = &tools, &active
+	tools, workers, active := th.Tools, th.Workers, th.ActiveMS
+	s.Tools, s.Workers, s.ActiveMS = &tools, &workers, &active
 	in := applog.Inner{Session: &s}
 	say(&r, &in, summary, maxPurpose)
 	_, err = tx.InsertInner(r, in)
@@ -594,15 +597,26 @@ func (g *Gateway) sessions(ctx context.Context) (map[[2]string]storedSession, er
 	return out, rows.Err()
 }
 
-// atStart is what a start compares the sessions' rows with.
+// atStart is what a start compares the rows with.
 type atStart struct {
-	at     string // the Stamp of the start
+	at string // the Stamp of the start
+	// stored is nil when the sessions couldn't be read: none is closed then.
 	stored map[[2]string]storedSession
 }
 
-// compare ends the rows of sessions that are over: a start that finds them open
-// has lost their brain.end.
+// compare ends the rows of sessions and workers that are over.
 func (f *follower) compare(ctx context.Context, operator string) error {
+	if f.start.stored != nil {
+		if err := f.compareSessions(ctx, operator); err != nil {
+			return err
+		}
+	}
+	return f.compareWorkers(ctx, operator)
+}
+
+// compareSessions ends the rows of sessions that are over: a start that finds
+// them open has lost their brain.end.
+func (f *follower) compareSessions(ctx context.Context, operator string) error {
 	open, err := f.g.cfg.App.OpenSessions(ctx, operator, f.start.at)
 	if err != nil {
 		return err

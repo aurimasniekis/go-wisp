@@ -563,7 +563,7 @@ Everything the brain does becomes an item in the same list as the Front's (see [
 | `brain.problem` | Something failed: a turn error, a refused tool call, MCP servers that did not connect, words of the operator's that did not count as the answer. |
 | `brain.remember` | The session called `remember`: the fact, evidence for the next dream ([Memory](memory.md)). |
 | `brain.advice` | The session called `stuck`: the problem, the advice or why there is none, the cost, the notes withdrawn. |
-| `brain.worker` | A worker started (with its goal), ended a turn, waits on a dialog, asks or was answered a permission, or ended. `worker` is its id, which names its recording. |
+| `brain.worker` | A worker started (with its goal), ended a turn, waits on a dialog, asks or was answered a permission, is taken over or handed back, reports, works again (`working`, which wakes nobody and isn't published on Pulse), or ended. `worker` is its id, which names its recording. While it waits for permissions, `pending` lists them (`id`, `summary`), oldest first. |
 
 ## Setup
 

@@ -15,7 +15,7 @@ import (
 type AppRow struct {
 	ID         int64          `json:"id"`
 	Rev        int64          `json:"rev"`
-	Kind       string         `json:"kind" doc:"message; with inner=true also task, brain_reply, session_start, session_end and tool_call; later versions add others"`
+	Kind       string         `json:"kind" doc:"message; with inner=true also task, brain_reply, session_start, session_end, tool_call and worker; later versions add others"`
 	Chat       int64          `json:"chat"`
 	At         string         `json:"at"`
 	From       string         `json:"from" doc:"operator, assistant or system; of an inner row front or brain"`
@@ -37,6 +37,7 @@ type AppRow struct {
 	Note    *applog.InnerNote    `json:"note,omitempty"`
 	Session *applog.InnerSession `json:"session,omitempty"`
 	Tool    *applog.InnerTool    `json:"tool,omitempty"`
+	Worker  *applog.InnerWorker  `json:"worker,omitempty"`
 }
 
 // AppFile is a row's attachment (docs/ios-app.md, "Files").
@@ -120,6 +121,7 @@ func appRow(r applog.Row) AppRow {
 		var in applog.Inner
 		_ = json.Unmarshal([]byte(r.Inner), &in) // the log wrote it
 		out.Job, out.TextCut, out.Task, out.Note, out.Session, out.Tool = r.Job, in.TextCut, in.Task, in.Note, in.Session, in.Tool
+		out.Worker = in.Worker
 	}
 	return out
 }

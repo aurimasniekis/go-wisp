@@ -107,8 +107,10 @@ type Deps struct {
 	// MCP checks the MCP servers; nil turns its endpoints off.
 	MCP *mcpcheck.Checker
 
-	// appStreams counts the iOS app's open event streams.
-	appStreams appStreams
+	// appStreams counts the iOS app's open event streams, and appTerminals its
+	// terminal streams. appReads bounds the reads of recordings for them.
+	appStreams, appTerminals appStreams
+	appReads                 recordingReads
 	// accessing runs before the caller's access is read (tests).
 	accessing func()
 }
@@ -186,6 +188,7 @@ func register(a huma.API, d *Deps) {
 	registerAppLog(a, d)
 	registerAppSend(a, d)
 	registerAppStream(a, d)
+	registerAppTerminal(a, d)
 	registerAppFiles(a, d)
 }
 

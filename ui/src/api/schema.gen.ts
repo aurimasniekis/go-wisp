@@ -246,6 +246,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/app/{operator}/workers/{worker}/terminal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A worker's terminal for the iOS app: what it showed from a position on, then what it shows */
+        get: operations["stream-app-worker-terminal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/attachments/{operator}": {
         parameters: {
             query?: never;
@@ -1549,6 +1566,11 @@ export interface components {
             group_files: number;
             /** Format: int64 */
             streams: number;
+            /**
+             * Format: int64
+             * @description Open terminal streams per operator, apart from streams
+             */
+            terminals: number;
             /** Format: int64 */
             text_chars: number;
             /** Format: int64 */
@@ -1613,7 +1635,7 @@ export interface components {
             id: number;
             /** @description The brain session it belongs to */
             job?: string;
-            /** @description message; with inner=true also task, brain_reply, session_start, session_end and tool_call; later versions add others */
+            /** @description message; with inner=true also task, brain_reply, session_start, session_end, tool_call and worker; later versions add others */
             kind: string;
             note?: components["schemas"]["ApplogInnerNote"];
             progress?: string;
@@ -1631,6 +1653,7 @@ export interface components {
             transcript?: components["schemas"]["AppTranscript"];
             /** @description The channel it was said on, when that isn't the app */
             via?: string;
+            worker?: components["schemas"]["ApplogInnerWorker"];
         };
         AppSendGroup: {
             /**
@@ -1696,6 +1719,29 @@ export interface components {
              * @description The server no longer has rows with this id or a lower one
              */
             removed_up_to: number;
+        };
+        AppTerminalStart: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/AppTerminalStart.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            cols: number;
+            /** @description Whether the worker still runs */
+            live: boolean;
+            /**
+             * Format: int64
+             * @description The bytes of output before what follows
+             */
+            position: number;
+            /** @description Restores modes that output before position had set */
+            prelude?: string;
+            /** @description Empty the terminal, size it, write prelude and go on from position */
+            reset: boolean;
+            /** Format: int64 */
+            rows: number;
         };
         AppThumbnail: {
             /** Format: int64 */
@@ -1764,6 +1810,11 @@ export interface components {
             turns?: number;
             /** @description With waiting: worker, answer, timer, event, retry */
             waits_for?: string[];
+            /**
+             * Format: int64
+             * @description The workers it started
+             */
+            workers?: number;
         };
         ApplogInnerTask: {
             /** @description Whether it begins a job */
@@ -1787,6 +1838,32 @@ export interface components {
             started_at: string;
             /** @description The turn ended before the call did */
             unfinished?: boolean;
+        };
+        ApplogInnerWorker: {
+            ended_at?: string;
+            /** @description Its first message */
+            goal?: string;
+            goal_cut?: boolean;
+            /** @description w-…, for its terminal */
+            id: string;
+            /** @description Its result, or its last word on how it goes */
+            report?: string;
+            report_cut?: boolean;
+            started_at: string;
+            /** @description running, waiting, finished, stopped or failed */
+            state: string;
+            /** @description A person has its terminal, in the console */
+            taken_over?: boolean;
+            /**
+             * Format: int64
+             * @description Turns it has ended
+             */
+            turns: number;
+            /** @description With waiting: brain, permission, answer, dialog or sign_in */
+            waits_for?: string;
+            /** @description With permission and answer: what it asks, masked */
+            wants?: string;
+            wants_cut?: boolean;
         };
         AssistantWorld: {
             computed: {
@@ -4202,6 +4279,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppToolCall"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "stream-app-worker-terminal": {
+        parameters: {
+            query?: {
+                /** @description The position the app has; 0 or without it, nothing */
+                from?: number;
+                /** @description How much of the past a new start brings at most, in bytes */
+                tail?: number;
+            };
+            header?: {
+                /** @description Like from, when the query has none */
+                "Last-Event-ID"?: string;
+            };
+            path: {
+                operator: string;
+                /** @description The worker id, w-… */
+                worker: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-sent events: start (AppTerminalStart), output, size, gap and end */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["AppTerminalStart"];
                 };
             };
             /** @description Error */
