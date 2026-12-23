@@ -149,6 +149,9 @@ type Send struct {
 	Text    string
 	Format  string
 	ReplyTo int64 // 0: none
+	// Check, when set, says in the transaction that stores the send whether it
+	// may be; its error stores nothing. A repeat isn't checked.
+	Check func(context.Context, *store.Tx) error
 }
 
 // Accepted is the answer to a send, the same for every repeat of it.
@@ -167,6 +170,11 @@ func (l *Log) Accept(ctx context.Context, operator string, s Send) (a Accepted, 
 		var err error
 		if a, repeat, err = sent(ctx, t.tx, operator, s.ClientID); err != nil || repeat {
 			return err
+		}
+		if s.Check != nil {
+			if err := s.Check(ctx, t.tx); err != nil {
+				return err
+			}
 		}
 		rows, err := t.Insert(Row{Chat: s.Chat, From: FromOperator, ClientID: sql.NullInt64{Int64: s.ClientID, Valid: true},
 			ReplyTo: s.ReplyTo, Text: s.Text, Format: s.Format, State: StateQueued, Ref: ref(s.ClientID), Written: s.Written})

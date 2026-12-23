@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -14,7 +15,9 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/aurimasniekis/go-wisp/internal/applog"
+	"github.com/aurimasniekis/go-wisp/internal/config"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/store"
 )
 
 // Sending from the iOS app (docs/ios-app.md, "Sending").
@@ -84,15 +87,29 @@ func registerAppSend(a huma.API, d *Deps) {
 		if err != nil {
 			return nil, err
 		}
-		set, err := setup.HasApp(ctx, d.DB.Read())
-		if err != nil {
-			return nil, d.appStoreError(in.Operator, err)
-		}
-		if !set {
-			return nil, errAppNotSetUp.huma()
+		// Looked at in the send's transaction, so that a setup change comes
+		// before it or after it.
+		var refused error
+		s.Check = func(ctx context.Context, tx *store.Tx) error {
+			refused = nil
+			if _, err := config.Get(ctx, tx, setup.KindOperator, in.Operator); errors.Is(err, apperr.ErrNotFound) {
+				refused = errNotYours("operator", in.Operator)
+				return refused
+			} else if err != nil {
+				return err
+			}
+			has, err := setup.HasApp(ctx, tx)
+			if err == nil && !has {
+				refused = errAppNotSetUp.huma()
+				return refused
+			}
+			return err
 		}
 		// Two repeats that overlap both get here: the second finds the first.
 		sent, repeat, err := d.AppLog.Accept(ctx, in.Operator, s)
+		if refused != nil {
+			return nil, fail(refused)
+		}
 		if err != nil {
 			return nil, d.appStoreError(in.Operator, err)
 		}

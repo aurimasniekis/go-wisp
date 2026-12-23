@@ -1,11 +1,14 @@
 package applog
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aurimasniekis/go-wisp/internal/store"
 )
 
 // TestOpen: the oldest message without its answer comes first, and a row
@@ -77,5 +80,25 @@ func TestInboxUsesIndexes(t *testing.T) {
 		if plan := queryPlan(t, l.db, tt.query, tt.args); !strings.Contains(plan, tt.index) || strings.Contains(plan, "SCAN app_messages") {
 			t.Errorf("%s:\n%s", tt.query, plan)
 		}
+	}
+}
+
+// TestAcceptChecks: a send its check refuses stores nothing and leaves the
+// client id free; a repeat isn't checked.
+func TestAcceptChecks(t *testing.T) {
+	t.Parallel()
+	l, clk := newLog(t)
+	no := errors.New("no")
+	s := Send{ClientID: 1, Chat: QuickChat, Written: clk.now(), Text: "hi", Format: "plain",
+		Check: func(context.Context, *store.Tx) error { return no }}
+	if _, _, err := l.Accept(t.Context(), "me", s); !errors.Is(err, no) {
+		t.Fatalf("refused: %v", err)
+	}
+	if _, ok, err := l.Sent(t.Context(), "me", 1); ok || err != nil {
+		t.Errorf("a refused send was stored: %v", err)
+	}
+	first := l.mustSend(t, "me", 1)
+	if a, repeat, err := l.Accept(t.Context(), "me", s); err != nil || !repeat || a.ID != first.ID {
+		t.Errorf("a repeat: %+v %v %v", a, repeat, err)
 	}
 }
