@@ -64,7 +64,7 @@ const replyElsewhere = "They sent this as a reply to something other than an ope
 const (
 	setAsideNotice = "This came while your question was open and does not answer it. You may have had it already: don't do again what it asks. A \"no\" in it still counts."
 	asideNotice    = "This does not answer your question. A \"no\" in it still counts."
-	missedNotice   = "This does not answer your question, which had not arrived where they wrote this. It is still open, and they are being told so and how to answer it: don't tell them again, and don't ask again. A \"no\" in it still counts."
+	missedNotice   = "This does not answer your question, which had not arrived where they wrote this. It is still open, and wisp tells them so and how to answer it, once for each place: don't tell them again, and don't ask again. A \"no\" in it still counts."
 )
 
 // envelope renders one turn's input. s.mu is held.

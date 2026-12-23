@@ -468,8 +468,8 @@ func TestItemNotWritten(t *testing.T) {
 
 // TestAnsweredWithShortKeep: wisp is killed with the answer written, and starts
 // again when conversations.keep is over but the message is still there: the
-// answer comes without a second turn, also when only its row is left. The task
-// is too old to be given.
+// answer comes without a second turn, also when only its row is left. The job
+// that was promised runs all the same.
 func TestAnsweredWithShortKeep(t *testing.T) {
 	t.Parallel()
 	for _, step := range []string{"answer written", "after delivery 1"} {
@@ -520,7 +520,7 @@ func TestAnsweredWithShortKeep(t *testing.T) {
 				t.Errorf("told %q, the message is %s", got, w.rows(t)[0].State)
 			}
 			// Later the job may have been saved before the kill.
-			if n := w.jobs(); n != 0 && step == "answer written" {
+			if n := w.jobs(); n != 1 && step == "answer written" {
 				t.Errorf("%d jobs", n)
 			}
 		})

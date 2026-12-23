@@ -11,6 +11,7 @@ import (
 
 	"github.com/aurimasniekis/go-x/speech"
 
+	"github.com/aurimasniekis/go-wisp/internal/appfiles"
 	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
@@ -270,6 +271,11 @@ func (g *Gateway) shown(ctx context.Context, operator string, d delivery) ([]app
 			return nil, err
 		}
 		f, err := g.cfg.Files.Shown(ctx, operator, a)
+		if appfiles.Unmarked(err) {
+			// None of them gets a row: the text goes, with their lines.
+			g.log.Warn("iosapp: a delivery's files go as lines of its text", "operator", operator, "err", err)
+			return nil, nil
+		}
 		if err != nil {
 			return nil, err
 		}

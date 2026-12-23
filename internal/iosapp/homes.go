@@ -2,7 +2,9 @@ package iosapp
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/aurimasniekis/go-wisp/internal/applog"
@@ -56,6 +58,11 @@ func (g *Gateway) Assign(ctx context.Context, operator string, tasks ...front.Ta
 				if m.over, err = g.over(ctx, operator, j.AskedOut); err != nil {
 					return err
 				}
+				if j.AskedOut != 0 && t.ReplyTo != "" {
+					if m.reminds, err = g.reminds(ctx, operator, t.ReplyTo); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		change = append(change, m)
@@ -76,7 +83,8 @@ func (g *Gateway) Assign(ctx context.Context, operator string, tasks ...front.Ta
 // move is a task that may move its job.
 type move struct {
 	front.Task
-	over int64 // Job.AskedOut, when that question has ended
+	over    int64  // Job.AskedOut, when that question has ended
+	reminds string // the question, when the reply is to a reminder of it
 }
 
 // over is the row asked when its question has ended, so that nothing answers it
@@ -99,6 +107,21 @@ func (g *Gateway) over(ctx context.Context, operator string, asked int64) (int64
 	return 0, err
 }
 
+// reminds is the question that the brain's note says is still open; "" for
+// every other note.
+func (g *Gateway) reminds(ctx context.Context, operator, note string) (string, error) {
+	var of string
+	err := g.cfg.DB.Read().QueryRowContext(ctx, `SELECT COALESCE(json_extract(data, '$.Reminds'), '') FROM items
+		WHERE type = 'brain.note' AND +trace = ? AND json_extract(data, '$.ID') = ? LIMIT 1`, operator, note).Scan(&of)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("iosapp: %w", err)
+	}
+	return of, nil
+}
+
 func fromApp(t front.Task) bool {
 	return t.Source == front.SourceApp || t.Source == front.SourceAppVoice
 }
@@ -111,7 +134,12 @@ func assign(tx *applog.Tx, t move) error {
 		} else if err != nil {
 			return err
 		}
-		return tx.SetJob(t.Thread, applog.Job{Source: t.Source, Row: row.ID, Chat: row.Chat})
+		// What was asked outside stays so: over says when that question ended.
+		j, err := tx.Job(t.Thread)
+		if err != nil && !errors.Is(err, applog.ErrNoRow) {
+			return err
+		}
+		return tx.SetJob(t.Thread, applog.Job{Source: t.Source, Row: row.ID, Chat: row.Chat, AskedOut: j.AskedOut})
 	}
 	from := t.Thread
 	if t.Source == "" {
@@ -124,13 +152,16 @@ func assign(tx *applog.Tx, t move) error {
 	if err != nil {
 		return err
 	}
-	if t.Source != "" {
-		// Words from elsewhere take the job there, unless they answer the
-		// question that was asked in both places.
+	if t.Source == "" {
+		j.AskedOut = 0
+	} else {
+		// Words from elsewhere take the job there, unless they can answer the
+		// question that was asked in both places. While it is open it stays
+		// asked there: they may not have answered it.
 		if j.AskedOut == t.over {
 			j.AskedOut = 0
 		}
-		answers, err := answersCopy(tx, j, t.Task)
+		answers, err := answersCopy(tx, j, t)
 		if err != nil {
 			return err
 		}
@@ -138,13 +169,12 @@ func assign(tx *applog.Tx, t move) error {
 			return tx.DropJob(t.Thread)
 		}
 	}
-	j.AskedOut = 0
 	return tx.SetJob(t.Thread, j)
 }
 
 // answersCopy says that t can be the answer to the job's question that was
 // asked outside the app too: a reply names what it answers.
-func answersCopy(tx *applog.Tx, j applog.Job, t front.Task) (bool, error) {
+func answersCopy(tx *applog.Tx, j applog.Job, t move) (bool, error) {
 	if j.AskedOut == 0 || t.ReplyTo == "" {
 		return j.AskedOut != 0, nil
 	}
@@ -152,5 +182,5 @@ func answersCopy(tx *applog.Tx, j applog.Job, t front.Task) (bool, error) {
 	if errors.Is(err, applog.ErrNoRow) {
 		return false, nil
 	}
-	return row.Re == t.ReplyTo, err
+	return row.Re == t.ReplyTo || row.Re == t.reminds, err
 }

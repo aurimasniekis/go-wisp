@@ -810,7 +810,8 @@ failed before the message's turn, no progress is opened for it, and the system r
 
 A damaged or missing file ends the transcript at once. A file the server only can't read for the moment (the file store
 is missing, or the disk gives an error) is tried again for about 10 minutes in all, counted from the first try; a
-restart starts the count again.
+restart starts the count again. While the whole store is missing, the voice messages that wait behind count from when
+it was found missing, so their waits don't add up.
 
 **Every system row** but [a call's](#messages-from-other-channels) names the row it is about like this. It can come
 long after it: up to 24 hours for "That did not reach the assistant."
@@ -1158,7 +1159,8 @@ only 15 minutes, and an app's message may be older.)
 
 **At the start,** after the items are flushed and before the app gets anything new, the dispatcher closes the gaps of
 the last 24 hours (less, if `conversations.keep` is shorter: an older row was removed on purpose; a message that is
-still there and had its turn gets no second one all the same, but a task older than that isn't given):
+still there and had its turn gets no second one all the same, and the tasks of that turn are given however short
+`keep` is: a job the operator was promised runs):
 
 - **Deliveries:** each one in the items for channel `ios` that has no rows is stored, with its files: answers to
   messages **and to notes**, blocks and leftover files. A spoken one is encoded again, or becomes text. For a
@@ -1196,7 +1198,7 @@ that was waiting for a Front turn isn't lost either:
 
 | Killed | At the next start |
 |---|---|
-| Before a block names the note | `live`'s resume gives it to the Front again. It looks back 15 minutes, too little here: a note of a job with a home counts for 24 hours. After the third try its text is stored as it is, as the Front's own fallback does. A question isn't given again after its `Expires` or its `brain.ask_end`, whether its job has a home or not: the job's next note says what happened |
+| Before a block names the note | `live`'s resume gives it to the Front again. It looks back 15 minutes, too little here: a note of a job with a home counts for 24 hours. After the third try its text is stored as it is, as the Front's own fallback does. A question, and the note that says it is still open, isn't given again after its `Expires` or its `brain.ask_end`, whether its job has a home or not: the job's next note says what happened |
 | After | The deliveries and tasks are closed as above |
 
 A power cut can also take the last commits of the database, always the newest first. So it leaves one of the states
@@ -1267,7 +1269,7 @@ the app. The job's other notes (`tell`, `hold`, `call`) have no deadline and fol
 - **Shown there:** the brain keeps a time for each place that has the question. Words count from then on, if they are
   no reply. Without a time they count for nothing: the question stays open, and the job is told that they don't answer
   it, but that a "no" in them counts. The operator is told as well, by a note that names the question and says how to
-  answer it: with a reply to that note or to the question, or where it was asked. When they wrote outside the app, that
+  answer it ([brain.md](brain.md)), once for each question and place. When they wrote outside the app, that
   note goes there too, not to the app alone. A reply that names the question always counts, as it proves that they saw it. A
   copy is shown
 
@@ -1307,10 +1309,10 @@ the app. The job's other notes (`tell`, `hold`, `call`) have no deadline and fol
 - a message of the app sets the job's home to its chat, also when the job was begun elsewhere;
 - a message from another source removes it: the answer goes where today's routing says. Except when it answers a
   question that was asked in both places: then the home stays. `asked_out` is the id of that question's row, set with
-  the row and cleared by the operator's next words for the job, from anywhere. It counts until the question ends: once it
-  ran out or was closed, words from elsewhere take the job there. A reply counts as the answer only when it
-  names that question's note, words without a reply always; one to the note that says that the question is still open
-  answers it too, but takes the job there. This is decided once for a message and a job, also when the
+  the row. It stays while the question is open, whatever the operator writes, as their words may have left it open. Once
+  it ran out or was closed, the next words from elsewhere take the job there. A reply counts as the answer only when it
+  names that question's note or the note that says that it is still open (that one's `Reminds`), words without a reply
+  always. This is decided once for a message and a job, also when the
   assistant makes several tasks of it;
 - a task for a note leaves its job's home as it is, `asked_out` too, and a *new* job begun for that note inherits it.
 
@@ -1508,7 +1510,8 @@ like others. The app's extra data is in `app_files`.
   made is the assistant's, and the bound of a `photo` holds for it; any other was sent by the operator and keeps its
   kind. While the whole store is missing, or when the file is there and can't be read, the record has what the answer
   said of the file (a `photo` becomes a `document`), and nothing is marked `gone`. Only a file that is really not there
-  gets a record that says `gone`.
+  gets a record that says `gone`. When no file should be there yet and the store's marker can't be made, no record is
+  stored: the answer comes as text, with a line for each of its files.
 - **Storage used up:** the unsent limits above, and uploads stop with 507 when the disk has less than 1 GiB free,
   counting what running uploads reserved as used. An
   upload reserves its `Content-Length` before its body is read, so that parallel ones can't pass a limit together. The

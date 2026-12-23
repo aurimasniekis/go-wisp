@@ -153,6 +153,8 @@ type DBSink struct {
 	// that there are any.
 	kept      []keptItem
 	unwritten atomic.Bool
+	// retry is retryEvery, but for a test.
+	retry time.Duration
 }
 
 // keptItem is an item whose write failed, as insertItem's values.
@@ -164,7 +166,7 @@ type keptItem struct {
 const (
 	// maxKept bounds the items to write again; the oldest are lost first.
 	maxKept = 256
-	// retryEvery is how long an idle sink waits before it tries them again.
+	// retryEvery is the longest the sink waits before it tries them again.
 	retryEvery = 5 * time.Second
 )
 
@@ -183,7 +185,7 @@ func NewDBSink(db *store.DB, log *slog.Logger) *DBSink {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	s := &DBSink{db: db, log: log, ch: make(chan queued, 4096), done: make(chan struct{})}
+	s := &DBSink{db: db, log: log, ch: make(chan queued, 4096), done: make(chan struct{}), retry: retryEvery}
 	go s.run()
 	return s
 }
@@ -295,10 +297,13 @@ func (s *DBSink) Close() {
 
 func (s *DBSink) run() {
 	defer close(s.done)
+	// The next try of the kept items. Nothing that comes in puts it off.
+	var retry <-chan time.Time
 	for {
-		var idle <-chan time.Time
-		if len(s.kept) > 0 {
-			idle = time.After(retryEvery)
+		if len(s.kept) == 0 {
+			retry = nil
+		} else if retry == nil {
+			retry = time.After(s.retry)
 		}
 		select {
 		case q, ok := <-s.ch:
@@ -314,7 +319,8 @@ func (s *DBSink) run() {
 			if s.write(q) {
 				s.writeKept()
 			}
-		case <-idle:
+		case <-retry:
+			retry = nil
 			s.writeKept()
 		}
 	}

@@ -3,6 +3,7 @@ package trace_test
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -65,5 +66,68 @@ func TestDBSinkRoundTrip(t *testing.T) {
 	rest, err := trace.List(t.Context(), db, trace.Query{After: items[1].ID})
 	if err != nil || len(rest) != 1 || rest[0].Trace != "other" {
 		t.Errorf("after: %v, %v", rest, err)
+	}
+}
+
+// refusing is a sink on a database that takes no item, and that database.
+func refusing(t *testing.T, every time.Duration) (*trace.DBSink, *store.DB) {
+	t.Helper()
+	db, err := store.Open(t.Context(), store.Options{Path: filepath.Join(t.TempDir(), "wisp.db"), Migrations: migrations.Main(), Extra: migrations.Go()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if _, err := db.Write().ExecContext(t.Context(), `CREATE TRIGGER refuse BEFORE INSERT ON items BEGIN SELECT RAISE(ABORT, 'no'); END`); err != nil {
+		t.Fatal(err)
+	}
+	sink := trace.NewDBSink(db, nil)
+	trace.SetRetry(sink, every)
+	return sink, db
+}
+
+// TestFlushLeavesTheRetry: the kept items are tried again also while flushes
+// come all the time.
+func TestFlushLeavesTheRetry(t *testing.T) {
+	t.Parallel()
+	sink, db := refusing(t, 100*time.Millisecond)
+	defer sink.Close()
+	sink.Emit(trace.Item{ID: trace.NewID(time.Now()), TS: time.Now(), Trace: "op", Type: "brain.wake"})
+	sink.Flush()
+	if _, err := db.Write().ExecContext(t.Context(), `DROP TRIGGER refuse`); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(10 * time.Second); sink.Unwritten(); {
+		if time.Now().After(end) {
+			t.Fatal("the item is still unwritten")
+		}
+		sink.Flush()
+	}
+}
+
+// TestKeptLimit: 256 items wait for another write; of more the oldest are lost.
+func TestKeptLimit(t *testing.T) {
+	t.Parallel()
+	sink, db := refusing(t, time.Hour) // a try in between would change their order
+	var ids []string
+	for range 300 {
+		id := trace.NewID(time.Now())
+		ids = append(ids, id)
+		sink.Emit(trace.Item{ID: id, TS: time.Now(), Trace: "op", Type: "brain.wake"})
+	}
+	sink.Flush()
+	if _, err := db.Write().ExecContext(t.Context(), `DROP TRIGGER refuse`); err != nil {
+		t.Fatal(err)
+	}
+	sink.Close()
+	items, err := trace.List(t.Context(), db, trace.Query{Limit: len(ids)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, it := range items {
+		got = append(got, it.ID)
+	}
+	if !slices.Equal(got, ids[len(ids)-256:]) {
+		t.Errorf("%d items stored, want the newest 256", len(got))
 	}
 }
