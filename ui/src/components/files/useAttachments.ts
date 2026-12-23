@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { MAX_FILE, MAX_FILES, humanSize, uploadFile, type Attachment } from '@/lib/upload'
+import { MAX_FILE, MAX_FILES, humanSize, uploadFile, type Attachment, type Waiting } from '@/lib/upload'
 
 /** A file picked for the next message: uploading, uploaded, or refused. */
 export interface Pending {
@@ -9,8 +9,8 @@ export interface Pending {
   /** A local preview of an image, until the page forgets it. */
   preview?: string
   progress: number
-  /** Queued behind the uploads on their way, or waiting to try again: no bytes are sent yet. */
-  waiting?: boolean
+  /** Queued behind the uploads on their way, or refused and waiting to try again: no bytes are being sent. */
+  waiting?: Waiting
   att?: Attachment
   error?: string
 }
@@ -21,7 +21,7 @@ export interface Pending {
  */
 export function useAttachments(operator: string | null, source: string) {
   const [items, setItems] = useState<Pending[]>([])
-  const aborts = useRef(new Map<string, () => void>())
+  const running = useRef(new Map<string, ReturnType<typeof uploadFile>>())
   const n = useRef(0)
 
   const update = (key: string, f: (p: Pending) => Pending) => setItems((all) => all.map((p) => (p.key === key ? f(p) : p)))
@@ -58,11 +58,11 @@ export function useAttachments(operator: string | null, source: string) {
           update(key, (q) => ({ ...q, waiting }))
         },
       )
-      aborts.current.set(key, up.abort)
+      running.current.set(key, up)
       up.done.then(
-        (att) => update(key, (q) => ({ ...q, att, progress: 1, waiting: false })),
-        (err: Error) => update(key, (q) => ({ ...q, error: err.message, waiting: false })),
-      ).finally(() => aborts.current.delete(key))
+        (att) => update(key, (q) => ({ ...q, att, progress: 1, waiting: undefined })),
+        (err: Error) => update(key, (q) => ({ ...q, error: err.message, waiting: undefined })),
+      ).finally(() => running.current.delete(key))
       next.push(p)
     }
     count.current += next.length
@@ -70,7 +70,7 @@ export function useAttachments(operator: string | null, source: string) {
   }, [operator, source])
 
   const remove = useCallback((key: string) => {
-    aborts.current.get(key)?.()
+    running.current.get(key)?.abort()
     setItems((all) => {
       const p = all.find((q) => q.key === key)
       if (p?.preview) URL.revokeObjectURL(p.preview)
@@ -81,8 +81,10 @@ export function useAttachments(operator: string | null, source: string) {
   /** Forgets the chips once their message is sent (the previews go with them). */
   const clear = useCallback(() => {
     // An upload whose chip goes would hold up the ones behind it.
-    // The last first: ending one that is on its way would start the next one waiting.
-    ;[...aborts.current.values()].reverse().forEach((abort) => abort())
+    // The waiting first: ending one that is on its way starts the next one waiting. A file tried again is queued behind
+    // files picked after it, so the order they were picked in doesn't tell.
+    const ups = [...running.current.values()]
+    ;[...ups.filter((u) => !u.sending()), ...ups.filter((u) => u.sending())].forEach((u) => u.abort())
     setItems((all) => {
       all.forEach((p) => p.preview && URL.revokeObjectURL(p.preview))
       return []

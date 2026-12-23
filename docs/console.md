@@ -174,9 +174,10 @@ SHA-256 hash of the one before it, and its details are sealed by the keyring's `
   outcome (`success`, `failure` or `denied`, from the status, with the status text as the reason), the
   address, user agent and request id. Request bodies are never recorded: they may hold secrets.
 - **Not recorded:** requests the authentication refuses before they reach the API (webapi counts those);
-  requests the API refuses before its handlers: an operator the caller may not see or that doesn't exist, an
-  upload when too many are running (429), and an upload whose length is over the limit (413), which is refused
-  before its body is read; and what the CLI (`wisp seed`, `wisp account`) does to the database directly.
+  requests the API refuses before its handlers: an operator the caller may not see, an upload for an operator
+  that doesn't exist or when too many are running (429), and a request whose length is over its limit (413),
+  which is refused before its body is read; and what the CLI (`wisp seed`, `wisp account`) does to the
+  database directly.
 - **Reading it:** `GET /api/v1/audit` (newest first; `action`, `actor`, `outcome`, `target_kind`, `target_id`,
   pages with `before`), and `GET /api/v1/audit/verify`, which walks the chain and names the first event that
   was edited, removed or reordered. Admins only. The Audit page shows both.

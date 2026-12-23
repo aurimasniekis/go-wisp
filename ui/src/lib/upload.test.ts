@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { setSession } from '@/api/session'
-import { fileLines, humanSize, MAX_RETRIES, MAX_SENDING, uploadFile } from './upload'
+import { fileLines, humanSize, MAX_SENDING, uploadFile } from './upload'
 
 /** Answers an upload as the server would: its status, headers and body, then the load event. */
 function answer(xhr: XMLHttpRequest, status: number, headers: Record<string, string> = {}, body: unknown = null) {
@@ -44,17 +44,21 @@ describe('uploadFile', () => {
       vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(function (this: XMLHttpRequest) {
         sent.push(this)
       })
-      const waits: boolean[] = []
-      const up = uploadFile('me', new File(['x'], 'a.txt'), 'web_chat', () => {}, (w) => waits.push(w))
+      const waits: unknown[] = []
+      const progress: number[] = []
+      const up = uploadFile('me', new File(['x'], 'a.txt'), 'web_chat', (p) => progress.push(p), (w) => waits.push(w))
       const end = up.done.then(() => 'sent', (e: Error) => e.message)
+      sent[0].upload.onprogress?.call(sent[0], new ProgressEvent('progress', { lengthComputable: true, loaded: 1, total: 1 }))
       answer(sent[0], 429, { 'Retry-After': '5' })
       expect(sent).toHaveLength(1)
-      expect(waits).toEqual([false, true])
+      expect(waits).toEqual([undefined, 'busy'])
       vi.advanceTimersByTime(4999)
       expect(sent).toHaveLength(1)
       vi.advanceTimersByTime(1)
       expect(sent).toHaveLength(2)
-      expect(waits).toEqual([false, true, false])
+      expect(waits).toEqual([undefined, 'busy', undefined])
+      // The retry starts its bar anew.
+      expect(progress).toEqual([0, 1, 0])
       answer(sent[1], 201)
       await expect(end).resolves.toBe('sent')
     } finally {
@@ -62,18 +66,28 @@ describe('uploadFile', () => {
     }
   })
 
-  it('uses the default wait when the server names no Retry-After', () => {
+  it.each([
+    { name: 'no Retry-After: longer each time, up to a minute', header: undefined, want: [5, 10, 20, 40, 60, 60] },
+    { name: 'a date for a Retry-After is as none', header: 'Wed, 21 Oct 2026 07:28:00 GMT', want: [5, 10, 20] },
+    { name: 'never less than Retry-After', header: '30', want: [30, 30, 30, 40, 60] },
+    { name: 'a Retry-After over a minute counts as one', header: '3000000', want: [60, 60] },
+  ])('waits before a retry: $name', ({ header, want }) => {
     vi.useFakeTimers()
     try {
       const sent: XMLHttpRequest[] = []
       vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(function (this: XMLHttpRequest) {
         sent.push(this)
       })
-      uploadFile('me', new File(['x'], 'a.txt'), 'web_chat', () => {})
-      answer(sent[0], 429)
-      vi.advanceTimersByTime(5000)
-      expect(sent).toHaveLength(2)
-      answer(sent[1], 201)
+      const up = uploadFile('me', new File(['x'], 'a.txt'), 'web_chat', () => {})
+      up.done.catch(() => {})
+      want.forEach((seconds, i) => {
+        answer(sent[i], 429, header === undefined ? {} : { 'Retry-After': header })
+        vi.advanceTimersByTime(seconds * 1000 - 1)
+        expect(sent).toHaveLength(i + 1)
+        vi.advanceTimersByTime(1)
+        expect(sent).toHaveLength(i + 2)
+      })
+      answer(sent[want.length], 201)
     } finally {
       vi.useRealTimers()
     }
@@ -98,7 +112,7 @@ describe('uploadFile', () => {
     }
   })
 
-  it('gives up after MAX_RETRIES tries, with the words the server answered', async () => {
+  it('gives up ten minutes after the first refusal, with the words the server answered', async () => {
     vi.useFakeTimers()
     try {
       const sent: XMLHttpRequest[] = []
@@ -107,15 +121,21 @@ describe('uploadFile', () => {
       })
       const refused = { detail: 'too many uploads are running: try again when one has finished' }
       const up = uploadFile('me', new File(['x'], 'a.txt'), 'web_chat', () => {})
-      const end = up.done.then(() => 'sent', (e: Error) => e.message)
-      for (let i = 0; i < MAX_RETRIES; i++) {
-        answer(sent[i], 429, { 'Retry-After': '1' }, refused)
-        vi.advanceTimersByTime(1000)
-      }
-      expect(sent).toHaveLength(MAX_RETRIES + 1)
-      answer(sent[MAX_RETRIES], 429, { 'Retry-After': '1' }, refused)
-      await expect(end).resolves.toBe(refused.detail)
-      expect(sent).toHaveLength(MAX_RETRIES + 1)
+      let message: string | undefined
+      const end = up.done.catch((e: Error) => (message = e.message))
+      // Waits of 5, 10, 20, 40 and eight of 60 seconds end 555 seconds in; one more would pass ten minutes.
+      const waits = [5, 10, 20, 40, ...Array<number>(8).fill(60)]
+      waits.forEach((seconds, i) => {
+        answer(sent[i], 429, { 'Retry-After': '5' }, refused)
+        vi.advanceTimersByTime(seconds * 1000)
+      })
+      expect(sent).toHaveLength(waits.length + 1)
+      expect(message).toBeUndefined()
+      answer(sent[waits.length], 429, { 'Retry-After': '5' }, refused)
+      await end
+      expect(message).toBe(refused.detail)
+      vi.advanceTimersByTime(600_000)
+      expect(sent).toHaveLength(waits.length + 1)
     } finally {
       vi.useRealTimers()
     }

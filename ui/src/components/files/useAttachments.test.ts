@@ -34,8 +34,34 @@ describe('useAttachments', () => {
     })
     const { result, unmount } = renderHook(() => useAttachments('me', 'web_chat'))
     act(() => result.current.add(Array.from({ length: MAX_SENDING + 2 }, (_, i) => new File(['x'], `${i}.txt`))))
-    expect(result.current.items.map((p) => !!p.waiting)).toEqual([false, false, false, true, true])
+    expect(result.current.items.map((p) => p.waiting)).toEqual([undefined, undefined, undefined, 'turn', 'turn'])
     expect(result.current.uploading).toBe(true)
     unmount()
+  })
+
+  it('cancels a file queued for a retry before those on their way, so none is sent again', () => {
+    vi.useFakeTimers()
+    try {
+      const sent: XMLHttpRequest[] = []
+      vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(function (this: XMLHttpRequest) {
+        sent.push(this)
+      })
+      vi.spyOn(XMLHttpRequest.prototype, 'abort').mockImplementation(function (this: XMLHttpRequest) {
+        this.onabort?.(new ProgressEvent('abort'))
+      })
+      const { result, unmount } = renderHook(() => useAttachments('me', 'web_chat'))
+      act(() => result.current.add(Array.from({ length: MAX_SENDING + 1 }, (_, i) => new File(['x'], `${i}.txt`))))
+      // The first is refused: the last starts, and after its wait the first is queued behind it.
+      Object.defineProperty(sent[0], 'status', { value: 429 })
+      act(() => sent[0].onload?.(new ProgressEvent('load')))
+      expect(result.current.items[0].waiting).toBe('busy')
+      act(() => vi.advanceTimersByTime(5000))
+      expect(result.current.items[0].waiting).toBe('busy')
+      expect(sent).toHaveLength(MAX_SENDING + 1)
+      unmount()
+      expect(sent).toHaveLength(MAX_SENDING + 1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
