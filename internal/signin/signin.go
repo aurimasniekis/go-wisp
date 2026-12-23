@@ -121,16 +121,21 @@ func New(ctx context.Context, cfg Config) (*Service, error) {
 	return s, nil
 }
 
+// cookie is the session cookie.
+func (s *Service) cookie() session.Cookie {
+	u, _ := url.Parse(s.cfg.PublicURL)
+	return session.Cookie{Name: "wisp_session", Secure: u != nil && u.Scheme == "https"}
+}
+
 // Reload rebuilds the sign-in API (after the sign-in settings changed) and
 // the account grants; sessions and tokens carry on.
 func (s *Service) Reload(ctx context.Context) error {
 	if err := s.rbac.Reload(ctx); err != nil {
 		return fmt.Errorf("signin: grants: %w", err)
 	}
-	u, _ := url.Parse(s.cfg.PublicURL)
 	opts := []webapi.Option{
 		webapi.WithPrefix(s.cfg.Prefix),
-		webapi.WithCookie(session.Cookie{Name: "wisp_session", Secure: u.Scheme == "https"}),
+		webapi.WithCookie(s.cookie()),
 		webapi.WithIssuer("Wisp"),
 		webapi.WithSealer(s.cfg.Keyring.Sealer(secrets.PurposeTOTP)),
 		webapi.WithClientIP(clientIP),
