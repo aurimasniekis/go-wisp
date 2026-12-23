@@ -936,6 +936,9 @@ func (m *Manager) watch(ctx context.Context, id string, sess *interactive.Sessio
 			m.mu.Unlock()
 			if ev.State.Phase != interactive.PhaseBlocked {
 				m.emit(Event{Kind: EventTurn, Worker: snap})
+				// The turn is told as one that waits for its next message: a
+				// next one that has begun already is told after it.
+				was = ""
 			}
 			m.worksAgain(was, snap)
 		case interactive.EventTitle:

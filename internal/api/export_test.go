@@ -1,6 +1,10 @@
 package api
 
-import "time"
+import (
+	"context"
+	"io/fs"
+	"time"
+)
 
 // SetAppStreamTimes shortens the event stream's times for a test.
 func SetAppStreamTimes(d *Deps, check, ping, reread time.Duration) {
@@ -59,3 +63,6 @@ func HoldRecordingReads(d *Deps, wait time.Duration) (release func()) {
 		}
 	}
 }
+
+// ReadsUntil is a recording as a terminal stream reads it.
+func ReadsUntil(ctx context.Context, fsys fs.FS) fs.FS { return readsUntil{ctx, fsys} }

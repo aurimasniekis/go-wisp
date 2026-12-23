@@ -101,6 +101,8 @@ func TestMaskOtherShapes(t *testing.T) {
 		"single cut":    {"{'password': '%s", "{'password': '[REDACTED]"},
 		"escaped curl":  {`x {"cmd":"curl -u \"a:%s\" https://x"}`, `x {"cmd":"curl -u \"a:[REDACTED]\" https://x"}`},
 		"curl quoted ;": {`curl -H "a; b|c" -u alice:%s x`, `curl -H "a; b|c" -u alice:[REDACTED] x`},
+		"curl 2>&1":     {`curl https://x 2>&1 -u alice:%s`, `curl https://x 2>&1 -u alice:[REDACTED]`},
+		"curl &>":       {`curl https://x &>out -u alice:%s`, `curl https://x &>out -u alice:[REDACTED]`},
 		"open line":     {"  \"password\": {\nDone: 3 files", "  \"password\": \"[REDACTED]\"\nDone: 3 files"},
 		"open json":     {"\"password\": {\n  \"a\": \"%s\",\n  \"b\": 1\nDone", "\"password\": \"[REDACTED]\"\nDone"},
 	} {

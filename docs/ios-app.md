@@ -1123,7 +1123,7 @@ data: {"position":1890420,"data":"G1sySBtbMTsxSA…"}
 
 | Event | `data` |
 |---|---|
-| `start` | Always the first event. With `reset` `true` the app empties its terminal, sizes it to `cols` by `rows`, writes `prelude` (it restores modes that output before `position` had set; absent when there are none) and goes on from `position`. With `reset` `false` it goes on with what it has: `position` is its `from`. `live` says whether the worker still runs |
+| `start` | Always the first event. The app sizes its terminal to `cols` by `rows`, whatever `reset` says: a size that changed at its position comes in no `size` event. With `reset` `true` it empties the terminal first, writes `prelude` (it restores modes that output before `position` had set; absent when there are none) and goes on from `position`. With `reset` `false` it goes on with what it has: `position` is its `from`. `live` says whether the worker still runs |
 | `output` | `data`: the next bytes, at most 64 KiB, as standard base64. `position` is the one after them: store it with the bytes |
 | `size` | `cols`, `rows`: the terminal has another size from here on |
 | `gap` | Some output here may be missing. The program's next full redraw puts it right |
@@ -1742,7 +1742,7 @@ to the log, and none of them knows whether it works.
 | `brain.note`, the brain's own (the Front writes one of the same type for each note it was given, which is skipped) | `brain_reply` |
 | `brain.advice` with `withdrawn` | `note.withdrawn` on those rows |
 | `brain.session` | `session_start` |
-| `brain.wake`, `brain.turn`, `brain.paused` (new), `brain.restored`, `brain.end` | `state` and `waits_for` of `session_start`, see [below](#what-sets-a-state) |
+| `brain.wake`, `brain.turn`, `brain.paused` (new), `brain.restored`, `brain.end` | `state` and `waits_for` of `session_start`, see [below](#what-sets-a-state). `brain.restored` also ends the `worker` rows of those it names in `workers` |
 | `brain.turn_end` | Its duration, added to `active_ms` |
 | `brain.end` | `session_end` |
 | `brain.tool_call` | `tool_call` |
@@ -1759,7 +1759,7 @@ to the log, and none of them knows whether it works.
 | How long a job worked, and how many calls and workers it had. `brain.end` has the turns and the cost | Nothing in the brain: the log counts them as it makes the rows |
 | **A worker that goes on.** There is an event when a turn ends and when it waits on a dialog, none when it works again | The worker event `working`, when the phase becomes working after another. It wakes nobody and is an item only: `pulsefeed.FromItem` leaves it out, so there is no `worker.working` on Pulse |
 | **What a worker's other permission requests ask.** Each item names its own request only, so when the oldest is decided nothing says what the next one wants | `pending` in every `brain.worker` item: `id` and `summary` of each open request, oldest first, from `worker.Info.Pending`. Left out when there is none. Pulse doesn't get it: `FromItem` picks its fields by name |
-| The end of a worker that a stop of wisp ended. The brain no longer listens then | Nothing: it is found [at the next start](#at-a-start) |
+| The end of a worker that a stop of wisp or a setup change ended. The brain no longer listens then | Nothing: the next assistant's `brain.restored` names it in `workers`, and it is also found [at the next start](#at-a-start) |
 | Where a task was said | `source` in the data of the `task` block's item: the message's |
 
 **Storage.** `app_messages` gets `job` and `inner`, the JSON of the kind's own object. `ref` is the item's id, for a
@@ -1908,6 +1908,11 @@ holds: `worker` (its live workers), `answer` (its question), `timer`, `event` (s
 
 Besides, a `report` of the kind `result` or `progress` sets `report`, and `result` with the first. `takeover` sets
 `taken_over`, `handback` and the end take it away. `turns` is the item's `turn`.
+
+**A worker that a restored session had** runs no more: `brain.restored` names it in `workers`, after a restart and after
+a setup change, which replaces the assistant. Its row, unless it is over, becomes `finished` when it has `result`, else
+`stopped`, as [at a start](#at-a-start). Its own `finished`
+item, when there is one and it comes first, sets the state instead, and the row then stays.
 
 #### At a start
 

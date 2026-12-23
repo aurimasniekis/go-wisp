@@ -157,6 +157,65 @@ func wantsOf(summary string) (string, bool) {
 	return out, cut || shortened
 }
 
+// goneWorker is a worker that runs no more, although no item said so, and when
+// it ended.
+type goneWorker struct {
+	id    string
+	ended time.Time
+}
+
+// gone says when each of the workers ended: at, when the manager can't say.
+func (f *follower) gone(ids []string, at time.Time) []goneWorker {
+	var out []goneWorker
+	for _, id := range ids {
+		g := goneWorker{id, at}
+		if f.g.cfg.Workers != nil {
+			if info, err := f.g.cfg.Workers.Get(id); err == nil && info.Ended != nil {
+				g.ended = *info.Ended
+			}
+		}
+		out = append(out, g)
+	}
+	return out
+}
+
+// endWorkers ends the rows of workers that are gone, as a start does: one that
+// is over already stays as it is, and one without a row has none.
+func endWorkers(tx *applog.Tx, gone []goneWorker) error {
+	for _, g := range gone {
+		id, err := tx.InnerByRef(applog.KindWorker, g.id)
+		if errors.Is(err, applog.ErrNoRow) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := endWorker(tx, id, "", g.ended); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// endWorker ends the row of a worker that no item will end: finished with a
+// result, else stopped. A row that is over doesn't change. by is as in
+// applog.Tx.ChangeInner.
+func endWorker(tx *applog.Tx, row int64, by string, ended time.Time) error {
+	_, err := tx.ChangeInner(row, by, func(in *applog.Inner) bool {
+		w := in.Worker
+		if w == nil || w.Over() {
+			return false
+		}
+		w.State = applog.WorkerStopped
+		if in.Result {
+			w.State = applog.WorkerFinished
+		}
+		w.WaitsFor, w.Wants, w.WantsCut, w.TakenOver, w.EndedAt = "", "", false, false, stamp(ended)
+		return true
+	})
+	return err
+}
+
 // compareWorkers ends the rows of the workers of earlier runs: no worker
 // outlives the wisp that started it.
 func (f *follower) compareWorkers(ctx context.Context, operator string) error {
@@ -166,26 +225,9 @@ func (f *follower) compareWorkers(ctx context.Context, operator string) error {
 	}
 	for _, row := range open {
 		now := time.Now()
-		ended := now
-		if f.g.cfg.Workers != nil {
-			if info, err := f.g.cfg.Workers.Get(row.Ref); err == nil && info.Ended != nil {
-				ended = *info.Ended
-			}
-		}
+		ended := f.gone([]string{row.Ref}, now)[0].ended
 		if err := f.g.cfg.App.Write(ctx, operator, func(tx *applog.Tx) error {
-			_, err := tx.ChangeInner(row.ID, applog.Stamp(now, ""), func(in *applog.Inner) bool {
-				w := in.Worker
-				if w == nil || w.Over() {
-					return false
-				}
-				w.State = applog.WorkerStopped
-				if in.Result {
-					w.State = applog.WorkerFinished
-				}
-				w.WaitsFor, w.Wants, w.WantsCut, w.TakenOver, w.EndedAt = "", "", false, false, stamp(ended)
-				return true
-			})
-			return err
+			return endWorker(tx, row.ID, applog.Stamp(now, ""), ended)
 		}); err != nil {
 			return err
 		}

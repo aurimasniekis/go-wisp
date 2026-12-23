@@ -1,9 +1,12 @@
 package worker
 
 import (
+	"os"
 	"testing"
 
 	"github.com/aurimasniekis/go-x/claude/interactive"
+	"github.com/aurimasniekis/go-x/herdr/core"
+	"github.com/aurimasniekis/go-x/term/recording"
 )
 
 // count is how many events of this kind were reported.
@@ -31,6 +34,38 @@ func TestWorking(t *testing.T) {
 	r.m.state(in.ID, interactive.State{Phase: interactive.PhaseWorking, Turn: 1})
 	r.m.state(in.ID, interactive.State{Phase: interactive.PhaseWorking, Turn: 1})
 	eventually(t, "the working event", func() bool { return r.count(EventWorking) == before+1 })
+}
+
+// TestWorkingAsATurnEnds: a next turn that has begun when a turn is told to
+// have ended is told after it, so the worker doesn't count as waiting.
+func TestWorkingAsATurnEnds(t *testing.T) {
+	r := newRig(t, nil)
+	in, err := r.m.Start(t.Context(), Spec{Operator: "op", Thread: "t-1", Goal: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.waitEvent(EventStarted)
+	eventually(t, "the recorder to open", func() bool {
+		res, err := recording.Read(os.DirFS(r.m.RecordingDir(in.ID)), 0)
+		return err == nil && len(res.Records) > 0
+	})
+	r.fake.SetStatus(in.ID, core.Status{State: core.StatusWorking})
+	r.waitEvent(EventWorking)
+	// The next turn begins as this one ends.
+	r.fake.SetStatus(in.ID, core.Status{State: core.StatusIdle})
+	r.fake.SetStatus(in.ID, core.Status{State: core.StatusWorking})
+	r.waitEvent(EventTurn)
+	eventually(t, "working after the turn", func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		var last string
+		for _, ev := range r.evs {
+			if ev.Kind == EventTurn || ev.Kind == EventWorking {
+				last = ev.Kind
+			}
+		}
+		return last == EventWorking
+	})
 }
 
 // TestRecordingState: a recording is written while its worker runs, and is full

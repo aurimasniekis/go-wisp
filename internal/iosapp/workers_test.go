@@ -200,3 +200,93 @@ func TestSessionWorkers(t *testing.T) {
 		}
 	}
 }
+
+// workersByID are the operator's worker rows, by their worker.
+func (w *wisp) workersByID(t *testing.T) map[string]applog.Row {
+	t.Helper()
+	out := map[string]applog.Row{}
+	for _, r := range w.allRows(t) {
+		if r.Kind == applog.KindWorker {
+			out[innerOf(t, r).Worker.ID] = r
+		}
+	}
+	return out
+}
+
+// TestWorkersOfARestoredSession: the workers that a restored session had run no
+// more, and their rows say so, whichever comes first, that or their end. A row
+// that is over stays as it is, and a worker started since is not touched.
+func TestWorkersOfARestoredSession(t *testing.T) {
+	t.Parallel()
+	started := func(at time.Time) trace.Item { return workerEvent(at, "started", nil) }
+	restored := func(at time.Time) trace.Item {
+		return worked(at, "brain.restored", object{"state": "idle", "workers": []string{"w-1"}})
+	}
+	finished := func(at time.Time) trace.Item {
+		return workerEvent(at, "finished", object{"reason": "exited", "exit_code": 1})
+	}
+	result := func(at time.Time) trace.Item {
+		return workerEvent(at, "report", object{"report": "result", "text": "Done."})
+	}
+	for name, tt := range map[string]struct {
+		items []func(time.Time) trace.Item
+		want  string
+	}{
+		"without a result":  {[]func(time.Time) trace.Item{started, restored}, "stopped"},
+		"with one":          {[]func(time.Time) trace.Item{started, result, restored}, "finished"},
+		"its end before it": {[]func(time.Time) trace.Item{started, finished, restored}, "failed"},
+		"its end after it":  {[]func(time.Time) trace.Item{started, restored, finished}, "stopped"},
+		"working after it": {[]func(time.Time) trace.Item{started, restored,
+			func(at time.Time) trace.Item { return workerEvent(at, "working", nil) }}, "stopped"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db := seeded(t)
+			innerLog(t, db, time.Now().Add(-time.Minute))
+			stillThere(t, db, "j1")
+			w := run(t, db, &model{}, options{})
+			insert(t, db, tasked(time.Now(), "telegram_chat", "tg-1", "Plant.", true))
+			var rev int64
+			for _, item := range tt.items {
+				insert(t, db, item(time.Now()))
+				time.Sleep(2 * time.Millisecond)
+			}
+			// The one a new supervisor starts, which also tells that all of
+			// the above is read.
+			insert(t, db, workerEvent(time.Now(), "started", object{"worker": "w-2"}))
+			var rows map[string]applog.Row
+			waitFor(t, "the second worker", func() bool { rows = w.workersByID(t); return len(rows) == 2 })
+			if got := innerOf(t, rows["w-1"]).Worker; got.State != tt.want || got.EndedAt == "" {
+				t.Errorf("w-1: %+v", got)
+			}
+			if got := innerOf(t, rows["w-2"]).Worker; got.State != applog.WorkerRunning {
+				t.Errorf("w-2: %+v", got)
+			}
+			// Told again, and after a restart, it changes nothing.
+			rev = rows["w-1"].Rev
+			w.stop(t)
+			w = run(t, db, &model{}, options{})
+			insert(t, db, restored(time.Now()), finished(time.Now()),
+				workerEvent(time.Now(), "started", object{"worker": "w-3"}))
+			waitFor(t, "the third worker", func() bool { return len(w.workersByID(t)) == 3 })
+			if got := w.workersByID(t)["w-1"]; got.Rev != rev {
+				t.Errorf("w-1 changed again: %s", got.Inner)
+			}
+		})
+	}
+}
+
+// TestSetupChangeEndsWorkers: a setup change replaces the assistant, whose
+// brain stops the workers when nothing hears of their end any more.
+func TestSetupChangeEndsWorkers(t *testing.T) {
+	t.Parallel()
+	db := seeded(t)
+	innerLog(t, db, time.Now().Add(-time.Minute))
+	f := &workers{}
+	w := run(t, db, passing(), options{brain: allows(f), workers: f})
+	w.send(t, 1, "new deploy", 0)
+	w.heard(t, []string{"Started."}, nil)
+	w.workerIs(t, "running", func(r applog.InnerWorker) bool { return r.State == applog.WorkerRunning })
+	w.lm.Changed(t.Context())
+	w.workerIs(t, "stopped", func(r applog.InnerWorker) bool { return r.State == applog.WorkerStopped && r.EndedAt != "" })
+}

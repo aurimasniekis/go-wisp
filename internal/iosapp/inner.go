@@ -487,12 +487,21 @@ func (f *follower) state(it entry) (func(*applog.Tx) (bool, error), error) {
 		Origin   string   `json:"origin"`
 		State    string   `json:"state"`
 		WaitsFor []string `json:"waits_for"`
+		// Workers are those that a restored session had: none runs any more.
+		Workers []string `json:"workers"`
 	}
 	if err := it.read(&e); err != nil {
 		return nil, err
 	}
+	var gone []goneWorker
+	if it.typ == itemRestored {
+		gone = f.gone(e.Workers, it.ts)
+	}
 	message := e.Origin == brain.OriginFront || e.Origin == brain.OriginAPI
 	return ofJob(it, "", "", func(tx *applog.Tx, th *applog.Thread) error {
+		if err := endWorkers(tx, gone); err != nil {
+			return err
+		}
 		if th.Session == 0 {
 			return nil
 		}

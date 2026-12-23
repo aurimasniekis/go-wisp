@@ -20,10 +20,11 @@ import (
 var secrets = redact.New(redact.WithPatterns(curlUser))
 
 // curlUser is the password that curl gets as "-u name:password". The option is
-// looked for up to the end of the command: a ";", "|" or "&" outside quotes.
+// looked for up to the end of the command: a ";", "|" or "&" outside quotes,
+// but not the "&" of a redirection as ">&" or "&>".
 // The quotes around the pair can be escaped, as in JSON inside a string, and
 // one that was cut off has no closing quote.
-var curlUser = regexp.MustCompile(`\bcurl\b(?:\\\r?\n|'[^'\r\n]*'|"(?:[^"\\\r\n]|\\.)*"|[^\r\n;|&])*?` +
+var curlUser = regexp.MustCompile(`\bcurl\b(?:\\\r?\n|'[^'\r\n]*'|"(?:[^"\\\r\n]|\\.)*"|>&|&>|[^\r\n;|&])*?` +
 	`(?:[ \t]-[A-Za-z]*[uU]|[ \t]--(?:proxy-)?user[ \t=])[ \t]*` +
 	`(?:'[^'\r\n:]*:(?P<secret>[^'\r\n]+)(?:'|\z)|"[^"\r\n:]*:(?P<secret>(?:[^"\\\r\n]|\\.)+)(?:"|\z)|` +
 	`\\+"[^"\\\r\n:]*:(?P<secret>[^"\r\n]+?)(?:\\+"|\z)|[^\s'":]+:(?P<secret>[^\s'"]+))`)

@@ -2,14 +2,19 @@ package api_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"math/rand/v2"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/aurimasniekis/go-x/auth/rbac"
@@ -461,5 +466,169 @@ func TestAppTerminalPlaces(t *testing.T) {
 	}
 	if n := api.AppStreams(r.deps, "me"); n != 1 {
 		t.Errorf("%d event streams", n)
+	}
+}
+
+// A resume at the end of a live terminal sends only what comes after it: output,
+// or just the end.
+func TestAppTerminalResumeAtTheEnd(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		output string
+		want   []string
+	}{
+		"then output":  {"second\r\n", []string{"output 22 second\r\n", "end ended"}},
+		"then the end": {"", []string{"end ended"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := terminalRig(t, 0, nil)
+			id := r.start(t)
+			r.fake.Output(id, []byte("first\r\n"))
+			stored(t, r.m, id, "first")
+			s := r.open(id, "?from=14")
+			if _, d := s.term(); d.Reset || !d.Live || d.Position != 14 {
+				t.Fatalf("%+v", d)
+			}
+			if tt.output != "" {
+				r.fake.Output(id, []byte(tt.output))
+				stored(t, r.m, id, "second")
+			}
+			r.finish(t, id)
+			story, _ := s.all()
+			same(t, story, tt.want...)
+		})
+	}
+	t.Run("of an empty recording", func(t *testing.T) {
+		t.Parallel()
+		r := terminalRig(t, 0, nil)
+		id := r.start(t)
+		r.finish(t, id)
+		r.rewrite(t, id, sized(1, recording.KindOpen, 80, 24), sized(2, recording.KindClose, 0, 0))
+		story, _ := r.open(id, "?from=0").all()
+		same(t, story, "start 0 true 80x24", "end ended")
+		story, _ = r.open(id, "?from=5").all()
+		same(t, story, "start 0 true 80x24", "end ended")
+	})
+}
+
+// A recorder that gives up with nothing stored, while the worker goes on, ends
+// the stream: the app asks again.
+func TestAppTerminalRecorderGivesUp(t *testing.T) {
+	t.Parallel()
+	var dir string
+	r := terminalRig(t, 0, func(c *worker.Config) { dir = c.Dir })
+	// No recording can be made.
+	if err := os.RemoveAll(filepath.Join(dir, "recordings")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "no", "such"), filepath.Join(dir, "recordings")); err != nil {
+		t.Fatal(err)
+	}
+	in, err := r.m.Start(t.Context(), worker.Spec{Operator: "me", Thread: "t-1", Goal: "plant"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the recorder to give up", func() bool { return !r.m.Recording(in.ID) })
+	s := r.open(in.ID, "")
+	waitUntil(t, "the viewer", func() bool { return r.m.Hub().Viewers(in.ID) == 1 })
+	r.m.Hub().End(in.ID)
+	story, _ := s.all()
+	same(t, story, "end error")
+}
+
+// A stop of wisp ends an open terminal stream, also one that waits for its turn
+// to read, and a revoked token ends one.
+func TestAppTerminalEnds(t *testing.T) {
+	t.Parallel()
+	for name, waits := range map[string]bool{"idle": false, "waiting to read": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := terminalRig(t, 0, nil)
+			id := r.start(t)
+			var release func()
+			if waits {
+				api.SetAppTerminalBegun(r.deps, func() {
+					api.SetAppTerminalBegun(r.deps, nil)
+					release = api.HoldRecordingReads(r.deps, time.Minute)
+					// The viewer misses records, so it has to read.
+					for range recording.DefaultViewerBuffer + 1 {
+						r.m.Hub().Publish(id, recording.Record{Seq: 1 << 40, Kind: recording.KindMarker})
+					}
+				})
+			}
+			addr, stop, done := serveStreams(t, r.deps)
+			s := openStream(t, http.DefaultClient, "http://"+addr+api.Prefix+"/app/me/workers/"+id+"/terminal",
+				"Authorization", "Bearer "+r.c.token)
+			s.term()
+			if waits {
+				time.Sleep(100 * time.Millisecond) // until it waits for its turn
+			}
+			stop()
+			for {
+				if event, d := s.term(); event == "end" {
+					if d.Reason != "closing" {
+						t.Errorf("end %q", d.Reason)
+					}
+					break
+				}
+			}
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Error(err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Error("the server didn't stop")
+			}
+			if release != nil {
+				release()
+			}
+		})
+	}
+	t.Run("token revoked", func(t *testing.T) {
+		t.Parallel()
+		r := terminalRig(t, 0, nil)
+		api.SetAppStreamTimes(r.deps, 20*time.Millisecond, 0, 0)
+		id := r.start(t)
+		account, phone := operatorAccount(t, r.c, "olive", "", nil)
+		s := phone.events("/app/me/workers/" + id + "/terminal")
+		s.term()
+		if err := r.c.sign.RevokeTokens(t.Context(), account); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			if event, d := s.term(); event == "end" {
+				if d.Reason != "unauthenticated" {
+					t.Errorf("end %q", d.Reason)
+				}
+				return
+			}
+		}
+	})
+}
+
+// A read of a recording ends when the stream does.
+func TestReadsUntil(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	fsys := api.ReadsUntil(ctx, fstest.MapFS{"a": {Data: []byte("abcdef")}})
+	f, err := fsys.Open("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.Read(make([]byte, 3)); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if _, err := f.Read(make([]byte, 3)); !errors.Is(err, context.Canceled) {
+		t.Errorf("read: %v", err)
+	}
+	if _, err := fsys.Open("a"); !errors.Is(err, context.Canceled) {
+		t.Errorf("open: %v", err)
+	}
+	if _, err := fs.ReadDir(fsys, "."); !errors.Is(err, context.Canceled) {
+		t.Errorf("list: %v", err)
 	}
 }

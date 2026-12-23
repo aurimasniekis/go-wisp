@@ -209,8 +209,11 @@ type appTerminal struct {
 	id   string
 	tail int64
 	c    *appConn
-	fsys fs.FS
-	join *recordingJoin
+	// reads ends with the stream, also when it is replaced or the server
+	// stops.
+	reads context.Context //nolint:containedctx // the stream's own
+	fsys  fs.FS
+	join  *recordingJoin
 	// position is the output the app has, and cols and rows its terminal's
 	// size.
 	position   int64
@@ -237,14 +240,29 @@ func (d *Deps) appTerminal(r *http.Request, w http.ResponseWriter, operator, id 
 	}
 	v, fsys := followRecording(d.Workers, id)
 	defer v.Close()
-	t := &appTerminal{d: d, m: d.Workers, id: id, tail: tail, c: c, fsys: fsys, cols: worker.DefaultCols, rows: worker.DefaultRows}
+	// reads is over when the stream is: a read of the recording, and a wait
+	// for a turn to read, end then.
+	reads, stop := context.WithCancel(c.ctx)
+	var watch sync.WaitGroup
+	defer watch.Wait()
+	defer stop()
+	watch.Go(func() {
+		defer stop()
+		select {
+		case <-reads.Done():
+		case <-c.stopping:
+		case <-replaced:
+		}
+	})
+	t := &appTerminal{d: d, m: d.Workers, id: id, tail: tail, c: c, reads: reads, fsys: readsUntil{reads, fsys},
+		cols: worker.DefaultCols, rows: worker.DefaultRows}
 	t.join = &recordingJoin{v: v, send: t.record, catchUp: t.catchUp}
 	beat := time.NewTicker(or(d.appStreams.ping, appStreamPing))
 	defer beat.Stop()
 
 	// The first read. A live worker may have no recording yet: it is waited
 	// for.
-	var live bool
+	var live, closed bool
 	var begin appTerminalRead
 	for {
 		info, err := t.m.Get(id)
@@ -261,6 +279,12 @@ func (d *Deps) appTerminal(r *http.Request, w http.ResponseWriter, operator, id 
 		if begin.any || written && !live {
 			break
 		}
+		if closed {
+			// The recorder gave up with nothing stored, and the worker goes
+			// on: the app asks again.
+			c.end(sse.ReasonError)
+			return
+		}
 		select {
 		case <-c.ctx.Done():
 			return
@@ -270,10 +294,13 @@ func (d *Deps) appTerminal(r *http.Request, w http.ResponseWriter, operator, id 
 		case <-replaced:
 			c.going()
 			return
-		case <-v.C:
+		case _, ok := <-v.C:
+			// Read once more: all that was stored is there by now.
+			closed = !ok
 		case <-beat.C:
 		}
-		if release, err = d.appRecordingTurn(c.ctx, 0); err != nil {
+		if release, err = d.appRecordingTurn(reads, 0); err != nil {
+			c.going()
 			return
 		}
 		defer release()
@@ -367,7 +394,7 @@ func (d *Deps) appTerminal(r *http.Request, w http.ResponseWriter, operator, id 
 // fail ends a stream whose recording can't be read; one that is over already,
 // or whose client left, says nothing.
 func (t *appTerminal) fail(err error) {
-	if errors.Is(err, errAppTerminalOver) || t.c.ctx.Err() != nil {
+	if errors.Is(err, errAppTerminalOver) || t.c.ctx.Err() != nil || t.c.going() {
 		return
 	}
 	t.d.Log.Warn("app: terminal", "worker", t.id, "err", err)
@@ -388,14 +415,56 @@ type appTerminalRead struct {
 
 var errAppTooFar = errors.New("too much was missed")
 
+// readsUntil is a recording that can be read until ctx is over: a long read
+// ends where it is, whatever reads it.
+type readsUntil struct {
+	ctx  context.Context //nolint:containedctx // the reader's
+	fsys fs.FS
+}
+
+func (r readsUntil) Open(name string) (fs.File, error) {
+	if err := r.ctx.Err(); err != nil {
+		return nil, err
+	}
+	f, err := r.fsys.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return fileUntil{f, r.ctx}, nil
+}
+
+// ReadDir lists the recording's segments.
+func (r readsUntil) ReadDir(name string) ([]fs.DirEntry, error) {
+	if err := r.ctx.Err(); err != nil {
+		return nil, err
+	}
+	return fs.ReadDir(r.fsys, name)
+}
+
+type fileUntil struct {
+	fs.File
+	ctx context.Context //nolint:containedctx // the reader's
+}
+
+func (f fileUntil) Read(p []byte) (int, error) {
+	if err := f.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return f.File.Read(p)
+}
+
 // scan reads the recording's records above after, while the stream is open.
 func (t *appTerminal) scan(after uint64, fn func(recording.Record) error) error {
 	_, err := recording.Scan(t.fsys, after, func(rec recording.Record) error {
-		if err := t.c.ctx.Err(); err != nil {
+		if err := t.reads.Err(); err != nil {
 			return err
 		}
 		return fn(rec)
 	})
+	// A read that the stream's end cut short looks like a torn recording.
+	if over := t.reads.Err(); over != nil {
+		return over
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -456,12 +525,20 @@ func (t *appTerminal) start(from int64) (appTerminalRead, error) {
 	if errors.Is(err, errAppTooFar) || err == nil && from > pos {
 		return t.fromTail()
 	}
+	if len(out.records) == 0 {
+		// The app has all of it: what comes next follows the last record,
+		// and isn't taken for something missed from the start.
+		out.after = prev
+	}
 	return out, err
 }
 
 // fromTail reads the end of the recording, to begin the app's terminal anew.
 func (t *appTerminal) fromTail() (appTerminalRead, error) {
 	tail, err := recording.Tail(t.fsys, t.tail)
+	if over := t.reads.Err(); over != nil {
+		err = over // what was read may be cut short
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		err = nil
 	}
@@ -547,7 +624,7 @@ func (t *appTerminal) record(rec recording.Record) error {
 // catchUp sends the stored records above the last one sent. When more output
 // was missed than is sent to catch up, the stream starts anew.
 func (t *appTerminal) catchUp() error {
-	release, err := t.d.appRecordingTurn(t.c.ctx, 0)
+	release, err := t.d.appRecordingTurn(t.reads, 0)
 	if err != nil {
 		return err
 	}
