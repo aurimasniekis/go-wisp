@@ -161,10 +161,14 @@ type session struct {
 	watches                          []Watch
 	timers                           []Timer
 	question                         *Question
-	claudeID, model                  string
-	conv                             Conversation
-	queue                            []Wake
-	running, finished, autoFinished  bool
+	// answer is the wake that answered the last question: the same message may
+	// be heard twice (answeredWith). Not stored: a restart drops every
+	// permission it could take back.
+	answer                          Wake
+	claudeID, model                 string
+	conv                            Conversation
+	queue                           []Wake
+	running, finished, autoFinished bool
 	// inLine says the session is in Supervisor.line.
 	inLine            bool
 	summary, outcome  string

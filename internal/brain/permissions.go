@@ -43,9 +43,25 @@ func (ss *session) told(worker, request string) {
 	}
 }
 
+// answeredWith says w is the reply that answered the last question, heard
+// again: after a failed start, or in another task the Front made of it. Two
+// wakes carry one message when the gateway's id of it, what it replied to, its
+// words and the time it was written are all the same; another message with the
+// same words has its own id.
+func (ss *session) answeredWith(w Wake) bool {
+	a := ss.answer
+	id, _ := w.Data["re"].(string)
+	was, _ := a.Data["re"].(string)
+	return a.ReplyTo != "" && id != "" && id == was && w.ReplyTo == a.ReplyTo && w.Said == a.Said && w.At.Equal(a.At)
+}
+
 // hear takes what a wake from the Front means for the open question and the
 // requests. s.mu is held.
 func (s *Supervisor) hear(ss *session, w Wake) {
+	// It was taken when first heard: it takes none of its own yes back.
+	if ss.answeredWith(w) {
+		return
+	}
 	q := ss.question
 	// Words sent as a reply answer what they reply to: no other question, and
 	// no request.
@@ -77,6 +93,9 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 			return // it stays open
 		}
 		ss.question = nil
+		if answers {
+			ss.answer = w
+		}
 		switch {
 		case !answers:
 			s.unanswered(ss, q) // their answer may still come
@@ -117,7 +136,7 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 // s.mu is held.
 func (ss *session) repliesElsewhere(w Wake, asked *Question) bool {
 	switch {
-	case w.ReplyTo == "" || w.Said == "":
+	case w.ReplyTo == "" || w.Said == "" || ss.answeredWith(w):
 		return false
 	case asked != nil:
 		return w.ReplyTo != asked.Note
@@ -219,7 +238,7 @@ func howToAsk(name string) string {
 	return fmt.Sprintf("ask with permissions [%q], urgency high, no default", name)
 }
 
-const repliedYes = "their yes no longer counts, as they also sent a message as a reply to something else, which may take it back"
+const repliedYes = "their yes no longer counts, as a reply that came after their yes may take it back"
 
 // notAnswered says why the operator's words don't allow a request yet, and
 // what to do; empty when they may. s.mu is held.

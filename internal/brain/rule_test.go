@@ -281,7 +281,8 @@ func (w *ruleWorld) hand(j *ruleJob, tk ruleTask) {
 func (w *ruleWorld) words(j *ruleJob) ruleTask {
 	w.seq++
 	text := fmt.Sprintf("yes %d", w.seq)
-	out := ruleTask{task: front.Task{Thread: j.thread, Text: text, Said: text, At: w.clock.Now()}}
+	// Re is the message's id, so that words a job hears twice are known again.
+	out := ruleTask{task: front.Task{Re: fmt.Sprintf("tg-%d", w.seq+100), Thread: j.thread, Text: text, Said: text, At: w.clock.Now()}}
 	if w.rng.IntN(2) == 0 {
 		return out
 	}

@@ -257,5 +257,5 @@ func TestReplyElsewhereTakesAYesBack(t *testing.T) {
 
 const (
 	elsewhereAttr = ` reply="elsewhere"`
-	repliedSince  = "sent a message as a reply to something else"
+	repliedSince  = "a reply that came after their yes"
 )

@@ -46,7 +46,7 @@ func (s *Supervisor) permissions(b *strings.Builder, ss *session, wakes []Wake) 
 		case lost:
 			what = "The operator's earlier yes no longer counts, as you may lack something they wrote after it (your process has ended since, a turn failed, or your conversation was lost or compacted). " + what
 		case replied:
-			what = "The operator's earlier yes no longer counts, as they also sent a message as a reply to something else, which may take it back. " + what
+			what = "The operator's earlier yes no longer counts, as a reply that came after their yes may take it back. " + what
 		case late:
 			what = "The operator's last words came after a question of yours was given up or closed without an answer, and may answer that one, so they don't allow this. " + what
 		}
