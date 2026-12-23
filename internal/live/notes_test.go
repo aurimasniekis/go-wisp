@@ -36,6 +36,8 @@ type teller struct {
 	// answering, when set, gets a value as a turn about messages starts, which
 	// then waits for answer.
 	answering, answer chan struct{}
+	// envs, when set, gets every turn's input.
+	envs chan string
 }
 
 func newTeller(held bool) *teller {
@@ -47,6 +49,9 @@ func newTeller(held bool) *teller {
 }
 
 func (s *teller) Turn(ctx context.Context, env string) (front.Answer, error) {
+	if s.envs != nil {
+		s.envs <- env
+	}
 	notes := noteRef.FindAllStringSubmatch(env, -1)
 	if len(notes) == 0 {
 		if s.answering != nil {

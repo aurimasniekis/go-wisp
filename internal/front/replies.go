@@ -1,45 +1,18 @@
 package front
 
 import (
+	"context"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
 const (
-	// maxReplyNotes bounds the notes a reply can be matched to.
-	maxReplyNotes = 1000
 	// replyExcerpt is how much of a note a reply to it shows, in runes.
 	replyExcerpt = 100
+	// noteWait bounds the lookup of the note a message replies to.
+	noteWait = 5 * time.Second
 )
-
-// sentNote is what a reply to a note shows of it.
-type sentNote struct {
-	thread string // the job's id; empty when there is no job
-	kind   string
-	text   string // the start of its text, on one line
-}
-
-// replyNotes are the latest notes the Front was given, by their ids. Unlike
-// the short ids, a new session keeps them: a reply can come long after. In
-// memory only.
-type replyNotes struct {
-	m     map[string]sentNote
-	order []string // oldest first
-}
-
-func (r *replyNotes) add(n Note) {
-	if r.m == nil {
-		r.m = map[string]sentNote{}
-	}
-	if _, ok := r.m[n.ID]; !ok {
-		if len(r.order) >= maxReplyNotes {
-			delete(r.m, r.order[0])
-			r.order = r.order[1:]
-		}
-		r.order = append(r.order, n.ID)
-	}
-	r.m[n.ID] = sentNote{thread: n.Thread, kind: n.Kind, text: excerpt(n.Text)}
-}
 
 func excerpt(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
@@ -49,19 +22,31 @@ func excerpt(s string) string {
 	return strings.TrimSpace(string([]rune(s)[:replyExcerpt])) + "…"
 }
 
-// replyTo is what the envelope shows of a message's ReplyTo; nil when the
-// message is not a reply.
-func (f *Front) replyTo(id string) *envReply {
+// replyTo is what the envelope shows of a message's ReplyTo, written at at;
+// nil when the message is not a reply. A note that can't be looked up is
+// unknown, never no reply.
+func (f *Front) replyTo(ctx context.Context, id string, at time.Time) *envReply {
 	if id == "" {
 		return nil
 	}
-	n, ok := f.notes.m[id]
-	if !ok {
+	if f.cfg.FindNote == nil {
 		return &envReply{}
 	}
-	r := &envReply{kind: n.kind, text: n.text}
-	if n.thread != "" {
-		r.thread = f.shortThread(n.thread)
+	ctx, cancel := context.WithTimeout(ctx, noteWait)
+	defer cancel()
+	n, err := f.cfg.FindNote(ctx, id)
+	if err != nil {
+		f.cfg.Log.Warn("front: look up what a reply answers", "operator", f.cfg.Operator.ID, "note", id, "err", err)
+		return &envReply{}
+	}
+	if n.Kind == "" {
+		return &envReply{}
+	}
+	r := &envReply{kind: n.Kind, text: excerpt(n.Text), expired: !n.Expires.IsZero() && !n.Expires.After(at)}
+	// A new session has no short id for the job yet: this makes one, which
+	// the task can name.
+	if n.Thread != "" {
+		r.thread = f.shortThread(n.Thread)
 	}
 	return r
 }

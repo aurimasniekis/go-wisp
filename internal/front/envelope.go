@@ -42,6 +42,7 @@ type envMsg struct {
 // reply to something no note is known for.
 type envReply struct {
 	thread, kind, text string
+	expired            bool // the question ran out before the reply
 }
 
 func (r *envReply) attrs() string {
@@ -55,7 +56,11 @@ func (r *envReply) attrs() string {
 	if r.thread != "" {
 		s = fmt.Sprintf(" reply_thread=%q", attr(r.thread))
 	}
-	return s + fmt.Sprintf(" reply_kind=%q reply_text=%q", attr(r.kind), attr(r.text))
+	s += fmt.Sprintf(" reply_kind=%q reply_text=%q", attr(r.kind), attr(r.text))
+	if r.expired {
+		s += ` reply_expired="yes"`
+	}
+	return s
 }
 
 type envNote struct {
