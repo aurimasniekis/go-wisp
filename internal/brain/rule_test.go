@@ -419,9 +419,13 @@ func (w *ruleWorld) turn(j *ruleJob, envelope string, call callFunc) {
 			j.compact()
 		default:
 			if !w.starting {
-				other := w.jobs[w.rng.IntN(len(w.jobs))]
+				// Mostly the job's own: only its process has the words it keeps.
+				target := j
+				if w.rng.IntN(3) == 0 {
+					target = w.jobs[w.rng.IntN(len(w.jobs))]
+				}
 				w.log("  during a turn:")
-				w.write(other)
+				w.write(target)
 			}
 		}
 	}
