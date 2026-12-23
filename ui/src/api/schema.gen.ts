@@ -1474,6 +1474,7 @@ export interface components {
             note?: string;
             origin: string;
             ref?: string;
+            reply_to?: string;
             said?: string;
             subject?: string;
             text?: string;

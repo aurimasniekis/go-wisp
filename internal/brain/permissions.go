@@ -44,6 +44,20 @@ func (ss *session) told(worker, request string) {
 // requests. s.mu is held.
 func (s *Supervisor) hear(ss *session, w Wake) {
 	q := ss.question
+	// Words sent as a reply answer what they reply to: no other question, and
+	// no request.
+	if w.Said != "" && w.ReplyTo != "" && (q == nil || w.ReplyTo != q.Note) {
+		// Plain words here could answer a question given up before and ask
+		// every request again, so these take back what was allowed too.
+		if !ss.givenUp.IsZero() {
+			for k, p := range ss.perms {
+				if p.answered {
+					ss.perms[k] = permission{late: true}
+				}
+			}
+		}
+		return
+	}
 	// Not the operator's words, or words from before they saw the question,
 	// don't answer it.
 	var shown time.Time
@@ -93,6 +107,25 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 			ss.perms[k] = permission{asked: named, answered: named}
 		}
 	}
+}
+
+// repliesElsewhere says the session is to be told that w is a reply to
+// something else than what it asked: asked is the question that was open as
+// its turn began, which another wake of the turn may have closed since. With
+// none open, it is told only while a yes stands. s.mu is held.
+func (ss *session) repliesElsewhere(w Wake, asked *Question) bool {
+	switch {
+	case w.ReplyTo == "" || w.Said == "":
+		return false
+	case asked != nil:
+		return w.ReplyTo != asked.Note
+	}
+	for _, p := range ss.perms {
+		if p.answered {
+			return true
+		}
+	}
+	return false
 }
 
 // operators are the wakes among wakes that carry the operator's own words.

@@ -177,7 +177,7 @@ func (g *Gateway) incoming(ctx context.Context, tc td.Call) {
 
 // dial calls the operator; text is the first line once they answer, or a
 // chat message when they don't.
-func (g *Gateway) dial(ctx context.Context, op persona.Operator, text string) error {
+func (g *Gateway) dial(ctx context.Context, op persona.Operator, note, text string) error {
 	if g.cfg.Calls == nil {
 		return errors.New("telegram: calls are off (NTgCalls is not loaded)")
 	}
@@ -199,7 +199,7 @@ func (g *Gateway) dial(ctx context.Context, op persona.Operator, text string) er
 			return
 		}
 		c.hangup(context.Background(), "no answer")
-		if err := g.send(context.Background(), op, SourceChat, "", text); err != nil {
+		if err := g.send(context.Background(), op, SourceChat, "", note, text); err != nil {
 			g.problem(op.ID, SourceChat, "send the unanswered call's line", err)
 		}
 	})

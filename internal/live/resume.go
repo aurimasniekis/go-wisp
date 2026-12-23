@@ -83,12 +83,13 @@ func (m *Manager) unanswered(ctx context.Context, operator string, now, before t
 				Text    string    `json:"text"`
 				At      time.Time `json:"at"`
 				STTConf float64   `json:"stt_conf"`
+				ReplyTo string    `json:"reply_to"`
 			}
 			if json.Unmarshal([]byte(data), &d) != nil || d.ID == "" || done[d.ID] {
 				continue
 			}
 			done[d.ID] = true
-			p.msg = &front.Msg{ID: d.ID, Source: source, Text: d.Text, At: d.At, STTConf: d.STTConf}
+			p.msg = &front.Msg{ID: d.ID, Source: source, Text: d.Text, At: d.At, STTConf: d.STTConf, ReplyTo: d.ReplyTo}
 		default:
 			var n front.Note
 			if json.Unmarshal([]byte(data), &n) != nil || n.ID == "" || done[n.ID] {

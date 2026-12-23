@@ -614,7 +614,7 @@ func (s *Supervisor) emit(ss *session, typ string, data any, caused ...string) s
 // Task takes a task from the Front: a new job (New, with a thread id and an
 // session) or an answer or change for a job's thread.
 func (s *Supervisor) Task(t front.Task) error {
-	w := Wake{Origin: OriginFront, Thread: t.Thread, Text: t.Text, Said: t.Said, At: t.At}
+	w := Wake{Origin: OriginFront, Thread: t.Thread, Text: t.Text, Said: t.Said, At: t.At, ReplyTo: t.ReplyTo}
 	if w.At.After(s.now()) {
 		w.At = time.Time{} // another machine's clock: now
 	}
@@ -1031,12 +1031,14 @@ func (s *Supervisor) run(ss *session) {
 		ss.inflight, ss.starting = slices.Clone(wakes), ss.conv == nil
 		ss.state = StateActive
 		s.markDirty(ss) // a killed wisp is to find the turn, not an older state
-		for _, w := range wakes {
+		asked := ss.question
+		for i, w := range wakes {
 			if w.Origin == OriginFront {
 				// Owed again: a note of the turn before may have cleared
 				// it while this message waited.
 				ss.owed = true
 				s.hear(ss, w)
+				wakes[i].elsewhere = ss.repliesElsewhere(w, asked)
 			}
 			if p, ok := w.Data["permission"].(string); ok && w.Origin == OriginWorker {
 				ss.told(w.Ref, p)

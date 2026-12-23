@@ -403,7 +403,8 @@ The Front hands the brain a `front.Task`:
 - a new job, with `new`, in plain words;
 - or an answer or a change for a job, with its `thread`.
 
-When the task answers the operator's message, it also carries `said`: the message word for word. The Front's text
+When the task answers the operator's message, it also carries `said`: the message word for word, and, for a reply,
+what it replied to (`reply_to`, see [Workers](#workers)). The Front's text
 is its own words and can lose a name (a service's name read as an ordinary word), so the wake shows both, the
 operator's in `<said>`, and the prompt says names and details there win. With `said` comes when they wrote it (`at`), which
 is the wake's time too, however long the Front or a queue held it:
@@ -674,6 +675,13 @@ The brain's sessions stay headless; only workers are interactive.
       nothing, also when there were several such questions, when the Front passes one on only after it was closed, or
       when wisp restarted in between. If a question about a request was open, the session asks it once more, and the
       words after that count.
+    - **A reply answers only what it replies to.** A message sent as a reply (Telegram's reply) answers a question
+      only when the message replied to carried that question and it is still the open one. A reply to anything else (an
+      older question, another job's, a message of the assistant's that was no note, their own message, one wisp no
+      longer knows) answers no question and allows no request. The open question stays open, a plain one too, and words
+      sent without a reply answer it. The session is told (`reply="elsewhere"` on the wake), so that it can ask them
+      to send it as a message of its own. Such a reply is not the "next words" after a given-up question either; where
+      one is pending, it takes back what was allowed, as plain words would.
     - Nothing is allowed while a newer message of the operator waits for the session: it may take the yes back. The
       session reads it first, then decides.
     - A yes counts only while the process that got it runs. Claude Code can fail to write its transcript and still

@@ -70,6 +70,9 @@ func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
 		if w.Origin == OriginFront && w.Heard {
 			attr(&b, "again", "true")
 		}
+		if w.elsewhere {
+			attr(&b, "reply", "elsewhere")
+		}
 		attr(&b, "subject", w.Subject)
 		if w.Origin != OriginRoutine {
 			attr(&b, "by", w.Ref)

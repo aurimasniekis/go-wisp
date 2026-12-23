@@ -878,9 +878,10 @@ func TestVoiceNotes(t *testing.T) {
 	ctx := t.Context()
 	f.g.Handle(ctx, update("updateNewMessage", map[string]any{"message": map[string]any{"id": 31, "chat_id": samUser,
 		"sender_id": map[string]any{"@type": "messageSenderUser", "user_id": samUser},
+		"reply_to":  map[string]any{"@type": "messageReplyToMessage", "chat_id": samUser, "message_id": 30},
 		"content":   map[string]any{"@type": "messageVoiceNote", "voice_note": map[string]any{"duration": 1, "voice": map[string]any{"id": 9, "size": len(ogg)}}}}}))
 	eventually(t, "the transcript", func() bool { return len(f.a.messages()) == 1 })
-	if m := f.a.messages()[0]; m.Source != SourceVoice || m.Text != "buy oat milk" || m.ID != "tg-31" {
+	if m := f.a.messages()[0]; m.Source != SourceVoice || m.Text != "buy oat milk" || m.ID != "tg-31" || m.ReplyTo != "tg-30" {
 		t.Fatalf("message %+v", m)
 	}
 	providers.mu.Lock()

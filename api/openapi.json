@@ -731,6 +731,9 @@
           "ref": {
             "type": "string"
           },
+          "reply_to": {
+            "type": "string"
+          },
           "said": {
             "type": "string"
           },
