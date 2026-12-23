@@ -2,7 +2,7 @@ import { onlineManager } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOCK_KEY } from '@/components/chat/dock'
-import { atFirstSight, FakeEventSource, mockApi, renderAt } from '@/test/render'
+import { atFirstSight, FakeEventSource, held, mockApi, renderAt } from '@/test/render'
 
 const resource = (kind: string, id: string, doc: object) => ({ kind, id, doc, position: 0, revision: 1, created_at: '', updated_at: '' })
 const line = (seq: number, from: string, text: string, extra: object = {}) => ({ seq, id: `m${seq}`, from, text, at: '2026-12-15T10:00:00Z', ...extra })
@@ -237,28 +237,27 @@ describe('chat dock over restarts and reloads', () => {
   })
 })
 
-// A send made offline waits for the network, and another operator can be picked meanwhile.
-describe('chat dock when the operator changes before a send goes out', () => {
+// A send can be under way for a while, and another operator can be picked meanwhile.
+describe('chat dock when the operator changes while a send is under way', () => {
   beforeEach(() => {
     vi.restoreAllMocks() // an earlier test's full storage would keep the window shut
     FakeEventSource.instances = []
     vi.stubGlobal('EventSource', FakeEventSource)
     localStorage.clear()
     localStorage.setItem(DOCK_KEY, JSON.stringify({ open: true, w: 380, h: 560, source: 'web_chat' }))
-    return () => onlineManager.setOnline(true)
   })
 
-  async function sendOffline(answer: () => unknown, typed = 'for alice') {
+  async function sendHeld(body: unknown, typed = 'for alice') {
+    const reply = held(body)
     const calls = mockApi({
       'GET /config/operator': { items: [resource('operator', 'alice', { id: 'alice' }), resource('operator', 'bob', { id: 'bob' })] },
       'GET /feedback': { items: [] },
-      'POST /chat/alice/messages': answer,
+      'POST /chat/alice/messages': reply.answer,
     })
     renderAt('/feedback')
     await waitFor(() => expect(FakeEventSource.last('/chat/alice/stream')).toBeTruthy())
     const chat = await screen.findByRole('region', { name: 'Web chat' })
     const message = within(chat).getByLabelText('Message')
-    act(() => onlineManager.setOnline(false))
     fireEvent.change(message, { target: { value: typed } })
     fireEvent.click(within(chat).getByRole('button', { name: 'Send' }))
     const pick = async (id: string) => {
@@ -268,27 +267,25 @@ describe('chat dock when the operator changes before a send goes out', () => {
     }
     await pick('bob')
     const posts = () => calls.filter((c) => c.method === 'POST').map((c) => [c.path, c.body])
-    expect(posts()).toEqual([])
-    const goOnline = () => act(() => onlineManager.setOnline(true))
-    return { chat, message, pick, posts, goOnline }
+    return { chat, message, pick, posts, answer: reply.give }
   }
   const sentToAlice = [['/chat/alice/messages', { text: 'for alice', source: 'web_chat' }]]
 
   it('sends to the operator it was written for and clears the sent text', async () => {
-    const { message, posts, goOnline } = await sendOffline(() => ({ message: line(1, 'operator', 'for alice') }))
-    goOnline()
+    const { message, posts, answer } = await sendHeld({ message: line(1, 'operator', 'for alice') })
+    await answer()
     await waitFor(() => expect(message).toHaveValue(''))
     expect(posts()).toEqual(sentToAlice)
   })
 
   it('leaves what was typed and attached for the other operator', async () => {
     const { finishUpload } = holdUploads()
-    const { chat, message, posts, goOnline } = await sendOffline(() => ({ message: line(1, 'operator', 'for alice') }))
+    const { chat, message, posts, answer } = await sendHeld({ message: line(1, 'operator', 'for alice') })
     fireEvent.change(message, { target: { value: 'for bob' } })
     fireEvent.paste(message, { clipboardData: { files: [new File(['png'], 'shot.png', { type: 'image/png' })] } })
     act(() => finishUpload())
     expect(await within(chat).findByText('2 KB')).toBeInTheDocument()
-    goOnline()
+    await answer()
     // Bob's Send is off while alice's is on its way.
     await waitFor(() => expect(within(chat).getByRole('button', { name: 'Send' })).toBeEnabled())
     expect(posts()).toEqual(sentToAlice)
@@ -298,41 +295,78 @@ describe('chat dock when the operator changes before a send goes out', () => {
 
   it('clears only what was sent, keeping what was typed and attached meanwhile', async () => {
     const { finishUpload } = holdUploads()
-    const { chat, message, pick, goOnline } = await sendOffline(() => ({ message: line(1, 'operator', 'for alice') }))
+    const { chat, message, pick, answer } = await sendHeld({ message: line(1, 'operator', 'for alice') })
     await pick('alice')
     fireEvent.change(message, { target: { value: 'for alice\nand more' } })
     fireEvent.paste(message, { clipboardData: { files: [new File(['png'], 'shot.png', { type: 'image/png' })] } })
     act(() => finishUpload())
     expect(await within(chat).findByText('2 KB')).toBeInTheDocument()
-    goOnline()
+    await answer()
     await waitFor(() => expect(message).toHaveValue('and more'))
     expect(within(chat).getByText('2 KB')).toBeInTheDocument()
   })
 
   it('clears a sent text that ended with white space', async () => {
-    const { message, pick, goOnline } = await sendOffline(() => ({ message: line(1, 'operator', 'buy milk') }), 'buy milk ')
+    const { message, pick, answer } = await sendHeld({ message: line(1, 'operator', 'buy milk') }, 'buy milk ')
     await pick('alice')
     fireEvent.change(message, { target: { value: 'buy milk and bread' } })
-    goOnline()
+    await answer()
     await waitFor(() => expect(message).toHaveValue('and bread'))
   })
 
   it('keeps a text for the other operator that starts with what was sent', async () => {
-    const { chat, message, goOnline } = await sendOffline(() => ({ message: line(1, 'operator', 'ok') }), 'ok')
+    const { chat, message, answer } = await sendHeld({ message: line(1, 'operator', 'ok') }, 'ok')
     fireEvent.change(message, { target: { value: 'ok if you come at six' } })
-    goOnline()
+    await answer()
     await waitFor(() => expect(within(chat).getByRole('button', { name: 'Send' })).toBeEnabled())
     expect(message).toHaveValue('ok if you come at six')
   })
 
   it('shows a failed send only in its own chat', async () => {
-    const { chat, pick, posts, goOnline } = await sendOffline(() => Response.json({ status: 500, title: 'Internal Server Error', detail: 'alice is away' }, { status: 500 }))
-    goOnline()
+    const { chat, pick, posts, answer } = await sendHeld(Response.json({ status: 500, title: 'Internal Server Error', detail: 'alice is away' }, { status: 500 }))
+    await answer()
     await waitFor(() => expect(posts()).toEqual(sentToAlice))
     await waitFor(() => expect(within(chat).getByRole('button', { name: 'Send' })).toBeEnabled())
     expect(within(chat).queryByRole('alert')).toBeNull()
     await pick('alice')
     expect(within(chat).getByRole('alert')).toHaveTextContent('alice is away')
+  })
+})
+
+describe('chat dock offline', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    FakeEventSource.instances = []
+    vi.stubGlobal('EventSource', FakeEventSource)
+    localStorage.clear()
+    localStorage.setItem(DOCK_KEY, JSON.stringify({ open: true, w: 380, h: 560, source: 'web_chat' }))
+    return () => onlineManager.setOnline(true)
+  })
+
+  it('keeps the unsent text, sends nothing by itself, and sends in the order the person does', async () => {
+    const calls = mockApi({
+      'GET /config/operator': { items: [resource('operator', 'alice', { id: 'alice' })] },
+      'GET /feedback': { items: [] },
+      'POST /chat/alice/messages': { message: line(1, 'operator', 'first') },
+    })
+    renderAt('/feedback')
+    const chat = await screen.findByRole('region', { name: 'Web chat' })
+    const message = within(chat).getByLabelText('Message')
+    const send = () => fireEvent.click(within(chat).getByRole('button', { name: 'Send' }))
+    const posts = () => calls.filter((c) => c.method === 'POST').map((c) => (c.body as { text: string }).text)
+    await waitFor(() => expect(FakeEventSource.last('/chat/alice/stream')).toBeTruthy())
+    act(() => onlineManager.setOnline(false))
+    fireEvent.change(message, { target: { value: 'first' } })
+    send()
+    expect(await within(chat).findByRole('alert')).toHaveTextContent('You are offline: this was not sent now')
+    expect(message).toHaveValue('first')
+    await act(async () => onlineManager.setOnline(true))
+    expect(posts()).toEqual([])
+    send()
+    await waitFor(() => expect(message).toHaveValue(''))
+    fireEvent.change(message, { target: { value: 'second' } })
+    send()
+    await waitFor(() => expect(posts()).toEqual(['first', 'second']))
   })
 })
 

@@ -9,6 +9,7 @@ import { ConfirmModal } from '@/components/ConfirmModal'
 import { DataTable, type ColumnDef } from '@/components/DataTable'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
+import { SaveLock } from '@/components/SaveLock'
 import { fmtAgo, fmtDateTime } from '@/lib/format'
 import { notifyOk } from '@/lib/notify'
 
@@ -65,11 +66,11 @@ function Voice() {
   const filtered = filter.q !== '' || filter.category !== '' || filter.voice !== '' || model !== ''
   const set = (patch: Partial<LineFilter>) => setFilter((f) => ({ ...f, ...patch }))
   const [text, setText] = useState('')
-  const [said, setSaid] = useState<{ audio: string; cached: boolean } | null>(null)
+  const [said, setSaid] = useState<{ audio: string; cached: boolean; text: string } | null>(null)
   const speak = useMutation({
-    mutationFn: async () => unwrap(await api.POST('/voice/speak', { body: { text } })),
-    onSuccess: (r) => {
-      setSaid({ audio: r.audio, cached: r.cached })
+    mutationFn: async (line: string) => unwrap(await api.POST('/voice/speak', { body: { text: line } })),
+    onSuccess: (r, line) => {
+      setSaid({ audio: r.audio, cached: r.cached, text: line })
       void qc.invalidateQueries({ queryKey: ['voice'] })
     },
   })
@@ -83,11 +84,14 @@ function Voice() {
   const [deleting, setDeleting] = useState<Line | null>(null)
   const del = useMutation({
     mutationFn: async (id: string) => check(await api.DELETE('/voice/lines/{id}', { params: { path: { id } } })),
-    onSuccess: () => {
-      setDeleting(null)
+    onSuccess: (_, id) => {
+      closeFor(id)
       void qc.invalidateQueries({ queryKey: ['voice'] })
     },
+    onError: (_, id) => closeFor(id), // the page shows why
   })
+  // The dialog may be for another take by the time the answer comes.
+  const closeFor = (id: string) => setDeleting((d) => (d?.id === id ? null : d))
   const columns: ColumnDef<Line>[] = [
     {
       header: 'Line', accessorKey: 'text',
@@ -152,13 +156,15 @@ function Voice() {
           <StockLines all={all.data ?? []} categories={cats.data ?? []} onPick={(c) => set({ category: c })} />
           <Card p="sm">
             <Text fw={600} size="sm" mb="xs">Try a line</Text>
-            <Group align="flex-end">
-              <Textarea style={{ flex: 1 }} autosize minRows={1} maxRows={4} value={text} onChange={(e) => setText(e.currentTarget.value)}
-                placeholder="[laughs] The build is green." aria-label="Line to speak" />
-              <Button leftSection={<IconVolume size={14} />} disabled={!text.trim()} loading={speak.isPending} onClick={() => speak.mutate()}>Speak</Button>
-            </Group>
+            <SaveLock save={speak}>
+              <Group align="flex-end">
+                <Textarea style={{ flex: 1 }} autosize minRows={1} maxRows={4} value={text} onChange={(e) => setText(e.currentTarget.value)}
+                  placeholder="[laughs] The build is green." aria-label="Line to speak" />
+                <Button leftSection={<IconVolume size={14} />} disabled={!text.trim()} loading={speak.isPending} onClick={() => speak.mutate(text)}>Speak</Button>
+              </Group>
+            </SaveLock>
             <ErrorAlert error={speak.error} />
-            {said && <Group gap="xs" mt="xs"><AudioClip id={said.audio} label={text} /><Badge variant="light">{said.cached ? 'stored line' : 'new'}</Badge></Group>}
+            {said && <Group gap="xs" mt="xs"><AudioClip id={said.audio} label={said.text} /><Badge variant="light">{said.cached ? 'stored line' : 'new'}</Badge></Group>}
           </Card>
         </Stack>
       )}
@@ -171,12 +177,12 @@ function Voice() {
         {filtered && <Button variant="subtle" size="xs" onClick={() => { setFilter(ALL); setModel('') }}>Clear</Button>}
         {lines.data && <Text size="xs" c="dimmed">{shown.length} line{shown.length === 1 ? '' : 's'}</Text>}
       </Group>
+      <ErrorAlert error={del.error} />
       <DataTable view="voice-lines" data={shown} columns={columns} getRowId={(l) => l.id}
         empty="No voice lines yet: they are stored the first time she says them." />
       <ConfirmModal opened={!!deleting} title="Delete this take?" confirmLabel="Delete" color="urgent" loading={del.isPending}
         onClose={() => setDeleting(null)} onConfirm={() => deleting && del.mutate(deleting.id)}>
         <Text size="sm">“{deleting?.text}” will be made again the next time she says it.</Text>
-        <ErrorAlert error={del.error} />
       </ConfirmModal>
     </>
   )

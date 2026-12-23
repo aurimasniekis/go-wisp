@@ -1,5 +1,5 @@
 import { onlineManager } from '@tanstack/react-query'
-import { act, fireEvent, screen, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { atFirstSight, FakeEventSource, mockApi, renderAt, type Call } from '@/test/render'
 
@@ -49,6 +49,41 @@ afterEach(() => {
 
 describe('playground', () => {
   it('clears only what was sent, keeping what was typed meanwhile', async () => {
+    renderAt('/playground')
+    const chat = await screen.findByRole('region', { name: 'Source web_chat' })
+    const message = within(chat).getByLabelText('Message on web_chat')
+    fireEvent.change(message, { target: { value: 'hello' } })
+    fireEvent.click(within(chat).getByRole('button', { name: 'Send on web_chat' }))
+    fireEvent.change(message, { target: { value: 'hello again' } })
+    expect(await within(chat).findByText('You said: hello')).toBeInTheDocument()
+    expect(message).toHaveValue('again')
+  })
+
+  it('shows a message once when it is sent again after it failed', async () => {
+    let tries = 0
+    mockApi({
+      'GET /config/operator': { items: [resource('operator', 'me', { id: 'me' })] },
+      'GET /config/source': { items: [resource('source', 'web_chat', { channel: 'web', in: 'text', out: 'text' })] },
+      'GET /config/status_field': { items: [] },
+      'GET /playground': { items: [{ ...info, sources: ['web_chat'] }] },
+      'GET /conversations': { items: [] },
+      'GET /feedback': { items: [] },
+      'POST /playground/me/send': () => (tries++ ? new Promise(() => {}) : Promise.reject(new TypeError('Failed to fetch'))),
+    })
+    renderAt('/playground')
+    const chat = await screen.findByRole('region', { name: 'Source web_chat' })
+    const message = within(chat).getByLabelText('Message on web_chat')
+    const lines = () => within(within(chat).getByRole('log')).queryAllByText('hello')
+    fireEvent.change(message, { target: { value: 'hello' } })
+    fireEvent.click(within(chat).getByRole('button', { name: 'Send on web_chat' }))
+    expect(await within(chat).findByText(/Failed to fetch/)).toBeInTheDocument()
+    expect(lines()).toHaveLength(0)
+    expect(message).toHaveValue('hello')
+    fireEvent.click(within(chat).getByRole('button', { name: 'Send on web_chat' }))
+    await waitFor(() => expect(lines()).toHaveLength(1))
+  })
+
+  it('keeps the unsent text offline and sends nothing later', async () => {
     onTestFinished(() => onlineManager.setOnline(true))
     renderAt('/playground')
     const chat = await screen.findByRole('region', { name: 'Source web_chat' })
@@ -56,10 +91,10 @@ describe('playground', () => {
     act(() => onlineManager.setOnline(false))
     fireEvent.change(message, { target: { value: 'hello' } })
     fireEvent.click(within(chat).getByRole('button', { name: 'Send on web_chat' }))
-    fireEvent.change(message, { target: { value: 'hello again' } })
-    act(() => onlineManager.setOnline(true))
-    expect(await within(chat).findByText('You said: hello')).toBeInTheDocument()
-    expect(message).toHaveValue('again')
+    expect(await within(chat).findByText(/You are offline: this was not sent now/)).toBeInTheDocument()
+    await act(async () => onlineManager.setOnline(true))
+    expect(message).toHaveValue('hello')
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([])
   })
 
   it('shows one source at a time, warns about real calls, sends and follows the stream', async () => {

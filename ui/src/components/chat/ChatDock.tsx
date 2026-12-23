@@ -150,7 +150,7 @@ export function ChatDock() {
   const files = useAttachments(operator, state.source)
   const drop = useDrop(files.add, !!operator)
   // What to send, and to which chat, is passed with the click: mutationFn is replaced only in an effect, after the send
-  // button shows, and a send that waits for the network takes the newest one, whatever is picked by then.
+  // button shows.
   const send = useMutation({
     mutationFn: async (m: { operator: string; source: Source; text: string; typed: string; files: string[]; chips: string[] }) =>
       unwrap(await api.POST('/chat/{operator}/messages', { params: { path: { operator: m.operator } }, body: { text: m.text, source: m.source, files: m.files.length ? m.files : undefined } })),

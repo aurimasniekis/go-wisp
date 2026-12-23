@@ -17,7 +17,8 @@ export function ConfirmModal({ opened, onClose, title, children, confirmLabel, c
       <Stack gap="md">
         {children}
         <Group justify="flex-end" gap="xs">
-          <Button variant="default" onClick={onClose}>Cancel</Button>
+          {/* What is under way goes on: the button must not look as if it stopped it. */}
+          <Button variant="default" onClick={onClose}>{loading ? 'Close' : 'Cancel'}</Button>
           <Button color={color} loading={loading} onClick={onConfirm} data-autofocus>{confirmLabel}</Button>
         </Group>
       </Stack>
