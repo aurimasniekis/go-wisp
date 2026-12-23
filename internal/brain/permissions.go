@@ -27,8 +27,8 @@ type permission struct {
 	// lost says late is because words of theirs may be lost to the session:
 	// with its earlier process or conversation, or a turn that failed.
 	lost bool
-	// replied says late is because a message of theirs sent as a reply to
-	// something else may take their yes back.
+	// replied says late is because a reply of theirs, sent after their yes to
+	// something other than the open question, may take it back.
 	replied bool
 }
 
@@ -136,10 +136,12 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 // s.mu is held.
 func (ss *session) repliesElsewhere(w Wake, asked *Question) bool {
 	switch {
-	case w.ReplyTo == "" || w.Said == "" || ss.answeredWith(w):
+	case w.ReplyTo == "" || w.Said == "":
 		return false
 	case asked != nil:
 		return w.ReplyTo != asked.Note
+	case ss.answeredWith(w):
+		return false
 	}
 	for _, p := range ss.perms {
 		if p.answered || p.replied {

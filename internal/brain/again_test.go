@@ -98,3 +98,56 @@ func TestReplyHeardAgain(t *testing.T) {
 		})
 	}
 }
+
+// TestTwoTasksOfAYesAcrossAQuestion: the Front makes two tasks of one yes. The
+// first is read in the turn that allows the request, and that turn asks another
+// question. The second task is read in the turn after, while the new question is
+// open. It replies to the question the yes answered, so it is marked and answers
+// nothing, and the new question stays open.
+func TestTwoTasksOfAYesAcrossAQuestion(t *testing.T) {
+	fw := newFakeWorkers()
+	r := newRig(t, Config{Workers: fw})
+	var allow, read string
+	var other front.Task
+	r.on("deploy the site", func(_ *testing.T, n int, text string, call callFunc) {
+		switch {
+		case n == 1:
+			call("brain", "start_worker", map[string]any{"goal": "Deploy the site."})
+			call("brain", "note", map[string]any{"kind": "tell", "text": "On it."})
+		case !strings.Contains(text, `<wake origin="front"`):
+			askAbout(call, "Delete the old site?", "p1")
+		case allow == "":
+			allow = allowPerm(call, "p1")
+			askOperator(call, "Drop the database?", "high")
+			if err := r.sup.Task(other); err != nil {
+				t.Error(err)
+			}
+		default:
+			read = text
+		}
+	})
+	start := said(r, "deploy the site")
+	start.New = true
+	r.task(t, start)
+	r.clock.Advance(time.Second)
+	fw.ask("w-1", perm(r, "p1"))
+	r.quiet(t)
+	r.clock.Advance(time.Second)
+	yes := said(r, "yes")
+	yes.Re, yes.ReplyTo = "tg-100", r.Notes()[1].ID // the question, after "On it."
+	other = yes
+	other.Text = "Also tell Tom."
+	r.task(t, yes)
+	if allow != allowedOnce {
+		t.Fatalf("the yes allowed %q", allow)
+	}
+	if read == "" {
+		t.Fatal("the second task was never read")
+	}
+	if !strings.Contains(read, elsewhereAttr) {
+		t.Fatalf("the second task is not marked, so it reads as an answer: %s", read)
+	}
+	if s := r.session(t, "J1"); s.State != StateWaiting {
+		t.Fatalf("state = %s", s.State)
+	}
+}

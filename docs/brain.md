@@ -689,9 +689,10 @@ The brain's sessions stay headless; only workers are interactive.
       that explains it), so that it reads it as theirs and, where they seem to have meant an answer, asks them to send
       it as a message of its own.
     - The reply that answered the last question is the exception. The job can hear it again, after a failed start or
-      when the assistant made two tasks of it, and it takes nothing back then. It is the same message when it has the
-      same id from the gateway, replies to the same, and has the same words and time. Another message with equal words
-      is a reply like any other.
+      when the assistant made two tasks of it, and it takes nothing back then. If another question is open by then, it
+      is marked as a reply to something else, and it still answers nothing. It is the same message when it has the same
+      id from the gateway, replies to the same, and has the same words and time. Another message with equal words is a
+      reply like any other.
     - Nothing is allowed while a newer message of the operator waits for the session: it may take the yes back. The
       session reads it first, then decides.
     - A yes counts only while the process that got it runs. Claude Code can fail to write its transcript and still
