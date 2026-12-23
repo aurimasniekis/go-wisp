@@ -328,7 +328,7 @@ func (w *appStreamWriter) WriteString(frame string) (int, error) {
 	w.ended = strings.HasPrefix(frame, "event: "+sse.EndEvent+"\n")
 	// An error means the writer has no deadlines, as in a recorder.
 	_ = w.rc.SetWriteDeadline(time.Now().Add(appStreamWrite))
-	return w.ResponseWriter.Write([]byte(frame))
+	return w.Write([]byte(frame))
 }
 
 // FlushError sends what was written and lifts the deadline again: on HTTP/2
