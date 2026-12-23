@@ -833,6 +833,17 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 		m.mu.Unlock()
 		return
 	}
+	m.mu.Unlock()
+	// The turns under way end before the change takes effect, so that until
+	// then the others are served and a resume goes on.
+	m.waitTurns()
+	m.mu.Lock()
+	// Another change may have taken this one. A call that started meanwhile
+	// leaves it, marked still, to that call's end.
+	if !m.changed || m.closed || m.ctx.Err() != nil || m.onCall() {
+		m.mu.Unlock()
+		return
+	}
 	m.changed = false
 	m.genStop() // the pending retries, and an attempt under way
 	// From before a pass that this ends, so that nothing takes an assistant it
@@ -846,9 +857,6 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 	}()
 	m.build.Lock()
 	defer m.build.Unlock()
-	// The others are served while the turns under way end: from the moment the
-	// runs are taken, every operator waits for the new ones.
-	m.waitTurns()
 	// The runs are taken only now: whoever is starting assistants replaces
 	// those that are there, so none is started beside one still to be closed.
 	m.mu.Lock()
@@ -893,7 +901,9 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 
 // waitTurns waits for the turn under way of each assistant, if it has one. It
 // holds none of them and not mu, so another may have begun by the time it
-// returns. The caller holds build, so no run is added meanwhile.
+// returns. The caller holds neither mu nor build, so a pass may add a run
+// meanwhile, which isn't waited for here: what replaces the runs takes each
+// one's turn before closing it.
 func (m *Manager) waitTurns() {
 	m.mu.Lock()
 	runs := slices.Collect(maps.Values(m.runs))

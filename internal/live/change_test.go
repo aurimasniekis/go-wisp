@@ -11,7 +11,9 @@ import (
 	"github.com/aurimasniekis/go-x/apperr"
 
 	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/live"
 	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
 
 // changing starts a setup change and returns while it is closing the old
@@ -319,5 +321,75 @@ func TestCallStartedDuringSetupChange(t *testing.T) {
 	got(t, "the call's start", started)
 	if !w.Live("me") {
 		t.Error("the new assistant doesn't know of the call")
+	}
+}
+
+// TestCallStartedBehindSlowResume: a call that starts while a setup change
+// waits for the turn about a message the restart cut puts the change off
+// without ending that resume: the message behind it is answered too, though
+// the call outlasts the resume's window.
+func TestCallStartedBehindSlowResume(t *testing.T) {
+	const window = 5 * time.Second
+	defer live.SetResumeWindow(window)()
+	db := startDB(t, "me")
+	written := time.Now()
+	for i, id := range []string{"a", "b"} {
+		at := written.Add(time.Duration(i-10) * time.Millisecond) // from before the start
+		if err := trace.Insert(t.Context(), db, trace.Item{ID: trace.NewID(at), TS: at, Trace: "me", Type: "operator.message",
+			Source: "telegram_chat", Data: map[string]any{"id": id, "text": "are you there?"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := newTeller(false)
+	f.answering, f.answer = make(chan struct{}, 1), make(chan struct{})
+	w := startNews(t, db, &post{}, map[string]*teller{"me": f}, nil)
+	release := sync.OnceFunc(func() { close(f.answer) })
+	t.Cleanup(release)
+	got(t, "the turn for the first message", f.answering)
+	var wg sync.WaitGroup
+	wg.Go(func() { w.Changed(context.Background()) })
+	time.Sleep(100 * time.Millisecond) // the change is waiting for the turn
+	setLive := func(active bool) {
+		if _, err := w.SetLive(context.Background(), "me", "telegram_call", active); err != nil {
+			t.Error(err)
+		}
+	}
+	wg.Go(func() { setLive(true) })
+	within(t, "the call to be seen", func() {
+		for !w.Live("me") {
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+	release()
+	within(t, "the change and the call", wg.Wait)
+	time.Sleep(time.Until(written.Add(window))) // the call goes on
+	within(t, "the call's end", func() { setLive(false) })
+	w.Resumed()
+	if answered := column(t, w, db, "re", "front.block"); !slices.Equal(answered, []string{"a", "b"}) {
+		t.Errorf("answered %q, want a and b", answered)
+	}
+}
+
+// TestStopWhileWaitingForTurns: a stop ends a setup change that waits for a
+// turn, and the change replaces nothing.
+func TestStopWhileWaitingForTurns(t *testing.T) {
+	db := startDB(t, "me")
+	f := newTeller(false)
+	f.answering, f.answer, f.heeds = make(chan struct{}, 1), make(chan struct{}), true
+	w := startNews(t, db, &post{}, map[string]*teller{"me": f}, nil)
+	var closed atomic.Int32
+	w.closing = func() { closed.Add(1) }
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		// The turn is cut: whatever it returns.
+		_, _ = w.Message(context.Background(), "me", front.Msg{ID: "a", Source: "telegram_chat", Text: "are you there?"})
+	})
+	got(t, "the slow turn", f.answering)
+	wg.Go(func() { w.Changed(context.Background()) })
+	time.Sleep(100 * time.Millisecond) // the change is waiting for the turn
+	w.Interrupt()
+	within(t, "the message and the change", wg.Wait)
+	if n := closed.Load(); n != 0 {
+		t.Errorf("%d assistants closed by the change", n)
 	}
 }
