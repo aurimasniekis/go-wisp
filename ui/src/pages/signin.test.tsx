@@ -105,6 +105,32 @@ describe('step-up', () => {
   })
 })
 
+/** Opens New account, fills it in and submits, so that the step-up opens over it. */
+async function stepUpOverNewAccount() {
+  renderAt('/accounts')
+  fireEvent.click(await screen.findByRole('button', { name: 'New account' }))
+  fireEvent.change(await screen.findByLabelText(/User name/), { target: { value: 'kim' } })
+  fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: 'another long password' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Add account' }))
+  return screen.findByRole('dialog', { name: "Confirm it's you" })
+}
+
+describe('Escape in the step-up', () => {
+  it('closes the step-up only: the dialog that asked stays filled in', async () => {
+    const calls = mockApi({
+      'GET /accounts': { items: [] },
+      'GET /feedback': { items: [] },
+      'POST /accounts': () => problem(401, 'reauth_required'),
+    })
+    const stepUp = await stepUpOverNewAccount()
+    fireEvent.keyDown(stepUp.querySelector('input[type=password]')!, { key: 'Escape' })
+    await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: "Confirm it's you" })).toBeNull())
+    expect(screen.getByRole('dialog', { name: 'New account' })).toBeInTheDocument()
+    expect(screen.getByLabelText(/User name/)).toHaveValue('kim')
+    expect(calls.filter((c) => c.method === 'POST' && c.path === '/accounts')).toHaveLength(1)
+  })
+})
+
 /** The stacking layer Mantine gives the root of the dialog or drawer around el: its inline z-index custom property. */
 function layerOf(el: HTMLElement): number {
   for (let n: HTMLElement | null = el; n; n = n.parentElement) {
