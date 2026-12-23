@@ -65,7 +65,9 @@ Then run `wisp:claude` where this page says `wisp:latest`, and set the setup's `
 
 Both images hold GPL and LGPL software, among others. Their licence texts are in the images: in the published brain
 image, under `/usr/share/licenses`, with the list of packages and versions in `PACKAGES.tsv`. (The local `brain` target
-leaves those texts out, so that it builds without Alpine's source servers.)
+leaves those texts out, so that it builds without Alpine's source servers.) Under `ripgrep/crates` there are those of the
+Rust crates linked into ripgrep, taken from the list its binary carries and downloaded from crates.io; the build fails
+when one is missing.
 
 The source of each image is published as an image too: in the same registry repository, tagged `<version>-source`, and
 kept as long as the image. The release workflow does that with `scripts/publish-images.sh`; to build them yourself:

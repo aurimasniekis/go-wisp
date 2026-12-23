@@ -31,11 +31,19 @@ RUN apk add --no-cache bash ca-certificates curl git jq ripgrep libgcc libstdc++
 
 # ---- Their source and licence texts ----
 FROM docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS brain-fetch
-RUN apk add --no-cache abuild git libarchive-tools spdx-licenses-text
+RUN apk add --no-cache abuild binutils curl git jq libarchive-tools pigz spdx-licenses-text
 COPY --from=brain-packages /lib/apk/db/installed /tmp/installed
 COPY --chmod=0755 sources/alpine.sh /usr/local/bin/alpine-sources
 COPY sources/skip.tsv /tmp/skip.tsv
 RUN alpine-sources /tmp/installed /out /licences /tmp/skip.tsv
+# ripgrep's Rust crates are linked into it: their licence texts, for the list the binary carries of them.
+COPY --from=brain-packages /usr/bin/rg /tmp/rg
+COPY --chmod=0755 sources/rust-crates.sh /usr/local/bin/rust-crates
+RUN set -eu; \
+    objcopy --dump-section .dep-v0=/tmp/rg.deps.z /tmp/rg /dev/null; \
+    pigz -dz </tmp/rg.deps.z >/tmp/rg.deps.json; \
+    tar -xzOf /out/ripgrep-*/distfiles/ripgrep-*.tar.gz --wildcards '*/Cargo.lock' >/tmp/rg.lock; \
+    rust-crates /tmp/rg.deps.json /tmp/rg.lock /licences/ripgrep/crates
 
 FROM scratch AS brain-sources
 ARG VERSION=dev

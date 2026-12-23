@@ -252,7 +252,8 @@ brain's sandbox (`make brain-image`). Both need BuildKit, Docker's default build
   new package is in by default. The list is of source packages: permissively licensed code linked into other packages (for
   example the Rust crates in `sqv` and `ripgrep`) is not listed. `brain-base`
   takes its packages' licence files from those sources, so it and `brain-sources` need Alpine's source servers; `brain`
-  doesn't.
+  doesn't. It also takes the licence texts of the Rust crates linked into ripgrep from crates.io
+  (`docker/sources/rust-crates.sh`, by the list cargo-auditable put into the binary).
 - **amd64 only.** The arm64 builds of the native libraries are not checked in a container. The brain's image also
   builds for arm64.
 
