@@ -41,7 +41,8 @@ export function useAttachments(operator: string | null, source: string) {
         continue
       }
       if (f.size > MAX_FILE) {
-        next.push({ ...p, error: `${humanSize(f.size)}: the most is ${humanSize(MAX_FILE)}` })
+        const size = humanSize(f.size), most = humanSize(MAX_FILE)
+        next.push({ ...p, error: `${size === most ? `just over ${most}` : size}: the most is ${most}` })
         continue
       }
       const up = uploadFile(operator, f, source, (progress) => update(key, (q) => ({ ...q, progress })))
@@ -67,6 +68,9 @@ export function useAttachments(operator: string | null, source: string) {
 
   /** Forgets the chips once their message is sent (the previews go with them). */
   const clear = useCallback(() => {
+    // An upload whose chip goes would hold up the ones behind it.
+    // The last first: ending one that is on its way would start the next one waiting.
+    ;[...aborts.current.values()].reverse().forEach((abort) => abort())
     setItems((all) => {
       all.forEach((p) => p.preview && URL.revokeObjectURL(p.preview))
       return []

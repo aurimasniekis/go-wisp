@@ -218,7 +218,9 @@ in the message's `files`. An upload's type comes from its bytes for images, audi
 the declared type are hints), so only a real JPEG, PNG, GIF or WebP is a `photo`, shown inline and to the model;
 anything else is a `document`. The server caps every other request's body at 1 MiB and keeps short read and write
 times; the upload has its own (21 MiB, ten minutes for the body), and downloading a file, a stored audio or a
-recording's asciicast has ten minutes too. A reverse proxy with a lower body limit of its own refuses the upload
+recording's asciicast has ten minutes too. At most 6 uploads of one account and 16 in all run at once (each can hold
+21 MiB in the temporary folder for ten minutes); one more is answered 429, and the console sends its files three at a
+time. A reverse proxy with a lower body limit of its own refuses the upload
 first. The console shows a message's files: images as thumbnails that open full size,
 other files as downloads, on the chat, the playground and the conversation pages.
 
