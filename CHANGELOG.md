@@ -6,6 +6,94 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
+The iOS app can show the brain's work, down to its workers' terminals, Wisp goes on answering without Docker, and a
+plain "yes" allows a worker's permission request only where it is clear what it answers.
+
+### Upgrading
+
+- **Every API token with the area `app` now also reads the brain's work**, the tokens you already have included: what
+  its tools were given and answered, where only the secrets Wisp recognises are masked, and its workers' terminals,
+  where nothing is masked. Revoke the tokens that shouldn't.
+- This version changes the database. Make a backup first ([docs/deployment.md](docs/deployment.md#backup)): 0.2.0
+  refuses to start with the upgraded database.
+- **Link each administrator's account to its operator** on the Accounts page (Accounts → access): until then, what it
+  writes in that operator's web chat, or sends with its tokens on the API channel, allows no worker's permission
+  request. Accounts made with `wisp account` or on the Accounts page have no link at first.
+- A prompt you edited, or one with a draft, is not updated: take the changes to the built-in Front and brain prompts
+  over by hand.
+
+### Added
+
+- The iOS app can show the brain's work ([docs/ios-app.md](docs/ios-app.md#inner-traffic)): its tasks and replies, its
+  sessions, and its tool calls with their input and output, with the secrets Wisp recognises masked. An app has to ask
+  for this, and it starts at the first request: earlier work is not shown.
+- The iOS app can also show the brain's workers and watch their terminals, live or recorded, where workers run. It
+  can't type into them.
+- The Accounts page links administrators' accounts to operators too.
+- The console shows what a resting brain session waits for.
+- The Health page says when some of the brain's work can't be shown in the iOS app.
+
+### Changed
+
+- While Docker can't be used, or a brain container doesn't start, the assistant answers without its brain and says it
+  can't do work now, instead of not starting. Routines, reminders and the brain's news wait until the brain is there.
+- A call declined while the assistant is still starting is explained with a line in the chat.
+- A message that a restart cuts is still answered after it. The web chat now says so, and an API client that waits gets
+  `unavailable` with a note not to send it again.
+- A message given up after three tries is now reported to you.
+- A question of a job that was asked in the iOS app is asked in the app only, not on Telegram or in a call too. The app
+  can't notify yet, so such a question can run out while the app is closed.
+- A plain "yes" no longer allows a worker's permission request while it may be meant for another job's question: one
+  that was shown, or told again, where you write in the last hour, or that ran out in the last hour with no word from
+  you since. Wisp says which questions are meant; answer again after that, or reply to the question.
+- "Always allow" is taken only when the question asked for it. After any other question a request is allowed once.
+- Messages forwarded on Telegram still reach the assistant, but answer no question and allow nothing.
+- An account that isn't linked to an operator can still write in that operator's web chat and on the API channel, but
+  can't allow what a worker asks for; Wisp says so when it refuses such an answer.
+- When Claude is at its usage limit, signed out, out of credit, or its service is overloaded or unreachable, the
+  assistant says so within about 20 seconds when the failure is immediate, and starts no more turns that would fail
+  the same way. Missing credit is named as the cause.
+- While Telegram is connecting after a start, or when the brain comes later because Docker wasn't there, results of
+  jobs and reminders wait for Telegram for up to 20 seconds before they go to the web chat.
+- A tool call of the brain is recorded when it ends, not at the end of its turn.
+- The Telegram state is `not_started` when the account could not be started.
+
+### Fixed
+
+- A slow first start no longer holds up the Telegram login or setup changes.
+- A changed setup that can't be loaded no longer cuts a start that is under way, and shows on the Health page.
+- With a Docker that hangs, shutdown removes all operators' brain containers at once, not one after another.
+- A locked database no longer makes a stop take longer because of trace items waiting for another try.
+- A Telegram reload during a call no longer leaves the assistant thinking the call goes on, and the end of an old call
+  no longer ends a newer one.
+- After a restart, Telegram messages are taken up in order, and one that came before the operators' accounts were found
+  is asked for again.
+- A Telegram send refused during a log-out now says in the web chat that it may also have arrived on Telegram.
+- The console shows why a send failed when its message went to the web chat instead, and an empty stored line is no
+  longer put back into the chat.
+- You are told when the turn with a question's default fails, and when a turn fails after its note was withdrawn.
+- A routine that can't run during an outage is reported once, not at each run.
+- A turn nobody was waiting for that failed before it told anybody anything is tried again.
+- "Thanks" after a result no longer leads to a note that the job stopped.
+- An answer written before its question arrived no longer goes unnoticed: Wisp asks you to say it again if it was
+  meant as the answer.
+- A question that couldn't be delivered, or that Telegram refuses after taking it, no longer counts as asked. It can be
+  answered by a reply to it or to a note about it, or in plain words once such a note has arrived.
+- A question is no longer lost when its job asks for advice in the same turn.
+- A note written just as an assistant was being replaced is no longer lost.
+- The assistant no longer claims that a message is on Telegram when it went to the web chat.
+- iOS app: a forwarded message, or one from an account that isn't linked to the operator, no longer moves a job's
+  answers out of the app.
+- iOS app: across a restart, Wisp no longer loses that a reminder of an open question arrived.
+- iOS app: progress no longer ends early for an answer in several parts, or with files sent on their own.
+- iOS app: a file is no longer recorded as gone when the file store is away for a moment while it is being sent.
+- iOS app: a failing log for one operator no longer delays other operators' messages from Telegram and the web chat,
+  and the Health page says when such messages are behind because the database hangs.
+- Voice notes kept for the iOS app that never show in it are no longer left on disk for good, and one that is just
+  being added is no longer deleted.
+
 ## [0.2.0] - 2026-12-23
 
 Wisp gets a server side for the iOS app, Telegram replies answer the question they reply to, and more fixes for
@@ -465,7 +553,8 @@ companion is not part of it yet.
 - The conversations list could freeze the browser tab, on opening it or a conversation: tables queued a page
   reset on every recomputed row model, which re-rendered them in a loop. Tables have no pages, so that's off.
 
-[Unreleased]: https://github.com/aurimasniekis/go-wisp/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/aurimasniekis/go-wisp/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/aurimasniekis/go-wisp/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/aurimasniekis/go-wisp/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/aurimasniekis/go-wisp/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/aurimasniekis/go-wisp/releases/tag/v0.1.0
