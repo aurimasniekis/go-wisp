@@ -1216,7 +1216,8 @@ What the Front asks back by itself ("Which one do you mean?") is a reply, not a 
 the app. The job's other notes (`tell`, `hold`, `call`) have no deadline and follow the table above.
 
 - **Outside** means where a note without a home goes: Telegram as a rule, the web chat when Telegram is away, or a call
-  if the Front chose to call. If the setup names the app itself for it, there is only the one row.
+  if the Front chose to call. The text of a call nobody answers goes to that call's text companion, as the app has its
+  own copy. If the setup names the app itself for it, there is only the one row.
 - **Answered in either place,** the question is closed for both: the brain has one open question per job, and the first
   words written after it was shown answer it. The other copy stays as it is, since nothing edits a message on Telegram.
   An answer given there afterwards reaches the job as further words of the operator. It can't answer the closed question
