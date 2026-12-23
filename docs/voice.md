@@ -91,9 +91,14 @@ Audio is stored outside the database, content-addressed (go-x `objstore` `CAS` o
 (`wav`: voice notes are encoded from it when sent, not stored as Opus), sample rate, duration, size and when it
 was made. `GET /api/v1/audio/{id}` serves it with ranges (area `audio`), so the console plays it.
 
-Only text to speech is stored: what the persona said. What the operator says (voice notes, call audio) is transcribed
-and not kept; its item has the text only. Audio is kept for voice lines while they exist, and for conversation items for
-the conversation retention. Unreferenced audio is collected by the CAS garbage collector.
+**What is kept, and for whom.**
+
+| Audio | Kept | Where and how long |
+|---|---|---|
+| What the persona says (text to speech) | Yes | The voice-line store: for voice lines while they exist, and for conversation items for the conversation retention. Unreferenced audio is collected by the CAS garbage collector |
+| A voice message the operator sends in the iOS app | Yes, for that operator: the app shows and plays it | A file of the app's log, as long as a row shows it; one uploaded and not sent, until the unsent limit ([ios-app.md](ios-app.md#retention)) |
+| A spoken answer to the iOS app | Yes, for that operator | The same, beside its voice line |
+| The operator's voice notes on Telegram, and call audio | No | Transcribed and not kept; the item has the text only |
 
 ## Items
 
@@ -162,6 +167,8 @@ Ogg Opus is go-x `oggopus` (pure Go, no cgo).
   with the `Transcriber` (the fallback taking over); the transcript is a message on `telegram_voice`. The audio is
   not kept. A note that can't be opened, or has no words, gets a short line in the chat; with speech to text off
   or down, the `stt_down` line.
+- **The iOS app** sends and gets voice messages on `ios_client_voice` as files of its log, not live
+  ([ios-app.md](ios-app.md#voice-messages)). It decodes, transcribes and speaks as below, with its own lines and limits.
 - **Out:** a reply on `telegram_voice` is spoken as one whole line (lookup first), encoded as a Telegram voice
   note (Ogg Opus, its duration and waveform) and sent with the text, audio tags taken out, as its caption, so
   the chat stays readable. The file waits in `<data>/telegram/outbox` for TDLib's upload and is removed after an

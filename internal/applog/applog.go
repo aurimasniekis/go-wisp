@@ -50,8 +50,8 @@ var (
 	// ErrFileTaken says that a row has the file of a send, or that it isn't
 	// one the app sends (a thumbnail).
 	ErrFileTaken = errors.New("applog: a row has the file")
-	// ErrFileVoice says that a send names a voice file, which can't be sent yet.
-	ErrFileVoice = errors.New("applog: voice messages can't be sent yet")
+	// ErrFileVoice says that a send gives a voice file a text or a group.
+	ErrFileVoice = errors.New("applog: a voice message has no text and is in no group")
 	// ErrGroupSize says that a row names another size than its group's others.
 	ErrGroupSize = errors.New("applog: the group has another size")
 	// ErrGroupIndex says that a row of the group has this index already.
@@ -196,14 +196,19 @@ func (l *Log) Accept(ctx context.Context, operator string, s Send) (a Accepted, 
 				return err
 			}
 		}
-		var answer string
+		var answer, transcript string
 		if s.File != "" {
-			if answer, err = t.sendable(s); err != nil {
+			var voice bool
+			if answer, voice, err = t.sendable(s); err != nil {
 				return err
+			}
+			if voice {
+				transcript = TranscriptPending
 			}
 		}
 		row := Row{Chat: s.Chat, From: FromOperator, ClientID: sql.NullInt64{Int64: s.ClientID, Valid: true}, ReplyTo: s.ReplyTo,
-			Text: s.Text, Format: s.Format, File: s.File, Group: s.Group, State: StateQueued, Ref: ref(s.ClientID), Written: s.Written}
+			Text: s.Text, Format: s.Format, File: s.File, Group: s.Group, State: StateQueued, Ref: ref(s.ClientID), Written: s.Written,
+			Transcript: transcript}
 		if s.Group.Key != "" {
 			row, err = t.insertGrouped(row)
 		} else {

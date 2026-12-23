@@ -25,6 +25,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
+	"github.com/aurimasniekis/go-wisp/internal/voice"
 	"github.com/aurimasniekis/go-wisp/migrations"
 )
 
@@ -172,6 +173,16 @@ type writes struct {
 	refuse *atomic.Bool
 }
 
+// Emit calls at once the item that a job's turn began is in the database, before
+// the turn goes on.
+func (w writes) Emit(it trace.Item) {
+	w.DBSink.Emit(it)
+	if it.Type == "brain.turn" {
+		w.Flush()
+		w.at("job's turn written")
+	}
+}
+
 func (w writes) EmitAll(items []trace.Item) func(context.Context) error {
 	if !w.refuse.Load() {
 		stored := w.DBSink.EmitAll(items)
@@ -219,6 +230,11 @@ type options struct {
 	homes func(tasks []front.Task) error
 	// idle and most are how long a group waits for its rows.
 	idle, most time.Duration
+	// speech is the voice service; hear and speak are its limits.
+	speech      *voice.Holder
+	hear, speak time.Duration
+	// later is how long an unreadable voice message is tried again.
+	later time.Duration
 }
 
 // homes is the gateway's keeping of homes, with before called first.
@@ -253,7 +269,9 @@ func run(t *testing.T, db *store.DB, m *model, o options) *wisp {
 	w.store = attachment.New(filepath.Join(filepath.Dir(db.Path()), "attachments"))
 	w.files = appfiles.New(app, w.store, appfiles.Options{})
 	w.gw = iosapp.New(iosapp.Config{DB: db, App: app, Files: w.files, Flush: w.items.Flush, Retry: 20 * time.Millisecond,
-		Poll: 10 * time.Millisecond, GroupIdle: o.idle, GroupMax: o.most})
+		Poll: 10 * time.Millisecond, GroupIdle: o.idle, GroupMax: o.most,
+		Voice: o.speech, HearLimit: o.hear, SpeakLimit: o.speak,
+		LaterLimit: o.later})
 	w.lm = live.New(live.Config{DB: db, Items: w.gw.Items(writes{w.items, o.at, &w.refuse}), Flush: w.items.Flush, Unwritten: w.items.Unwritten,
 		Homes: homes{w.gw, o.homes}, Workers: o.workers,
 		Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {
@@ -355,6 +373,43 @@ func handOver(id, _ string) string {
 		`<send to="ios_client" re=%[1]q>Three.</send><task re=%[1]q>Look it up.</task>`, id)
 }
 
+// TestJobNotSaved: the job's turn began, its session couldn't be saved, and wisp
+// is killed. No session has the job then, so the next start gives it again.
+func TestJobNotSaved(t *testing.T) {
+	t.Parallel()
+	db := seeded(t)
+	change(t, db, "CREATE TRIGGER refuse BEFORE INSERT ON brain_sessions BEGIN SELECT RAISE(ABORT, 'no'); END")
+	path := filepath.Join(t.TempDir(), "killed.db")
+	var once sync.Once
+	killed := make(chan struct{})
+	w := run(t, db, &model{say: handOver}, options{at: func(step string) {
+		if step == "job's turn written" {
+			once.Do(func() {
+				defer close(killed)
+				if err := db.Snapshot(context.Background(), path); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	}})
+	w.send(t, 7, "look it up", 0)
+	w.settled(t)
+	<-killed
+	w.stop(t)
+
+	db = openDB(t, path)
+	change(t, db, "DROP TRIGGER refuse")
+	for range 2 {
+		w = run(t, db, &model{say: handOver}, options{})
+		waitFor(t, "the job", func() bool { return w.jobs() == 1 })
+		time.Sleep(50 * time.Millisecond)
+		if n := w.jobs(); n != 1 {
+			t.Errorf("%d jobs", n)
+		}
+		w.stop(t)
+	}
+}
+
 // TestKilledAfterEachStep copies the database at every step from the stored
 // send to done, as a kill there would leave it, and starts wisp over each copy:
 // every answer and the task are there once.
@@ -385,6 +440,7 @@ func TestKilledAfterEachStep(t *testing.T) {
 	}
 	w.settled(t)
 	kill("done")
+	waitFor(t, "the job's turn", func() bool { mu.Lock(); defer mu.Unlock(); return copies["job's turn written"] != "" })
 	want := []string{"One.", "Two.", "Three."}
 	if got := w.told(t); !slices.Equal(got, want) {
 		t.Fatalf("told %q", got)
@@ -392,7 +448,7 @@ func TestKilledAfterEachStep(t *testing.T) {
 	w.stop(t)
 
 	steps := []string{"stored", "in the turn", "answer written", "before delivery 1", "after delivery 1", "before delivery 2",
-		"after delivery 2", "before delivery 3", "after delivery 3", "done"}
+		"after delivery 2", "before delivery 3", "after delivery 3", "done", "job's turn written"}
 	for i, step := range steps {
 		t.Run(step, func(t *testing.T) {
 			path, ok := copies[step]

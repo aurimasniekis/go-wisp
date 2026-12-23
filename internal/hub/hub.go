@@ -48,6 +48,7 @@ type Hub struct {
 	deliver  func(front.Output)
 	noteTurn func(context.Context) (context.Context, func())
 	assign   func(context.Context, ...front.Task) error
+	place    func(source string) string
 	log      *slog.Logger
 
 	mu     sync.Mutex
@@ -76,7 +77,7 @@ func New(cfg Config) (*Hub, error) {
 	if cfg.NoteTurn == nil {
 		cfg.NoteTurn = func(ctx context.Context) (context.Context, func()) { return ctx, func() {} }
 	}
-	h := &Hub{deliver: cfg.Deliver, noteTurn: cfg.NoteTurn, assign: cfg.Assign, log: cfg.Log, signal: make(chan struct{}, 1), change: make(chan struct{})}
+	h := &Hub{deliver: cfg.Deliver, noteTurn: cfg.NoteTurn, assign: cfg.Assign, place: cfg.Front.Catalog.Place, log: cfg.Log, signal: make(chan struct{}, 1), change: make(chan struct{})}
 	if cfg.Front.Advise == nil {
 		// The brain's advisor helps a Front turn that is stuck too.
 		cfg.Front.Advise = func(ctx context.Context, prompt, text string) (string, float64, error) {
@@ -240,11 +241,15 @@ func (h *Hub) tell(ctx context.Context, notes []front.Note) {
 // delivered: an answer can't come sooner, and a call's delivery lasts until it
 // has been spoken. Of a question asked in two places that isn't enough: each
 // copy counts from when its gateway says that it arrived (front.Delivery.Seen).
+// So does any question that goes to the iOS app, which can have it minutes later,
+// once it is spoken.
 func (h *Hub) shown(out front.Output) {
 	var ids, twice []string
 	for _, d := range out.Deliveries {
 		if d.Note && strings.TrimSpace(d.Text) != "" {
-			ids = append(ids, d.Re)
+			if h.place(d.Target) != front.ChannelApp {
+				ids = append(ids, d.Re)
+			}
 			if d.Copy {
 				twice = append(twice, d.Re)
 			}

@@ -70,6 +70,7 @@ func (o *dispatcher) message(ctx context.Context, rows []applog.Row) (front.Msg,
 	m := front.Msg{ID: lead.Ref, Source: front.SourceApp, At: lead.Written, Kept: true}
 	var texts, files []string
 	replyTo := int64(0)
+	voiced := false
 	inOrder := slices.Clone(rows)
 	slices.SortStableFunc(inOrder, func(a, b applog.Row) int { return a.Group.Index - b.Group.Index })
 	for _, r := range inOrder {
@@ -79,10 +80,14 @@ func (o *dispatcher) message(ctx context.Context, rows []applog.Row) (front.Msg,
 		if replyTo == 0 {
 			replyTo = r.ReplyTo
 		}
-		if r.Text != "" {
+		if r.Heard != "" {
+			texts = append(texts, r.Heard) // the whole transcript
+		} else if r.Text != "" {
 			texts = append(texts, r.Text)
 		}
-		if r.File == "" {
+		voiced = voiced || r.Transcript != ""
+		// A voice message is its words to the Front, not a file.
+		if r.File == "" || r.Transcript != "" {
 			continue
 		}
 		f, err := o.g.cfg.App.File(ctx, o.operator, r.File)
@@ -92,6 +97,10 @@ func (o *dispatcher) message(ctx context.Context, rows []applog.Row) (front.Msg,
 		files = append(files, fileLine(f))
 	}
 	m.Text = strings.Join(append(texts, files...), "\n")
+	// Without the source for voice messages the words are a text message.
+	if src, ok := o.a.Source(o.operator, front.SourceAppVoice); voiced && ok && src.Channel == front.ChannelApp {
+		m.Source = front.SourceAppVoice
+	}
 	return o.replying(ctx, m, replyTo)
 }
 

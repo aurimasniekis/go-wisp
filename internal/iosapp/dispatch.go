@@ -26,6 +26,8 @@ type dispatcher struct {
 	operator string
 	a        Assistants
 	kick     chan struct{} // a delivery waits to be stored
+	writing  chan struct{} // held by who stores what waits
+	tell     chan struct{} // late or there has a question more
 
 	// The goroutine's own.
 	deliveriesClosed bool // the gaps the last stop left, see close.go
@@ -34,11 +36,6 @@ type dispatcher struct {
 	// unwritten is what a turn answered whose items could not be written, so
 	// that nothing has come of it yet.
 	unwritten *front.Output
-	// late are questions that came into the log only after the brain was told that
-	// they were shown, and there are open ones that a run before had stored: the
-	// brain is to be told of both, as a stop may have kept it from it.
-	late, there []string
-
 	// sends says that the operator has sent something from the app.
 	sends atomic.Bool
 
@@ -48,8 +45,12 @@ type dispatcher struct {
 	// given is the Front's id of the message it was given last, and span its
 	// turn's until that begins.
 	given, span string
-	// waiting are deliveries that couldn't be stored, in order.
+	// waiting are deliveries that aren't stored yet, in order.
 	waiting []delivery
+	// late are questions that a start stored, whatever the brain was told of them
+	// before, and there are open ones that are in the log: the brain is to be told
+	// of both, as a stop or a setup change may have kept it from it.
+	late, there []string
 }
 
 // forever is a wait only a change ends, and now is none.
@@ -76,7 +77,7 @@ func (o *dispatcher) run() {
 		select {
 		case <-o.g.ctx.Done():
 		case <-changed:
-		case <-o.kick:
+		case <-o.tell:
 		case <-timer:
 		}
 	}
@@ -89,7 +90,10 @@ func (o *dispatcher) step() (time.Duration, error) {
 	ctx := context.Background()
 	// The gaps of the last run first, before the app gets anything new.
 	if !o.deliveriesClosed {
-		if err := o.closeDeliveries(ctx); err != nil {
+		o.writing <- struct{}{} // a spoken answer isn't made twice at once
+		err := o.closeDeliveries(ctx)
+		<-o.writing
+		if err != nil {
 			return 0, err
 		}
 		o.deliveriesClosed = true
@@ -113,7 +117,10 @@ func (o *dispatcher) step() (time.Duration, error) {
 	if err != nil && !errors.Is(err, applog.ErrNoRow) {
 		return 0, err
 	}
-	if !open && len(o.late)+len(o.there) == 0 && (o.tasksClosed || !o.sends.Load()) {
+	o.mu.Lock()
+	late, seen := o.late, o.there
+	o.mu.Unlock()
+	if !open && len(late)+len(seen) == 0 && (o.tasksClosed || !o.sends.Load()) {
 		return forever, nil
 	}
 	var rows []applog.Row
@@ -123,7 +130,16 @@ func (o *dispatcher) step() (time.Duration, error) {
 			return 0, err
 		}
 	}
+	// A voice message without words has had its turn here: it gets a line.
+	if open && rows[0].Transcript == applog.TranscriptFailed {
+		return now, o.unheard(ctx, rows[0])
+	}
 	if open && age > giveUpAfter {
+		if rows[0].Transcript == applog.TranscriptPending {
+			return now, o.change(ctx, rows, func(r *applog.Row) {
+				r.Transcript, r.TranscriptReason = applog.TranscriptFailed, applog.ReasonUnavailable
+			})
+		}
 		return now, o.expire(ctx, rows)
 	}
 	there, err := o.assistant(ctx)
@@ -134,14 +150,16 @@ func (o *dispatcher) step() (time.Duration, error) {
 		return o.g.cfg.Poll, nil
 	}
 	// Before any words of the operator that could be taken for the answer.
-	if len(o.late)+len(o.there) > 0 {
-		if err := o.a.ShownLate(o.operator, front.SourceApp, o.late...); err != nil {
+	if len(late)+len(seen) > 0 {
+		if err := o.a.ShownLate(o.operator, front.SourceApp, late...); err != nil {
 			return o.unlessCut(err)
 		}
-		if err := o.a.Seen(o.operator, front.SourceApp, o.there...); err != nil {
+		if err := o.a.Seen(o.operator, front.SourceApp, seen...); err != nil {
 			return o.unlessCut(err)
 		}
-		o.late, o.there = nil, nil
+		o.mu.Lock() // only those: the writer may have added more
+		o.late, o.there = o.late[len(late):], o.there[len(seen):]
+		o.mu.Unlock()
 		return now, nil
 	}
 	if !o.tasksClosed {
@@ -156,6 +174,11 @@ func (o *dispatcher) step() (time.Duration, error) {
 	}
 	if more > 0 {
 		return more, nil // a new row ends the wait too
+	}
+	// It keeps its place: what was sent after it waits. Its transcript ends
+	// the wait, or giveUpAfter does.
+	if rows[0].Transcript == applog.TranscriptPending {
+		return giveUpAfter - age + time.Millisecond, nil
 	}
 	return o.finish(ctx, rows)
 }

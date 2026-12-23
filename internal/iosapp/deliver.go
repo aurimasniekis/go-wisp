@@ -34,15 +34,16 @@ func (d delivery) words() bool {
 	return strings.TrimSpace(text) != ""
 }
 
-// deliver stores d, or keeps it for the dispatcher to try again. Behind one
-// that waits it waits too: the rows stay in order.
+// deliver stores d, or keeps it for the writer to store or try again. Behind
+// one that waits it waits too: the rows stay in order. A spoken one always
+// waits, as making its audio takes long and the caller must not.
 func (o *dispatcher) deliver(ctx context.Context, d delivery) {
 	o.mu.Lock()
 	behind := len(o.waiting) > 0
 	o.mu.Unlock()
-	if !behind {
+	if !behind && !o.speakable(d) {
 		sctx, cancel := context.WithTimeout(ctx, front.StoreWait)
-		_, err := o.store(sctx, d)
+		_, err := o.store(sctx, d, false)
 		cancel()
 		if err == nil {
 			if d.words() {
@@ -61,8 +62,32 @@ func (o *dispatcher) deliver(ctx context.Context, d delivery) {
 	}
 }
 
-// storeWaiting stores what deliver couldn't.
+// write stores the deliveries that wait, as they come, and again after Retry
+// when one can't be.
+func (o *dispatcher) write() {
+	for o.g.ctx.Err() == nil {
+		var again <-chan time.Time
+		if err := o.storeWaiting(context.Background()); err != nil && o.g.ctx.Err() == nil {
+			o.g.log.Warn("iosapp: a delivery couldn't be stored; trying again", "operator", o.operator, "err", err)
+			again = time.After(o.g.cfg.Retry)
+		}
+		select {
+		case <-o.g.ctx.Done():
+		case <-o.kick:
+		case <-again:
+		}
+	}
+}
+
+// storeWaiting stores what deliver didn't. One goroutine at a time does: the
+// writer, or the dispatcher, which waits for it.
 func (o *dispatcher) storeWaiting(ctx context.Context) error {
+	select {
+	case o.writing <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-o.writing }()
 	for {
 		o.mu.Lock()
 		if len(o.waiting) == 0 {
@@ -80,24 +105,37 @@ func (o *dispatcher) storeWaiting(ctx context.Context) error {
 	}
 }
 
-// storeLate stores a delivery that couldn't be when it was made. A question in
-// it can be seen only from now on, whatever the brain was told before.
+// storeLate stores a delivery that wasn't when it was made. A question in it
+// can be seen only from now on: the brain is told at once, and by the
+// dispatcher, as it may just have been replaced. Of a delivery found in the
+// items it may have been told too early by the run before.
 func (o *dispatcher) storeLate(ctx context.Context, d delivery) error {
-	stored, err := o.store(ctx, d)
+	stored, err := o.store(ctx, d, true)
 	if err != nil || !d.Note || !d.words() {
 		return err
 	}
+	d.Arrived(front.SourceApp)
 	// One that can't be looked up may be a question.
 	is, open, err := o.g.question(ctx, o.operator, d.Re)
 	if err != nil {
 		o.g.log.Warn("iosapp: look up a note", "operator", o.operator, "err", err)
 		is, open = true, true
 	}
+	o.mu.Lock()
 	switch {
-	case is && stored:
+	case is && stored && d.Seen == nil:
 		o.late = append(o.late, d.Re)
 	case is && open:
 		o.there = append(o.there, d.Re)
+	default:
+		is = false
+	}
+	o.mu.Unlock()
+	if is {
+		select {
+		case o.tell <- struct{}{}: // the writer may have stored it
+		default:
+		}
 	}
 	return nil
 }
@@ -123,16 +161,45 @@ func (g *Gateway) question(ctx context.Context, operator, note string) (is, open
 
 // store makes the rows of a delivery to the app, in one transaction, unless it
 // has them, and says whether it did. They are never there without the whole
-// answer they came from: its items are written first.
-func (o *dispatcher) store(ctx context.Context, d delivery) (stored bool, err error) {
+// answer they came from: its items are written first. With speak, a delivery
+// meant to be spoken becomes a voice message, which takes long.
+func (o *dispatcher) store(ctx context.Context, d delivery, speak bool) (stored bool, err error) {
 	if d.Stored != nil {
 		if err := d.Stored(ctx); err != nil {
 			return false, err
 		}
 	}
+	// What has its rows is not spoken again: a start comes through here with
+	// every answer of the last day.
+	if has, err := o.g.cfg.App.HasDelivery(ctx, o.operator, d.turn, d.N); err != nil || has {
+		return false, err
+	}
+	var voiced *applog.File
+	drop := func() {}
+	if speak && o.speakable(d) {
+		// An answer that will be dropped has no rows either: no audio for it.
+		other, err := o.g.cfg.App.AnsweredElsewhere(ctx, o.operator, d.Re, d.turn)
+		if err != nil {
+			return false, err
+		}
+		speak = !other
+	}
+	if speak && o.speakable(d) {
+		made, err := o.speak(d)
+		if err != nil {
+			return false, err
+		}
+		if made != nil {
+			voiced, drop = o.voiceFile(ctx, made)
+		}
+	}
 	files, err := o.shown(ctx, d)
 	if err != nil {
+		drop()
 		return false, err
+	}
+	if voiced != nil {
+		files = []applog.File{*voiced}
 	}
 	rows := o.rows(d, files)
 	dropped := false
@@ -180,6 +247,9 @@ func (o *dispatcher) store(ctx context.Context, d delivery) (stored bool, err er
 		}
 		return nil
 	})
+	if err != nil || !stored {
+		drop()
+	}
 	if err == nil && dropped {
 		o.drop(d)
 	}
@@ -208,10 +278,10 @@ func (o *dispatcher) shown(ctx context.Context, d delivery) ([]applog.File, erro
 	return out, nil
 }
 
-// rows are a delivery's rows, without their chat. What is meant to be spoken
-// is a text, as the app can't play it yet. A long text is several messages, and
-// the files come with the last: a row each, the text on the first and all of
-// them one group.
+// rows are a delivery's rows, without their chat. A spoken one with its voice
+// message is one row, with the words; without it, it is a text. A long text is
+// several messages, and the files come with the last: a row each, the text on
+// the first and all of them one group.
 func (o *dispatcher) rows(d delivery, files []applog.File) []applog.Row {
 	text, format := d.Text, "markdown"
 	if d.Spoken {

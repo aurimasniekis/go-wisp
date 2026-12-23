@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -128,10 +129,19 @@ func TestGroupInEveryOrder(t *testing.T) {
 func TestGroupLateRow(t *testing.T) {
 	t.Parallel()
 	m := &model{say: answerAll}
-	w := run(t, seeded(t), m, options{idle: 300 * time.Millisecond, most: time.Second})
+	// The rows are stored some minutes ago and the gateway starts afterwards, so
+	// that the wait is over for sure; the late row still gets its id.
+	var behind atomic.Int64
+	behind.Store(int64(5 * time.Minute))
+	w := run(t, seeded(t), m, options{idle: 4 * time.Minute, most: 4 * time.Minute, held: true,
+		now: func() time.Time { return time.Now().Add(-time.Duration(behind.Load())) }})
 	w.sendPart(t, 2, 3)
 	w.sendPart(t, 0, 3)
 	w.send(t, 7, "and a text", 0)
+	behind.Store(0)
+	if err := w.gw.Start(t.Context(), w.lm); err != nil {
+		t.Fatal(err)
+	}
 	w.settled(t)
 	if n := m.turns.Load(); n != 2 || strings.Contains(m.sent(), "p1.txt") {
 		t.Fatalf("%d turns: %q", n, m.sent())
