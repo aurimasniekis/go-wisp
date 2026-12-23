@@ -717,6 +717,13 @@ The brain's sessions stay headless; only workers are interactive.
       again are not saved. Other words that a turn still has to get are saved like any wake, those already given to
       the turn that closes a question included: after a restart they can come without the sentence, and an order among
       them can be done again.
+    - **A restart gives up on the open question.** Saved words don't say which were heard before the stop, so a question
+      that was open or given up when wisp stopped counts as given up at the restart: nothing written before it clears
+      it. That costs the operator at most one extra question for each job: the next request is asked about once more.
+      It costs nothing when no question was open or given up, when a given-up one had nothing written since (the next
+      request is asked about twice anyway), or when an open one is answered after the restart by a message not sent as
+      a reply. It costs the extra question when their answer was written before wisp was back, or is sent as a reply to
+      the old question.
     - Nothing is allowed while a newer message of the operator waits for the session: it may take the yes back. The
       session reads it first, then decides.
     - A yes counts only while the process that got it runs. Claude Code can fail to write its transcript and still
@@ -727,7 +734,8 @@ The brain's sessions stay headless; only workers are interactive.
       (above), the process stays for that message's turn. A question stays open through all of this.
     - Words can go with a turn that fails or a process that does not start, and they may have said no. The turn that
       follows gets them again where one follows: the rescue turn, unless the job was already finished, or a turn after
-      a failed start. A yes that no process got yet, because it did not start, counts for the first one that does.
+      a failed start. They were heard once and are not heard again, so they neither answer a question nor clear a
+      given-up one. A yes that no process got yet, because it did not start, counts for the first one that does.
       Where the words of a failed start get no other turn, every yes is taken back.
     - Every yes is taken back too when the model may no longer have what the operator wrote within one process: when
       the session's conversation is lost and a new one begins, and before Claude Code compacts a conversation (its
