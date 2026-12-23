@@ -220,11 +220,18 @@ func newRig(t *testing.T, cfg Config) *rig {
 // restores, and so before it starts anything.
 func newRigWith(t *testing.T, cfg Config, eng *fakeEngine) *rig {
 	t.Helper()
+	return newRigAt(t, cfg, eng, t0)
+}
+
+// newRigAt is newRigWith with a clock that starts at now: the supervisor reads
+// it while it restores.
+func newRigAt(t *testing.T, cfg Config, eng *fakeEngine, now time.Time) *rig {
+	t.Helper()
 	loc, err := time.LoadLocation("Europe/Vilnius")
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &rig{eng: eng, clock: clock.NewFake(t0), items: &trace.Mem{}}
+	r := &rig{eng: eng, clock: clock.NewFake(now), items: &trace.Mem{}}
 	cfg.Clock, cfg.Location, cfg.Engine, cfg.Sink, cfg.Operator = r.clock, loc, r.eng, r.items, "op1"
 	ready := make(chan struct{})
 	cfg.OnNote = func(ns ...front.Note) {

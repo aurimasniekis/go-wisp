@@ -349,6 +349,12 @@ func (s *Supervisor) restore() error {
 		if q := ss.question; q != nil && q.Shown.IsZero() {
 			ss.stored = q
 		}
+		// Saved words don't say which were heard before the stop, so none
+		// written before the restart clears a question that was open or given
+		// up: the next request is asked about once more.
+		if now := s.now(); (ss.question != nil || !ss.givenUp.IsZero()) && now.After(ss.givenUp) {
+			ss.givenUp = now
+		}
 		s.sessions[ss.thread] = ss
 		s.order = append(s.order, ss.thread)
 		// A finished session is loaded only to be reopened by a later wake:
@@ -821,10 +827,6 @@ func (s *Supervisor) expire(ss *session, q *Question) {
 	for i := range aside {
 		aside[i].taken, aside[i].past = true, true // heard already: not to count as an answer now
 	}
-	// A failed turn's words may still wait for its rescue.
-	for i, w := range ss.unseen {
-		ss.unseen[i].taken = w.taken || q.hasAside(w)
-	}
 	s.enqueue(ss, Wake{Origin: OriginSchedule, Text: text, Ref: q.Note, At: q.Expires, expired: aside,
 		Data: map[string]any{"question": q.Text, "default": q.Default, "expired": true}}, "question expired")
 }
@@ -1236,7 +1238,7 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 			// finished: that must not be done twice.
 			if words := operators(wakes); ss.rescue != "" && !finished {
 				for i := range words {
-					words[i].Heard = true
+					words[i].Heard, words[i].taken = true, true // not to count as an answer now
 				}
 				ss.unseen = append(words, ss.unseen...)
 			}

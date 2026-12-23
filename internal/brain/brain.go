@@ -60,8 +60,8 @@ type Wake struct {
 	// Heard says a turn that failed, or that a restart cut, had this wake and
 	// it is given again.
 	Heard bool `json:"heard,omitempty"`
-	// taken says hear took it in for a turn whose start failed: the next turn
-	// gives it again as it was, and it changes nothing twice.
+	// taken says hear took it in for a turn that failed or whose start did: the
+	// next turn gives it again as it was, and it changes nothing twice.
 	taken bool
 }
 

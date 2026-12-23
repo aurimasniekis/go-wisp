@@ -278,6 +278,9 @@ func (s *Supervisor) Shown(notes ...string) {
 	for _, ss := range s.sessions {
 		if q := ss.question; q != nil && q.Shown.IsZero() && slices.Contains(notes, q.Note) {
 			q.Shown = now
+			if ss.givenUp.After(now) { // the clock was set back
+				ss.givenUp = now
+			}
 			s.markDirty(ss)
 		}
 		left := slices.DeleteFunc(ss.unshown, func(n string) bool { return slices.Contains(notes, n) })
