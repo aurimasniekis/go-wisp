@@ -109,6 +109,14 @@ func (o *dispatcher) store(ctx context.Context, d delivery, speak bool) error {
 	var voiced *applog.File
 	drop := func() {}
 	if speak && o.speakable(d) {
+		// An answer that will be dropped has no rows either: no audio for it.
+		other, err := o.g.cfg.App.AnsweredElsewhere(ctx, o.operator, d.Re, d.turn)
+		if err != nil {
+			return err
+		}
+		speak = !other
+	}
+	if speak && o.speakable(d) {
 		made, err := o.speak(d)
 		if err != nil {
 			return err

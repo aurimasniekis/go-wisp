@@ -799,13 +799,17 @@ When there is no transcript the message and its audio stay. The Front gets nothi
 
 | `reason` | When | The line |
 |---|---|---|
-| `unavailable` | Speech to text is off, its providers failed or gave no answer within 2 minutes, or no transcript could be made for 24 hours | "I can't listen to voice notes right now. Send me a text instead.", or the setup's own line for it (`system_lines.stt_down`, when the setup has one) |
-| `unreadable` | The audio couldn't be decoded | "I couldn't open that voice note. Could you send it again, or type it?" |
+| `unavailable` | Speech to text is off, its providers failed or gave no answer within 2 minutes, the audio file couldn't be read for about 10 minutes, or there was no transcript after 24 hours | "I can't listen to voice notes right now. Send me a text instead.", or the setup's own line for it (`system_lines.stt_down`, when the setup has one) |
+| `unreadable` | The audio couldn't be decoded, or its file is damaged or gone | "I couldn't open that voice note. Could you send it again, or type it?" |
 | `empty` | No words in it | "I couldn't make out any words in that voice note." |
 
 The row's `state` is then `failed`. The system row has `reply_to` with the voice message's id, and `progress` if one was
 open for it. Both come when it is the message's turn; the transcript's own state can come earlier. If the transcript had
 failed before the message's turn, no progress is opened for it, and the system row has only `reply_to`.
+
+A damaged or missing file ends the transcript at once. A file the server only can't read for the moment (the file store
+is missing, or the disk gives an error) is tried again for about 10 minutes in all, counted from the first try; a
+restart starts the count again.
 
 **Every system row** but [a call's](#messages-from-other-channels) names the row it is about like this. It can come
 long after it: up to 24 hours for "That did not reach the assistant."
@@ -1405,7 +1409,7 @@ Exceptions, the first three as today:
    `as`.
 2. An answer with files goes in writing; files left over from a spoken one follow as rows of their own.
 3. Text to speech is off or fails: the same words come as a text row on `ios_client`.
-4. "Do not disturb" and a job's answer: text.
+4. A job's answer while "Do not disturb" is on: text.
 
 A spoken answer also comes as text when it is longer than a row, when the file store is missing or the audio can't be
 kept, and when making the audio takes over 2 minutes.
@@ -1413,8 +1417,10 @@ kept, and when making the audio takes over 2 minutes.
 **Making the audio** happens outside `Deliver`, which only queues a spoken delivery, and with no transaction held. The
 deliveries of an operator are stored in order, so what follows a spoken answer waits for it. The audio is the voice
 line of the words with their audio tags; the row's text is the same words without the tags. A delivery that has its
-rows is never made again, so an answer comes once, as voice or as text. A stop while the audio is made stores nothing:
-the next start finds the delivery in the items and makes it then. Bytes whose row never came are
+rows is never made again, and no audio is made for one that another turn has already answered, so an answer comes once,
+as voice or as text. A stop while the audio is made stores nothing: for an answer to a message of the app, the next
+start finds the delivery in the items and makes it then. Until part 7 of [Building it](#building-it), news that is to
+be spoken, or that waits behind a spoken answer, is lost at a stop or kill. Bytes whose row never came are
 [swept](#retention).
 
 ## Files
@@ -1612,7 +1618,7 @@ One pull request per line. Each keeps main working on its own.
 | 3 | Snapshot, history, read state. **Built** | 1, 2 | `removed_up_to`. The first snapshot sets `opened_at`. `unread` leaves out rows with `via`, and `taken_up_to` stops before a `queued` row |
 | 4 | The event stream. **Built** | 1, 2 | `sse.Guard` does the check of a credential. The guard also looks for the operator in the setup |
 | 5 | Files: upload, download, retention. **Built.** A row gets its `file` by `Row.File`, which marks the file sent. `files` joined `features` with 6b | 1, 2 | The check route, metadata that never refuses, the 60 seconds (`httpmw.ReadProgress`), the orientation reader. The marker file, `code` in the outer 413, reserving `Content-Length`, several rows per file, the field `file` of a row. Uploads answer 503 without `ios_client`, which comes in 6a: the tests add it to their setup |
-| 6a | Text, answers and restarts, with the sources, their gateway and the guard. **Built.** What a job says later goes where a note goes until 7. In a setup that names an app source for news, a note does reach the app. Such news can be lost until 7: a start stores only what answers a message of the app, so a kill after the news' items and before its row, or a stop while its write is tried again, loses it | 1, 2 | States only move forward; `taken` comes from `front.turn`; `live` must let a turn cut by a stop be told from a failed one; the whole answer in one transaction, whose write reports an error, with `n` on the deliveries of every channel; `Ensure` at the start, and what [gateways.md](gateways.md) says about it. Answers over 16,000 code points are cut into messages. Until 7 no note has a home, and until 9 a spoken answer was stored as text |
+| 6a | Text, answers and restarts, with the sources, their gateway and the guard. **Built.** What a job says later goes where a note goes until 7. In a setup that names an app source for news, a note does reach the app. Such news can be lost until 7: a start stores only what answers a message of the app, so a kill after the news' items and before its row, or a stop while its write is tried again, loses it. So does a stop or kill while it is being spoken or waits behind a spoken answer | 1, 2 | States only move forward; `taken` comes from `front.turn`; `live` must let a turn cut by a stop be told from a failed one; the whole answer in one transaction, whose write reports an error, with `n` on the deliveries of every channel; `Ensure` at the start, and what [gateways.md](gateways.md) says about it. Answers over 16,000 code points are cut into messages. Until 7 no note has a home, and until 9 a spoken answer was stored as text |
 | 6b | Files and groups in sends and answers. **Built.** `files` and `groups` are in `features`. No thumbnails yet: go-x has none | 5, 6a | The bound of an assistant's `photo`. Late rows of a group. Until 9 a send with a `voice` file was a 422 `validation_failed` |
 | 7 | Homes of jobs | 6a | A new job inherits the home; the task gap; 24 hours for its notes. A start also stores the deliveries that answer **notes**, with or without a home, which 6a leaves out. Every question (`ask`): none given again once expired or ended, two deliveries with an item and `n` each, the outside one marked `copy`. `front.Msg.ReplyTo` for every reply, with the note's id from the row's `re` |
 | 8 | Progress | 4, 6b, 7 | One row of the app at a time, `holds` (`false` while `waiting`). Stored events first: `progress` is sent, like `ready`, only after a read that found nothing new. An ended id stays ended. The state `transcribing` comes only with 9 |

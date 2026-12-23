@@ -151,9 +151,9 @@ func (o *dispatcher) step() (time.Duration, error) {
 		return more, nil // a new row ends the wait too
 	}
 	// It keeps its place: what was sent after it waits. Its transcript ends
-	// the wait.
+	// the wait, or giveUpAfter does.
 	if rows[0].Transcript == applog.TranscriptPending {
-		return forever, nil
+		return giveUpAfter - age + time.Millisecond, nil
 	}
 	return o.finish(ctx, rows)
 }

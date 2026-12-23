@@ -37,6 +37,9 @@ const (
 	// loadWait is how long a spoken answer waits for the voice settings to be
 	// loaded at a start before it goes as text.
 	loadWait = 10 * time.Second
+	// laterLimit is how long, from its first try, a voice message whose file
+	// can't be read for the moment is tried again.
+	laterLimit = 10 * time.Minute
 )
 
 // The lines for a voice message that gave no words.
@@ -49,8 +52,14 @@ const (
 // listen transcribes the operator's voice messages as they arrive, beside
 // whatever turn runs.
 func (o *dispatcher) listen() {
+	type end struct {
+		id    int64
+		later bool
+	}
 	running := map[int64]bool{}
-	over := make(chan int64, hearing)
+	// first is when each voice message that isn't through was first tried.
+	first := map[int64]time.Time{}
+	over := make(chan end, hearing)
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	for o.g.ctx.Err() == nil {
@@ -69,18 +78,23 @@ func (o *dispatcher) listen() {
 			for _, r := range rows {
 				if len(running) < hearing && !running[r.ID] {
 					running[r.ID] = true
-					wg.Go(func() {
-						o.transcribe(r)
-						over <- r.ID
-					})
+					since, ok := first[r.ID]
+					if !ok {
+						since = time.Now()
+						first[r.ID] = since
+					}
+					wg.Go(func() { over <- end{r.ID, o.transcribe(r, since)} })
 				}
 			}
 		}
 		select {
 		case <-o.g.ctx.Done():
 		case <-changed:
-		case id := <-over:
-			delete(running, id)
+		case e := <-over:
+			delete(running, e.id)
+			if !e.later {
+				delete(first, e.id)
+			}
 		case <-again:
 		}
 	}
@@ -92,18 +106,22 @@ type heard struct{ text, reason string }
 // errLater is a transcript that can't be made now and may be later.
 var errLater = errors.New("iosapp: try the transcript later")
 
-// transcribe gets the words of a voice message and stores them. A stop leaves
-// the row as it is, and the next start does it again.
-func (o *dispatcher) transcribe(row applog.Row) {
+// transcribe gets the words of a voice message and stores them. It says
+// whether it is to be tried again, which it is until LaterLimit after since. A
+// stop leaves the row as it is, and the next start does it again.
+func (o *dispatcher) transcribe(row applog.Row, since time.Time) (later bool) {
 	ctx := o.g.ctx
 	h, err := o.hear(ctx, row)
 	if ctx.Err() != nil {
-		return
+		return false
 	}
 	if err != nil {
 		o.g.log.Warn("iosapp: a voice message can't be transcribed now", "operator", o.operator, "row", row.ID, "err", err)
-		o.pause(o.g.cfg.Retry)
-		return
+		if time.Since(since) < o.g.cfg.LaterLimit {
+			o.pause(o.g.cfg.Retry)
+			return true
+		}
+		h = heard{reason: applog.ReasonUnavailable}
 	}
 	// The words are kept until they are written: they aren't asked for twice.
 	for {
@@ -122,11 +140,11 @@ func (o *dispatcher) transcribe(row applog.Row) {
 			})
 		})
 		if err == nil || errors.Is(err, applog.ErrNoRow) {
-			return
+			return false
 		}
 		o.g.log.Warn("iosapp: a transcript couldn't be stored; trying again", "operator", o.operator, "row", row.ID, "err", err)
 		if !o.pause(o.g.cfg.Retry) {
-			return
+			return false
 		}
 	}
 }
@@ -201,7 +219,8 @@ func (o *dispatcher) decode(ctx context.Context, file string) (audio.PCM, error)
 	}
 	b, err := o.g.cfg.Files.Voice(ctx, o.operator, file)
 	switch {
-	case errors.Is(err, appfiles.ErrGone), errors.Is(err, appfiles.ErrUnknown), errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, appfiles.ErrGone), errors.Is(err, appfiles.ErrUnknown), errors.Is(err, appfiles.ErrDamaged),
+		errors.Is(err, fs.ErrNotExist):
 		return audio.PCM{}, err
 	case err != nil: // the store is missing, or can't be read now
 		return audio.PCM{}, errors.Join(errLater, err)

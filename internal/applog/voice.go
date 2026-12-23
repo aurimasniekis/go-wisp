@@ -33,3 +33,13 @@ func (l *Log) HasDelivery(ctx context.Context, operator, turn string, n int) (ye
 	}
 	return yes, nil
 }
+
+// AnsweredElsewhere says whether a turn other than turn has answered re: a
+// delivery of turn would then be dropped. Tx.Delivered decides when it is
+// stored.
+func (l *Log) AnsweredElsewhere(ctx context.Context, operator, re, turn string) (yes bool, err error) {
+	if err := l.db.Read().QueryRowContext(ctx, answeredQuery, operator, re, turn).Scan(&yes); err != nil {
+		return false, fmt.Errorf("applog: %w", err)
+	}
+	return yes, nil
+}

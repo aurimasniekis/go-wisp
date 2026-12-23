@@ -246,7 +246,8 @@ func TestVoiceUnheard(t *testing.T) {
 		name, reason, line string
 		settings           func(*voice.Settings)
 		fake               func(*fakeSpeech)
-		broken             bool
+		// broken damages the stored file.
+		broken func(t *testing.T, w *wisp, id string)
 	}{
 		{name: "off", reason: "unavailable", line: unavailable, settings: func(s *voice.Settings) { s.STT = voice.STT{} }},
 		{name: "off, with the setup's line", reason: "unavailable", line: "Not now.", settings: func(s *voice.Settings) {
@@ -254,7 +255,17 @@ func TestVoiceUnheard(t *testing.T) {
 		}},
 		{name: "fails", reason: "unavailable", line: unavailable, fake: func(f *fakeSpeech) { f.hearErr = errors.New("no") }},
 		{name: "hangs", reason: "unavailable", line: unavailable, fake: func(f *fakeSpeech) { f.hearHang = 1 }},
-		{name: "damaged", reason: "unreadable", line: unreadable, broken: true},
+		{name: "no audio in it", reason: "unreadable", line: unreadable, broken: func(t *testing.T, w *wisp, id string) { w.overwrite(t, id) }},
+		{name: "cut short", reason: "unreadable", line: unreadable, broken: stored(func(path string) error {
+			return os.Truncate(path, 10)
+		})},
+		{name: "of another size", reason: "unreadable", line: unreadable, broken: stored(func(path string) error {
+			return os.WriteFile(path, make([]byte, 1<<16), 0o600)
+		})},
+		{name: "gone", reason: "unreadable", line: unreadable, broken: stored(os.Remove)},
+		{name: "damaged description", reason: "unreadable", line: unreadable, broken: stored(func(path string) error {
+			return os.WriteFile(filepath.Join(filepath.Dir(path), "meta.json"), []byte("{"), 0o600)
+		})},
 		{name: "no words", reason: "empty", line: empty, fake: func(f *fakeSpeech) { f.heard = "  " }},
 	}
 	for _, tt := range tests {
@@ -269,11 +280,11 @@ func TestVoiceUnheard(t *testing.T) {
 				f.set(func() { tt.fake(f) })
 			}
 			m := &model{say: answerSpoken}
-			o := options{speech: h, hear: 200 * time.Millisecond, held: tt.broken}
+			o := options{speech: h, hear: 200 * time.Millisecond, held: tt.broken != nil}
 			w := run(t, seeded(t), m, o)
 			a := w.sendVoice(t, "me", 1)
-			if tt.broken {
-				w.overwrite(t, w.row(t, a.ID).File)
+			if tt.broken != nil {
+				tt.broken(t, w, w.row(t, a.ID).File)
 				if err := w.gw.Start(t.Context(), w.lm); err != nil {
 					t.Fatal(err)
 				}
@@ -291,6 +302,20 @@ func TestVoiceUnheard(t *testing.T) {
 				t.Errorf("the Front had a turn: %s", m.sent())
 			}
 		})
+	}
+}
+
+// stored does something to the path of a stored file.
+func stored(do func(path string) error) func(*testing.T, *wisp, string) {
+	return func(t *testing.T, w *wisp, id string) {
+		t.Helper()
+		_, path, err := w.store.Path("me", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := do(path); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -549,5 +574,98 @@ func TestVoiceWithoutItsSource(t *testing.T) {
 	out := w.answersOf(t)
 	if len(out) != 1 || out[0].Text != "Re: Water the roses." || out[0].File != "" || f.sayCalls.Load() != 0 {
 		t.Errorf("answers: %+v, spoken %d; the Front got %s", out, f.sayCalls.Load(), m.sent())
+	}
+}
+
+// A voice message that is still without a transcript when its day is over fails
+// then, with no new message to notice it, and what followed it is answered.
+func TestVoiceGivenUpByTheClock(t *testing.T) {
+	t.Parallel()
+	var behind atomic.Int64
+	h, f := speechFor(t)
+	f.set(func() { f.hearHang = 1 })
+	w := run(t, seeded(t), &model{say: echo}, options{speech: h, held: true,
+		now: func() time.Time { return time.Now().Add(-time.Duration(behind.Load())) }})
+	behind.Store(int64(24*time.Hour - time.Second))
+	a := w.sendVoice(t, "me", 1)
+	behind.Store(0)
+	w.send(t, 2, "the second", 0)
+	if err := w.gw.Start(t.Context(), w.lm); err != nil {
+		t.Fatal(err)
+	}
+	w.settled(t)
+	if r := w.row(t, a.ID); r.State != applog.StateFailed || r.TranscriptReason != applog.ReasonUnavailable {
+		t.Errorf("the voice message: %+v", r)
+	}
+	if out := w.answersOf(t); len(out) != 2 || out[0].From != applog.FromSystem || out[1].Text != "Re: the second" {
+		t.Errorf("answers: %+v", out)
+	}
+}
+
+// A file that can't be read for the moment is tried again, but not for long.
+func TestVoiceFileNotReadableForTheMoment(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		limit time.Duration
+		back  bool
+	}{
+		{name: "comes back", limit: time.Hour, back: true},
+		{name: "stays away", limit: 100 * time.Millisecond},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h, f := speechFor(t)
+			var tries atomic.Int32
+			w := run(t, seeded(t), &model{say: echo}, options{speech: h, held: true, later: tt.limit})
+			iosapp.HookDecode(w.gw, func() { tries.Add(1) })
+			a := w.sendVoice(t, "me", 1)
+			w.send(t, 2, "the second", 0)
+			// Without its marker the whole store counts as missing.
+			away := w.files.Marker() + ".away"
+			if err := os.Rename(w.files.Marker(), away); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.gw.Start(t.Context(), w.lm); err != nil {
+				t.Fatal(err)
+			}
+			if tt.back {
+				waitFor(t, "a second try", func() bool { return tries.Load() > 1 })
+				if r := w.row(t, a.ID); r.Transcript != applog.TranscriptPending {
+					t.Fatalf("given up: %+v", r)
+				}
+				if err := os.Rename(away, w.files.Marker()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.settled(t)
+			r, out := w.row(t, a.ID), w.answersOf(t)
+			switch {
+			case len(out) == 0 || out[len(out)-1].Text != "Re: the second":
+				t.Errorf("answers: %+v", out)
+			case tt.back && (r.Transcript != applog.TranscriptDone || f.heardCalls.Load() != 1):
+				t.Errorf("the voice message: %+v", r)
+			case !tt.back && (r.TranscriptReason != applog.ReasonUnavailable || tries.Load() < 2):
+				t.Errorf("the voice message after %d tries: %+v", tries.Load(), r)
+			}
+		})
+	}
+}
+
+// A second answer to a message is dropped without its audio being made, also by
+// the next start.
+func TestVoiceDroppedAnswerIsNotSpoken(t *testing.T) {
+	t.Parallel()
+	h, f := speechFor(t)
+	w := run(t, seeded(t), &model{say: echo}, options{speech: h})
+	answer := front.Delivery{Kind: front.KindReply, Target: front.SourceAppVoice, Spoken: true, Re: "m-1", N: 1, Text: "Yes."}
+	w.deliver(t, "one", answer)
+	answer.Text = "Yes, again." // another line: the voice store can't give it
+	w.deliver(t, "two", answer)
+	w.deliver(t, "after", front.Delivery{Kind: front.KindSend, Target: front.SourceApp, Text: "News.", N: 1})
+	waitFor(t, "the rows", func() bool { return len(w.rows(t)) == 2 })
+	if n := f.sayCalls.Load(); n != 1 {
+		t.Errorf("spoken %d times", n)
 	}
 }

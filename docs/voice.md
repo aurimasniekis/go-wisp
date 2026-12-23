@@ -96,7 +96,7 @@ was made. `GET /api/v1/audio/{id}` serves it with ranges (area `audio`), so the 
 | Audio | Kept | Where and how long |
 |---|---|---|
 | What the persona says (text to speech) | Yes | The voice-line store: for voice lines while they exist, and for conversation items for the conversation retention. Unreferenced audio is collected by the CAS garbage collector |
-| A voice message the operator sends in the iOS app | Yes, for that operator: the app shows and plays it | A file of the app's log, as long as a row shows it ([ios-app.md](ios-app.md#retention)) |
+| A voice message the operator sends in the iOS app | Yes, for that operator: the app shows and plays it | A file of the app's log, as long as a row shows it; one uploaded and not sent, until the unsent limit ([ios-app.md](ios-app.md#retention)) |
 | A spoken answer to the iOS app | Yes, for that operator | The same, beside its voice line |
 | The operator's voice notes on Telegram, and call audio | No | Transcribed and not kept; the item has the text only |
 

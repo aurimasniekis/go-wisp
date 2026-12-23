@@ -57,6 +57,10 @@ type Config struct {
 	// HearLimit and SpeakLimit bound all of a transcript and of making a
 	// spoken answer; 2 minutes when zero (tests set them).
 	HearLimit, SpeakLimit time.Duration
+	// LaterLimit is how long a voice message whose file can't be read for the
+	// moment is tried again, from its first try; 10 minutes when zero (tests
+	// set it).
+	LaterLimit time.Duration
 	// GroupIdle is how long a group waits for its next row, and GroupMax how
 	// long in all; 30 seconds and 2 minutes when zero (tests set them).
 	GroupIdle, GroupMax time.Duration
@@ -112,6 +116,9 @@ func New(cfg Config) *Gateway {
 	}
 	if cfg.SpeakLimit == 0 {
 		cfg.SpeakLimit = speakLimit
+	}
+	if cfg.LaterLimit == 0 {
+		cfg.LaterLimit = laterLimit
 	}
 	g := &Gateway{cfg: cfg, log: cfg.Log, operators: map[string]*dispatcher{}, decoding: make(chan struct{}, hearing)}
 	g.ctx, g.stop = context.WithCancel(context.Background())
