@@ -220,6 +220,8 @@ type Front struct {
 	// threadAs is the form the operator asked a job's result in (voice
 	// or text), from its task's as.
 	threadAs map[string]string
+	// notes are what a reply can be matched to.
+	notes replyNotes
 
 	// recent is the end of the conversation, for a restarted session's
 	// recap; restart makes the next session one; recap sends it with the
@@ -368,7 +370,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		if src, _ := f.cfg.Catalog.Source(m.Source); src.Live && !f.live[m.Source] {
 			f.setLive(m.Source, true, t.span) // a message from a call means the call is on
 		}
-		env.msgs = append(env.msgs, envMsg{id: id, source: m.Source, text: m.Text, at: m.At, sttConf: m.STTConf})
+		env.msgs = append(env.msgs, envMsg{id: id, source: m.Source, text: m.Text, at: m.At, sttConf: m.STTConf, reply: f.replyTo(m.ReplyTo)})
 	}
 	for _, n := range in.Notes {
 		if n.At.IsZero() {
@@ -381,6 +383,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		f.nNote++
 		id := "n" + strconv.Itoa(f.nNote)
 		t.notes[id], t.order = n, append(t.order, id)
+		f.notes.add(n)
 		short := ""
 		if n.Thread != "" {
 			short = f.shortThread(n.Thread)
@@ -514,6 +517,7 @@ func (f *Front) keep(in Input) *turn {
 		}
 		id := "n" + strconv.Itoa(i+1)
 		t.notes[id], t.order = n, append(t.order, id)
+		f.notes.add(n) // its fallback can be replied to
 		t.cause[id] = f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorBrain}, Type: "brain.note", Thread: n.Thread, Data: noteData(n, "")})
 	}
 	return t
