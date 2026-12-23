@@ -54,24 +54,49 @@ func TestResolveOfAReplacedGateway(t *testing.T) {
 	})
 }
 
+// A resolve waiting for another gives up with its context: a shutdown that
+// comes while a setup change waits must not hang until TDLib answers.
+func TestResolveStopsWaiting(t *testing.T) {
+	s, c := slowService(t)
+	defer s.gateway.Close()
+	first := resolving(t.Context(), s)
+	for !c.held.Load() {
+		time.Sleep(time.Millisecond)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	second := resolving(ctx, s)
+	time.Sleep(100 * time.Millisecond) // for it to wait
+	stop()
+	select {
+	case <-second:
+	case <-time.After(waitLimit):
+		t.Error("the waiting resolve did not end with its context")
+	}
+	close(c.release)
+	<-first
+	<-second
+}
+
+// resolving runs s.resolve; the channel is closed when it has returned.
+func resolving(ctx context.Context, s *Service) chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.resolve(ctx)
+	}()
+	return done
+}
+
 // Of two resolves of one gateway the later one's finding stays, also when the
 // earlier one is the slower.
 func TestResolveTwiceAtOnce(t *testing.T) {
 	s, c := slowService(t)
 	defer s.gateway.Close()
-	resolve := func() chan struct{} {
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			s.resolve(t.Context())
-		}()
-		return done
-	}
-	first := resolve()
+	first := resolving(t.Context(), s)
 	for !c.held.Load() {
 		time.Sleep(time.Millisecond)
 	}
-	second := resolve()
+	second := resolving(t.Context(), s)
 	select { // it ends here unless it waits for the first
 	case <-second:
 	case <-time.After(100 * time.Millisecond):

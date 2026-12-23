@@ -154,6 +154,11 @@ func (s *Service) Start(ctx context.Context) error {
 			}
 		},
 		OnReady: func(ctx context.Context) { s.resolve(ctx) },
+		OnLogin: func() {
+			if g := gp.Load(); g != nil {
+				g.newLogin()
+			}
+		},
 	})
 	clear(key)
 	if err != nil {
@@ -175,8 +180,12 @@ func (s *Service) resolve(ctx context.Context) {
 	if g == nil {
 		return
 	}
-	g.resolving.Lock()
-	defer g.resolving.Unlock()
+	select {
+	case g.resolving <- struct{}{}:
+	case <-ctx.Done():
+		return
+	}
+	defer func() { <-g.resolving }()
 	err := g.Resolve(ctx)
 	var problems []string
 	if err != nil {

@@ -119,21 +119,20 @@ type Gateway struct {
 	byOp    map[string]*call // the operator's current call
 	// sending: messages TDLib has queued and not yet confirmed or failed,
 	// by their temporary id. early are the verdicts that came before their
-	// message was noted here. Both are of the account verdictsOf, as the ids
-	// are that account's.
-	sending    map[sentID]queued
-	early      map[sentID]verdict
-	verdictsOf int64
-	closed     bool
+	// message was noted here. The ids are the account's: a new login forgets
+	// both.
+	sending map[sentID]queued
+	early   map[sentID]verdict
+	closed  bool
 	// down are the operators whose assistant had failed to start at the last
 	// Resolve: their calls are declined.
 	down map[int64]bool
 	// found says the last Resolve found every operator's account.
 	found bool
-	// resolving is held by the Service from a Resolve until its result is
-	// stored: one that began before a change of the setup must not end after
-	// the one that began after it.
-	resolving sync.Mutex
+	// resolving has room for one: the Service holds it from a Resolve until
+	// its result is stored, as one that began before a change of the setup
+	// must not end after the one that began after it.
+	resolving chan struct{}
 	// told is when an operator was last told their message can't be answered.
 	told map[string]time.Time
 
@@ -171,7 +170,7 @@ func NewGateway(cfg GatewayConfig) *Gateway {
 	}
 	return &Gateway{cfg: cfg, byUser: map[int64]persona.Operator{}, userOf: map[string]int64{}, allowed: map[int64]bool{},
 		inboxes: map[string]chan func(){}, calls: map[int32]*call{}, byOp: map[string]*call{}, sending: map[sentID]queued{},
-		early: map[sentID]verdict{}, told: map[string]time.Time{}, holding: true}
+		early: map[sentID]verdict{}, told: map[string]time.Time{}, holding: true, resolving: make(chan struct{}, 1)}
 }
 
 // Channel is the sources' channel the gateway serves.
@@ -890,9 +889,7 @@ func (g *Gateway) queued(chat, id int64, q queued) {
 		return
 	}
 	k := sentID{chat, id}
-	account := g.cfg.Client.Account()
 	g.mu.Lock()
-	g.ofAccount(account)
 	v, came := g.early[k]
 	if came {
 		delete(g.early, k)
@@ -908,14 +905,12 @@ func (g *Gateway) queued(chat, id int64, q queued) {
 	}
 }
 
-// ofAccount forgets what is waited for when wisp's account is another than it
-// was: temporary ids start again there. 0, no account known, as during a
-// log-out, changes nothing. g.mu is held.
-func (g *Gateway) ofAccount(account int64) {
-	if account == 0 || account == g.verdictsOf {
-		return
-	}
-	g.verdictsOf = account
+// newLogin forgets what is waited for: temporary ids start again with a new
+// login, also of the same account. Not at the log-out, during which failures
+// are still reported.
+func (g *Gateway) newLogin() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	clear(g.sending)
 	clear(g.early)
 }
@@ -953,9 +948,7 @@ func (g *Gateway) sent(u td.Update) {
 		return
 	}
 	k := sentID{int64(v.Message.ChatID), int64(v.OldID)}
-	account := g.cfg.Client.Account()
 	g.mu.Lock()
-	g.ofAccount(account)
 	q, ok := g.sending[k]
 	if ok {
 		delete(g.sending, k)

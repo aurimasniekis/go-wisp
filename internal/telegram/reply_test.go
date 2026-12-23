@@ -73,7 +73,7 @@ func TestReplyNamesItsNote(t *testing.T) {
 }
 
 // TestEarlyConfirmationOfAnotherAccount: a verdict left from another account
-// of wisp's is not taken for a message with the same temporary id.
+// of wisp's, and so from before a new login, is not taken for a message with the same temporary id.
 func TestEarlyConfirmationOfAnotherAccount(t *testing.T) {
 	f := newGateway(t, voiceFor(t, ttsOnly(), &speechtest.Synthesizer{}, nil))
 	op := f.a.Operators()[0]
@@ -81,6 +81,7 @@ func TestEarlyConfirmationOfAnotherAccount(t *testing.T) {
 	f.client.mu.Lock()
 	f.client.account++
 	f.client.mu.Unlock()
+	f.g.newLogin()
 	d := front.Delivery{Kind: front.KindSend, Target: SourceChat, Re: "note-ask", Note: true, Text: "Which day?"}
 	if err := f.g.Deliver(t.Context(), op, d, "turn"); err != nil {
 		t.Fatal(err)
