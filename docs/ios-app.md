@@ -1,9 +1,9 @@
 # The iOS app: source and API
 
-**Status: design. Built so far: the log in the database (`internal/applog`), which nothing uses yet.** This document is
-the contract for the iOS app and the design of the server side behind it. Milestone 1 (chat with voice messages, images
-and files) is specified in full. For the milestones after it (topics and inner traffic, audio calls, a System tab) it
-only says what milestone 1 leaves room for.
+**Status: design. Built so far: the log in the database (`internal/applog`), which nothing uses yet, and the `app`
+permission area with `GET /app`.** This document is the contract for the iOS app and the design of the server side
+behind it. Milestone 1 (chat with voice messages, images and files) is specified in full. For the milestones after it
+(topics and inner traffic, audio calls, a System tab) it only says what milestone 1 leaves room for.
 
 It has three parts:
 1. [The contract](#the-contract): routes, shapes, events, limits, errors. The app can be built from this part alone.
@@ -46,11 +46,13 @@ It has three parts:
   answers 404, as one that doesn't exist does.
 - **Times** are RFC 3339 in UTC with milliseconds: `2030-01-02T10:00:00.000Z`. Cut them to whole seconds to sort.
 - **An optional field is left out, never `null`**, in both directions. The app never sends `null`; in a request body
-  the server may treat it as left out.
+  the server treats it as left out. A required field that is `null` is a 422.
 - **From the server, unknown fields, event types, row kinds and codes** can appear at any time: ignore them, but store
   the cursor of an event you ignore.
 - **To the server,** request bodies refuse unknown fields (422), so a misspelt one is noticed. The app sends a field
   only when the server knows it, see [Versions](#versions).
+- **The `Content-Type`** of a JSON request is `application/json`, with or without parameters. A request without one is
+  read as JSON, any other type is a 415.
 
 ### Versions
 
@@ -60,6 +62,8 @@ The app and the server are updated apart from each other. `GET /app` says what t
   Everything added later gets a name here, new request fields included. The app uses a route, a request field or a kind
   of file that belongs to a feature only when it is listed. Unknown names are ignored. A name never goes away within
   one `contract`.
+- **The base has no name.** A server built between two parts of [Building it](#building-it) answers `contract` 1
+  without all of the base. A route it doesn't have yet answers as [Errors](#errors) says for a 404 without a `code`.
 - **`contract`** rises only when something here changes incompatibly. When it isn't one the app knows, the app calls
   nothing but `GET /app`, keeps its copy and its unsent messages, and says what must be updated: the app if the number
   is higher, the server if it is lower. It doesn't sign out.
@@ -92,19 +96,21 @@ Errors are `application/problem+json`, as in the rest of the API:
 | 401 | `unauthenticated` | The token is missing, wrong, expired or revoked, or its account is gone | Signs out and wipes |
 | 403 | `forbidden` | The token is valid but lacks the `app` area | Asks for a new token, keeps its data |
 | 404 | `not_found` | No such operator or chat for this account | Reads `GET /app` again, see [Operators](#operators) |
-| 404 | `file_unknown` | The server doesn't know this file id | On a send: uploads the file again. On a download: repeats with backoff |
+| 404 | `file_unknown` | The server doesn't know this file id. A malformed id and another operator's file get the same | On a send: uploads the file again. On a download: repeats with backoff |
+| 405 | none | The server doesn't have this method on this route: it is older than the app | Doesn't repeat, says that Wisp needs an update, and tries again after the next `GET /app` |
 | 408 | `upload_timeout` | An upload stopped or took too long | Repeats with backoff, see [An upload without an answer](#an-upload-without-an-answer) |
-| 409 | `conflict` | Another send has already used the file, or the group index is taken | Doesn't repeat the request |
+| 409 | `conflict` | A row already has the file, whoever sent it (once it is deleted: 410). Or the group index is taken | Doesn't repeat the request |
 | 410 | `cursor_expired` | The stream no longer has the events after this cursor | Takes a new snapshot |
-| 410 | `cursor_unknown` | The server never gave this cursor, or lost it (a restored backup) | Drops its copy of this operator, **except messages the server hasn't accepted yet: those stay and are sent**. Takes a new snapshot |
+| 410 | `cursor_unknown` | The server never gave this cursor, a malformed or too long one included, or lost it (a restored backup) | Drops its copy of this operator, **except messages the server hasn't accepted yet: those stay and are sent**. Takes a new snapshot |
 | 410 | `file_gone` | The file is deleted for good | On a download: stops asking. On a send: uploads the file again |
 | 411 | `length_required` | An upload without `Content-Length` | Repeats with it |
 | 413 | `too_large` | A body over its limit | Doesn't repeat |
+| 415 | `unsupported_media_type` | A JSON request with another `Content-Type` | Doesn't repeat |
 | 416 | none | A range outside the file | Drops its partial copy, downloads whole |
-| 422 | `validation_failed` | A field is wrong; `errors` says which | Doesn't repeat. For a message, see [Versions](#versions) |
+| 422 | `validation_failed` | A field is wrong, and `errors` says which; or the body isn't valid JSON (never a 400) | Doesn't repeat. For a message, see [Versions](#versions) |
 | 422 | `bad_file` | The bytes aren't what the declared kind needs | Uploads it once more as a `document`. An empty file, or a `document` that gets this: doesn't repeat |
 | 422 | `voice_too_long` | A voice message over the limit | Doesn't repeat |
-| 429 | `rate_limited` | Too many streams, or too many unsent files of the last hour | Waits for `Retry-After` |
+| 429 | `rate_limited` | Too many streams, or too many unsent files of the last hour | Waits for `Retry-After`, which is always there, in seconds: 30 for a stream, 60 for an upload and its check |
 | 503 | `unavailable` | Not possible now | Repeats with backoff |
 | 503 | `not_set_up` | The server's setup has no source for the app. Sends and uploads | [Stops and says so](#needs-a-repair) |
 | 503 | `files_missing` | The server's file store is missing. Uploads, downloads and new sends with a `file` | [Stops and says so](#needs-a-repair) |
@@ -113,7 +119,11 @@ Errors are `application/problem+json`, as in the rest of the API:
 **401 has one meaning.** On these routes a token gets no other 401. Something in front of the server can answer 401
 too, so the app wipes only when the body is a problem document with `code` `unauthenticated`.
 
-**What isn't in the table** (another status, a 5xx without one of these codes, a broken connection): repeat with
+**A 404 without a `code` on a route of this contract** means that this server doesn't have the route yet. That holds for
+every part and every later addition. The app doesn't repeat the request, tells the operator that Wisp needs an update,
+and tries again after the next `GET /app`.
+
+**What else isn't in the table** (another status, a 5xx without one of these codes, a broken connection): repeat with
 backoff.
 
 #### Needs a repair
@@ -160,12 +170,17 @@ something is held back. Once the code is gone, it goes on by itself, with the sa
 }
 ```
 
-- `server.id` is made once and kept in the database: it doesn't change with the address, a restart or an upgrade. A
-  restored backup keeps it.
-- `operators` are those the account may use, by name; an administrator sees all. It can be empty.
+- `server.id` is made once, when `wisp serve` starts, and kept in the database under the key `app.server_id` in
+  `meta`: it doesn't change with the address, a restart or an upgrade, and a restored backup keeps it. A backup made
+  before a server with this id first started has none, so the server makes a new one after it is restored. A copy of the
+  database, such as for a test server, has the original's id, so the app can't tell the two apart.
+- `operators` are those the account may use and that the setup still has, in the setup's order. An administrator sees
+  all of the setup's. It can be empty.
 - `assistant.name` is the persona's display name for that operator.
-- `problems` has `not_set_up` or `files_missing` while they last, see [Needs a repair](#needs-a-repair). Often empty.
+- `problems` has `not_set_up` or `files_missing` while they last, see [Needs a repair](#needs-a-repair). Often empty. Until the app's sources exist (part 6a under [Building it](#building-it)) it is always empty.
 - `credential.expires_at` is absent when the credential doesn't expire. Tokens last a year at most.
+- `credential.kind` is `token` for an API token and `session` for a browser session, which the app doesn't use. A session has no `expires_at`.
+- `features` lists only what this server has. Until a part of [Building it](#building-it) lands, its names are missing; the example above shows all of them.
 
 ### Operators
 
@@ -216,12 +231,17 @@ One shape everywhere: the snapshot, history and `message` events.
 | `client_id` | On the operator's rows from the app: as sent |
 | `reply_to` | On the operator's rows: the row they were answering, as sent. On the assistant's: the operator's row it answers, also for a brain job's later answer. On a system row: the operator's row it is about. For a group it is the lowest id of its rows that had arrived. Absent when there is no such row, or the server doesn't know it |
 | `text` | The text or caption; a voice message's transcript or spoken words. Absent when there is none |
-| `format` | `plain` or `markdown`, see [Text](#text) |
+| `format` | `plain` or `markdown`, see [Text](#text). There exactly when `text` is: a file alone, or a voice message without its transcript, has none |
 | `group` | On rows that belong together |
 | `file` | The attachment, at most one |
 | `transcript` | On the operator's voice messages: `{"state": "pending"}`, `{"state": "done"}`, or `{"state": "failed", "reason": …}` |
 | `state` | On the operator's rows: `queued`, `taken` (a Front turn has it), `done`, `failed` (no turn will answer it) |
 | `progress` | On the assistant's and system rows: the id of the progress this row ends. Absent when none was open for it |
+
+**When to show a quote.** On the operator's rows always: they chose to reply. On the assistant's and system rows,
+`reply_to` is there on nearly every answer, so the app shows it only when another message of the operator lies between
+the two: a row from `operator` with an id between them that isn't of the answered row's own group. There is no field for
+this, since the ids and groups already say it.
 
 ### Which copy is newer
 
@@ -268,9 +288,9 @@ event.
 | `kind` | `photo`, `document`, `audio`, `animation`, `voice`; `video` from the assistant or another channel only |
 | `name` | The file's name without folders, at most 255 bytes |
 | `mime` | From the app: the declared type, returned unchanged. From the assistant or another channel: the type the server has for it. A voice message's is always `audio/ogg` |
-| `detected_mime` | What the server found, when it differs from `mime` |
+| `detected_mime` | What the server found, without parameters, when it is another type than `mime`. Parameters and case don't count (`audio/ogg; codecs=opus` is `audio/ogg`), and `application/ogg` is the same as `audio/ogg`. Absent when the server can't tell the type, and always on a voice message. It is a hint: the app goes by `kind` and `mime` |
 | `size` | Bytes, always present and equal to what a download serves |
-| `width`, `height` | Pixels of the picture **as displayed**, after its orientation tag is applied. Both or neither. From the app: as declared, else what the server could read, see [Uploading](#uploading). A picture the assistant made or found and sends as a `photo` always has them |
+| `width`, `height` | Pixels of the picture **as displayed**, after its orientation tag is applied. Both or neither. From the app: as declared, else what the server could read, see [Uploading](#uploading). A picture the assistant made or found and sends as a `photo` always has them; one the operator sent keeps what it had, also without sizes |
 | `duration` | Whole seconds; `0` is valid. Always on `voice`, optional on the rest |
 | `waveform` | On `voice` only: 100 levels of 5 bits, least significant bit first, 63 bytes, as standard base64 (84 characters). Always on the assistant's; absent on the operator's when the app gave none |
 | `thumbnail` | `{"id", "width", "height", "size"}` on a picture that doesn't come from the app, when there is one: an upright JPEG, at most 320 px on its long side, its sizes as displayed too. Its id is a file id by the same rule, downloaded like any file |
@@ -316,12 +336,15 @@ waveform and `thumbnail` included, so the bubble keeps its shape. The file and i
   event. `0` before anything was removed.
 - `rev` belongs to the chat's three read-state fields, see [Which copy is newer](#which-copy-is-newer).
 - `read_up_to` and `taken_up_to` are always there, `0` before anything was read or taken.
-- `unread` counts the assistant's messages after `read_up_to`: a group counts once, and the operator's rows, system
-  rows, rows with `via` and inner traffic don't count. Take the number from the server instead of counting.
-- `taken_up_to`: every operator's row up to this id has been in a Front turn, or never will be (`failed`). It is the
-  second check mark. A photo that comes late to its group can have a lower id although no turn has had it: where the
+- `unread` counts the assistant's messages after `read_up_to`: a group counts once, also when only its last rows are
+  after it. The operator's rows, system rows, rows with `via` and inner traffic don't count. Take the number from the
+  server instead of counting.
+- `taken_up_to` is the highest id of an operator's row for which that row and all the operator's rows before it are
+  `taken`, `done` or `failed`: each has been in a Front turn, or never will be. It never moves back. It is the second
+  check mark. A photo that comes late to its group can have a lower id although no turn has had it: where the
   two differ, the row's own `state` counts.
-- It and history work while the assistant itself can't start.
+- Both markers stay as they are when retention removes the rows they name, so they can be below `removed_up_to`.
+- The snapshot and history work while the assistant itself can't start.
 
 ## History
 
@@ -339,8 +362,13 @@ The newest `limit` rows with an id below `before`, oldest first. Without `before
 `GET /api/v1/app/{operator}/events?cursor=8123-9k2mf0qx`
 
 Server-sent events, one ordered stream per operator for all chats. The cursor comes from the query, else from
-`Last-Event-ID`; without one the answer is 422. A cursor that can't be resumed is answered with 410 before any stream
-begins (`cursor_expired`, `cursor_unknown`).
+`Last-Event-ID`; an empty one counts as none. Before any stream begins, and after the checks every route makes (401,
+403, 404), the server looks at these, in this order:
+
+1. No cursor: 422 `validation_failed`. The app does the same as for `cursor_unknown`.
+2. A cursor that can't be resumed: 410 `cursor_expired` or `cursor_unknown`. A malformed one, or one over 64 characters,
+   is `cursor_unknown`.
+3. Too many streams: 429.
 
 ```
 event: message
@@ -372,7 +400,7 @@ storing it is harmless.
 - **How long:** stored events are kept 30 days, at most 100,000 per operator; the newest always stays. After
   `cursor_expired`, delete the local rows up to `removed_up_to`, take in what the snapshot has, and treat older local
   rows as possibly outdated until history has brought them again.
-- **Alive:** a comment line comes every 15 seconds. After 45 seconds of silence, reconnect.
+- **Alive:** a comment line comes every 15 seconds, whatever else is sent. After 45 seconds without a byte, reconnect.
 - **Several streams** can be open, one per device. The 17th for an operator gets 429.
 
 **When the credential ends** while a stream is open, the server notices within 15 seconds and sends `end`. The
@@ -434,7 +462,16 @@ it. It never has to, see [Several messages](#several-messages).
   begun from the first send of index 0, answered or not.
 - For a brain job it is always `false`: jobs take minutes.
 
-**A brain job's progress** begins when the job waits for a brain turn, and ends at the first of these:
+**A brain job's progress** begins when the job waits for a brain turn, but never while a message of the operator sent in
+the app is `queued` or `taken`. So a message that starts a job gives, in this order:
+
+1. the Front's short row, whose `progress` ends the message's own. When the Front says nothing: `ended` with
+   `no_message`, which can come before or after step 2;
+2. the message's row as `done`;
+3. the job's progress, with a new id, `holds` `false` and normally `handed_over`; `working` if the brain has already
+   begun. A job that has answered by then gets none, and its row has no `progress`.
+
+It ends at the first of these:
 - an answer of the job is stored: that row names it. If the job works on, a new progress begins;
 - its brain turn ends and has nothing for the operator, also when the job then waits for a timer, a worker or an event:
   `no_message`;
@@ -455,7 +492,18 @@ With several jobs, the one that changed last is shown.
 #### Several messages
 
 The app may send without holding: a second device doesn't know what the first one holds, and messages written offline
-leave together. The server takes the rows in order of id, one turn each, a group being one.
+leave right after each other. The server takes the rows in order of id, one turn each, a group being one.
+
+**Ids follow the order in which the sends arrive,** and requests that overlap can arrive in any order. So a device sends
+its messages one after another, in the order they were written: the next one when the send before it was answered, or
+has failed. That is the server's answer to the send, not the assistant's. After it for a group's index 0 the group's ids
+are reserved, so the next message needn't wait for its other rows.
+
+**What holds up every message keeps the order:** without a connection, or after a 405, a 404 without a `code`, a 429, a
+507, a 503 `unavailable` or a 503 `not_set_up`, the app waits once for all of them and then begins again with the
+oldest. **What holds up only one lets later ones pass:** its file is still uploading, it waits for `files_missing`, the
+feature it needs is no longer listed, or it alone got no usable answer three times in a row while the server answers
+`GET /app`. The passed message gets a higher id, so it is shown and answered after them.
 
 - **The progress shown is that of the oldest row of the app that isn't answered yet.** A row that arrives meanwhile
   opens none and changes nothing in the open one: it is just `queued`. One message of the operator never replaces
@@ -498,9 +546,9 @@ Events that only change a row's `state` or a marker come in between.
 | `client_id` | Required. A signed 64-bit integer as a decimal string, without `+` or leading zeros. Choose it at random: it is unique per operator, over all devices |
 | `chat` | Default 1, the only one in milestone 1. Another answers 404 `not_found` |
 | `written_at` | Required. When the operator pressed send, by the server's clock, see [When it was written](#when-it-was-written) |
-| `text` | At most 8000 code points. Required without `file`; not allowed with a voice file |
-| `format` | `plain` (default) or `markdown` |
-| `file` | An uploaded file of this operator that no other send has used |
+| `text` | At most 8000 code points. Required without `file`; not allowed with a voice file. An empty one, or one of only white space, counts as left out: no caption beside a file, a 422 without one |
+| `format` | `plain` (default) or `markdown`. Without `text` it counts for nothing |
+| `file` | A file this operator uploaded and no row has yet. One the assistant sent is a 409, and so is a thumbnail: to send it back, upload the app's copy |
 | `group` | `key`: 16 to 64 of `A-Za-z0-9-`, random with at least 64 bits, **never used for another group**; `size`: 2 to 10; `index`: from 0. Needs a `file` that isn't a voice message |
 | `reply_to` | A row id. Stored as given; if the server still has the row, the Front is told what is being answered. A reply to anything but a job's open question [answers no question](#answers-stay-in-the-app) |
 
@@ -517,6 +565,10 @@ after the operator wrote them. So `written_at` says when they pressed send:
   So a time in the future counts as the moment of receipt. A time far in the past is accepted as it is: the message is
   stored and answered, but it answers no question shown after that time. Neither is refused; a missing or unreadable
   value is a 422.
+- **Whole seconds are enough,** if they are cut and never rounded up. Apply the clock correction first, then cut.
+  Several messages can have the same value: a message is known by its client id and ordered by its row id, never by this
+  time. A cut time only errs on the safe side: an answer written in the same second in which a permission question was
+  shown doesn't allow the request.
 - A repeat of the send keeps the first value, as it keeps everything else.
 - **Sending again by hand:** when the operator sends a failed message again unchanged, it carries the time of the first
   press. That is the safe side: it can't allow what was asked after it was written. If the operator changed the text, it
@@ -524,8 +576,9 @@ after the operator wrote them. So `written_at` says when they pressed send:
 
 **A new client id** is only for a message that is known to have failed: the send got an answer the app doesn't repeat,
 or the row is `failed`. A message kept because its feature is gone hasn't failed, see
-[Versions](#versions). While the outcome is unknown, repeat with the same one, or the message could be answered
-twice. A `failed` row has used its file, so sending it again needs a new upload.
+[Versions](#versions). A 405, or a 404 without a `code`, isn't a failure either: the message is kept. While the outcome
+is unknown, repeat with the same one, or the message could be answered twice. A `failed` row has used its file, and
+after a 409 for its file the file belongs to another row, so sending it again needs a new upload.
 
 **201** for a new message, once it is stored:
 
@@ -537,7 +590,8 @@ twice. A `failed` row has used its file, so sending it again needs a new upload.
 
 **200 with the same body** for a repeat of a client id, for good: after a restart, days later, whatever else the
 repeat says. The server doesn't look at the repeat's other fields, so a second upload named in it is simply never
-sent. The `message` event of the row carries the client id, for when the answer is lost.
+sent, and what would refuse a new send (an unknown field, no `written_at`) doesn't refuse a repeat. It only has to be a
+JSON object with that `client_id`. The `message` event of the row carries the client id, for when the answer is lost.
 
 When retention has removed the message, a repeat still gets 200 with exactly these fields: `id`, `chat`, `at`,
 `client_id`, and for a message with a file `file` with `id`, `kind`, `size` and `"gone": true`. The file's `name`,
@@ -563,7 +617,8 @@ requests may overlap and arrive in any order.
    `index` count what is really sent. If one file is left, send it without `group`.
 3. **Send index 0 first and wait for its answer.** It has the caption, and whatever would refuse the whole group refuses
    it before anything is stored: then the app can settle the group anew. Repeat it until there is an answer, then send
-   the rest together or one after the other.
+   the rest together or one after the other. The next message needn't wait for the rest of the group, only for the
+   answer to index 0.
 4. **From then on the group is fixed.** The app doesn't remove or change its rows any more. It never holds them, from the
    first send of index 0 on.
 
@@ -571,10 +626,12 @@ requests may overlap and arrive in any order.
 
 - The first row to arrive, whichever index it has, reserves ids and a time for the whole group: a row's id is the first
   id plus its index, and all have the same `at`. A row can therefore appear with a lower id than the newest one.
-- The assistant gets the group as **one turn**, as soon as it is complete. It waits for the missing rows until 30
-  seconds have passed without a new one, 2 minutes in all. Then it gets what is there.
-- A row that comes later than that is a message of its own to the assistant. If it comes more than 10 minutes after
-  the first, it also gets a new id and time, and keeps its group key.
+- The assistant gets the group as **one turn**. When it is complete, nothing more is waited for: the turn begins as
+  soon as it is the group's turn. Else the server waits for the missing rows until 30 seconds have passed without a new
+  one, 2 minutes in all. Then the assistant gets what is there when the turn begins.
+- A row that comes after the turn began is a message of its own to the assistant: it gets a turn of its own, and the
+  answer's `reply_to` is its id. It keeps its reserved id and the group's time. Only if it comes more than 10 minutes
+  after the first row does it get a new id and time. It keeps its group key either way.
 - Every row of a group must give the same `size` (422), and an index is used once (409). The server remembers keys for
   good, so a key used again weeks later would lose its photos to that 409.
 
@@ -699,7 +756,8 @@ When there is no transcript the message and its audio stay. The Front gets nothi
 | `empty` | No words in it | "I couldn't make out any words in that voice note." |
 
 The row's `state` is then `failed`. The system row has `reply_to` with the voice message's id, and `progress` if one was
-open for it. Both come when it is the message's turn; the transcript's own state can come earlier.
+open for it. Both come when it is the message's turn; the transcript's own state can come earlier. If the transcript had
+failed before the message's turn, no progress is opened for it, and the system row has only `reply_to`.
 
 **Every system row** but [a call's](#messages-from-other-channels) names the row it is about like this. It can come
 long after it: up to 24 hours for "That did not reach the assistant."
@@ -715,7 +773,8 @@ long after it: up to 24 hours for "That did not reach the assistant."
 {"chat": 1, "rev": 312, "read_up_to": 1043, "taken_up_to": 1042, "unread": 0}
 ```
 
-The marker only moves forward: a lower `up_to` changes nothing, and one past the chat's newest row counts as that row.
+`up_to` is a whole number from 0 to 2147483647, else 422. The marker only moves forward: a lower `up_to`, `0` included,
+changes nothing and gets the same 200, and one past the chat's newest row counts as that row.
 The answer can arrive after a later `read` event: the higher `rev` is right.
 A change goes to every device as a `read` event, and so does a new `unread` or `taken_up_to`.
 
@@ -1418,7 +1477,7 @@ One pull request per line. Each keeps main working on its own.
 | # | What | Needs | Take care |
 |---|---|---|---|
 | 1 | The log: tables, ids, events, cursors, client ids, the `FULL` connection. **Built,** without a caller: the first of 3 to 6a that needs it opens it in `wisp serve`, runs `PruneEvents` every hour and shows `Ahead` on the Health page | | The columns for 11 from the start: `via`, `opened_at`, `follow_from`, `followed`. `rev` on rows and chats; `0-0`, and `pruned_to` per operator, as in [Events and cursors](#events-and-cursors) |
-| 2 | The `app` area and `GET /app` | | No sources yet. `features` starts empty: 6a, 6b, 8, 9 and 11 each add their names. `problems`. The text on the API tokens page: the area also reads what is said on Telegram and in the web chat. A removed operator answers 404: look in the setup, not only at the account's links |
+| 2 | The `app` area and `GET /app`. **Built** | | No sources yet. `features` starts empty: 6a, 6b, 8, 9 and 11 each add their names. `problems`. The text on the API tokens page: the area also reads what is said on Telegram and in the web chat. A removed operator answers 404: look in the setup, not only at the account's links |
 | 3 | Snapshot, history, read state | 1, 2 | `removed_up_to`. The first snapshot sets `opened_at`. `unread` leaves out rows with `via`, and `taken_up_to` stops before a `queued` row |
 | 4 | The event stream | 1, 2 | `sse.Guard` does the check of a credential. The guard also looks for the operator in the setup |
 | 5 | Files: upload, download, retention | 1, 2 | The check route, metadata that never refuses, the 60 seconds (`httpmw.ReadProgress`), the orientation reader. The marker file, `code` in the outer 413, reserving `Content-Length`, several rows per file. Uploads answer 503 without `ios_client`, which comes in 6a: the tests add it to their setup |
@@ -1429,6 +1488,32 @@ One pull request per line. Each keeps main working on its own.
 | 9 | Voice messages both ways, and the rule in [voice.md](voice.md) | 6b | At most two are decoded at a time |
 | 10 | The whole path as one test, and the walk-through run for real | 1 to 9 | The walk-through's web chat step needs 11 and is run with it |
 | 11 | `other_channels`: rows from Telegram and the web chat, and the rule in [voice.md](voice.md) for Telegram's voice notes | 4, 6b, 7, 9 | Nothing on the way of a Telegram or web chat message but saving a voice note. The fields `said` and `files` of `operator.message`, `attachment` and `n` of `telegram.message`, the three new items; `gateway.companion` carries `copy`, and a marked one is skipped. Late items, repeats after a restart, the playground. Its changelog entry repeats that a token for `app` now reads Telegram and the web chat. Nothing before it waits for it |
+
+What the details of the contract also ask of the parts, each with a test:
+
+- **3:** `unread` counts a group once when `read_up_to` falls inside it. The markers stay when retention removes their
+  rows. `up_to` `0` is accepted. `taken_up_to` means exactly what [Snapshot](#snapshot) says, and never moves back.
+- **4:** the order 422, 410, 429, with `Retry-After: 30`. The comment line comes every 15 seconds also between events.
+  A malformed cursor, or one over 64 characters, is a 410 `cursor_unknown`: the route checks the form before it looks
+  the number up, so that a pruned number doesn't answer `cursor_expired`, and puts no `maxLength` on the parameter,
+  which Huma would answer with 422. An empty `cursor` falls through to `Last-Event-ID`.
+- **5:** a malformed file id, and another operator's, is `file_unknown`, not the `not_found` the console's route gives.
+  `Retry-After: 60`, on the check too. `detected_mime` is compared as [Files](#files) says: the detection the console
+  uses answers `application/ogg` for every Ogg file, and `application/octet-stream` when it can't tell. It also goes by
+  the name and the declared type, and MP4 audio and HEIC must not be reported as another type. `files/check` is a JSON
+  request, another `Content-Type` is a 415. A `photo` the server can't measure has no sizes, and none are added when the
+  assistant sends it back.
+- **6a:** a repeat is answered before the rest of the body is checked. Huma checks a typed body before the handler runs,
+  so this operation takes `Body json.RawMessage` (not `RawBody`, which skips the check of the `Content-Type` and of the
+  JSON), refuses a body that isn't an object, looks up `client_id`, and only then checks it against the schema, which
+  refuses unknown fields and a `null` in a required one. Text of only white space, and `format` without text, are stored
+  as none. Malformed JSON and another `Content-Type` need no code there, and the 405 without a `code` is the router's.
+- **6b:** a file that any row has, or a thumbnail, is a 409, but a 410 when it is deleted. A complete group begins
+  without the 30 seconds. A row stored after the group's turn began gets its own turn under its reserved id.
+- **8:** a job's progress opens only once no message sent in the app is `queued` or `taken`, so `handed_over` comes
+  after `done`, although the brain gets the task before.
+- **9:** a transcript that failed before the message's turn opens no progress. A voice row has no `format` while its
+  transcript is pending or failed, and never a `detected_mime`.
 
 # Walk-through
 
@@ -1469,8 +1554,8 @@ cursor=$(sed -n 's/^id: //p' events | tail -n 1)
 api -N --max-time 5 "$base/$op/events?cursor=$cursor"  # ready, and nothing repeated
 
 # Stop wisp and start it again, then page history backwards
-page=$(api "$base/$op/chats/1/messages?limit=2"); echo "$page" | jq .
-before=$(echo "$page" | jq '.messages[0].id')
+page=$(api "$base/$op/chats/1/messages?limit=2"); printf '%s\n' "$page" | jq .   # not echo: zsh's expands \n
+before=$(printf '%s\n' "$page" | jq '.messages[0].id')
 api "$base/$op/chats/1/messages?limit=2&before=$before" | jq .
 
 # Download: whole, and a range

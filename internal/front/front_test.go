@@ -253,6 +253,124 @@ func TestFallback(t *testing.T) {
 	}
 }
 
+// TestRefusedTask: an "On it." whose task stays refused is not said. The
+// advisor gets a try, and then the message hears that the assistant got stuck.
+func TestRefusedTask(t *testing.T) {
+	t.Parallel()
+	const stuck = "Sorry, I got stuck on that one. Could you say it again?"
+	reply := func(re string) string { return `<reply re="` + re + `">On it.</reply>` }
+	task := func(attrs string) string { return `<task` + attrs + `>water the plants</task>` }
+	refused := reply("m1") + task(` re="m1" thread="t9"`)
+	accepted := reply("m1") + task(` re="m1"`)
+	for _, c := range []struct {
+		name       string
+		answers    []string // the first, the retry and the advised one
+		msgs       int
+		deliveries []string
+		tasks      []string
+	}{
+		{"refused twice", []string{refused, refused}, 1, []string{"c1 " + stuck}, nil},
+		{"refused after advice too", []string{refused, refused, refused}, 1, []string{"c1 " + stuck}, nil},
+		{"accepted after advice", []string{refused, refused, accepted}, 1, []string{"c1 On it."}, []string{"c1"}},
+		{"unknown re", []string{reply("m1") + task(` re="m9"`), reply("m1") + task(` re="m9"`), reply("m1") + task(` re="m9"`)},
+			1, []string{"c1 " + stuck}, nil},
+		{"no re", []string{reply("m1") + task(""), reply("m1") + task(""), reply("m1") + task("")},
+			1, []string{"c1 " + stuck}, nil},
+		{"one of two messages", slices.Repeat([]string{accepted + reply("m2") + task(` re="m2" thread="t9"`)}, 3),
+			2, []string{"c1 On it.", "c2 " + stuck}, []string{"c1"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			d := setup.Default()
+			d.Operators = []persona.Operator{{ID: "me", Name: "Sam Rivera", CallAs: "Sam"}}
+			d.Catalog.Settings.Routing = front.Implied
+			cat, p, o, err := d.For("me")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := &script{answers: c.answers}
+			advised := 0
+			cfg := front.Config{Catalog: cat, Persona: p, Operator: o, Start: s.start, Sink: &trace.Mem{}, Now: func() time.Time { return at }}
+			// With two answers there is no advisor.
+			if len(c.answers) > 2 {
+				cfg.Advise = func(context.Context, string, string) (string, float64, error) {
+					advised++
+					return "Give the task no thread.", 0, nil
+				}
+			}
+			f, err := front.New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			msgs := []front.Msg{msg("c1", "telegram_chat", "water the plants"), msg("c2", "telegram_chat", "and again")}
+			out, err := f.Handle(t.Context(), front.Input{Msgs: msgs[:c.msgs]})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var deliveries, tasks []string
+			for _, d := range out.Deliveries {
+				deliveries = append(deliveries, d.Re+" "+d.Text)
+			}
+			for _, k := range out.Tasks {
+				tasks = append(tasks, k.Re)
+			}
+			if !slices.Equal(deliveries, c.deliveries) || !slices.Equal(tasks, c.tasks) {
+				t.Errorf("deliveries %q, tasks %q; want %q, %q", deliveries, tasks, c.deliveries, c.tasks)
+			}
+			if len(s.sent) != len(c.answers) || advised != len(c.answers)-2 {
+				t.Errorf("advised %d times in %d turns; want %d in %d", advised, len(s.sent), len(c.answers)-2, len(c.answers))
+			}
+		})
+	}
+}
+
+// TestRefusedTaskFailure: when the session fails after a task was sent back, a
+// message with no task left hears that nothing was done, not the "On it." that
+// promised it. A message whose task was accepted keeps its answer.
+func TestRefusedTaskFailure(t *testing.T) {
+	t.Parallel()
+	const line = "I didn't do that: something went wrong. Please ask me again."
+	reply := func(re string) string { return `<reply re="` + re + `">On it.</reply>` }
+	task := func(re, thread string) string { return `<task re="` + re + `"` + thread + `>water the plants</task>` }
+	const unknown = ` thread="t9"`
+	for _, c := range []struct {
+		name, answer string
+		deliveries   []string
+		tasks        []string
+	}{
+		{"refused", reply("m1") + task("m1", unknown), []string{"c1 " + line}, nil},
+		{"one of two messages", reply("m1") + task("m1", "") + reply("m2") + task("m2", unknown),
+			[]string{"c1 On it.", "c2 " + line}, []string{"c1"}},
+		{"one of two tasks", reply("m1") + task("m1", "") + task("m1", unknown), []string{"c1 On it."}, []string{"c1"}},
+		{"unknown re", reply("m1") + task("m9", ""), []string{"c1 " + line}, nil},
+		{"no re", reply("m1") + "<task>water the plants</task>", []string{"c1 " + line}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			// The answer is sent back, and the session has nothing more to say.
+			f, _, _ := newFront(t, front.Implied, c.answer)
+			msgs := []front.Msg{msg("c1", "telegram_chat", "water the plants")}
+			if strings.Contains(c.answer, `re="m2"`) {
+				msgs = append(msgs, msg("c2", "telegram_chat", "and again"))
+			}
+			out, err := f.Handle(t.Context(), front.Input{Msgs: msgs})
+			if err == nil {
+				t.Fatal("a session that fails is an error")
+			}
+			var deliveries, tasks []string
+			for _, d := range out.Deliveries {
+				deliveries = append(deliveries, d.Re+" "+d.Text)
+			}
+			for _, k := range out.Tasks {
+				tasks = append(tasks, k.Re)
+			}
+			if !slices.Equal(deliveries, c.deliveries) || !slices.Equal(tasks, c.tasks) {
+				t.Errorf("deliveries %q, tasks %q; want %q, %q", deliveries, tasks, c.deliveries, c.tasks)
+			}
+		})
+	}
+}
+
 func TestDoNotDisturb(t *testing.T) {
 	t.Parallel()
 	f, _, mem := newFront(t, front.Declared,
@@ -458,26 +576,27 @@ func TestTaskAs(t *testing.T) {
 	}
 }
 
-// TestTaskWords: a task for the operator's message carries their words and
-// when they wrote them; one for a brain's note carries neither.
+// TestTaskWords: a task for the operator's message carries their words, when
+// they wrote them and what they replied to; one for a brain's note carries
+// none of that.
 func TestTaskWords(t *testing.T) {
 	t.Parallel()
 	f, _, _ := newFront(t, front.Declared,
 		`<reply to="web_chat" re="m1">Sure.</reply><task re="m1">water the plants</task>`,
 		`<send to="web_chat" re="n1">It asks whether to go on.</send><task re="n1" thread="t1">yes, go on</task>`)
 	wrote := at.Add(-time.Minute)
-	out, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{{ID: "w1", Source: "web_chat", Text: "water them", At: wrote}}})
+	out, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{{ID: "w1", Source: "web_chat", Text: "water them", At: wrote, ReplyTo: "note-4"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Tasks) != 1 || out.Tasks[0].Said != "water them" || !out.Tasks[0].At.Equal(wrote) {
+	if len(out.Tasks) != 1 || out.Tasks[0].Said != "water them" || !out.Tasks[0].At.Equal(wrote) || out.Tasks[0].ReplyTo != "note-4" {
 		t.Fatalf("task %+v, want the words and %v", out.Tasks, wrote)
 	}
 	out, err = f.Handle(t.Context(), front.Input{Notes: []front.Note{{ID: "q1", Thread: out.Tasks[0].Thread, Kind: front.NoteAsk, Text: "Go on?", At: at}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Tasks) != 1 || out.Tasks[0].Said != "" || !out.Tasks[0].At.IsZero() {
+	if len(out.Tasks) != 1 || out.Tasks[0].Said != "" || !out.Tasks[0].At.IsZero() || out.Tasks[0].ReplyTo != "" {
 		t.Fatalf("task %+v, want no words", out.Tasks)
 	}
 }

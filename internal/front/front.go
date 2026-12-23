@@ -73,6 +73,11 @@ type Msg struct {
 	Text    string
 	At      time.Time // now when zero
 	STTConf float64   // speech-to-text confidence, for voice
+	// ReplyTo says the message was sent as a reply to an earlier one: it is
+	// the id of the brain's note that one carried, or, when it carried none
+	// or nothing is known of it, any other text. Empty: not a reply. A reply
+	// answers no question but the one it replies to.
+	ReplyTo string
 }
 
 // Note is news or a question from a brain job.
@@ -98,6 +103,9 @@ type Note struct {
 	// Files go to the operator with the note's first written delivery, or
 	// on their own when it has none.
 	Files []attachment.Attachment
+	// Expired says that the question ran out unanswered. Config.FindNote sets
+	// it; it is not part of the note as stored.
+	Expired bool `json:"-"`
 }
 
 // Input is everything that arrived for the operator since the last turn.
@@ -142,6 +150,8 @@ type Task struct {
 	// At is when they wrote or said it, not when the Front got to it; zero
 	// without Said.
 	At time.Time
+	// ReplyTo is that message's Msg.ReplyTo.
+	ReplyTo string
 }
 
 // Output is what a turn produced. Delivering and running tasks belong to
@@ -173,6 +183,9 @@ type Config struct {
 	Sink trace.Sink
 	// Memory is the operator's memory (docs/memory.md); nil for none.
 	Memory Memory
+	// FindNote returns the brain's note of that id to the operator, for a
+	// reply to it: the zero Note when there is none. Nil: none is known.
+	FindNote func(ctx context.Context, id string) (Note, error)
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 	Log *slog.Logger
@@ -329,6 +342,11 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 	if len(in.Msgs)+len(in.Notes) == 0 {
 		return Output{}, nil
 	}
+	// One limit for all the tries from here: see messageLimit. The starts run
+	// under ctx, each with its own startLimit. Ending a hung process is not
+	// counted in messageLimit either: it can add about 30 seconds to it.
+	mctx, cancel := context.WithTimeoutCause(ctx, messageLimit, errOutOfTime)
+	defer cancel()
 	if err := f.ensureSession(ctx); err != nil {
 		if ctx.Err() != nil {
 			f.keep(in) // the turn was ended before it began
@@ -352,11 +370,11 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		t.msgs[id], t.order = m, append(t.order, id)
 		t.cause[id] = f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorOperator, ID: f.cfg.Operator.ID},
 			Type: "operator.message", Source: m.Source,
-			Data: map[string]any{"id": m.ID, "short": id, "text": m.Text, "stt_conf": m.STTConf, "at": m.At}})
+			Data: messageData(m, id, m.At)})
 		if src, _ := f.cfg.Catalog.Source(m.Source); src.Live && !f.live[m.Source] {
 			f.setLive(m.Source, true, t.span) // a message from a call means the call is on
 		}
-		env.msgs = append(env.msgs, envMsg{id: id, source: m.Source, text: m.Text, at: m.At, sttConf: m.STTConf})
+		env.msgs = append(env.msgs, envMsg{id: id, source: m.Source, text: m.Text, at: m.At, sttConf: m.STTConf, reply: f.replyTo(ctx, m.ReplyTo)})
 	}
 	for _, n := range in.Notes {
 		if n.At.IsZero() {
@@ -392,7 +410,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 	f.emit(trace.Item{Span: t.span, Parent: f.sessionSpan, CausedBy: causes, Actor: f.actor(), Type: "front.turn",
 		Data: map[string]any{"envelope": text}})
 
-	ans, err := f.ask(ctx, text)
+	ans, err := f.ask(ctx, mctx, text)
 	f.emitAnswer(t, ans)
 	if cause, _ := claudefail.Of(err); err != nil && ctx.Err() == nil && cause != claudefail.UsageLimit {
 		// Once more on a fresh session, with a recap: the operator still gets
@@ -408,7 +426,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		text = f.memory(ctx) + f.takeRecap() + env.render()
 		f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.turn",
 			Data: map[string]any{"envelope": text, "retry": true}})
-		ans, err = f.ask(ctx, text)
+		ans, err = f.ask(ctx, mctx, text)
 		f.emitAnswer(t, ans)
 	}
 	if err != nil {
@@ -424,7 +442,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		attempts = append(attempts, attempt{raw: ans.Raw, problems: problems})
 		f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.rejected",
 			Data: map[string]any{"raw": ans.Raw, "problems": problems}})
-		ans, err = f.ask(ctx, retryText(problems))
+		ans, err = f.ask(ctx, mctx, retryText(problems))
 		f.emitAnswer(t, ans)
 		if err != nil {
 			return f.failed(ctx, t, blocks, err)
@@ -435,10 +453,10 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 	if len(problems) > 0 && len(unanswered(t, blocks)) > 0 {
 		// Still unanswered: advice from a stronger model, and one more try.
 		attempts = append(attempts, attempt{raw: ans.Raw, problems: problems})
-		if advice := f.advise(ctx, t, text, attempts); advice != "" {
+		if advice := f.advise(mctx, t, text, attempts); advice != "" {
 			f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.rejected",
 				Data: map[string]any{"raw": ans.Raw, "problems": problems, "advised": true}})
-			ans, err = f.ask(ctx, retryText(problems)+"\n<advice>"+bodyEscaper.Replace(advice)+"</advice>")
+			ans, err = f.ask(ctx, mctx, retryText(problems)+"\n<advice>"+bodyEscaper.Replace(advice)+"</advice>")
 			f.emitAnswer(t, ans)
 			if err != nil {
 				return f.failed(ctx, t, blocks, err)
@@ -494,7 +512,7 @@ func (f *Front) keep(in Input) *turn {
 		}
 		t.cause[id] = f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorOperator, ID: f.cfg.Operator.ID},
 			Type: "operator.message", Source: m.Source,
-			Data: map[string]any{"id": m.ID, "text": m.Text, "stt_conf": m.STTConf, "at": m.At.In(f.loc)}})
+			Data: messageData(m, "", m.At.In(f.loc))})
 	}
 	for i, n := range in.Notes {
 		if n.At.IsZero() {
@@ -505,6 +523,20 @@ func (f *Front) keep(in Input) *turn {
 		t.cause[id] = f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorBrain}, Type: "brain.note", Thread: n.Thread, Data: noteData(n, "")})
 	}
 	return t
+}
+
+// messageData is an operator.message item's data; short is the session's id
+// for the message, when it has one. A restart reads the message back from it,
+// so it keeps that it was a reply.
+func messageData(m Msg, short string, at time.Time) map[string]any {
+	d := map[string]any{"id": m.ID, "text": m.Text, "stt_conf": m.STTConf, "at": at}
+	if short != "" {
+		d["short"] = short
+	}
+	if m.ReplyTo != "" {
+		d["reply_to"] = m.ReplyTo
+	}
+	return d
 }
 
 // check rejects input the caller got wrong.
@@ -644,8 +676,6 @@ func (f *Front) ensureSession(ctx context.Context) error {
 	return nil
 }
 
-// fail records a broken turn and drops the session: the next turn starts a
-// new one.
 // failed ends a turn whose session failed: what blocks leave unanswered
 // gets its fallback, so the operator isn't left in silence.
 func (f *Front) failed(ctx context.Context, t *turn, blocks []Block, err error) (Output, error) {
@@ -659,6 +689,8 @@ func (f *Front) failed(ctx context.Context, t *turn, blocks []Block, err error) 
 	return out, f.fail(t, err)
 }
 
+// fail records a broken turn and drops the session: the next turn starts a
+// new one.
 func (f *Front) fail(t *turn, err error) error {
 	f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.problem",
 		Data: causeData(map[string]any{"problem": "session: " + err.Error()}, err)})
@@ -715,7 +747,8 @@ func (f *Front) emit(it trace.Item) string {
 }
 
 // review parses an answer, picks targets in implied routing and returns the
-// blocks that can be used and what is wrong with the answer.
+// blocks that can be used and what is wrong with the answer. A message whose
+// tasks were all refused has no usable block.
 func (f *Front) review(t *turn, raw string) ([]Block, []string) {
 	p := Parse(raw)
 	var problems []string
@@ -727,16 +760,42 @@ func (f *Front) review(t *turn, raw string) ([]Block, []string) {
 		f.resolve(t, p.Blocks)
 	}
 	var valid []Block
+	refused := map[string]bool{} // messages with a refused task
 	for _, b := range p.Blocks {
 		if why := f.blockProblem(t, b); why != "" {
 			problems = append(problems, why)
+			if b.Kind == KindTask {
+				refused[t.asked(b.Re)] = true
+			}
 			continue
 		}
 		valid = append(valid, b)
 	}
+	for _, b := range valid {
+		if b.Kind == KindTask {
+			delete(refused, b.Re)
+		}
+	}
 	problems = append(problems, handled(t, valid)...)
 	problems = append(problems, f.formProblems(t, valid)...)
-	return valid, append(problems, f.inspect(t, valid)...)
+	problems = append(problems, f.inspect(t, valid)...)
+	// What is said to a message with no task left would promise work that never
+	// runs: without it the message is unanswered.
+	return slices.DeleteFunc(valid, func(b Block) bool { return refused[b.Re] }), problems
+}
+
+// asked returns the message a refused task was for: the one it names, or the
+// turn's only message when it names nothing of the turn; "" when neither.
+func (t *turn) asked(re string) string {
+	if _, ok := t.msgs[re]; ok {
+		return re
+	}
+	if _, ok := t.notes[re]; !ok && len(t.msgs) == 1 {
+		for id := range t.msgs {
+			return id
+		}
+	}
+	return ""
 }
 
 // inspect runs the live checks on what would be delivered: it returns the
@@ -970,7 +1029,7 @@ func (f *Front) apply(t *turn, b Block, out *Output) {
 	case KindTask:
 		task := Task{Re: ext, Text: b.Text}
 		if isMsg {
-			task.Said, task.At = msg.Text, msg.At
+			task.Said, task.At, task.ReplyTo = msg.Text, msg.At, msg.ReplyTo
 		}
 		if b.Thread != "" {
 			task.Thread = f.threadJob[b.Thread]

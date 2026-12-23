@@ -48,6 +48,18 @@ into the next one. Each turn runs these steps:
    ```
 
    - The status line is sent only when the status changed.
+   - A message sent as a reply (a Telegram reply) says to what. When the replied message carried a note of the
+     brain, the message has the note's job, kind and the first 100 characters of its text:
+     `<msg id="m5" … reply_thread="t1" reply_kind="ask" reply_text="Delete the old site?">yes</msg>` (no
+     `reply_thread` for a note without a job). So a "yes" goes to the job that asked, also with questions of other
+     jobs open. A note of a job the brain no longer has (a finished one, since pruned) has no `reply_thread`
+     either, so the Front starts a new job. A reply to a question that ran out unanswered has `reply_expired="yes"`
+     too: the brain's `brain.ask_end` item says so. The Front looks the note up in the operator's stored
+     `brain.note` items, so this holds after a restart of wisp or a settings change.
+     Otherwise the message has `reply="unknown"`: a reply to something else (the operator's own message, an answer
+     that carried no note, such as a question the Front asked by itself), to another operator's note, or one whose
+     note could not be looked up within 5 seconds. Which message carried which note is the gateway's to know
+     ([gateways.md](gateways.md)).
    - Message, note and thread ids are short (`m4`, `n2`, `t1`) and local to the session. The Front maps
      them to the gateway's and the jobs' own ids, so the model never sees a long id it could garble.
    - `<started>` is a receipt for a task the Front handed over on an earlier turn; it needs no answer.
@@ -75,6 +87,14 @@ into the next one. Each turn runs these steps:
        claude may be silent for 3 minutes; anything it writes, a ping of the service too, starts them again. A
        compaction of the context needs no more time: claude repeats its status every 30 seconds. The 6 minutes
        always hold.
+     - All the tries of one turn together have **10 minutes**: the starts, the turns, the format retries and the
+       advice. A first try has its own limits in full. What follows gets only the time that is left: at least 4
+       of the 10 minutes when the session was already running, at least 2 when it was not. A turn still running
+       when they are up is cut as above; advice still running is given up, and what is unanswered gets the
+       fallback for refused answers. Ending a hung process is not counted in the 10 minutes: it can add about
+       30 seconds more.
+     - The 10 minutes start with the turn. A message that waits behind another turn is not counted until its
+       own turn starts.
      - A first turn that is cut counts as a failed session and is sent once more to a fresh one. A start, a format
        retry or an advised retry that is cut is not sent again: the messages get their line at once.
      - So a process that hangs without a word gives the line after about 3 minutes (two turns of 90 seconds; about
@@ -82,7 +102,8 @@ into the next one. Each turn runs these steps:
        take as long again if the next process hangs too.
      - claude retries an overloaded or unreachable service before it reports it: about 3 minutes when the service
        fails at once, over 5 when it is slow to fail or names a wait. The 6 minutes leave room for that. The turn is
-       then sent once more, so the line can take twice as long.
+       then sent once more, in the time that is left, so the line comes after about 6 minutes, or after 10 when
+       the service is slow to fail.
      - The line says that Claude didn't answer in time, unless claude said why, such as a retry it was on.
 3. **Parse.** The answer must be blocks and nothing else:
 
@@ -112,17 +133,19 @@ into the next one. Each turn runs these steps:
 
    If the answer is still malformed, the Front delivers the valid blocks and reports the rest as problems.
 
-   **Rescue.** Nothing the operator or the brain said is left in silence. When a message or a note is still
-   unanswered after the retries, the brain's advisor (`claude-opus-5-5`, every tool denied) reads the Front's
+   **Rescue.** Nothing the operator or the brain said is left in silence. A message whose tasks were all refused
+   counts as unanswered, and its blocks are dropped: "On it." would be a promise nothing keeps. A refused task that
+   names nothing of the turn counts for the turn's message when there is only one. When a message or a note is
+   still unanswered after the retries, the brain's advisor (`claude-opus-5-5`, every tool denied) reads the Front's
    prompt, the envelope, each refused answer and why it was refused, and says what to write; the session gets one
    more try with it in `<advice>` (`front.advice`). What is still unanswered then gets a fallback
-   (`front.fallback`): a note's text (and content) goes out as it is to the note's target, a message gets
-   "Sorry, I got stuck on that one. Could you say it again?" on its source.
+   (`front.fallback`): a note's text (and content) goes out as it is to the note's target, a message gets "Sorry, I
+   got stuck on that one. Could you say it again?" on its source.
 
-   **A session that fails.** A turn whose session fails, or does not start, gets the same fallback, except that
-   a message hears why, and that nothing was done. The line is read aloud on a call. The cause comes from what
-   claude reports (its rate limit events, the kind of the error, the API status), never from the error's text,
-   which the operator is not given:
+   **A session that fails.** A turn whose session fails, or does not start, gets the same fallback, except that a
+   message hears why, and that nothing was done. The line is read aloud on a call. The cause comes from what claude
+   reports (its rate limit events, the kind of the error, the API status), never from the error's text, which the
+   operator is not given:
 
    | Cause | When | The message hears |
    | --- | --- | --- |

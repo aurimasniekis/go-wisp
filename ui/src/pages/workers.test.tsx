@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { mockApi, renderAt } from '@/test/render'
 
@@ -8,6 +8,8 @@ vi.mock('@/components/terminal/TerminalView', () => ({
     <div>
       <span>{onInput ? 'typing on' : 'watch-only'}</span>
       {onInput && <button onClick={() => onInput('ls\r')}>type ls</button>}
+      {onInput && <button onClick={() => onInput('rm -r ')}>type rm</button>}
+      {onInput && <button onClick={() => onInput('build\r')}>type build</button>}
     </div>
   ),
 }))
@@ -34,6 +36,34 @@ describe('worker page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Hand back to the brain' }))
     expect(await screen.findByText('watch-only')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Take over' })).toBeInTheDocument()
+  })
+
+  // Sent after a lost batch, the rest of a command would reach the program without its beginning.
+  it('drops what was typed after a batch that failed, says so, and types again when told', async () => {
+    let fail = () => {}
+    const first = new Promise((_, reject) => (fail = () => reject(new TypeError('Failed to fetch'))))
+    let posted = 0
+    const calls = mockApi({
+      'GET /workers/w-1': worker({ taken_by: 'sam' }),
+      'POST /workers/w-1/input': () => (posted++ === 0 ? first : {}),
+      'GET /feedback': { items: [] },
+    })
+    const typed = () => calls.filter((c) => c.path === '/workers/w-1/input').map((c) => (c.body as { data: string }).data)
+    const pause = () => act(() => new Promise((r) => setTimeout(r, 60))) // longer than a batch is gathered
+    renderAt('/workers/w-1')
+    fireEvent.click(await screen.findByRole('button', { name: 'type rm' }))
+    await waitFor(() => expect(typed()).toEqual(['rm -r ']))
+    fireEvent.click(screen.getByRole('button', { name: 'type build' })) // queued behind the first
+    await pause()
+    await act(async () => fail())
+    expect(await screen.findByText(/Typing failed: Failed to fetch.*typed after it was not sent/)).toBeInTheDocument()
+    expect(screen.getByText('watch-only')).toBeInTheDocument()
+    await pause()
+    expect(typed()).toEqual(['rm -r '])
+    fireEvent.click(screen.getByRole('button', { name: 'Type again' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'type ls' }))
+    await waitFor(() => expect(typed()).toEqual(['rm -r ', 'ls\r']))
+    expect(screen.queryByText(/Typing failed/)).toBeNull()
   })
 
   it("says who has another person's takeover", async () => {

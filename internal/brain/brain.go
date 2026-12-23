@@ -37,8 +37,16 @@ type Wake struct {
 	Subject string `json:"subject,omitempty"`
 	Text    string `json:"text,omitempty"`
 	// Said is the operator's own words behind a Front wake (front.Task.Said).
-	Said string         `json:"said,omitempty"`
-	Data map[string]any `json:"data,omitempty"`
+	Said string `json:"said,omitempty"`
+	// ReplyTo is front.Task.ReplyTo: what Said was sent as a reply to.
+	ReplyTo string `json:"reply_to,omitempty"`
+	// elsewhere says the envelope marks it as a reply to something else than
+	// what was asked (session.repliesElsewhere).
+	elsewhere bool
+	// aside says the wake is one the closing turn of a question gets again, as
+	// it was set aside while the question was open.
+	aside bool
+	Data  map[string]any `json:"data,omitempty"`
 	// Ref is what caused it: a subscription, watch, timer or routine id.
 	Ref string `json:"ref,omitempty"`
 	// Note is the note that subscription, watch or timer carried.
@@ -46,6 +54,9 @@ type Wake struct {
 	// Heard says a turn that failed, or that a restart cut, had this wake and
 	// it is given again.
 	Heard bool `json:"heard,omitempty"`
+	// taken says hear took it in for a turn whose start failed: the next turn
+	// gives it again as it was, and it changes nothing twice.
+	taken bool
 }
 
 // Urgencies of notes and questions.
@@ -128,6 +139,9 @@ type Question struct {
 	// Shown is when the Front passed it on (Supervisor.Shown); zero until
 	// then. The operator can't answer it before.
 	Shown time.Time `json:"shown,omitzero"`
+	// aside are the operator's words that came while it was open and don't
+	// answer it (setAside).
+	aside []Wake
 }
 
 // Event is a Pulse event.

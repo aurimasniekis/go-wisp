@@ -80,11 +80,12 @@ var turnWait = 20 * time.Second
 
 // Manager keeps every operator's live assistant.
 //
-// Lock order: startMu, build, mu, a run's turn, then feedMu and lineMu. Only
-// a lock later in this list may be taken while one is held, and nothing is
-// taken under feedMu or lineMu. So whoever holds a turn must not take mu: a
-// setup change waits for the turn while holding it (onCall). resuming comes
-// before them all. Nothing but resuming is held while waiting in queue.
+// Lock order: startMu, build, mu, a run's turn, then liveMu, feedMu and lineMu.
+// Only a lock later in this list may be taken while one is held, and nothing is
+// taken under liveMu, feedMu or lineMu. A turn takes as long as the model
+// does, so it is never waited for with mu held, which would hold up every
+// operator. resuming comes before them all. Nothing but resuming is held while
+// waiting in queue.
 type Manager struct {
 	cfg Config
 	// tracker is set, under mu, by Start: until then there is nothing to
@@ -143,6 +144,10 @@ type Manager struct {
 	// and before its turn.
 	found func()
 
+	// liveMu guards every run's live sources and replaced: apart from the
+	// turns, so that they are read and set while one runs.
+	liveMu sync.Mutex
+
 	// line ends the queue of what is said to an operator's assistant, by
 	// operator: closed once the last of it has its turn. It has a lock of its
 	// own because it is left with a turn held.
@@ -170,7 +175,11 @@ type Manager struct {
 type run struct {
 	a    *assistant.Assistant
 	turn sync.Mutex
-	live map[string]bool
+	// live are the live sources (calls) going, under liveMu. replaced, under
+	// liveMu too, says that a setup change took the run out of runs: a call
+	// that starts or ends from then on is the new assistant's.
+	live     map[string]bool
+	replaced bool
 	// feed reads the operator's Pulse; nil without one.
 	feed     *pulsefeed.Feed
 	stopFeed context.CancelFunc
@@ -355,7 +364,11 @@ func (m *Manager) newRun(ctx context.Context, d setup.Data, operator string) (*r
 		<-ready
 		m.send(m.sending, r, out)
 	}
-	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: m.tracker.Load(), Brain: true,
+	findNote := func(ctx context.Context, id string) (front.Note, error) {
+		<-ready
+		return m.replyNote(ctx, operator, r.a.Brain(), id)
+	}
+	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: m.tracker.Load(), Brain: true, FindNote: findNote,
 		Deliver: deliver, NoteTurn: m.turnContext, Lookup: m.cfg.Lookup, SecretCheck: m.cfg.SecretCheck, Workers: m.cfg.Workers,
 		Attachments: m.cfg.Attachments, State: brainstate.New(m.cfg.DB, operator), Volume: "wisp-brain-" + volumeName(operator), ServiceTools: m.cfg.ServiceTools, Memory: m.cfg.Memory, Log: m.cfg.Log})
 	if err != nil {
@@ -481,21 +494,37 @@ func (m *Manager) Message(ctx context.Context, operator string, msg front.Msg) (
 
 // SetLive starts or ends a live source (a call).
 func (m *Manager) SetLive(ctx context.Context, operator, source string, active bool) (front.Output, error) {
-	r, err := m.lockRun(operator)
-	if err != nil {
+	if err := m.setLive(operator, source, active); err != nil {
 		return front.Output{}, err
 	}
-	if active {
-		r.live[source] = true
-	} else {
-		delete(r.live, source)
-	}
-	r.turn.Unlock()
 	out, err := m.handle(ctx, operator, front.Input{Live: map[string]bool{source: active}})
 	if !active {
 		m.rebuildIfChanged(ctx)
 	}
 	return out, err
+}
+
+// setLive records that a live source started or ended, without waiting for a
+// turn under way.
+func (m *Manager) setLive(operator, source string, active bool) error {
+	for {
+		r, err := m.get(operator)
+		if err != nil {
+			return err
+		}
+		m.liveMu.Lock()
+		if r.replaced {
+			m.liveMu.Unlock()
+			continue // get waits for the new one
+		}
+		if active {
+			r.live[source] = true
+		} else {
+			delete(r.live, source)
+		}
+		m.liveMu.Unlock()
+		return nil
+	}
 }
 
 // Greeted tells the operator's Front what was already said on a live source
@@ -520,8 +549,8 @@ func (m *Manager) Live(operator string) bool {
 	if err != nil {
 		return false
 	}
-	r.turn.Lock()
-	defer r.turn.Unlock()
+	m.liveMu.Lock()
+	defer m.liveMu.Unlock()
 	return len(r.live) > 0
 }
 
@@ -804,6 +833,17 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 		m.mu.Unlock()
 		return
 	}
+	m.mu.Unlock()
+	// The turns under way end before the change takes effect, so that until
+	// then the others are served and a resume goes on.
+	m.waitTurns()
+	m.mu.Lock()
+	// Another change may have taken this one. A call that started meanwhile
+	// leaves it, marked still, to that call's end.
+	if !m.changed || m.closed || m.ctx.Err() != nil || m.onCall() {
+		m.mu.Unlock()
+		return
+	}
 	m.changed = false
 	m.genStop() // the pending retries, and an attempt under way
 	// From before a pass that this ends, so that nothing takes an assistant it
@@ -820,8 +860,8 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 	// The runs are taken only now: whoever is starting assistants replaces
 	// those that are there, so none is started beside one still to be closed.
 	m.mu.Lock()
-	m.genStop()     // the retries of a pass that ran meanwhile
-	if m.onCall() { // one that started while we waited
+	m.genStop()          // the retries of a pass that ran meanwhile
+	if m.replaceRuns() { // a call started while we waited
 		m.changed = true
 		m.retryFailed()
 		m.mu.Unlock()
@@ -859,16 +899,53 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) {
 	go m.resume(m.ctx, started, before, true)
 }
 
+// waitTurns waits for the turn under way of each assistant, if it has one. It
+// holds none of them and not mu, so another may have begun by the time it
+// returns. The caller holds neither mu nor build, so a pass may add a run
+// meanwhile, which isn't waited for here: what replaces the runs takes each
+// one's turn before closing it.
+func (m *Manager) waitTurns() {
+	m.mu.Lock()
+	runs := slices.Collect(maps.Values(m.runs))
+	m.mu.Unlock()
+	for _, r := range runs {
+		r.turn.Lock()
+		r.turn.Unlock() //nolint:staticcheck // the wait is the point
+	}
+}
+
 // onCall says whether any operator has a live source going; the caller holds
 // mu.
 func (m *Manager) onCall() bool {
-	busy := false
-	for _, r := range m.runs {
-		r.turn.Lock()
-		busy = busy || len(r.live) > 0
-		r.turn.Unlock()
+	m.liveMu.Lock()
+	defer m.liveMu.Unlock()
+	return m.busy()
+}
+
+// replaceRuns marks the runs replaced unless an operator has a live source
+// going, which it reports; in one step, so that no call starts on a run that is
+// about to be closed. The caller holds mu, and takes them out of runs before
+// it lets go.
+func (m *Manager) replaceRuns() (onCall bool) {
+	m.liveMu.Lock()
+	defer m.liveMu.Unlock()
+	if m.busy() {
+		return true
 	}
-	return busy
+	for _, r := range m.runs {
+		r.replaced = true
+	}
+	return false
+}
+
+// busy is onCall for a caller that holds liveMu too.
+func (m *Manager) busy() bool {
+	for _, r := range m.runs {
+		if len(r.live) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // Interrupt ends the starting of assistants, a pending retry and an attempt

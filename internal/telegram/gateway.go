@@ -54,7 +54,13 @@ type Assistants interface {
 	Emit(it trace.Item)
 	// Waiting are the operator's received messages not taken in yet.
 	Waiting(ctx context.Context, operator string) ([]front.Waiting, error)
+	// SentNote is the brain's note that the message sent to the operator from
+	// wisp's account carried (telegram.note); empty when none is recorded.
+	SentNote(ctx context.Context, operator string, account int64, message string) (string, error)
 }
+
+// itemNote is the item of a sent message that carried a brain's note.
+const itemNote = "telegram.note"
 
 // Errors a delivery can fail with; the live assistants then use the
 // source's text companion.
@@ -112,14 +118,21 @@ type Gateway struct {
 	calls   map[int32]*call
 	byOp    map[string]*call // the operator's current call
 	// sending: messages TDLib has queued and not yet confirmed or failed,
-	// by their temporary id.
-	sending map[int64]queued
+	// by their temporary id. early are the verdicts that came before their
+	// message was noted here. The ids are the account's: a new login forgets
+	// both.
+	sending map[sentID]queued
+	early   map[sentID]verdict
 	closed  bool
 	// down are the operators whose assistant had failed to start at the last
 	// Resolve: their calls are declined.
 	down map[int64]bool
 	// found says the last Resolve found every operator's account.
 	found bool
+	// resolving has room for one: the Service holds it from a Resolve until
+	// its result is stored, as one that began before a change of the setup
+	// must not end after the one that began after it.
+	resolving chan struct{}
 	// told is when an operator was last told their message can't be answered.
 	told map[string]time.Time
 
@@ -134,9 +147,13 @@ type Gateway struct {
 	overflowed bool
 }
 
+// sentID names a queued message: its temporary id is the chat's own.
+type sentID struct{ chat, id int64 }
+
 // queued is a sent message waiting for TDLib's verdict.
 type queued struct {
 	op, turn, source, kind string
+	note                   string // the brain's note it carries, if any
 }
 
 // NewGateway returns a Gateway; Resolve finds the operators' accounts, and
@@ -152,8 +169,8 @@ func NewGateway(cfg GatewayConfig) *Gateway {
 		cfg.claims = &claims{}
 	}
 	return &Gateway{cfg: cfg, byUser: map[int64]persona.Operator{}, userOf: map[string]int64{}, allowed: map[int64]bool{},
-		inboxes: map[string]chan func(){}, calls: map[int32]*call{}, byOp: map[string]*call{}, sending: map[int64]queued{},
-		told: map[string]time.Time{}, holding: true}
+		inboxes: map[string]chan func(){}, calls: map[int32]*call{}, byOp: map[string]*call{}, sending: map[sentID]queued{},
+		early: map[sentID]verdict{}, told: map[string]time.Time{}, holding: true, resolving: make(chan struct{}, 1)}
 }
 
 // Channel is the sources' channel the gateway serves.
@@ -325,8 +342,52 @@ type incoming struct {
 			UserID td.Int64 `json:"user_id"`
 		} `json:"sender_id"`
 		Content incomingContent `json:"content"`
+		ReplyTo *incomingReply  `json:"reply_to"`
 	} `json:"message"`
 }
+
+// incomingReply is what a message was sent as a reply to.
+type incomingReply struct {
+	Type      string   `json:"@type"`
+	ChatID    td.Int64 `json:"chat_id"`
+	MessageID td.Int64 `json:"message_id"`
+}
+
+// sentNoteWait bounds the look into the items for a sent message's note: it is
+// made in TDLib's update loop, which calls' signalling also goes through.
+const sentNoteWait = 2 * time.Second
+
+// replyTo is front.Msg.ReplyTo of a message: the note carried by the message
+// it replies to, from memory or else from the items, or else that message's id,
+// which answers nothing. A reply to something outside this chat (another chat's
+// message, a story) is one too.
+func (g *Gateway) replyTo(ctx context.Context, in *incoming, k claim) string {
+	r := in.Message.ReplyTo
+	if r == nil {
+		return ""
+	}
+	if r.Type != "messageReplyToMessage" || r.ChatID != in.Message.ChatID || r.MessageID == 0 {
+		return "tg-elsewhere"
+	}
+	k.message = messageID(int64(r.MessageID))
+	if note := g.cfg.claims.note(k); note != "" {
+		return note
+	}
+	if k.account != 0 {
+		ctx, cancel := context.WithTimeout(ctx, sentNoteWait)
+		defer cancel()
+		note, err := g.cfg.Assistants.SentNote(ctx, k.operator, k.account, k.message)
+		if err != nil {
+			g.cfg.Log.Warn("telegram: look up what a reply answers", "operator", k.operator, "message", k.message, "err", err)
+		} else if note != "" {
+			return note
+		}
+	}
+	return k.message
+}
+
+// messageID is a Telegram message's id as the assistants know it.
+func messageID(id int64) string { return "tg-" + strconv.FormatInt(id, 10) }
 
 // incomingContent is a message's content.
 type incomingContent struct {
@@ -377,7 +438,7 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 		g.ignored(user, int64(m.ID), m.Content.Type)
 		return false
 	}
-	id := "tg-" + strconv.FormatInt(int64(m.ID), 10)
+	id := messageID(int64(m.ID))
 	sent := g.written(m.Date)
 	at := sent
 	k := claim{operator: op.ID, message: id}
@@ -389,13 +450,16 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 	if !g.cfg.claims.take(k) {
 		return false // already in hand
 	}
+	// Looked up as it is received: TDLib tells a sent message's lasting id
+	// before anything that replies to it.
+	reply := g.replyTo(ctx, &in, k)
 	switch m.Content.Type {
 	case "messageText":
 		if again == nil {
 			g.received(op, id, SourceChat, "text", m.Content.Text.Text)
 		}
 		g.take(k, user, SourceChat, "text", func() bool {
-			return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: m.Content.Text.Text, At: at}, sent)
+			return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: m.Content.Text.Text, At: at, ReplyTo: reply}, sent)
 		})
 	case "messageVoiceNote":
 		if again == nil {
@@ -404,7 +468,7 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 		}
 		file := m.Content.VoiceNote.Voice
 		at = at.Add(-time.Duration(m.Content.VoiceNote.Duration) * time.Second) // when they began to speak
-		g.take(k, user, SourceVoice, "voice", func() bool { return g.voiceNote(ctx, op, id, at, sent, file) })
+		g.take(k, user, SourceVoice, "voice", func() bool { return g.voiceNote(ctx, op, id, reply, at, sent, file) })
 	default:
 		text := m.Content.Caption.Text
 		if again == nil {
@@ -416,7 +480,7 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 				return again != nil
 			}
 			g.take(k, user, SourceChat, "file", func() bool {
-				return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: text, At: at}, sent)
+				return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: text, At: at, ReplyTo: reply}, sent)
 			})
 			return false
 		}
@@ -427,7 +491,7 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 					return false
 				}
 			}
-			return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: strings.TrimSpace(text + "\n" + line), At: at}, sent)
+			return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: strings.TrimSpace(text + "\n" + line), At: at, ReplyTo: reply}, sent)
 		})
 	}
 	return false
@@ -600,10 +664,11 @@ const (
 )
 
 // voiceNote hears a voice note, spoken from at on and sent at sent, and passes its transcript
-// on, on telegram_voice. When it can't be heard the operator is told in the chat.
+// on, on telegram_voice; reply is its front.Msg.ReplyTo. When it can't be heard the operator is
+// told in the chat.
 // False: a stop cut it, or the line could not be sent, so it is still to be
 // taken in.
-func (g *Gateway) voiceNote(ctx context.Context, op persona.Operator, id string, at, sent time.Time, file td.File) bool {
+func (g *Gateway) voiceNote(ctx context.Context, op persona.Operator, id, reply string, at, sent time.Time, file td.File) bool {
 	svc := g.cfg.Voice.Get()
 	if svc == nil || !svc.CanHear() {
 		text := "I can't listen to voice notes right now. Send me a text instead."
@@ -634,13 +699,13 @@ func (g *Gateway) voiceNote(ctx context.Context, op persona.Operator, id string,
 	if strings.TrimSpace(h.Text) == "" {
 		return g.tell(ctx, op, "I couldn't make out any words in that voice note.")
 	}
-	return g.say(ctx, op, front.Msg{ID: id, Source: SourceVoice, Text: h.Text, At: at}, sent)
+	return g.say(ctx, op, front.Msg{ID: id, Source: SourceVoice, Text: h.Text, At: at, ReplyTo: reply}, sent)
 }
 
 // tell sends the operator a line of the gateway's own in the chat; false when
 // it certainly did not go out.
 func (g *Gateway) tell(ctx context.Context, op persona.Operator, text string) bool {
-	err := g.send(ctx, op, SourceChat, "", text)
+	err := g.send(ctx, op, SourceChat, "", "", text)
 	if err == nil {
 		return true
 	}
@@ -680,7 +745,7 @@ func (g *Gateway) fetchVoice(ctx context.Context, file td.File) (audio.PCM, erro
 
 // sendVoice speaks text and sends it as a voice note, with the text, its
 // audio tags taken out, as the caption.
-func (g *Gateway) sendVoice(ctx context.Context, op persona.Operator, turn, text string) error {
+func (g *Gateway) sendVoice(ctx context.Context, op persona.Operator, turn, note, text string) error {
 	svc := g.cfg.Voice.Get()
 	if svc == nil || !svc.CanSpeak() {
 		return ErrNoVoiceNotes
@@ -706,6 +771,9 @@ func (g *Gateway) sendVoice(ctx context.Context, op persona.Operator, turn, text
 	if err != nil {
 		_ = os.Remove(path)
 		return err
+	}
+	if note != "" {
+		g.queued(user, id, queued{op: op.ID, turn: turn, source: SourceVoice, kind: "voice", note: note})
 	}
 	g.emit(op.ID, turn, SourceVoice, "telegram.message", map[string]any{"direction": "out", "kind": "voice", "message": id,
 		"duration_s": vn.Duration, "chars": len([]rune(text)), "cached": sp.Cached})
@@ -746,14 +814,18 @@ func (g *Gateway) outbox(ogg []byte) (string, error) {
 
 // Deliver sends one delivery to the operator.
 func (g *Gateway) Deliver(ctx context.Context, op persona.Operator, d front.Delivery, turn string) error {
+	note := ""
+	if d.Note {
+		note = d.Re
+	}
 	switch d.Target {
 	case SourceChat:
 		if len(d.Files) > 0 {
-			return g.sendFiles(ctx, op, turn, d.Text, d.Files)
+			return g.sendFiles(ctx, op, turn, note, d.Text, d.Files)
 		}
-		return g.send(ctx, op, SourceChat, turn, d.Text)
+		return g.send(ctx, op, SourceChat, turn, note, d.Text)
 	case SourceVoice:
-		return g.sendVoice(ctx, op, turn, d.Text)
+		return g.sendVoice(ctx, op, turn, note, d.Text)
 	case SourceCall, SourceVideoCall:
 		g.mu.Lock()
 		c := g.byOp[op.ID]
@@ -762,7 +834,7 @@ func (g *Gateway) Deliver(ctx context.Context, op persona.Operator, d front.Deli
 			return c.say(ctx, turn, d.Text)
 		}
 		if d.Kind == front.KindCall {
-			return g.dial(ctx, op, d.Text)
+			return g.dial(ctx, op, note, d.Text)
 		}
 		return ErrNoCall
 	}
@@ -785,7 +857,9 @@ func (g *Gateway) Hangup(_ context.Context, op persona.Operator, source, _ strin
 	return nil
 }
 
-func (g *Gateway) send(ctx context.Context, op persona.Operator, source, turn, text string) error {
+// send sends text to the operator's chat; note is the brain's note it
+// carries, if any.
+func (g *Gateway) send(ctx context.Context, op persona.Operator, source, turn, note, text string) error {
 	user, ok := g.userID(op.ID)
 	if !ok {
 		return ErrNotResolved
@@ -799,7 +873,7 @@ func (g *Gateway) send(ctx context.Context, op persona.Operator, source, turn, t
 			}
 			return err
 		}
-		g.queued(id, queued{op: op.ID, turn: turn, source: source, kind: "text"})
+		g.queued(user, id, queued{op: op.ID, turn: turn, source: source, kind: "text", note: note})
 		data := map[string]any{"direction": "out", "kind": "text", "message": id, "chars": len([]rune(part))}
 		if len(parts) > 1 {
 			data["part"], data["parts"] = i+1, len(parts)
@@ -809,25 +883,48 @@ func (g *Gateway) send(ctx context.Context, op persona.Operator, source, turn, t
 	return nil
 }
 
-// queued notes a message TDLib has accepted, to report it if sending it
-// fails later.
-func (g *Gateway) queued(id int64, q queued) {
+// queued notes a message TDLib has accepted, to take its verdict.
+func (g *Gateway) queued(chat, id int64, q queued) {
 	if id == 0 {
 		return
 	}
+	k := sentID{chat, id}
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	if len(g.sending) >= maxSending { // verdicts that never came: forget them
-		clear(g.sending)
+	v, came := g.early[k]
+	if came {
+		delete(g.early, k)
+	} else {
+		if len(g.sending) >= maxSending { // verdicts that never came: forget them
+			clear(g.sending)
+		}
+		g.sending[k] = q
 	}
-	g.sending[id] = q
+	g.mu.Unlock()
+	if came {
+		g.settle(q, v)
+	}
 }
 
-// maxSending bounds the messages waiting for TDLib's verdict.
+// newLogin forgets what is waited for: temporary ids start again with a new
+// login, also of the same account. Not at the log-out, during which failures
+// are still reported.
+func (g *Gateway) newLogin() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	clear(g.sending)
+	clear(g.early)
+}
+
+// maxSending bounds the messages waiting for TDLib's verdict, and the
+// verdicts waiting for their message.
 const maxSending = 1000
 
 // sendResult is updateMessageSendSucceeded or updateMessageSendFailed.
 type sendResult struct {
+	Message struct {
+		ID     td.Int64 `json:"id"`
+		ChatID td.Int64 `json:"chat_id"`
+	} `json:"message"`
 	OldID td.Int64 `json:"old_message_id"`
 	Error *struct {
 		Code    int    `json:"code"`
@@ -837,28 +934,62 @@ type sendResult struct {
 	ErrorMessage string `json:"error_message"` // older TDLib
 }
 
-// sent takes TDLib's verdict on a queued message: a failure is logged and
-// recorded (telegram.problem), since the message was recorded as sent when
-// it was queued.
+// verdict is what TDLib said of a queued message.
+type verdict struct {
+	sendResult
+	failed bool
+}
+
+// sent takes TDLib's verdict on a queued message. One that comes before the
+// send has returned is kept for queued.
 func (g *Gateway) sent(u td.Update) {
-	var r sendResult
-	if err := json.Unmarshal(u.Raw, &r); err != nil {
+	v := verdict{failed: u.Type == "updateMessageSendFailed"}
+	if err := json.Unmarshal(u.Raw, &v.sendResult); err != nil {
 		return
 	}
+	k := sentID{int64(v.Message.ChatID), int64(v.OldID)}
 	g.mu.Lock()
-	q, ok := g.sending[int64(r.OldID)]
-	delete(g.sending, int64(r.OldID))
+	q, ok := g.sending[k]
+	if ok {
+		delete(g.sending, k)
+	} else {
+		// Also the messages nothing is noted of stay here, until there are
+		// too many.
+		if len(g.early) >= maxSending {
+			clear(g.early)
+		}
+		g.early[k] = v
+	}
 	g.mu.Unlock()
-	if !ok || u.Type != "updateMessageSendFailed" {
+	if ok {
+		g.settle(q, v)
+	}
+}
+
+// settle records what became of a queued message. A failure is logged and
+// recorded (telegram.problem), since the message was recorded as sent when it
+// was queued.
+func (g *Gateway) settle(q queued, v verdict) {
+	if !v.failed {
+		// The message has its lasting id now: the one a reply will name. It is
+		// recorded too, for after a restart.
+		if q.note == "" || v.Message.ID == 0 {
+			return
+		}
+		account, message := g.cfg.Client.Account(), messageID(int64(v.Message.ID))
+		g.cfg.claims.carried(claim{account, q.op, message}, q.note)
+		if account != 0 {
+			g.emit(q.op, q.turn, q.source, itemNote, map[string]any{"message": message, "account": account, "note": q.note})
+		}
 		return
 	}
-	code, msg := r.ErrorCode, r.ErrorMessage
-	if r.Error != nil {
-		code, msg = r.Error.Code, r.Error.Message
+	code, msg := v.ErrorCode, v.ErrorMessage
+	if v.Error != nil {
+		code, msg = v.Error.Code, v.Error.Message
 	}
-	g.cfg.Log.Warn("telegram: a message was not sent", "operator", q.op, "kind", q.kind, "message", int64(r.OldID), "code", code, "err", msg)
+	g.cfg.Log.Warn("telegram: a message was not sent", "operator", q.op, "kind", q.kind, "message", int64(v.OldID), "code", code, "err", msg)
 	g.emit(q.op, q.turn, q.source, "telegram.problem", map[string]any{"problem": "not sent", "kind": q.kind,
-		"message": int64(r.OldID), "code": code, "error": msg})
+		"message": int64(v.OldID), "code": code, "error": msg})
 }
 
 // Telegram's limits for a file sent: a photo's size (larger ones go as
@@ -870,7 +1001,7 @@ const (
 
 // sendFiles sends files to the operator's chat, the text as the caption of
 // a single file or on its own before several.
-func (g *Gateway) sendFiles(ctx context.Context, op persona.Operator, turn, text string, files []attachment.Attachment) error {
+func (g *Gateway) sendFiles(ctx context.Context, op persona.Operator, turn, note, text string, files []attachment.Attachment) error {
 	if g.cfg.Attachments == nil {
 		return errors.New("telegram: files are off")
 	}
@@ -884,7 +1015,7 @@ func (g *Gateway) sendFiles(ctx context.Context, op persona.Operator, turn, text
 	}
 	maybe := false // something of it may have gone out
 	if strings.TrimSpace(text) != "" {
-		if err := g.send(ctx, op, SourceChat, turn, text); err != nil {
+		if err := g.send(ctx, op, SourceChat, turn, note, text); err != nil {
 			return err
 		}
 		maybe = true
@@ -907,6 +1038,9 @@ func (g *Gateway) sendFiles(ctx context.Context, op persona.Operator, turn, text
 		kind := "document"
 		if photo {
 			kind = "photo"
+		}
+		if note != "" { // the caption, or a file beside the text
+			g.queued(user, id, queued{op: op.ID, turn: turn, source: SourceChat, kind: kind, note: note})
 		}
 		g.emit(op.ID, turn, SourceChat, "telegram.message", map[string]any{"direction": "out", "kind": kind, "message": id,
 			"attachment": a.ID, "size": a.Size, "chars": len([]rune(caption))})

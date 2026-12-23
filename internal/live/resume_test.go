@@ -46,7 +46,7 @@ func TestResume(t *testing.T) {
 	put(3*time.Minute-time.Second, "front.block", "telegram_chat", map[string]any{"kind": "reply", "re": "tg-6", "text": "yes"})
 	put(2*time.Minute, "operator.message", "telegram_call", map[string]any{"id": "call-1", "text": "words in a call"})
 	wrote := now.Add(-time.Minute)
-	put(time.Minute, "operator.message", "telegram_chat", map[string]any{"id": "tg-7", "text": "what is the reviewer working on?", "at": wrote})
+	put(time.Minute, "operator.message", "telegram_chat", map[string]any{"id": "tg-7", "text": "what is the reviewer working on?", "at": wrote, "reply_to": "note-9"})
 	// A note the brain withdrew when it asked for advice never reached the Front: not given at a restart.
 	put(55*time.Second, "brain.note", "", front.Note{ID: "note-0", Kind: front.NoteTell, Text: "I couldn't do it."})
 	put(54*time.Second, "brain.advice", "", map[string]any{"problem": "search failed", "withdrawn": []string{"note-0"}})
@@ -99,6 +99,12 @@ func TestResume(t *testing.T) {
 		if at, err := time.Parse(time.RFC3339Nano, s); err != nil || !at.Equal(wrote) || given != 2 {
 			t.Errorf("the message given again (%d items) is from %s, want %v", given, s, wrote)
 		}
+	}
+	// Nor is it forgotten that it was a reply.
+	var replies int
+	if err := db.Read().QueryRowContext(ctx, `SELECT count(*) FROM items
+		WHERE type = 'operator.message' AND json_extract(data, '$.reply_to') = 'note-9'`).Scan(&replies); err != nil || replies != 2 {
+		t.Errorf("%d of the message's items say what it replied to (%v)", replies, err)
 	}
 	sess.mu.Lock()
 	for _, env := range sess.seen {

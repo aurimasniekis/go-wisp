@@ -19,7 +19,8 @@ setup, the Front, the brain and the hub, with deliveries routed to the gateways 
 - What is said while a setup change replaces the assistant waits for the new one, and a web chat message is taken
   meanwhile. A stop ends the wait: a Telegram message is then left to be taken in
   ([Over a restart](#over-a-restart)). An operator without an assistant gets the error at once.
-- A setup change rebuilds the live assistants when they are idle (no call in progress), like the playground's.
+- A setup change rebuilds the live assistants when they are idle (no call in progress), like the playground's. It
+  lets the turns under way end first, and the other operators are served meanwhile.
   A reply to a message that was being answered is still delivered, unless the change removed the operator.
 - A call puts the rebuild off. Until it is done, for an operator whose Telegram account was changed, a call that
   is already going on is finished, everything else meant for Telegram goes to the web chat, and no new call is
@@ -70,6 +71,14 @@ reloads. An old `/chat` link opens it.
   so a slow turn doesn't hold the request. Its answers, and anything the persona sends on `web_chat` later (a
   brain note, say), arrive on `GET /chat/{operator}/stream` (SSE `message` events, ids their sequence numbers;
   `after` or `Last-Event-ID` to resume). `GET /chat/{operator}/messages` lists them.
+- **Sent again:** a message may carry `key` (up to 64 characters, a new random value per message). Send it again under
+  the same key when its answer was lost: it is taken once, and the answer is the first one (with `wait`, its replies).
+  The same key with other text or files is refused (409). Keys belong to the operator and channel, the newest 500 are
+  kept in memory. When a message's turn fails without having started a job, its key is forgotten, so sending it again
+  takes it again; a job it did start is not started twice, and a turn that a stop of wisp cut keeps its key, as the
+  message is answered after the restart. A restart forgets all keys: a message sent again after one is a new message,
+  so it can show and be answered twice. The message's line carries its key. The page sends one, keeps it while the box
+  still holds the text that failed, and when the line with it arrives, clears that text and the error.
 - **Sequence numbers** rise, over restarts too: they start at the time wisp started the log, in Unix milliseconds.
   A number higher than any it has given (the clock was set back) gets everything it keeps. So a client may be sent
   a line again, under a new number: its `id` tells.
@@ -221,6 +230,14 @@ An operator whose assistant failed to start is an operator all the same: their m
 - **Voice notes** in are transcribed and passed on as `telegram_voice` messages; out they are spoken and sent
   as voice notes ([voice.md](voice.md#voice-notes)). One that can't be heard is answered in the chat, with a
   `telegram.problem` item; one that can't be spoken goes to `telegram_chat` instead.
+- **Replies.** A message the operator sends with Telegram's reply carries what it replies to
+  ([brain.md](brain.md#workers)): a reply to a question answers that question and no other. The gateway remembers
+  which of the last 1000 messages it sent carried a note of the brain (each part of a long one, a voice note, the
+  text of an unanswered call). Once Telegram confirms such a message, a `telegram.note` item records it, so that a
+  reply still finds its question after a restart of wisp; if those items can't be read within 2 s, the reply answers no
+  question. When wisp stops, or a settings change replaces the gateway,
+  before Telegram has confirmed a message, there is no item: a reply to it answers no question, and the operator
+  answers in a message of its own.
 - **Video calls** are taken as voice calls; `telegram_video_call` deliveries go to the call like
   `telegram_call`'s.
 
@@ -288,9 +305,10 @@ can lose it.
 `telegram.message` (in or out, the Telegram message id, kind: text, voice, file, and the length; never the
 text, which the turn's own items have), `telegram.call` (states: ringing, accepted, declined, connected,
 degraded with the side and the hang-up delay, recovered, barge_in, ended with the reason and duration),
-`telegram.file` (a file kept: its attachment id, kind, name, type and size), `telegram.ignored` (a message or call
-from someone who is not known to be an operator, in the `telegram` trace), `gateway.inbox` (see [Over a restart](#over-a-restart)) and
-`telegram.problem`. Items about an operator go in the operator's live conversation. Speech items are in
+`telegram.file` (a file kept: its attachment id, kind, name, type and size), `telegram.note` (a sent message that
+carried a note of the brain: its lasting Telegram message id, wisp's own account id and the note's id),
+`telegram.ignored` (a message or call from someone who is not known to be an operator, in the `telegram` trace),
+`gateway.inbox` (see [Over a restart](#over-a-restart)) and `telegram.problem`. Items about an operator go in the operator's live conversation. Speech items are in
 [voice.md](voice.md).
 
 ### Settings

@@ -92,7 +92,18 @@ func (f *accountTD) taken() int {
 }
 
 // twoOperators are one with a Telegram account and one without.
-type twoOperators struct{ noAssistants }
+type twoOperators struct {
+	noAssistants
+	// resolved holds the end of finding the accounts until it is closed.
+	resolved <-chan struct{}
+}
+
+// Problems is asked between the accounts being found and the service saying
+// so.
+func (o twoOperators) Problems() map[string][]string {
+	<-o.resolved
+	return nil
+}
 
 func (twoOperators) Configured() []persona.Operator {
 	return []persona.Operator{{ID: "me", Telegram: "1001"}, {ID: "other"}}
@@ -112,6 +123,9 @@ func TestFallbacks(t *testing.T) {
 	}
 	var enabled atomic.Bool
 	lib := &accountTD{out: make(chan string, 64)}
+	resolved := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(resolved) })
+	defer finish()
 	svc := telegram.NewService(telegram.ServiceConfig{DataDir: data, LibDir: filepath.Join(data, "lib"),
 		Settings: func(context.Context) (telegram.Settings, error) {
 			return telegram.Settings{Enabled: enabled.Load(), APIID: 1, APIHash: "${TG_HASH}"}, nil
@@ -119,7 +133,7 @@ func TestFallbacks(t *testing.T) {
 		Lookup:     func(string) string { return "hash" },
 		Seal:       func(b []byte) ([]byte, error) { return append([]byte(nil), b...), nil },
 		Open:       func(b []byte) ([]byte, error) { return b, nil },
-		Assistants: twoOperators{},
+		Assistants: twoOperators{resolved: resolved},
 		Lib:        func(string) (td.Lib, error) { return lib, nil },
 	})
 	defer svc.Close()
@@ -174,10 +188,17 @@ func TestFallbacks(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "the operator's account", func() bool { _, ok := tg.Account("me"); return ok })
-	if tg.Connecting() {
-		t.Error("connecting when ready")
+	// The account can be reached before the service has done finding them: a
+	// restart's resume still waits, but a delivery goes to Telegram already.
+	if !tg.Connecting() {
+		t.Error("not connecting while the accounts are being found")
 	}
 	if got := deliver(tg, "me", telegram.SourceChat); len(got) != 0 || lib.taken() != 1 {
+		t.Errorf("finding the accounts: web chat %+v, %d sent", got, lib.taken())
+	}
+	finish()
+	waitFor(t, "the end of connecting", func() bool { return !tg.Connecting() })
+	if got := deliver(tg, "me", telegram.SourceChat); len(got) != 0 || lib.taken() != 2 {
 		t.Errorf("ready: web chat %+v, %d sent", got, lib.taken())
 	}
 	inWeb("other", "Hello.") // no Telegram account

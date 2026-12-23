@@ -34,6 +34,8 @@ export function PendingChips({ items, onRemove }: { items: Pending[]; onRemove: 
               <Text size="xs" c="urgent.5" lineClamp={2}>{p.error}</Text>
             ) : p.att ? (
               <Text size="xs" c="dimmed">{humanSize(p.att.size)}</Text>
+            ) : p.waiting ? (
+              <Text size="xs" c="dimmed">{p.waiting === 'busy' ? 'The server is busy, trying again' : 'Waiting its turn'}</Text>
             ) : (
               <Group gap={4} wrap="nowrap">
                 <Progress value={p.progress * 100} size="xs" style={{ flex: 1 }} aria-label={`Uploading ${p.name}`} />

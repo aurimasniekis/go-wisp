@@ -161,10 +161,19 @@ type session struct {
 	watches                          []Watch
 	timers                           []Timer
 	question                         *Question
-	claudeID, model                  string
-	conv                             Conversation
-	queue                            []Wake
-	running, finished, autoFinished  bool
+	// answer is the wake that answered the last question: the same message may
+	// be heard twice (answeredWith). Not stored: a restart drops every
+	// permission it could take back.
+	answer Wake
+	// latest are the last words the operator wrote, of those that came: words
+	// written before them that come later were overtaken (hear). Not stored: a
+	// restart ends the workers and with them their requests, and a question
+	// about a new one is shown later than such words were written.
+	latest                          Wake
+	claudeID, model                 string
+	conv                            Conversation
+	queue                           []Wake
+	running, finished, autoFinished bool
 	// inLine says the session is in Supervisor.line.
 	inLine            bool
 	summary, outcome  string
@@ -614,7 +623,7 @@ func (s *Supervisor) emit(ss *session, typ string, data any, caused ...string) s
 // Task takes a task from the Front: a new job (New, with a thread id and an
 // session) or an answer or change for a job's thread.
 func (s *Supervisor) Task(t front.Task) error {
-	w := Wake{Origin: OriginFront, Thread: t.Thread, Text: t.Text, Said: t.Said, At: t.At}
+	w := Wake{Origin: OriginFront, Thread: t.Thread, Text: t.Text, Said: t.Said, At: t.At, ReplyTo: t.ReplyTo}
 	if w.At.After(s.now()) {
 		w.At = time.Time{} // another machine's clock: now
 	}
@@ -1031,16 +1040,32 @@ func (s *Supervisor) run(ss *session) {
 		ss.inflight, ss.starting = slices.Clone(wakes), ss.conv == nil
 		ss.state = StateActive
 		s.markDirty(ss) // a killed wisp is to find the turn, not an older state
-		for _, w := range wakes {
-			if w.Origin == OriginFront {
+		asked := ss.question
+		for i, w := range wakes {
+			if w.Origin == OriginFront && !w.taken {
 				// Owed again: a note of the turn before may have cleared
 				// it while this message waited.
 				ss.owed = true
 				s.hear(ss, w)
+				wakes[i].elsewhere = ss.repliesElsewhere(w, asked)
 			}
 			if p, ok := w.Data["permission"].(string); ok && w.Origin == OriginWorker {
 				ss.told(w.Ref, p)
 			}
+		}
+		// The words set aside come again with the turn that closes the question:
+		// the session needs them to decide, and no request the question names can
+		// be allowed before. With every turn, an old order among them would be
+		// done again.
+		if asked != nil && ss.question != asked {
+			aside := slices.DeleteFunc(slices.Clone(asked.aside), func(a Wake) bool {
+				return slices.ContainsFunc(wakes, func(w Wake) bool { return w.ID == a.ID })
+			})
+			for i := range aside {
+				aside[i].aside = true
+				aside[i].elsewhere = aside[i].ReplyTo != "" && aside[i].ReplyTo != asked.Note
+			}
+			wakes = append(aside, wakes...)
 		}
 		ss.turnOwes = ss.owed
 		text := s.envelope(ss, wakes)
@@ -1368,9 +1393,13 @@ func (s *Supervisor) startFailed(ss *session, wakes []Wake, caused []string, err
 	}
 	ss.starting = false
 	for _, w := range wakes {
-		if w.Origin != OriginRescue { // its advice is about one failure
-			ss.unseen = append(ss.unseen, w)
+		// A rescue's advice is about one failure, and what an open question
+		// set aside comes with the turn that closes it.
+		if w.Origin == OriginRescue || w.Heard && ss.question.hasAside(w) {
+			continue
 		}
+		w.taken = true
+		ss.unseen = append(ss.unseen, w)
 	}
 	if more := len(ss.unseen) - maxUnseen; more > 0 {
 		ss.lose(ss.unseen[:more])

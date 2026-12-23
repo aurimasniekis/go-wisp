@@ -146,7 +146,7 @@ can be linked to operators, and there are two roles:
 | Role | Can |
 |---|---|
 | `admin` | Everything: configuration, secrets, accounts, every operator's conversations. |
-| `operator` | Their operators' conversations (`conversations:read`), feedback on them (`feedback:read`/`write`), their playgrounds (`playground:read`/`write`), their chats (`chat:read`/`write`) and files (`attachments:read`/`write`), their workers and recordings (`workers:read`), their brain sessions (`brain:read`), stored audio (`audio:read`), the overview (`system:read`) and live updates (`watch:read`). |
+| `operator` | Their operators' conversations (`conversations:read`), feedback on them (`feedback:read`/`write`), their playgrounds (`playground:read`/`write`), their chats (`chat:read`/`write`) and files (`attachments:read`/`write`), their workers and recordings (`workers:read`), their brain sessions (`brain:read`), stored audio (`audio:read`), the overview (`system:read`), the iOS app (`app:read`/`write`) and live updates (`watch:read`). |
 
 An admin sets an account's role and operators on the Accounts page, or with `PUT /api/v1/accounts/{id}/access
 {"role": "operator", "operators": ["me"]}` (a step-up, like the other account changes). The links are kept in
@@ -155,7 +155,7 @@ first SSO sign-in creates is an operator account with no operators (it sees noth
 unless there is no admin yet. The last admin can't be made an operator or deleted.
 
 What an operator account may not see reads as missing: lists leave other operators out, and a conversation,
-feedback comment, playground or worker of another operator is `404`, as if it didn't exist. The console hides
+feedback comment, playground or worker of another operator is `404`, as if it didn't exist. The iOS app's routes refuse an operator the setup no longer has, even when the account is still linked to it. The console hides
 the pages the role can't use (configuration, secrets, accounts, SSO providers, voice, Telegram, health, audit).
 
 Browser requests go through the session middleware (cookie, CSRF, same origin). A request with an
@@ -173,8 +173,11 @@ SHA-256 hash of the one before it, and its details are sealed by the keyring's `
   answered: who (account or token), the target (the path's area and the rest, `config` `operator/me`), the
   outcome (`success`, `failure` or `denied`, from the status, with the status text as the reason), the
   address, user agent and request id. Request bodies are never recorded: they may hold secrets.
-- **Not recorded:** requests the authentication refuses before they reach the API (webapi counts those), and
-  what the CLI (`wisp seed`, `wisp account`) does to the database directly.
+- **Not recorded:** requests the authentication refuses before they reach the API (webapi counts those);
+  requests the API refuses before its handlers: an operator the caller may not see, an upload for an operator
+  that doesn't exist or when too many are running (429), and a request whose length is over its limit (413),
+  which is refused before its body is read; and what the CLI (`wisp seed`, `wisp account`) does to the
+  database directly.
 - **Reading it:** `GET /api/v1/audit` (newest first; `action`, `actor`, `outcome`, `target_kind`, `target_id`,
   pages with `before`), and `GET /api/v1/audit/verify`, which walks the chain and names the first event that
   was edited, removed or reordered. Admins only. The Audit page shows both.

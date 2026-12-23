@@ -124,6 +124,210 @@
         ],
         "type": "object"
       },
+      "AppAccount": {
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "description": "admin or operator",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "display_name",
+          "role"
+        ],
+        "type": "object"
+      },
+      "AppAssistant": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "AppCredential": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_at": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "token for an API token, session for a browser session",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "AppInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/AppInfo.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "account": {
+            "$ref": "#/components/schemas/AppAccount"
+          },
+          "contract": {
+            "description": "The contract's version",
+            "format": "int64",
+            "type": "integer"
+          },
+          "credential": {
+            "$ref": "#/components/schemas/AppCredential"
+          },
+          "features": {
+            "description": "What this server has beyond the base: a name is listed only when its feature is there",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/AppLimits"
+          },
+          "operators": {
+            "description": "The operators the account may use, as the setup has them",
+            "items": {
+              "$ref": "#/components/schemas/AppOperator"
+            },
+            "type": "array"
+          },
+          "server": {
+            "$ref": "#/components/schemas/AppServer"
+          }
+        },
+        "required": [
+          "contract",
+          "features",
+          "server",
+          "account",
+          "credential",
+          "operators",
+          "limits"
+        ],
+        "type": "object"
+      },
+      "AppLimits": {
+        "additionalProperties": false,
+        "properties": {
+          "file_bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "group_files": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "streams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "text_chars": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "unsent_bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "unsent_days": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "unsent_files": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "voice_seconds": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file_bytes",
+          "group_files",
+          "text_chars",
+          "voice_seconds",
+          "unsent_files",
+          "unsent_bytes",
+          "unsent_days",
+          "streams"
+        ],
+        "type": "object"
+      },
+      "AppOperator": {
+        "additionalProperties": false,
+        "properties": {
+          "assistant": {
+            "$ref": "#/components/schemas/AppAssistant"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "problems": {
+            "description": "not_set_up or files_missing while they last; empty until the app's sources exist",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "assistant",
+          "problems"
+        ],
+        "type": "object"
+      },
+      "AppServer": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "time": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "time"
+        ],
+        "type": "object"
+      },
       "ApperrFieldError": {
         "additionalProperties": false,
         "properties": {
@@ -729,6 +933,9 @@
             "type": "string"
           },
           "ref": {
+            "type": "string"
+          },
+          "reply_to": {
             "type": "string"
           },
           "said": {
@@ -4062,6 +4269,11 @@
             "maxItems": 10,
             "type": "array"
           },
+          "key": {
+            "description": "A new random value per message, repeated when it is sent again after a lost answer: the message is then taken once and the first answer given. 409 with other text or files. Forgotten when the turn fails without having started a job, unless a stop cut it, and when wisp restarts. The message's line carries it",
+            "maxLength": 64,
+            "type": "string"
+          },
           "source": {
             "default": "web_chat",
             "description": "The web chat, or the API channel (terse answers, for programs)",
@@ -4965,6 +5177,9 @@
           "id": {
             "type": "string"
           },
+          "key": {
+            "type": "string"
+          },
           "kind": {
             "type": "string"
           },
@@ -5549,6 +5764,37 @@
         "summary": "Turn an account's second factor off, for someone who lost it (its sessions end); needs a recent sign-in with the second factor",
         "tags": [
           "Accounts"
+        ]
+      }
+    },
+    "/app": {
+      "get": {
+        "operationId": "get-app",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppInfo"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "The iOS app's contract: the caller, its operators and limits",
+        "tags": [
+          "App"
         ]
       }
     },

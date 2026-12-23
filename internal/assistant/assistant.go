@@ -64,6 +64,8 @@ type Options struct {
 	StartBrain func(ctx context.Context, d setup.Data, lookup Lookup) (brain.Engine, func() error, error)
 	// FrontStart starts the Front's sessions; Claude Code when nil.
 	FrontStart front.StartFunc
+	// FindNote is front.Config.FindNote.
+	FindNote func(ctx context.Context, id string) (front.Note, error)
 	// KeepSession keeps the Front's session however long it is idle (the
 	// playground's lasts until it is cleared).
 	KeepSession bool
@@ -149,7 +151,7 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	}
 	a := &Assistant{keep: o.KeepSession, Data: d, Catalog: c, Persona: p, Operator: op, Location: loc, sink: o.Sink, logger: o.Log, mapper: m,
 		direct: front.Status{}, computed: front.Status{}, problems: map[string]string{}}
-	fcfg := front.Config{Catalog: c, Persona: p, Operator: op, Sink: o.Sink, Start: o.FrontStart}
+	fcfg := front.Config{Catalog: c, Persona: p, Operator: op, Sink: o.Sink, Start: o.FrontStart, FindNote: o.FindNote}
 	var mem brain.Memory
 	if o.Memory != nil && d.Memory.Enabled {
 		r := o.Memory.For(op.ID)

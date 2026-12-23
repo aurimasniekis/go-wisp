@@ -36,6 +36,10 @@ type teller struct {
 	// answering, when set, gets a value as a turn about messages starts, which
 	// then waits for answer.
 	answering, answer chan struct{}
+	// heeds makes that wait end with the turn's context, as a model's does.
+	heeds bool
+	// envs, when set, gets every turn's input.
+	envs chan string
 }
 
 func newTeller(held bool) *teller {
@@ -47,6 +51,9 @@ func newTeller(held bool) *teller {
 }
 
 func (s *teller) Turn(ctx context.Context, env string) (front.Answer, error) {
+	if s.envs != nil {
+		s.envs <- env
+	}
 	notes := noteRef.FindAllStringSubmatch(env, -1)
 	if len(notes) == 0 {
 		if s.answering != nil {
@@ -54,7 +61,15 @@ func (s *teller) Turn(ctx context.Context, env string) (front.Answer, error) {
 			case s.answering <- struct{}{}:
 			default:
 			}
-			<-s.answer
+			var cut <-chan struct{}
+			if s.heeds {
+				cut = ctx.Done()
+			}
+			select {
+			case <-s.answer:
+			case <-cut:
+				return front.Answer{}, ctx.Err()
+			}
 		}
 		return remind(env), nil
 	}

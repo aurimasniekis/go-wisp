@@ -3,6 +3,7 @@ package api
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
@@ -85,6 +86,7 @@ func registerChat(a huma.API, d *Deps) {
 			Files  []string `json:"files,omitempty" maxItems:"10" doc:"Files uploaded with upload-attachment (f-...), sent with the text"`
 			Source string   `json:"source,omitempty" enum:"web_chat,api" default:"web_chat" doc:"The web chat, or the API channel (terse answers, for programs)"`
 			Wait   bool     `json:"wait,omitempty" doc:"Answer after the turn, with what the persona said (up to 2 minutes); otherwise at once, the answers arriving on the stream"`
+			Key    string   `json:"key,omitempty" maxLength:"64" doc:"A new random value per message, repeated when it is sent again after a lost answer: the message is then taken once and the first answer given. 409 with other text or files. Forgotten when the turn fails without having started a job, unless a stop cut it, and when wisp restarts. The message's line carries it"`
 		}
 	}
 	huma.Register(a, op("send-chat", http.MethodPost, "/chat/{operator}/messages",
@@ -102,22 +104,35 @@ func registerChat(a huma.API, d *Deps) {
 			if err != nil {
 				return nil, fail(err)
 			}
-			msg := g.Said(in.Operator, Actor(ctx), strings.TrimSpace(in.Body.Text), files)
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				// The turn outlives the request; the answer arrives as a delivery.
-				turn, err := d.Live.Message(context.WithoutCancel(ctx), in.Operator, front.Msg{ID: msg.ID, Source: source, Text: text, At: msg.At})
-				if err == nil {
-					return
-				}
-				// The error is for the log: a failed turn's delivery says it
-				// to the operator.
-				d.Log.Warn("chat: the message's turn failed", "operator", in.Operator, "source", source, "err", err)
-				if !slices.ContainsFunc(turn.Deliveries, func(a front.Delivery) bool { return a.Re == msg.ID }) {
-					g.Problem(in.Operator, msg.ID, "That did not reach the assistant.")
-				}
-			}()
+			sent, again, err := g.SaidOnce(in.Operator, in.Body.Key, Actor(ctx), strings.TrimSpace(in.Body.Text), files)
+			if err != nil {
+				return nil, fail(err)
+			}
+			msg, done := sent.Message, sent.Done
+			if !again {
+				go func() {
+					defer close(done)
+					// The turn outlives the request; the answer arrives as a delivery.
+					turn, err := d.Live.Message(context.WithoutCancel(ctx), in.Operator, front.Msg{ID: msg.ID, Source: source, Text: text, At: msg.At})
+					if err == nil {
+						return
+					}
+					// Sent again, it is to be taken again, unless the turn
+					// started a job all the same, or a stop cut it: the Front
+					// then answers it after the restart. A turn cut for
+					// silence is cancelled too, but says so to the operator,
+					// which a stop does not.
+					if len(turn.Tasks) == 0 && (len(turn.Deliveries) > 0 || !errors.Is(err, context.Canceled)) {
+						g.Forget(in.Operator, in.Body.Key, msg.ID)
+					}
+					// The error is for the log: a failed turn's delivery says it
+					// to the operator.
+					d.Log.Warn("chat: the message's turn failed", "operator", in.Operator, "source", source, "err", err)
+					if !slices.ContainsFunc(turn.Deliveries, func(a front.Delivery) bool { return a.Re == msg.ID }) {
+						g.Problem(in.Operator, msg.ID, "That did not reach the assistant.")
+					}
+				}()
+			}
 			out := ChatSent{Message: msg}
 			if !in.Body.Wait {
 				return &body[ChatSent]{out}, nil

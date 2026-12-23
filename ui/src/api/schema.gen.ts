@@ -110,6 +110,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/app": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The iOS app's contract: the caller, its operators and limits */
+        get: operations["get-app"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/attachments/{operator}": {
         parameters: {
             query?: never;
@@ -1273,6 +1290,72 @@ export interface components {
             issuer: string;
             subject: string;
         };
+        AppAccount: {
+            display_name: string;
+            id: string;
+            name: string;
+            /** @description admin or operator */
+            role: string;
+        };
+        AppAssistant: {
+            name: string;
+        };
+        AppCredential: {
+            expires_at?: string;
+            /** @description token for an API token, session for a browser session */
+            kind: string;
+        };
+        AppInfo: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/AppInfo.json
+             */
+            readonly $schema?: string;
+            account: components["schemas"]["AppAccount"];
+            /**
+             * Format: int64
+             * @description The contract's version
+             */
+            contract: number;
+            credential: components["schemas"]["AppCredential"];
+            /** @description What this server has beyond the base: a name is listed only when its feature is there */
+            features: string[];
+            limits: components["schemas"]["AppLimits"];
+            /** @description The operators the account may use, as the setup has them */
+            operators: components["schemas"]["AppOperator"][];
+            server: components["schemas"]["AppServer"];
+        };
+        AppLimits: {
+            /** Format: int64 */
+            file_bytes: number;
+            /** Format: int64 */
+            group_files: number;
+            /** Format: int64 */
+            streams: number;
+            /** Format: int64 */
+            text_chars: number;
+            /** Format: int64 */
+            unsent_bytes: number;
+            /** Format: int64 */
+            unsent_days: number;
+            /** Format: int64 */
+            unsent_files: number;
+            /** Format: int64 */
+            voice_seconds: number;
+        };
+        AppOperator: {
+            assistant: components["schemas"]["AppAssistant"];
+            id: string;
+            name: string;
+            /** @description not_set_up or files_missing while they last; empty until the app's sources exist */
+            problems: string[];
+        };
+        AppServer: {
+            id: string;
+            time: string;
+            version: string;
+        };
         ApperrFieldError: {
             field: string;
             message: string;
@@ -1474,6 +1557,7 @@ export interface components {
             note?: string;
             origin: string;
             ref?: string;
+            reply_to?: string;
             said?: string;
             subject?: string;
             text?: string;
@@ -2671,6 +2755,8 @@ export interface components {
             readonly $schema?: string;
             /** @description Files uploaded with upload-attachment (f-...), sent with the text */
             files?: string[];
+            /** @description A new random value per message, repeated when it is sent again after a lost answer: the message is then taken once and the first answer given. 409 with other text or files. Forgotten when the turn fails without having started a job, unless a stop cut it, and when wisp restarts. The message's line carries it */
+            key?: string;
             /**
              * @description The web chat, or the API channel (terse answers, for programs)
              * @default web_chat
@@ -2989,6 +3075,7 @@ export interface components {
             for?: string;
             from: string;
             id: string;
+            key?: string;
             kind?: string;
             re?: string;
             /** Format: int64 */
@@ -3355,6 +3442,35 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "get-app": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppInfo"];
+                };
             };
             /** @description Error */
             default: {

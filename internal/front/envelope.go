@@ -35,6 +35,32 @@ type envMsg struct {
 	id, source, text string
 	at               time.Time
 	sttConf          float64
+	reply            *envReply // nil when not a reply
+}
+
+// envReply is the note a message was sent as a reply to; the zero value is a
+// reply to something no note is known for.
+type envReply struct {
+	thread, kind, text string
+	expired            bool // the question ran out unanswered
+}
+
+func (r *envReply) attrs() string {
+	switch {
+	case r == nil:
+		return ""
+	case r.kind == "":
+		return ` reply="unknown"`
+	}
+	s := ""
+	if r.thread != "" {
+		s = fmt.Sprintf(" reply_thread=%q", attr(r.thread))
+	}
+	s += fmt.Sprintf(" reply_kind=%q reply_text=%q", attr(r.kind), attr(r.text))
+	if r.expired {
+		s += ` reply_expired="yes"`
+	}
+	return s
 }
 
 type envNote struct {
@@ -78,8 +104,8 @@ func (e envelope) render() string {
 		if m.sttConf > 0 {
 			conf = fmt.Sprintf(` stt_conf="%.2f"`, m.sttConf)
 		}
-		lines = append(lines, line{m.at, len(lines), fmt.Sprintf("<msg id=%q source=%q at=%q%s>%s</msg>",
-			attr(m.id), attr(m.source), m.at.Format(time.TimeOnly), conf, body(m.text))})
+		lines = append(lines, line{m.at, len(lines), fmt.Sprintf("<msg id=%q source=%q at=%q%s%s>%s</msg>",
+			attr(m.id), attr(m.source), m.at.Format(time.TimeOnly), conf, m.reply.attrs(), body(m.text))})
 	}
 	for _, n := range e.notes {
 		thread := ""
