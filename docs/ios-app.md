@@ -111,7 +111,7 @@ Errors are `application/problem+json`, as in the rest of the API:
 | 422 | `validation_failed` | A field is wrong, and `errors` says which; or the body isn't valid JSON (never a 400) | Doesn't repeat. For a message, see [Versions](#versions) |
 | 422 | `bad_file` | The bytes aren't what the declared kind needs | Uploads it once more as a `document`. An empty file, or a `document` that gets this: doesn't repeat |
 | 422 | `voice_too_long` | A voice message over the limit | Doesn't repeat |
-| 429 | `rate_limited` | Too many streams, or too many unsent files of the last hour | Waits for `Retry-After`, which is always there, in seconds: 30 for a stream, 60 for an upload and its check |
+| 429 | `rate_limited` | Too many unsent files of the last hour | Waits for `Retry-After`, which is always there, in seconds: 60 for an upload and its check |
 | 503 | `unavailable` | Not possible now | Repeats with backoff |
 | 503 | `not_set_up` | The server's setup has no source for the app. Sends and uploads | [Stops and says so](#needs-a-repair) |
 | 503 | `files_missing` | The server's file store is missing. Uploads, downloads and new sends with a `file` | [Stops and says so](#needs-a-repair) |
@@ -372,7 +372,8 @@ Server-sent events, one ordered stream per operator for all chats. The cursor co
 1. No cursor: 422 `validation_failed`. The app does the same as for `cursor_unknown`.
 2. A cursor that can't be resumed: 410 `cursor_expired` or `cursor_unknown`. A malformed one, or one over 64 characters,
    is `cursor_unknown`.
-3. Too many streams: 429.
+
+Too many streams refuses nothing: the newest stream ends an older one, see **Several streams**.
 
 ```
 event: message
@@ -405,11 +406,15 @@ storing it is harmless. It can be higher than that of the last event the app rec
   `cursor_expired`, delete the local rows up to `removed_up_to`, take in what the snapshot has, and treat older local
   rows as possibly outdated until history has brought them again.
 - **Alive:** a comment line comes every 15 seconds, whatever else is sent. After 45 seconds without a byte, reconnect.
-- **Several streams** can be open, one per device. The 17th for an operator gets 429, so the app closes its old stream
-  before it opens a new one.
+- **Several streams** can be open, one per device, 16 for an operator. The 17th is served, and the server ends an
+  older one with `end` `replaced`; its place is free at once. It ends the oldest stream of the same credential (token
+  or browser session), and only when that credential has none open, the operator's oldest. So the streams of phones that
+  vanished from the network never keep the app out, and they end another device's stream only when a credential without
+  an open stream needs a place. Devices that share a token count as one. The app still closes its old stream before it
+  opens a new one, and ignores what a stream it has closed still says.
 
-**When the credential ends** while a stream is open, the server notices within 15 seconds and sends `end`. The
-reasons:
+**The server ends a stream** with `end`. When the credential ends while the stream is open, it notices within 15
+seconds. The reasons:
 
 | Reason | Meaning | The app |
 |---|---|---|
@@ -417,6 +422,10 @@ reasons:
 | `forbidden` | No longer the `app` area or this operator | Calls `GET /app` |
 | `error` | The check itself failed, or the server can't go on reading: the events after the stream's position can have been removed while it was open | Reconnects with its cursor. If those events are gone, that gets 410 `cursor_expired`, and it takes a new snapshot |
 | `closing` | The server is stopping | Reconnects with its cursor, after a short random wait |
+| `replaced` | All 16 places were taken and a newer stream took this one's | **Doesn't reconnect by itself.** It shows that it is no longer live and offers to connect again. It opens a stream with its cursor when the person asks, or when it next comes to the foreground. So streams never end each other in a loop |
+
+A client that reads nothing may not get the `end`: the server gives a `closing` or `replaced` stream one second more to
+take what is written, and then drops the connection.
 
 ### Progress
 
@@ -875,7 +884,7 @@ written the app normally misses nothing: the rows come afterwards.
 | `conversations.keep` deletes attachments by age, whatever still names them | Files of the log live as long as their rows |
 | A route of `wisp serve` has a 1 MiB body limit, and 30 s to read and 60 s to write, unless `routeLimits` says more | The app's media routes are added there |
 | The Front picks where a brain job's answer goes (Telegram by default) | A job asked in the app answers in the app |
-| An open stream isn't checked again | The app's is, every 10 seconds |
+| An open stream isn't checked again | The app's is, every 5 seconds |
 | The operator's speech isn't kept ([voice.md](voice.md)) | The app's voice messages are, as attachments |
 | Start-up adds missing settings documents only | It also adds the two sources, once |
 | What is said on Telegram and in the web chat is in the items, and a voice note's audio nowhere | The app's log gets rows from the items, and the audio is kept for it |
@@ -1420,15 +1429,18 @@ The log follows `conversations.keep`: not set, everything stays. Set, the hourly
 
 ## A token that ends while a stream is open
 
-The stream uses go-x `sse.Guard`: every 10 seconds it runs the checks of a new request (token, owner, permission,
-operator, in the account's links and in the setup) and sends `end` when one fails. A check that takes over 4 seconds
-counts as failed (`error`), so the 15 seconds hold. A check of a browser session doesn't extend it. The app then asks
-`GET /app`, so that one event alone never wipes a phone. Requests under way finish: they were allowed when they began.
+The stream uses go-x `sse.Guard`: every 5 seconds it runs the checks of a new request (token, owner, permission,
+operator, in the account's links and in the setup) and sends `end` when one fails. The checks start on a fixed beat,
+however long each takes, and one that takes over 4 seconds counts as failed (`error`), so the 15 seconds hold. A check
+of a browser session doesn't extend it, and a check of a token doesn't record its use: the check writes nothing, so it
+never waits for the database's write lock. The app then asks `GET /app`, so that one event alone never wipes a phone.
+Requests under way finish: they were allowed when they began.
 
 The stream also reads the log every 5 seconds without being woken: the wake-up is lost when the answer to a commit is.
 A write is given up after 30 seconds, which frees the stream's place among the streams. They count from when the
 connection takes no more data, not from when the client stopped reading: on a quiet log the buffers still take what is
-sent, and a silent client keeps its place until the connection breaks.
+sent, and a silent client keeps its place until the connection breaks or a newer stream takes it. When the server
+stops, or a stream is replaced, what is still to be written gets 1 second, so a stalled client holds up neither.
 
 *Rejected:* a signal on revocation. It is faster, but expiry and a changed account need the timer anyway.
 
@@ -1545,7 +1557,7 @@ One pull request per line. Each keeps main working on its own.
 | 6a | Text, answers and restarts, with the sources, their gateway and the guard. **Built.** What a job says later goes where a note goes until 7. In a setup that names an app source for news, a note's text does reach the app, and its files come as a line of text until 6b | 1, 2 | States only move forward; `taken` comes from `front.turn`; `live` must let a turn cut by a stop be told from a failed one; the whole answer in one transaction, whose write reports an error, with `n` on the deliveries of every channel; `Ensure` at the start, and what [gateways.md](gateways.md) says about it. Answers over 16,000 code points are cut into messages. Until 7 no note has a home, and until 9 a spoken answer is stored as text |
 | 6b | Files and groups in sends and answers | 5, 6a | The bound of an assistant's `photo`. Late rows of a group. Until then a send with `file` or `group` is a 422; until 9 one with a `voice` file is a 422 `validation_failed` |
 | 7 | Homes of jobs | 6a | A new job inherits the home; the task gap; 24 hours for its notes. Every question (`ask`): none given again once expired or ended, two deliveries with an item and `n` each, the outside one marked `copy`. `front.Msg.ReplyTo` for every reply, with the note's id from the row's `re` |
-| 8 | Progress | 4, 6b, 7 | One row of the app at a time, `holds` (`false` while `waiting`). Stored events first; an ended id stays ended. The state `transcribing` comes only with 9 |
+| 8 | Progress | 4, 6b, 7 | One row of the app at a time, `holds` (`false` while `waiting`). Stored events first: `progress` is sent, like `ready`, only after a read that found nothing new. An ended id stays ended. The state `transcribing` comes only with 9 |
 | 9 | Voice messages both ways, and the rule in [voice.md](voice.md) | 6b | At most two are decoded at a time |
 | 10 | The whole path as one test, and the walk-through run for real | 1 to 9 | The walk-through's web chat step needs 11 and is run with it |
 | 11 | `other_channels`: rows from Telegram and the web chat, and the rule in [voice.md](voice.md) for Telegram's voice notes | 4, 6b, 7, 9 | Nothing on the way of a Telegram or web chat message but saving a voice note. The fields `said` and `files` of `operator.message`, `attachment` and `n` of `telegram.message`, the three new items; `gateway.companion` carries `copy`, and a marked one is skipped. Late items, repeats after a restart, the playground. Its changelog entry repeats that a token for `app` now reads Telegram and the web chat. Nothing before it waits for it |
@@ -1554,7 +1566,7 @@ What the details of the contract also ask of the parts, each with a test:
 
 - **3:** `unread` counts a group once when `read_up_to` falls inside it. The markers stay when retention removes their
   rows. `up_to` `0` is accepted. `taken_up_to` means exactly what [Snapshot](#snapshot) says, and never moves back.
-- **4:** the order 422, 410, 429, with `Retry-After: 30`. The comment line comes every 15 seconds also between events.
+- **4:** the order 422, 410. The 17th stream ends the oldest of its credential, else the operator's oldest. The comment line comes every 15 seconds also between events.
   A malformed cursor, or one over 64 characters, is a 410 `cursor_unknown`: the route checks the form before it looks
   the number up, so that a pruned number doesn't answer `cursor_expired`, and puts no `maxLength` on the parameter,
   which Huma would answer with 422. An empty `cursor` falls through to `Last-Event-ID`.
