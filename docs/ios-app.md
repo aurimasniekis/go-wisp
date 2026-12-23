@@ -809,7 +809,8 @@ failed before the message's turn, no progress is opened for it, and the system r
 
 A damaged or missing file ends the transcript at once. A file the server only can't read for the moment (the file store
 is missing, or the disk gives an error) is tried again for about 10 minutes in all, counted from the first try; a
-restart starts the count again.
+restart starts the count again. While the whole store is missing, the voice messages that wait behind count from when
+it was found missing, so their waits don't add up.
 
 **Every system row** but [a call's](#messages-from-other-channels) names the row it is about like this. It can come
 long after it: up to 24 hours for "That did not reach the assistant."

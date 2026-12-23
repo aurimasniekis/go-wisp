@@ -1,6 +1,7 @@
 package iosapp_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -235,6 +236,8 @@ type options struct {
 	hear, speak time.Duration
 	// later is how long an unreadable voice message is tried again.
 	later time.Duration
+	// retry is the gateway's Retry; 20 ms when zero.
+	retry time.Duration
 }
 
 // homes is the gateway's keeping of homes, with before called first.
@@ -268,7 +271,7 @@ func run(t *testing.T, db *store.DB, m *model, o options) *wisp {
 	w := &wisp{app: app, items: trace.NewDBSink(db, nil), tg: &telegram{}}
 	w.store = attachment.New(filepath.Join(filepath.Dir(db.Path()), "attachments"))
 	w.files = appfiles.New(app, w.store, appfiles.Options{})
-	w.gw = iosapp.New(iosapp.Config{DB: db, App: app, Files: w.files, Flush: w.items.Flush, Retry: 20 * time.Millisecond,
+	w.gw = iosapp.New(iosapp.Config{DB: db, App: app, Files: w.files, Flush: w.items.Flush, Retry: cmp.Or(o.retry, 20*time.Millisecond),
 		Poll: 10 * time.Millisecond, GroupIdle: o.idle, GroupMax: o.most,
 		Voice: o.speech, HearLimit: o.hear, SpeakLimit: o.speak,
 		LaterLimit: o.later})
