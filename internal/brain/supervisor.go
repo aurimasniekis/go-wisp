@@ -1307,6 +1307,9 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 			ss.span, ss.inflight = "", nil
 			ss.settle()
 		}
+		if !ss.interrupted {
+			s.turnFailed(ss)
+		}
 		s.markDirty(ss)
 		s.mu.Unlock()
 		s.flush(ss)
@@ -1413,9 +1416,13 @@ func (s *Supervisor) unfinished(ss *session) bool {
 	return true
 }
 
+// DroppedEnded is the why of a brain.dropped item for wakes that came too late
+// for a session that had ended.
+const DroppedEnded = "the session had ended"
+
 // Why wakes get no turn (brain.dropped).
 const (
-	sessionEnded = "the session had ended"
+	sessionEnded = DroppedEnded
 	toldNotDone  = "the operator was told that the job stopped"
 	tooMany      = "too many waited for a start"
 )
@@ -1511,8 +1518,10 @@ func (s *Supervisor) startFailed(ss *session, wakes []Wake, caused []string, err
 	owed := ss.owed
 	s.needsRescue(ss, "failed: "+err.Error(), err)
 	if ss.rescue != "" {
+		s.turnFailed(ss)
 		return
 	}
+	defer s.turnFailed(ss)
 	if owed {
 		// The operator was told it didn't get done: a restart must not run
 		// their words behind their back. They can ask again.
@@ -1528,6 +1537,12 @@ func (s *Supervisor) startFailed(ss *session, wakes []Wake, caused []string, err
 		s.dropped(ss, told, toldNotDone)
 	}
 	s.retryLater(ss, err)
+}
+
+// turnFailed records that a turn, or its start, has failed and been seen to:
+// retry says that the session is tried again at once. s.mu is held.
+func (s *Supervisor) turnFailed(ss *session) {
+	s.emit(ss, "brain.turn_failed", map[string]any{"retry": ss.rescue != ""})
 }
 
 func errText(err error) string {

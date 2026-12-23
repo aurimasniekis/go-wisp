@@ -202,6 +202,16 @@ func (o *dispatcher) store(ctx context.Context, d delivery, speak bool) (stored 
 		files = []applog.File{*voiced}
 	}
 	rows := o.rows(d, files)
+	// The first row ends the progress of what it answers, in one transaction.
+	re, note := d.Re, ""
+	if d.Note {
+		re, note = "", d.Re
+	}
+	ending := ""
+	if len(rows) > 0 {
+		ending = o.p.claim(re, note)
+		rows[0].Progress = ending
+	}
 	dropped := false
 	err = o.g.cfg.App.Write(ctx, o.operator, func(tx *applog.Tx) error {
 		stored = false
@@ -247,6 +257,11 @@ func (o *dispatcher) store(ctx context.Context, d delivery, speak bool) (stored 
 		}
 		return nil
 	})
+	// A dropped note has no row to wait for either.
+	o.p.settle(ending, "", stored && err == nil)
+	if note != "" && err == nil && (stored || dropped) {
+		o.p.settle("", note, true)
+	}
 	if err != nil || !stored {
 		drop()
 	}

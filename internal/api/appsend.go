@@ -31,6 +31,7 @@ const (
 	featureFiles    = "files"
 	featureGroups   = "groups"
 	featureVoice    = "voice"
+	featureProgress = "progress"
 )
 
 // AppSend is a message the app sends. A repeat of its client_id isn't checked
