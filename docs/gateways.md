@@ -70,6 +70,12 @@ reloads. An old `/chat` link opens it.
   so a slow turn doesn't hold the request. Its answers, and anything the persona sends on `web_chat` later (a
   brain note, say), arrive on `GET /chat/{operator}/stream` (SSE `message` events, ids their sequence numbers;
   `after` or `Last-Event-ID` to resume). `GET /chat/{operator}/messages` lists them.
+- **Sent again:** a message may carry `key` (up to 64 characters, a new random value per message). Send it again under
+  the same key when its answer was lost: it is taken once, and the answer is the first one (with `wait`, its replies).
+  The same key with other text or files is refused (409). Keys belong to the operator and channel, the newest 500 are
+  kept in memory, and the key of a message whose turn failed is forgotten, so sending it again takes it again. A
+  restart of wisp forgets them all: a message sent again after one is a new message, so it can show and be answered
+  twice. The page sends a key, and keeps it while the box still holds the text that failed.
 - **Sequence numbers** rise, over restarts too: they start at the time wisp started the log, in Unix milliseconds.
   A number higher than any it has given (the clock was set back) gets everything it keeps. So a client may be sent
   a line again, under a new number: its `id` tells.

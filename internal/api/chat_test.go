@@ -259,6 +259,90 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
+// TestChatKey: a message sent again under its key, as after a lost answer, is
+// taken once, unless its turn failed.
+func TestChatKey(t *testing.T) {
+	var lm *live.Manager
+	items := &trace.Mem{}
+	chat := webchat.New("web")
+	c := newServerWith(t, func(d *api.Deps) {
+		lm = live.New(live.Config{DB: d.DB, Items: items, Start: func(ctx context.Context, sd setup.Data, o assistant.Options) (*assistant.Assistant, error) {
+			o.FrontStart = func(context.Context, string, string) (front.Session, error) { return echo{}, nil }
+			o.State, o.Volume = nil, ""
+			return assistant.Start(ctx, sd, o)
+		}})
+		d.Live = lm
+		d.Chats = map[string]*webchat.Gateway{webchat.Source: chat, webchat.APISource: webchat.New("api")}
+		for _, g := range d.Chats {
+			lm.AddGateway(g)
+		}
+	})
+	t.Cleanup(func() { _ = lm.Close() })
+
+	send := func(body map[string]any) (code int, id string, replies []any) {
+		t.Helper()
+		code, _, out := c.do(http.MethodPost, "/chat/me/messages", body)
+		msg, _ := out["message"].(map[string]any)
+		id, _ = msg["id"].(string)
+		replies, _ = out["replies"].([]any)
+		return code, id, replies
+	}
+	said := func() (n int) {
+		msgs, _ := chat.Messages("me", 0)
+		for _, m := range msgs {
+			if m.From == webchat.FromOperator {
+				n++
+			}
+		}
+		return n
+	}
+
+	code, first, replies := send(map[string]any{"text": "hello", "key": "k1", "wait": true})
+	if code != http.StatusOK || first == "" || len(replies) != 1 {
+		t.Fatalf("send: %d %q %v", code, first, replies)
+	}
+	code, again, replies := send(map[string]any{"text": " hello ", "key": "k1", "wait": true})
+	if code != http.StatusOK || again != first || len(replies) != 1 {
+		t.Errorf("sent again: %d %q %v, want %q and its reply", code, again, replies, first)
+	}
+	if code, _, _ := send(map[string]any{"text": "goodbye", "key": "k1"}); code != http.StatusConflict {
+		t.Errorf("the key with other text: %d", code)
+	}
+	if got := said(); got != 1 {
+		t.Errorf("%d lines of the operator's, want 1", got)
+	}
+	turns := 0
+	for _, it := range items.Items() {
+		if it.Type == "operator.message" {
+			turns++
+		}
+	}
+	if turns != 1 {
+		t.Errorf("the Front took it %d times", turns)
+	}
+	// Without a key, or under another, it is a new message.
+	for _, body := range []map[string]any{
+		{"text": "hello", "wait": true},
+		{"text": "hello", "wait": true},
+		{"text": "hello", "key": "k2", "wait": true},
+	} {
+		if code, id, _ := send(body); code != http.StatusOK || id == first {
+			t.Errorf("%v: %d %q", body, code, id)
+		}
+	}
+	if got := said(); got != 4 {
+		t.Errorf("%d lines of the operator's, want 4", got)
+	}
+
+	// A message whose turn failed is taken again.
+	lm.Drain()
+	_, lost, _ := send(map[string]any{"text": "book a table", "key": "k3", "wait": true})
+	_, retried, _ := send(map[string]any{"text": "book a table", "key": "k3", "wait": true})
+	if lost == "" || retried == lost {
+		t.Errorf("a failed message sent again: %q, then %q", lost, retried)
+	}
+}
+
 // failing is a session whose turns fail.
 type failing struct{ echo }
 

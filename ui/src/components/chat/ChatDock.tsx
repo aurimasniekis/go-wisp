@@ -3,13 +3,14 @@ import { useMediaQuery } from '@mantine/hooks'
 import { IconCheck, IconChevronDown, IconDots, IconMessageCircle, IconMinus, IconSend } from '@tabler/icons-react'
 import { useMutation } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { api, unwrap, type Schemas } from '@/api/client'
+import { api, idempotencyKey, unwrap, type Schemas } from '@/api/client'
 import { useResources } from '@/api/queries'
 import { API_PREFIX } from '@/api/session'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { AttachButton, filesClasses, MessageFiles, PendingChips, useDrop } from '@/components/files/Files'
 import { pastedFiles, useAttachments } from '@/components/files/useAttachments'
 import { fmtTime } from '@/lib/format'
+import { notifyError } from '@/lib/notify'
 import { unsent } from '@/lib/unsent'
 import { followStream } from '@/lib/stream'
 import { useTabVisible } from '@/lib/useTabVisible'
@@ -149,12 +150,23 @@ export function ChatDock() {
   }, [state.open])
   const files = useAttachments(operator, state.source)
   const drop = useDrop(files.add, !!operator)
+  // The key of each send that failed, by what was sent. Its answer may be all that was lost, so the same message sent
+  // again carries the same key and wisp takes it once. It is kept while the box still holds that text: the same words
+  // typed anew are a new message.
+  const failed = useRef(new Map<string, { text: string; key: string }>())
+  const content = (m: { operator: string; source: Source; text: string; files: string[] }) => JSON.stringify([m.operator, m.source, m.text, m.files])
   // What to send, and to which chat, is passed with the click: mutationFn is replaced only in an effect, after the send
   // button shows.
   const send = useMutation({
-    mutationFn: async (m: { operator: string; source: Source; text: string; typed: string; files: string[]; chips: string[] }) =>
-      unwrap(await api.POST('/chat/{operator}/messages', { params: { path: { operator: m.operator } }, body: { text: m.text, source: m.source, files: m.files.length ? m.files : undefined } })),
+    mutationFn: async (m: { operator: string; source: Source; text: string; typed: string; files: string[]; chips: string[]; key: string }) =>
+      unwrap(await api.POST('/chat/{operator}/messages', { params: { path: { operator: m.operator } }, body: { text: m.text, source: m.source, files: m.files.length ? m.files : undefined, key: m.key } })),
+    onError: (e, m) => {
+      failed.current.set(content(m), { text: m.text, key: m.key })
+      // The composer says it, but not while the window is minimised.
+      if (!state.open) notifyError(e, 'Chat: the message was not sent')
+    },
     onSuccess: (_, m) => {
+      failed.current.delete(content(m))
       // Only what was sent goes: what was typed or attached meanwhile, for this chat or another, stays. In another chat
       // the box holds that chat's text, so it is cleared only when it is exactly what was sent.
       setText((t) => (isShown(m) ? unsent(t, m.typed) : t.trim() === m.text ? '' : t))
@@ -164,7 +176,15 @@ export function ChatDock() {
   const isShown = (m: { operator: string; source: Source }) => m.operator === operator && m.source === state.source
   const waiting = msgs.length > 0 && msgs[msgs.length - 1].from === 'operator'
   const canSend = !!operator && (!!text.trim() || files.ids.length > 0) && !files.uploading && !send.isPending
-  const submit = () => canSend && send.mutate({ operator, source: state.source, text: text.trim(), typed: text, files: files.ids, chips: files.items.filter((p) => p.att).map((p) => p.key) })
+  const submit = () => {
+    if (!canSend) return
+    const m = { operator, source: state.source, text: text.trim(), typed: text, files: files.ids, chips: files.items.filter((p) => p.att).map((p) => p.key) }
+    send.mutate({ ...m, key: failed.current.get(content(m))?.key ?? idempotencyKey() })
+  }
+  const edited = (value: string) => {
+    setText(value)
+    for (const [sent, f] of failed.current) if (value.trim() !== f.text) failed.current.delete(sent)
+  }
   const resize = useResize(state, setState)
   const set = (patch: Partial<DockState>) => setState({ ...state, ...patch })
 
@@ -261,7 +281,7 @@ export function ChatDock() {
         <Group gap={4} align="flex-end" wrap="nowrap">
           <AttachButton onFiles={files.add} disabled={!operator} />
           <Textarea ref={input} aria-label="Message" placeholder="Aa" autosize minRows={1} maxRows={6} size="sm" radius="xl" style={{ flex: 1 }} value={text}
-            onChange={(e) => setText(e.currentTarget.value)}
+            onChange={(e) => edited(e.currentTarget.value)}
             onPaste={(e) => {
               const f = pastedFiles(e)
               if (f.length) {
