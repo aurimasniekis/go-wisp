@@ -17,6 +17,7 @@ import (
 
 	"github.com/aurimasniekis/go-wisp/internal/api"
 	"github.com/aurimasniekis/go-wisp/internal/assistant"
+	"github.com/aurimasniekis/go-wisp/internal/claudefail"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/live"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
@@ -414,6 +415,48 @@ func TestChatKeyHalfDone(t *testing.T) {
 	}
 	if ids[0] != ids[1] || tasks != 1 {
 		t.Errorf("sent again: messages %v, %d tasks, want one of each", ids, tasks)
+	}
+}
+
+// silent is a session whose turns are cut for silence after claude reported
+// a retry: the failure has the service as its cause and wraps a cancellation.
+type silent struct{ echo }
+
+func (silent) Turn(context.Context, string) (front.Answer, error) {
+	return front.Answer{}, &claudefail.Error{Cause: claudefail.Service, Err: fmt.Errorf("turn: %w", context.Canceled)}
+}
+
+// TestChatKeySilent: a silent turn is no stop. The operator is told to ask
+// again, so sent again under its key the message is taken again.
+func TestChatKeySilent(t *testing.T) {
+	var lm *live.Manager
+	c := newServerWith(t, func(d *api.Deps) {
+		lm = live.New(live.Config{DB: d.DB, Items: &trace.Mem{}, Start: func(ctx context.Context, sd setup.Data, o assistant.Options) (*assistant.Assistant, error) {
+			o.FrontStart = func(context.Context, string, string) (front.Session, error) { return silent{}, nil }
+			o.State, o.Volume = nil, ""
+			return assistant.Start(ctx, sd, o)
+		}})
+		d.Live = lm
+		d.Chats = map[string]*webchat.Gateway{webchat.Source: webchat.New("web"), webchat.APISource: webchat.New("api")}
+		for _, g := range d.Chats {
+			lm.AddGateway(g)
+		}
+	})
+	t.Cleanup(func() { _ = lm.Close() })
+
+	const told = "I didn't do that: Claude's service is overloaded or can't be reached. Please ask me again in a few minutes."
+	var ids []any
+	for range 2 {
+		code, _, out := c.do(http.MethodPost, "/chat/me/messages", map[string]any{"text": "book a table", "key": "k1", "wait": true})
+		msg, _ := out["message"].(map[string]any)
+		replies, _ := out["replies"].([]any)
+		if code != http.StatusOK || len(replies) != 1 || replies[0].(map[string]any)["text"] != told {
+			t.Fatalf("send: %d %v", code, out)
+		}
+		ids = append(ids, msg["id"])
+	}
+	if ids[0] == ids[1] {
+		t.Errorf("a silent turn's message sent again was not taken: %v", ids)
 	}
 }
 

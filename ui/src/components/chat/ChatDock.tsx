@@ -160,12 +160,17 @@ export function ChatDock() {
   // comes: the same words typed anew, or sent after it arrived, are a new message.
   const failed = useRef(new Map<string, Sending>())
   const content = (m: { operator: string; source: Source; text: string; files: string[] }) => JSON.stringify([m.operator, m.source, m.text, m.files])
-  // A message that wisp has: what was sent goes from the box.
-  const sent = (m: Sending) => {
+  // The keys whose text the box has let go of: what it holds since is not cut again.
+  const cleared = useRef(new Set<string>())
+  // A message that wisp has: what was sent goes from the box. byLine: its line says so, not the send's answer, and what
+  // was typed meanwhile may be another message that starts the same, so only what is exactly the sent text goes.
+  const sent = (m: Sending, byLine = false) => {
     failed.current.delete(content(m))
+    if (cleared.current.has(m.key)) return
+    cleared.current.add(m.key)
     // Only what was sent goes: what was typed or attached meanwhile, for this chat or another, stays. In another chat
     // the box holds that chat's text, so it is cleared only when it is exactly what was sent.
-    setText((t) => (isShown(m) ? unsent(t, m.typed) : t.trim() === m.text ? '' : t))
+    setText((t) => (isShown(m) && !byLine ? unsent(t, m.typed) : t.trim() === m.text ? '' : t))
     m.chips.forEach(files.remove)
   }
   // What to send, and to which chat, is passed with the click: mutationFn is replaced only in an effect, after the send
@@ -175,7 +180,7 @@ export function ChatDock() {
       unwrap(await api.POST('/chat/{operator}/messages', { params: { path: { operator: m.operator } }, body: { text: m.text, source: m.source, files: m.files.length ? m.files : undefined, key: m.key } })),
     onError: (e, m) => {
       // Its line can come before the failure does.
-      if (arrived.current.has(m.key)) return sent(m)
+      if (arrived.current.has(m.key)) return sent(m, true)
       failed.current.set(content(m), m)
       // The composer says it, but only in an open window that shows its chat.
       if (!state.open || !isShown(m)) notifyError(e, 'Chat: the message was not sent')
@@ -183,7 +188,7 @@ export function ChatDock() {
     onSuccess: (_, m) => sent(m),
   })
   useEffect(() => {
-    for (const m of failed.current.values()) if (arrived.current.has(m.key)) sent(m)
+    for (const m of failed.current.values()) if (arrived.current.has(m.key)) sent(m, true)
     // sent is new on every render; what has arrived changes only with msgs.
   }, [msgs]) // eslint-disable-line react-hooks/exhaustive-deps
   const isShown = (m: { operator: string; source: Source }) => m.operator === operator && m.source === state.source

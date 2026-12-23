@@ -119,8 +119,10 @@ func registerChat(a huma.API, d *Deps) {
 					}
 					// Sent again, it is to be taken again, unless the turn
 					// started a job all the same, or a stop cut it: the Front
-					// then answers it after the restart.
-					if len(turn.Tasks) == 0 && !errors.Is(err, context.Canceled) {
+					// then answers it after the restart. A turn cut for
+					// silence is cancelled too, but says so to the operator,
+					// which a stop does not.
+					if len(turn.Tasks) == 0 && (len(turn.Deliveries) > 0 || !errors.Is(err, context.Canceled)) {
 						g.Forget(in.Operator, in.Body.Key, msg.ID)
 					}
 					// The error is for the log: a failed turn's delivery says it

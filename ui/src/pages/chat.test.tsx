@@ -475,6 +475,44 @@ describe('chat dock when a send fails', () => {
     expect(posts()[1].key).not.toBe(posts()[0].key)
   })
 
+  it('keeps what was typed after the line arrived, when the resend is answered', async () => {
+    const reply = held({ message: line(1, 'operator', 'yes') })
+    let n = 0
+    const { chat, message, type, send, posts } = await open(() => (n++ ? reply.answer() : lost()))
+    type('yes')
+    await send()
+    await within(chat).findByRole('alert')
+    await send()
+    arrive('yes', posts()[1].key)
+    await waitFor(() => expect(message).toHaveValue(''))
+    type('yes and tomorrow too')
+    await reply.give()
+    await waitFor(() => expect(within(chat).getByRole('button', { name: 'Send' })).toBeEnabled())
+    expect(message).toHaveValue('yes and tomorrow too')
+  })
+
+  it('keeps what was typed after the line arrived, when the send then fails', async () => {
+    let fail = () => {}
+    const { chat, message, type, send, posts } = await open(() => new Promise((_, reject) => (fail = () => reject(new TypeError('Failed to fetch')))))
+    type('yes')
+    await send()
+    arrive('yes', posts()[0].key)
+    type('yes and tomorrow too')
+    await act(async () => fail())
+    await waitFor(() => expect(within(chat).getByRole('button', { name: 'Send' })).toBeEnabled())
+    expect(message).toHaveValue('yes and tomorrow too')
+  })
+
+  it('clears a failed text whose space was taken back before its line arrived', async () => {
+    const { chat, message, type, send, posts } = await open(lost)
+    type('yes ')
+    await send()
+    await within(chat).findByRole('alert')
+    type('yes')
+    arrive('yes', posts()[0].key)
+    await waitFor(() => expect(message).toHaveValue(''))
+  })
+
   it('says that it failed when the window was minimised meanwhile', async () => {
     const reply = held(Response.json({ status: 500, title: 'Internal Server Error', detail: 'the disk is full' }, { status: 500 }))
     const show = vi.spyOn(notifications, 'show')
