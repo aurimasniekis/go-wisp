@@ -21,6 +21,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
+	"github.com/aurimasniekis/go-wisp/internal/voice"
 )
 
 // The iOS app's routes under /app (docs/ios-app.md). This file holds GET /app,
@@ -138,6 +139,9 @@ func (d *Deps) appInfo(ctx context.Context) (AppInfo, error) {
 		info.Features = append(info.Features, featureMessages)
 		if d.AppFiles != nil {
 			info.Features = append(info.Features, featureFiles, featureGroups)
+			if d.appHears(sd.Catalog) {
+				info.Features = append(info.Features, featureVoice)
+			}
 		}
 	}
 	problems := []string{}
@@ -182,6 +186,19 @@ func (d *Deps) appInfo(ctx context.Context) (AppInfo, error) {
 	}
 	info.Server = AppServer{ID: id, Version: d.Version, Time: time.Now().UTC().Format(appTime)}
 	return info, nil
+}
+
+// appHears says whether the app can send voice messages: the setup has the
+// source for them and speech to text is set up. A provider that fails just now
+// doesn't take the feature away.
+func (d *Deps) appHears(c front.Catalog) bool {
+	s, ok := c.Source(front.SourceAppVoice)
+	v := d.Voice.Get()
+	if !ok || s.Channel != front.ChannelApp || v == nil {
+		return false
+	}
+	state := v.Status().STT.State
+	return state != voice.StateOff && state != voice.StateUnavailable
 }
 
 // EnsureAppServerID makes the server's id for the app, unless the database has

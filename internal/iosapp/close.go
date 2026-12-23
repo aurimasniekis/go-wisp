@@ -113,7 +113,7 @@ func (o *dispatcher) storeAll(ctx context.Context, as []answer) error {
 		if !app {
 			continue
 		}
-		if err := o.store(ctx, a.delivery()); err != nil {
+		if err := o.store(ctx, a.delivery(), true); err != nil {
 			return err
 		}
 	}

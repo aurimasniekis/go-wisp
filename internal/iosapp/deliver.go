@@ -23,15 +23,16 @@ type delivery struct {
 	turn string
 }
 
-// deliver stores d, or keeps it for the dispatcher to try again. Behind one
-// that waits it waits too: the rows stay in order.
+// deliver stores d, or keeps it for the writer to store or try again. Behind
+// one that waits it waits too: the rows stay in order. A spoken one always
+// waits, as making its audio takes long and the caller must not.
 func (o *dispatcher) deliver(ctx context.Context, d delivery) {
 	o.mu.Lock()
 	behind := len(o.waiting) > 0
 	o.mu.Unlock()
-	if !behind {
+	if !behind && !o.speakable(d) {
 		sctx, cancel := context.WithTimeout(ctx, front.StoreWait)
-		err := o.store(sctx, d)
+		err := o.store(sctx, d, false)
 		cancel()
 		if err == nil {
 			return
@@ -47,8 +48,32 @@ func (o *dispatcher) deliver(ctx context.Context, d delivery) {
 	}
 }
 
-// storeWaiting stores what deliver couldn't.
+// write stores the deliveries that wait, as they come, and again after Retry
+// when one can't be.
+func (o *dispatcher) write() {
+	for o.g.ctx.Err() == nil {
+		var again <-chan time.Time
+		if err := o.storeWaiting(context.Background()); err != nil && o.g.ctx.Err() == nil {
+			o.g.log.Warn("iosapp: a delivery couldn't be stored; trying again", "operator", o.operator, "err", err)
+			again = time.After(o.g.cfg.Retry)
+		}
+		select {
+		case <-o.g.ctx.Done():
+		case <-o.kick:
+		case <-again:
+		}
+	}
+}
+
+// storeWaiting stores what deliver didn't. One goroutine at a time does: the
+// writer, or the dispatcher, which waits for it.
 func (o *dispatcher) storeWaiting(ctx context.Context) error {
+	select {
+	case o.writing <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-o.writing }()
 	for {
 		o.mu.Lock()
 		if len(o.waiting) == 0 {
@@ -57,7 +82,7 @@ func (o *dispatcher) storeWaiting(ctx context.Context) error {
 		}
 		d := o.waiting[0]
 		o.mu.Unlock()
-		if err := o.store(ctx, d); err != nil {
+		if err := o.store(ctx, d, true); err != nil {
 			return err
 		}
 		o.mu.Lock()
@@ -68,20 +93,43 @@ func (o *dispatcher) storeWaiting(ctx context.Context) error {
 
 // store makes the rows of a delivery to the app, in one transaction, unless it
 // has them. They are never there without the whole answer they came from: its
-// items are written first.
-func (o *dispatcher) store(ctx context.Context, d delivery) error {
+// items are written first. With speak, a delivery meant to be spoken becomes a
+// voice message, which takes long.
+func (o *dispatcher) store(ctx context.Context, d delivery, speak bool) error {
 	if d.Stored != nil {
 		if err := d.Stored(ctx); err != nil {
 			return err
 		}
 	}
-	files, err := o.shown(ctx, d)
-	if err != nil {
+	// What has its rows is not spoken again: a start comes through here with
+	// every answer of the last day.
+	if has, err := o.g.cfg.App.HasDelivery(ctx, o.operator, d.turn, d.N); err != nil || has {
 		return err
 	}
+	var voiced *applog.File
+	drop := func() {}
+	if speak && o.speakable(d) {
+		made, err := o.speak(d)
+		if err != nil {
+			return err
+		}
+		if made != nil {
+			voiced, drop = o.voiceFile(ctx, made)
+		}
+	}
+	files, err := o.shown(ctx, d)
+	if err != nil {
+		drop()
+		return err
+	}
+	if voiced != nil {
+		files = []applog.File{*voiced}
+	}
 	rows := o.rows(d, files)
+	stored := false
 	dropped := false
 	err = o.g.cfg.App.Write(ctx, o.operator, func(tx *applog.Tx) error {
+		stored = false
 		here, elsewhere, err := tx.Delivered(d.turn, d.N, d.Re)
 		if err != nil || here {
 			return err
@@ -106,8 +154,12 @@ func (o *dispatcher) store(ctx context.Context, d delivery) error {
 			}
 		}
 		_, err = tx.Insert(rows...)
+		stored = err == nil
 		return err
 	})
+	if err != nil || !stored {
+		drop()
+	}
 	if err == nil && dropped {
 		o.drop(d)
 	}
@@ -136,10 +188,10 @@ func (o *dispatcher) shown(ctx context.Context, d delivery) ([]applog.File, erro
 	return out, nil
 }
 
-// rows are a delivery's rows, without their chat. What is meant to be spoken
-// is a text, as the app can't play it yet. A long text is several messages, and
-// the files come with the last: a row each, the text on the first and all of
-// them one group.
+// rows are a delivery's rows, without their chat. A spoken one with its voice
+// message is one row, with the words; without it, it is a text. A long text is
+// several messages, and the files come with the last: a row each, the text on
+// the first and all of them one group.
 func (o *dispatcher) rows(d delivery, files []applog.File) []applog.Row {
 	text, format := d.Text, "markdown"
 	if d.Spoken {

@@ -24,11 +24,13 @@ import (
 
 // Sending from the iOS app (docs/ios-app.md, "Sending").
 
-// The names GET /app lists sending and answers, files, and groups under.
+// The names GET /app lists sending and answers, files, groups and voice
+// messages under.
 const (
 	featureMessages = "messages"
 	featureFiles    = "files"
 	featureGroups   = "groups"
+	featureVoice    = "voice"
 )
 
 // AppSend is a message the app sends. A repeat of its client_id isn't checked
@@ -298,7 +300,7 @@ func (d *Deps) appSendError(operator string, err error) error {
 	case errors.Is(err, applog.ErrFileTaken):
 		return fail(apperr.New(apperr.CodeConflict, "a message has this file"))
 	case errors.Is(err, applog.ErrFileVoice):
-		return appInvalid("file", "voice messages can't be sent yet")
+		return appInvalid("file", "a voice message has no text and is in no group")
 	case errors.Is(err, applog.ErrGroupSize):
 		return appInvalid("group.size", "the group's other rows have another size")
 	case errors.Is(err, applog.ErrGroupIndex):

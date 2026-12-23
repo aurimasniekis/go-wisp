@@ -31,6 +31,17 @@ const (
 	StateFailed = "failed"
 )
 
+// How far a voice message's transcript is, and why there is none.
+const (
+	TranscriptPending = "pending"
+	TranscriptDone    = "done"
+	TranscriptFailed  = "failed"
+
+	ReasonUnavailable = "unavailable"
+	ReasonUnreadable  = "unreadable"
+	ReasonEmpty       = "empty"
+)
+
 // Row is one entry of the log. Its zero fields are absent.
 type Row struct {
 	ID   int64
@@ -51,8 +62,11 @@ type Row struct {
 	File             string
 	Transcript       string
 	TranscriptReason string
-	State            string
-	Progress         string
+	// Heard is a voice message's whole transcript, when Text has only its
+	// beginning. The app isn't shown it.
+	Heard    string
+	State    string
+	Progress string
 
 	Attachment *File // File's record, as rows that are read have it
 
@@ -170,10 +184,10 @@ func (t *Tx) put(r *Row) error {
 		return err
 	}
 	if _, err := t.tx.ExecContext(t.ctx, `INSERT INTO app_messages (operator, `+rowColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.operator, r.ID, r.Chat, r.Kind, r.Rev, r.At.UnixMilli(), r.StoredAt.UnixMilli(), r.From, r.Via, r.ClientID,
 		orNull(r.ReplyTo), r.Text, r.Format, r.Group.Key, r.Group.Index, r.Group.Size, r.File, r.Transcript,
-		r.TranscriptReason, r.State, r.Progress, r.Ref, millis(r.Written), r.Tries, r.Re, r.Turn, r.N, r.Part); err != nil {
+		r.TranscriptReason, r.State, r.Progress, r.Ref, millis(r.Written), r.Tries, r.Re, r.Turn, r.N, r.Part, r.Heard); err != nil {
 		return err
 	}
 	if err := t.markSent(r.File); err != nil {
@@ -183,7 +197,7 @@ func (t *Tx) put(r *Row) error {
 }
 
 // Change lets fn change a row's text, format, file, transcript, state,
-// progress, ref, written time and tries. The rest of a row is fixed, and
+// progress, ref, written time and tries, and with a transcript its whole text. The rest of a row is fixed, and
 // changes to it are not stored. Ref, written time and tries aren't shown to the
 // app: a change of only these raises no rev and gives no event.
 func (t *Tx) Change(id int64, fn func(*Row)) error {
@@ -206,9 +220,10 @@ func (t *Tx) Change(id int64, fn func(*Row)) error {
 		return err
 	}
 	if _, err := t.tx.ExecContext(t.ctx, `UPDATE app_messages SET rev = rev + 1, text = ?, format = ?, file = ?,
-		transcript = ?, transcript_reason = ?, state = ?, progress = ?, ref = ?, written = ?, tries = ? WHERE operator = ? AND id = ?`,
+		transcript = ?, transcript_reason = ?, state = ?, progress = ?, ref = ?, written = ?, tries = ?, heard = ?
+		WHERE operator = ? AND id = ?`,
 		r.Text, r.Format, r.File, r.Transcript, r.TranscriptReason, r.State, r.Progress, r.Ref, millis(r.Written), r.Tries,
-		t.operator, id); err != nil {
+		r.Heard, t.operator, id); err != nil {
 		return err
 	}
 	if err := t.markSent(r.File); err != nil {
@@ -294,7 +309,7 @@ func (t *Tx) settle() error {
 // rowColumns are the columns scanRow reads, in its order.
 const rowColumns = `id, chat, kind, rev, at, stored_at, sender, via, client_id, reply_to, text, format,
 	group_key, group_index, group_size, file, transcript, transcript_reason, state, progress,
-	ref, written, tries, re, turn, n, part`
+	ref, written, tries, re, turn, n, part, heard`
 
 func loadRow(ctx context.Context, tx *store.Tx, operator string, id int64) (Row, error) {
 	r, err := scanRow(tx.QueryRowContext(ctx, `SELECT `+rowColumns+` FROM app_messages WHERE operator = ? AND id = ?`, operator, id))
@@ -310,7 +325,7 @@ func scanRow(row interface{ Scan(...any) error }) (Row, error) {
 	var replyTo, written sql.NullInt64
 	err := row.Scan(&r.ID, &r.Chat, &r.Kind, &r.Rev, &at, &storedAt, &r.From, &r.Via, &r.ClientID, &replyTo, &r.Text, &r.Format,
 		&r.Group.Key, &r.Group.Index, &r.Group.Size, &r.File, &r.Transcript, &r.TranscriptReason, &r.State, &r.Progress,
-		&r.Ref, &written, &r.Tries, &r.Re, &r.Turn, &r.N, &r.Part)
+		&r.Ref, &written, &r.Tries, &r.Re, &r.Turn, &r.N, &r.Part, &r.Heard)
 	if err != nil {
 		return Row{}, err
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/store"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
+	"github.com/aurimasniekis/go-wisp/internal/voice"
 )
 
 const (
@@ -49,6 +50,13 @@ type Config struct {
 	// Files are the app's files; without them a delivery's files are lines of
 	// its text.
 	Files *appfiles.Files
+	// Voice is speech to text for the app's voice messages and text to speech
+	// for its spoken answers; without it, or with a side off, voice messages
+	// get no transcript and answers are texts.
+	Voice *voice.Holder
+	// HearLimit and SpeakLimit bound all of a transcript and of making a
+	// spoken answer; 2 minutes when zero (tests set them).
+	HearLimit, SpeakLimit time.Duration
 	// GroupIdle is how long a group waits for its next row, and GroupMax how
 	// long in all; 30 seconds and 2 minutes when zero (tests set them).
 	GroupIdle, GroupMax time.Duration
@@ -68,6 +76,9 @@ type Gateway struct {
 	ctx  context.Context
 	stop context.CancelFunc
 	done sync.WaitGroup
+	// decoding lets so few voice messages be decoded at once.
+	decoding chan struct{}
+	onDecode func() // runs while a voice message is decoded (tests)
 
 	mu         sync.Mutex
 	assistants Assistants // nil until Start
@@ -96,7 +107,13 @@ func New(cfg Config) *Gateway {
 	if cfg.GroupMax == 0 {
 		cfg.GroupMax = 2 * time.Minute
 	}
-	g := &Gateway{cfg: cfg, log: cfg.Log, operators: map[string]*dispatcher{}}
+	if cfg.HearLimit == 0 {
+		cfg.HearLimit = hearLimit
+	}
+	if cfg.SpeakLimit == 0 {
+		cfg.SpeakLimit = speakLimit
+	}
+	g := &Gateway{cfg: cfg, log: cfg.Log, operators: map[string]*dispatcher{}, decoding: make(chan struct{}, hearing)}
 	g.ctx, g.stop = context.WithCancel(context.Background())
 	return g
 }
@@ -130,7 +147,8 @@ func (g *Gateway) dispatcher(operator string) *dispatcher {
 	defer g.mu.Unlock()
 	o := g.operators[operator]
 	if o == nil {
-		o = &dispatcher{g: g, operator: operator, kick: make(chan struct{}, 1), begun: make(chan struct{}, 1)}
+		o = &dispatcher{g: g, operator: operator, kick: make(chan struct{}, 1), begun: make(chan struct{}, 1),
+			writing: make(chan struct{}, 1)}
 		g.operators[operator] = o
 		g.run(o)
 	}
@@ -144,6 +162,8 @@ func (g *Gateway) run(o *dispatcher) {
 	}
 	o.a = g.assistants
 	g.done.Go(o.run)
+	g.done.Go(o.listen)
+	g.done.Go(o.write)
 }
 
 // Close stops the dispatchers and waits for them. The assistants are stopped
