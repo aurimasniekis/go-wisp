@@ -184,7 +184,7 @@ func (o *dispatcher) give(ctx context.Context, row applog.Row) (time.Duration, e
 		return 0, err
 	}
 	if o.g.ctx.Err() != nil {
-		return forever, nil // stopping
+		return forever, nil //nolint:nilerr // stopping: not a failure
 	}
 	if err := o.tries(ctx, row.ID, +1); err != nil {
 		return 0, err
