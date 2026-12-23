@@ -161,6 +161,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/app/{operator}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The iOS app's event stream: the events after a cursor, then new ones */
+        get: operations["stream-app-events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/app/{operator}/files/check": {
         parameters: {
             query?: never;
@@ -1410,6 +1427,22 @@ export interface components {
             expires_at?: string;
             /** @description token for an API token, session for a browser session */
             kind: string;
+        };
+        AppEvent: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/AppEvent.json
+             */
+            readonly $schema?: string;
+            /** @description The server's clock when the event was stored */
+            at: string;
+            /** @description Where to resume after this event */
+            cursor: string;
+            /** @description A row (message), a read state (read), {up_to} (removed) or {progress} (ready) */
+            data: unknown;
+            /** @description message, read, removed or ready; later versions add others */
+            type: string;
         };
         AppFile: {
             /** @description What the server found, when it is another type than mime */
@@ -3810,6 +3843,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppReadState"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "stream-app-events": {
+        parameters: {
+            query?: {
+                /** @description Where to resume: the cursor of a snapshot or of an event */
+                cursor?: string;
+            };
+            header?: {
+                /** @description The same, when the query has none */
+                "Last-Event-ID"?: string;
+            };
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-sent events; the data of each but end is an AppEvent */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["AppEvent"];
                 };
             };
             /** @description Error */

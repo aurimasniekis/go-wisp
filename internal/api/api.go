@@ -106,6 +106,9 @@ type Deps struct {
 	AppUploadIdle time.Duration
 	// MCP checks the MCP servers; nil turns its endpoints off.
 	MCP *mcpcheck.Checker
+
+	// appStreams counts the iOS app's open event streams.
+	appStreams appStreams
 }
 
 // Config is the OpenAPI description's configuration.
@@ -180,6 +183,7 @@ func register(a huma.API, d *Deps) {
 	registerApp(a, d)
 	registerAppLog(a, d)
 	registerAppSend(a, d)
+	registerAppStream(a, d)
 	registerAppFiles(a, d)
 }
 

@@ -1,9 +1,9 @@
 # The iOS app: source and API
 
 **Status: design. Built so far: the log in the database (`internal/applog`), the `app` permission area with
-`GET /app`, the snapshot, history and read state, files (upload, check, download, retention), and sending text and getting the
-answers.** This document is the contract for the iOS app and the design of the server side
-behind it. Milestone 1 (chat with voice messages, images and files) is specified in full. For the milestones after it
+`GET /app`, the snapshot, history, read state, the event stream, files (upload, check, download, retention), and sending
+text and getting the answers.** This document is the contract for the iOS app and the design of the server side behind it.
+Milestone 1 (chat with voice messages, images and files) is specified in full. For the milestones after it
 (topics and inner traffic, audio calls, a System tab) it only says what milestone 1 leaves room for.
 
 It has three parts:
@@ -380,10 +380,10 @@ id: 8124-c71hzz0b
 data: {"cursor":"8124-c71hzz0b","type":"message","at":"2030-01-02T10:00:07.450Z","data":{"id":1043,"rev":1,"kind":"message", …}}
 ```
 
-Every event but `end` has this envelope. Its `at` is the server's clock when the event was stored: order rows by their
-own `at` and id, not by it. **Store `cursor` after you have stored what the event says.** An event that
+Every event but `end` has this envelope. Its `at` is the server's clock when the event was stored, of `ready` when it
+is sent: order rows by their own `at` and id, not by it. **Store `cursor` after you have stored what the event says.** An event that
 isn't history (`ready`, `progress`) has no `id` line, and its `cursor` is that of the last stored event before it, so
-storing it is harmless.
+storing it is harmless. It can be higher than that of the last event the app received.
 
 | Event | `data` | Stored |
 |---|---|---|
@@ -405,7 +405,8 @@ storing it is harmless.
   `cursor_expired`, delete the local rows up to `removed_up_to`, take in what the snapshot has, and treat older local
   rows as possibly outdated until history has brought them again.
 - **Alive:** a comment line comes every 15 seconds, whatever else is sent. After 45 seconds without a byte, reconnect.
-- **Several streams** can be open, one per device. The 17th for an operator gets 429.
+- **Several streams** can be open, one per device. The 17th for an operator gets 429, so the app closes its old stream
+  before it opens a new one.
 
 **When the credential ends** while a stream is open, the server notices within 15 seconds and sends `end`. The
 reasons:
@@ -414,7 +415,7 @@ reasons:
 |---|---|---|
 | `unauthenticated` | Token revoked, expired, or its account deleted | Calls `GET /app`; wipes if that answers 401 `unauthenticated` |
 | `forbidden` | No longer the `app` area or this operator | Calls `GET /app` |
-| `error` | The check itself failed | Reconnects with its cursor |
+| `error` | The check itself failed, or the server can't go on reading: the events after the stream's position can have been removed while it was open | Reconnects with its cursor. If those events are gone, that gets 410 `cursor_expired`, and it takes a new snapshot |
 | `closing` | The server is stopping | Reconnects with its cursor, after a short random wait |
 
 ### Progress
@@ -874,7 +875,7 @@ written the app normally misses nothing: the rows come afterwards.
 | `conversations.keep` deletes attachments by age, whatever still names them | Files of the log live as long as their rows |
 | A route of `wisp serve` has a 1 MiB body limit, and 30 s to read and 60 s to write, unless `routeLimits` says more | The app's media routes are added there |
 | The Front picks where a brain job's answer goes (Telegram by default) | A job asked in the app answers in the app |
-| An open stream isn't checked again | The app's is, every 15 seconds |
+| An open stream isn't checked again | The app's is, every 10 seconds |
 | The operator's speech isn't kept ([voice.md](voice.md)) | The app's voice messages are, as attachments |
 | Start-up adds missing settings documents only | It also adds the two sources, once |
 | What is said on Telegram and in the web chat is in the items, and a voice note's audio nowhere | The app's log gets rows from the items, and the audio is kept for it |
@@ -1012,7 +1013,8 @@ as the [source of its rows](#rows-from-other-channels)); rows from the web chat'
 
 ### A send is stored once
 
-In one transaction: look the client id up in `app_sends` and answer from it if it is there; else check the file,
+In one transaction: look the client id up in `app_sends` and answer from it if it is there; else check that the setup
+still has the operator and the app's source, check the file,
 insert the row, attach the file, store the answer and the event. Two overlapping repeats run one after the other, and
 the second finds the first.
 
@@ -1418,9 +1420,15 @@ The log follows `conversations.keep`: not set, everything stays. Set, the hourly
 
 ## A token that ends while a stream is open
 
-The stream uses go-x `sse.Guard`: every 15 seconds it runs the checks of a new request (token, owner, permission,
-operator) and sends `end` when one fails. The app then asks `GET /app`, so that one event alone never wipes a phone.
-Requests under way finish: they were allowed when they began.
+The stream uses go-x `sse.Guard`: every 10 seconds it runs the checks of a new request (token, owner, permission,
+operator, in the account's links and in the setup) and sends `end` when one fails. A check that takes over 4 seconds
+counts as failed (`error`), so the 15 seconds hold. A check of a browser session doesn't extend it. The app then asks
+`GET /app`, so that one event alone never wipes a phone. Requests under way finish: they were allowed when they began.
+
+The stream also reads the log every 5 seconds without being woken: the wake-up is lost when the answer to a commit is.
+A write is given up after 30 seconds, which frees the stream's place among the streams. They count from when the
+connection takes no more data, not from when the client stopped reading: on a quiet log the buffers still take what is
+sent, and a silent client keeps its place until the connection breaks.
 
 *Rejected:* a signal on revocation. It is faster, but expiry and a changed account need the timer anyway.
 
@@ -1532,7 +1540,7 @@ One pull request per line. Each keeps main working on its own.
 | 1 | The log: tables, ids, events, cursors, client ids, the `FULL` connection. **Built.** `wisp serve` opens it (part 3), runs `PruneEvents` at its start and every hour, and shows `Ahead` and the health of the log's own connection on the Health page | | The columns for 11 from the start: `via`, `opened_at`, `follow_from`, `followed`. `rev` on rows and chats; `0-0`, and `pruned_to` per operator, as in [Events and cursors](#events-and-cursors) |
 | 2 | The `app` area and `GET /app`. **Built** | | No sources yet. `features` starts empty: 6a, 6b, 8, 9 and 11 each add their names. `problems`. The text on the API tokens page: the area also reads what is said on Telegram and in the web chat. A removed operator answers 404: look in the setup, not only at the account's links |
 | 3 | Snapshot, history, read state. **Built** | 1, 2 | `removed_up_to`. The first snapshot sets `opened_at`. `unread` leaves out rows with `via`, and `taken_up_to` stops before a `queued` row |
-| 4 | The event stream | 1, 2 | `sse.Guard` does the check of a credential. The guard also looks for the operator in the setup |
+| 4 | The event stream. **Built** | 1, 2 | `sse.Guard` does the check of a credential. The guard also looks for the operator in the setup |
 | 5 | Files: upload, download, retention. **Built.** A row gets its `file` by `Row.File`, which marks the file sent. `files` isn't in `features` yet: 6b adds it | 1, 2 | The check route, metadata that never refuses, the 60 seconds (`httpmw.ReadProgress`), the orientation reader. The marker file, `code` in the outer 413, reserving `Content-Length`, several rows per file, the field `file` of a row. Uploads answer 503 without `ios_client`, which comes in 6a: the tests add it to their setup |
 | 6a | Text, answers and restarts, with the sources, their gateway and the guard. **Built.** What a job says later goes where a note goes until 7. In a setup that names an app source for news, a note's text does reach the app, and its files come as a line of text until 6b | 1, 2 | States only move forward; `taken` comes from `front.turn`; `live` must let a turn cut by a stop be told from a failed one; the whole answer in one transaction, whose write reports an error, with `n` on the deliveries of every channel; `Ensure` at the start, and what [gateways.md](gateways.md) says about it. Answers over 16,000 code points are cut into messages. Until 7 no note has a home, and until 9 a spoken answer is stored as text |
 | 6b | Files and groups in sends and answers | 5, 6a | The bound of an assistant's `photo`. Late rows of a group. Until then a send with `file` or `group` is a 422; until 9 one with a `voice` file is a 422 `validation_failed` |
