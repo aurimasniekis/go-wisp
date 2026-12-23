@@ -180,6 +180,9 @@ type Config struct {
 	Sink trace.Sink
 	// Memory is the operator's memory (docs/memory.md); nil for none.
 	Memory Memory
+	// FindNote returns the brain's note of that id to the operator, for a
+	// reply to it: the zero Note when there is none. Nil: none is known.
+	FindNote func(ctx context.Context, id string) (Note, error)
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 	Log *slog.Logger
@@ -368,7 +371,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		if src, _ := f.cfg.Catalog.Source(m.Source); src.Live && !f.live[m.Source] {
 			f.setLive(m.Source, true, t.span) // a message from a call means the call is on
 		}
-		env.msgs = append(env.msgs, envMsg{id: id, source: m.Source, text: m.Text, at: m.At, sttConf: m.STTConf})
+		env.msgs = append(env.msgs, envMsg{id: id, source: m.Source, text: m.Text, at: m.At, sttConf: m.STTConf, reply: f.replyTo(ctx, m.ReplyTo, m.At)})
 	}
 	for _, n := range in.Notes {
 		if n.At.IsZero() {
