@@ -54,9 +54,9 @@ type Row struct {
 	State            string
 	Progress         string
 
-	// What the app isn't shown.
 	Attachment *File // File's record, as rows that are read have it
 
+	// What the app isn't shown.
 	StoredAt time.Time // the clock when it was stored, set by the log; At can be ahead of it
 	Ref      string    // the Front's message id, or the item the row was made from
 	Written  time.Time // the time the Front gets

@@ -35,6 +35,13 @@ func (l *Log) RemoveBefore(ctx context.Context, cutoff time.Time) ([]Removed, er
 	var out []Removed
 	for _, operator := range operators {
 		r := Removed{Operator: operator}
+		// What an error returns: what was removed of this operator too.
+		failed := func(err error) ([]Removed, error) {
+			if r.Rows > 0 {
+				out = append(out, r)
+			}
+			return out, err
+		}
 		for {
 			// Looked up outside a write first: a write wakes every stream.
 			var upTo int64
@@ -42,7 +49,7 @@ func (l *Log) RemoveBefore(ctx context.Context, cutoff time.Time) ([]Removed, er
 				upTo, err = removable(ctx, tx, operator, cutoff, l.now())
 				return err
 			}); err != nil {
-				return out, fmt.Errorf("applog: remove: %w", err)
+				return failed(fmt.Errorf("applog: remove: %w", err))
 			}
 			if upTo == 0 {
 				break
@@ -53,7 +60,7 @@ func (l *Log) RemoveBefore(ctx context.Context, cutoff time.Time) ([]Removed, er
 				rows, files, err = t.remove(cutoff)
 				return err
 			}); err != nil {
-				return out, err
+				return failed(err)
 			}
 			if rows == 0 {
 				break

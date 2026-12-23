@@ -160,7 +160,8 @@ func (d *Deps) appUploadProgress(next http.Handler) http.Handler {
 // plain handler, so that the body is streamed to disk, and writes its audit
 // event itself.
 func (d *Deps) appUpload(w http.ResponseWriter, r *http.Request) {
-	status := http.StatusCreated
+	// What a panic leaves in the audit log.
+	status := http.StatusInternalServerError
 	if d.Audit != nil {
 		defer func() {
 			d.Audit.Request(r, "api", auditlog.Write{Action: "api.upload-app-file", Target: auditlog.Target(Prefix, r.URL.Path), Status: status})
@@ -188,11 +189,25 @@ func (d *Deps) appUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	// Deferred: a panic gives the room back too.
 	defer release()
-	f, err := d.AppFiles.Save(r.Context(), operator, appfiles.Upload{Meta: meta, Declared: r.Header.Get("Content-Type"), Body: r.Body})
+	// The operator may have been removed while the body came in.
+	var unknown error
+	f, err := d.AppFiles.Save(r.Context(), operator, appfiles.Upload{Meta: meta, Declared: r.Header.Get("Content-Type"), Body: r.Body,
+		Confirm: func(ctx context.Context) error {
+			err := d.knownOperator(ctx, operator)
+			if apperr.CodeOf(err) == apperr.CodeNotFound {
+				unknown = err
+			}
+			return err
+		}})
+	if unknown != nil {
+		refuse(&appError{status: http.StatusNotFound, code: string(apperr.CodeNotFound), detail: unknown.Error()})
+		return
+	}
 	if err != nil {
 		refuse(d.appFileError(err))
 		return
 	}
+	status = http.StatusCreated
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(appFile(f))

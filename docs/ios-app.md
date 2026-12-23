@@ -391,7 +391,7 @@ storing it is harmless.
 |---|---|---|
 | `message` | A row, new or changed: insert it, or replace the copy with the same `id` and a lower `rev` | yes |
 | `read` | `{"chat", "rev", "read_up_to", "taken_up_to", "unread"}` | yes |
-| `removed` | `{"up_to": 900}`: the server no longer has rows with this id or a lower one, in any chat. The app deletes its copies | yes |
+| `removed` | `{"up_to": 900}`: the server no longer has rows with this id or a lower one, in any chat. The app deletes its copies. A large clean-up sends several, each with a higher `up_to` | yes |
 | `ready` | `{"progress": […]}`: every event stored before it has been sent. The list has the progress still open, often none: drop any other bubble | no |
 | `progress` | [Progress](#progress) | no |
 | `end` | `{"reason": …}` alone, without the envelope; the server then closes the stream | no |
@@ -601,7 +601,9 @@ JSON object with that `client_id`. The `message` event of the row carries the cl
 
 When retention has removed the message, a repeat still gets 200 with exactly these fields: `id`, `chat`, `at`,
 `client_id`, and for a message with a file `file` with `id`, `kind`, `size` and `"gone": true`. The file's `name`,
-`mime`, `detected_mime`, `width`, `height`, `duration` and `waveform` are left out.
+`mime`, `detected_mime`, `width`, `height`, `duration` and `waveform` are left out. This `gone` is about the removed
+message: it is there also when another row still shows the file. So the app doesn't take it as a reason to delete its
+copy of the file: only a row's `file.gone` or a 410 says that a file is gone.
 
 **410 `file_gone`** means the uploaded file waited too long and was deleted, and **404 `file_unknown`** that the
 server doesn't know it: upload it again and send with the same client id. Nothing was stored, so the client id is
@@ -668,8 +670,12 @@ A group can stay smaller than its `size`, so the app must not wait for the rest.
 ```
 
 **201** answers with the file as [above](#files). An upload isn't idempotent: after a lost answer, upload again. The
-unused copy is deleted after 7 days. When `unsent_files` or `unsent_bytes` is reached, the oldest unsent files make
-room at once, as long as they are more than an hour old. Only when that isn't enough is the upload refused with 429.
+unused copy is deleted after 7 days.
+
+**Take the file's `name` from this answer,** not from what was sent: the server may have changed it.
+
+When `unsent_files` or `unsent_bytes` is reached, the oldest unsent files make room at once, as long as they are more
+than an hour old. Only when that isn't enough is the upload refused with 429.
 
 ### What the app says about a file
 
@@ -680,7 +686,7 @@ if the app hadn't sent it.
 |---|---|---|---|---|
 | `kind` | required | required | required | One of these five. Else 422 `validation_failed` |
 | `name` | optional | optional | optional | Text. Folders and control characters are taken out, and it is cut to 255 bytes, keeping its extension. Without one the server makes one up |
-| `width`, `height` | optional | optional | left out | Whole numbers from 1 to 65535, both of them, as displayed. Without them the server reads a `photo`'s or an `animation`'s from the file, if it can |
+| `width`, `height` | optional | optional | left out | Whole numbers from 1 to 65535, both of them, as displayed. Without them the server reads a `photo`'s or an `animation`'s from the file, if it can. It can't for a WebP, or a PNG that a tag turns or mirrors: unless the app sends them, such a file has no sizes |
 | `duration` | optional | optional | optional | Whole seconds from 0 to 86400. Without it the server measures a `voice` file, rounded up |
 | `waveform` | left out | left out | optional | 84 characters of standard base64, 63 bytes. Without it the row has none |
 
@@ -721,7 +727,8 @@ reverse proxy it may see the answer, a 502, or nothing. So:
   after a 204, the app tells the operator and tries at most once an hour.
 
 **Time:** an upload may take 10 minutes in all (20 MiB at 35 KB/s), and is ended after 60 seconds without a byte. The
-answer is 408 `upload_timeout`, also to one that otherwise stops before its `Content-Length`, which again may only show as a broken connection. If the whole 10 minutes weren't
+answer is 408 `upload_timeout`. A body that stops short of its `Content-Length` for another reason gets the same 408,
+which again may only show as a broken connection. If the whole 10 minutes weren't
 enough, wait for a better connection: every try begins at the first byte.
 
 **An upload that broke off leaves nothing behind** and counts for nothing, from the moment the server notices. When
@@ -743,6 +750,9 @@ unsent.
   good; it is only given for a file, or a thumbnail of one, that existed and that the server deleted or can no longer
   have. 403, 404 `not_found` and 416 mean what the table says, and 404 `file_unknown` isn't a reason to mark the file
   gone: repeat with backoff.
+- **A 503 `unavailable` can be for good:** a file that is damaged on the server (not its stored size) answers it every
+  time. Cap the retries of a download: after a few, stop, don't mark the file gone, and try again only when the operator
+  asks.
 
 ## Voice messages
 
@@ -963,6 +973,10 @@ now.
 - **A row whose `stored_at` is ahead of the clock** (the clock was ahead when it was stored) counts as old as the next
   row, by id, whose `stored_at` isn't. While no such row follows, it stays. So it neither holds back
   [retention](#retention) until the clock reaches it, nor goes before the rows after it are old enough.
+- **A file whose upload time is more than a minute ahead of the clock** (the clock was ahead when it was uploaded)
+  counts as old: an [unsent](#uploading) one makes room at once and the hourly job deletes it. A step back of a minute
+  or less deletes nothing that was just uploaded, and an upload that runs has no record yet, so neither can touch it.
+  After a larger step back, unsent files uploaded just before it can be deleted, and the app uploads them again.
 - **A group** reserves its ids at its first row and shares that row's time. Otherwise index 1 arriving first would
   sort before the caption, and a late row with a reserved low id and its own later time would break the rule.
 
@@ -1479,6 +1493,8 @@ audio are generated.
 
 ## Known limits
 
+- A message in the web chat can name a file of the app by hand (no page offers it). The log doesn't see that, so a file
+  the app never sent is still deleted after 7 days.
 - A kill after a job wrote its note and before its brain turn ended: the note is told, the turn runs again, and the
   job may say much the same once more.
 - "Send it to my Telegram" works for the answer to that message, not for a job's later answer.

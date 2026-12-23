@@ -59,7 +59,7 @@ const (
 	unsentQuery = `SELECT file, size, created_at FROM app_files INDEXED BY app_files_unsent
 		WHERE operator = ? AND ` + unsentWhere + ` ORDER BY created_at, file`
 	unsentOperatorsQuery = `SELECT DISTINCT operator FROM app_files INDEXED BY app_files_unsent
-		WHERE ` + unsentWhere + ` AND created_at < ?`
+		WHERE ` + unsentWhere + ` AND (created_at < ? OR created_at > ?)`
 	// The two conditions on file and picture let SQLite use the partial indexes;
 	// it would still take the whole table's for a file's rows without INDEXED BY.
 	fileRowsQuery   = `SELECT id FROM app_messages INDEXED BY app_messages_file WHERE operator = ? AND file = ? AND file <> '' ORDER BY id`
@@ -190,10 +190,10 @@ func (l *Log) Unsent(ctx context.Context, operator string) ([]Unsent, error) {
 	return out, rows.Err()
 }
 
-// UnsentOperators returns the operators with a file uploaded before cutoff that
-// nothing has sent.
-func (l *Log) UnsentOperators(ctx context.Context, cutoff time.Time) ([]string, error) {
-	rows, err := l.db.Read().QueryContext(ctx, unsentOperatorsQuery, cutoff.UnixMilli())
+// UnsentOperators returns the operators with a file uploaded before cutoff, or
+// after ahead, that nothing has sent.
+func (l *Log) UnsentOperators(ctx context.Context, cutoff, ahead time.Time) ([]string, error) {
+	rows, err := l.db.Read().QueryContext(ctx, unsentOperatorsQuery, cutoff.UnixMilli(), ahead.UnixMilli())
 	if err != nil {
 		return nil, fmt.Errorf("applog: %w", err)
 	}
