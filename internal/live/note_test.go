@@ -1,8 +1,10 @@
 package live_test
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -48,6 +50,139 @@ func TestFindNote(t *testing.T) {
 				t.Errorf("FindNote = %+v, %v; want none", n, err)
 			}
 		})
+	}
+}
+
+// TestFindNoteReads: a stored note is found without waiting for what is on its
+// way, and a Telegram message's id is looked up not at all.
+func TestFindNoteReads(t *testing.T) {
+	ctx := t.Context()
+	db := startDB(t, "me")
+	now := time.Now()
+	if err := trace.Insert(ctx, db, trace.Item{ID: trace.NewID(now), TS: now, Trace: "me", Type: "brain.note",
+		Data: front.Note{ID: "note-old", Kind: front.NoteTell, Text: "The backup finished."}}); err != nil {
+		t.Fatal(err)
+	}
+	stuck := make(chan struct{})
+	defer close(stuck)
+	var flushes atomic.Int32
+	m := live.New(live.Config{DB: db, Flush: func() { flushes.Add(1); <-stuck }})
+	wait, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if n, err := m.FindNote(wait, "me", "note-old"); err != nil || n.Kind != front.NoteTell {
+		t.Errorf("a stored note, with a stuck writer: %+v, %v", n, err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := m.FindNote(wait, "me", "tg-7"); err != nil || n.Kind != "" {
+		t.Errorf("a Telegram message's id: %+v, %v; want none without a lookup", n, err)
+	}
+	if got := flushes.Load(); got != 0 {
+		t.Errorf("waited for the writer %d times", got)
+	}
+}
+
+// TestReplyToStoredNote: what the Front is shown of a reply to a note, by what
+// became of its question and its job.
+func TestReplyToStoredNote(t *testing.T) {
+	db := startDB(t, "me")
+	f := newTeller(false)
+	f.envs = make(chan string, 64)
+	w := startNews(t, db, &post{}, map[string]*teller{"me": f}, nil)
+	now := time.Now()
+	past := now.Add(-time.Hour)
+	// Put in after the start, which would tell the news again.
+	put := func(kind string, data any) {
+		w.items.Emit(trace.Item{ID: trace.NewID(now), TS: now, Trace: "me", Type: kind, Data: data})
+	}
+	ask := func(id string) {
+		put("brain.note", front.Note{ID: id, Thread: "job-old", Kind: front.NoteAsk, Text: "Which milk?", At: past, Expires: past})
+	}
+	end := func(id, outcome string) { put("brain.ask_end", map[string]any{"note": id, "outcome": outcome}) }
+	put("brain.note", front.Note{ID: "gone", Thread: "job-old", Kind: front.NoteTell, Text: "The backup finished.", At: now.Add(-9 * 24 * time.Hour)})
+	ask("answered")
+	end("answered", "answered")
+	ask("held") // open past its time, while the operator's words wait for the job
+	ask("dropped")
+	end("dropped", "dropped")
+	ask("ran-out")
+	w.items.Flush()
+	for range 100 { // the end below waits behind these
+		put("test.filler", map[string]any{})
+	}
+	end("ran-out", "expired")
+
+	const milk = `reply_kind="ask" reply_text="Which milk?"`
+	for _, tc := range []struct{ note, want string }{
+		{"gone", `reply_kind="tell" reply_text="The backup finished."`},
+		{"answered", milk},
+		{"held", milk},
+		{"dropped", milk},
+		{"ran-out", milk + ` reply_expired="yes"`},
+	} {
+		t.Run(tc.note, func(t *testing.T) {
+			text := "again, about " + tc.note
+			msg := front.Msg{ID: "tg-" + tc.note, Source: "telegram_chat", Text: text, ReplyTo: tc.note}
+			if _, err := w.Message(t.Context(), "me", msg); err != nil {
+				t.Fatal(err)
+			}
+			got, want := msgLine(t, f.envs, text), " "+tc.want+">"+text+"</msg>"
+			// No reply_thread: the brain has no such job.
+			if !strings.HasSuffix(got, want) || strings.Contains(got, "reply_thread") {
+				t.Errorf("the Front's input has %s, want no reply_thread and it to end in %s", got, want)
+			}
+		})
+	}
+}
+
+// msgLine is the line of the Front's input with the message text.
+func msgLine(t *testing.T, envs <-chan string, text string) string {
+	t.Helper()
+	for {
+		select {
+		case env := <-envs:
+			for line := range strings.Lines(env) {
+				if strings.Contains(line, ">"+text+"</msg>") {
+					return strings.TrimSpace(line)
+				}
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the reply never reached the Front")
+		}
+	}
+}
+
+// TestReplyToUnsavedJob: a job the brain has keeps its thread, saved or not.
+func TestReplyToUnsavedJob(t *testing.T) {
+	db := startDB(t, "me")
+	p := &post{}
+	f := newTeller(false)
+	f.envs = make(chan string, 64)
+	w := startNews(t, db, p, map[string]*teller{"me": f}, nil)
+	w.asks = true
+	w.Changed(t.Context()) // the assistant again, with a brain that asks
+	w.ask(t, "me")
+	waitFor(t, "the question", func() bool { return len(p.news()) == 1 })
+	w.items.Flush()
+	var note string
+	if err := db.Read().QueryRowContext(t.Context(), `SELECT json_extract(data, '$.ID') FROM items
+		WHERE type = 'brain.note' AND json_extract(data, '$.ID') IS NOT NULL`).Scan(&note); err != nil {
+		t.Fatal(err)
+	}
+	// As if the job had not been saved: nothing writes it again while it waits.
+	time.Sleep(200 * time.Millisecond)
+	if err := db.Tx(t.Context(), "test.unsave", func(tx *store.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `DELETE FROM brain_sessions`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Message(t.Context(), "me", front.Msg{ID: "tg-yes", Source: "telegram_chat", Text: "oat", ReplyTo: note}); err != nil {
+		t.Fatal(err)
+	}
+	if got := msgLine(t, f.envs, "oat"); !strings.Contains(got, "reply_thread=") {
+		t.Errorf("the Front's input has %s, want the job's thread", got)
 	}
 }
 
