@@ -28,7 +28,7 @@ import (
 const Domain = "wisp"
 
 // The console's roles: an admin may do everything; an operator account sees
-// its own operators' conversations, feedback, playground, workers and memory (the
+// its own operators' conversations, feedback, playground, workers, memory and iOS app (the
 // API narrows each to the account's operators).
 const (
 	RoleAdmin    rbac.Role = "admin"
@@ -45,6 +45,7 @@ var Policy = rbac.Policy{
 			{Object: "feedback", Action: "read"}, {Object: "feedback", Action: "write"},
 			{Object: "playground", Action: "read"}, {Object: "playground", Action: "write"},
 			{Object: "chat", Action: "read"}, {Object: "chat", Action: "write"},
+			{Object: "app", Action: "read"}, {Object: "app", Action: "write"},
 			{Object: "attachments", Action: "read"}, {Object: "attachments", Action: "write"},
 			{Object: "workers", Action: "read"},
 			{Object: "brain", Action: "read"},

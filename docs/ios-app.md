@@ -160,11 +160,13 @@ something is held back. Once the code is gone, it goes on by itself, with the sa
 ```
 
 - `server.id` is made once and kept in the database: it doesn't change with the address, a restart or an upgrade. A
-  restored backup keeps it.
-- `operators` are those the account may use, by name; an administrator sees all. It can be empty.
+  restored backup keeps it. The first `GET /app` makes it, and it is kept under the key `app.server_id` in `meta`.
+- `operators` are those the account may use, by name, and that the setup still has: an administrator sees all of the setup's. It can be empty.
 - `assistant.name` is the persona's display name for that operator.
-- `problems` has `not_set_up` or `files_missing` while they last, see [Needs a repair](#needs-a-repair). Often empty.
+- `problems` has `not_set_up` or `files_missing` while they last, see [Needs a repair](#needs-a-repair). Often empty. Until the app's sources exist (part 6a under [Building it](#building-it)) it is always empty.
 - `credential.expires_at` is absent when the credential doesn't expire. Tokens last a year at most.
+- `credential.kind` is `token` for an API token and `session` for a browser session, which the app doesn't use. A session has no `expires_at`.
+- `features` lists only what this server has. Until a part of [Building it](#building-it) lands, its names are missing; the example above shows all of them.
 
 ### Operators
 

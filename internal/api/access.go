@@ -71,6 +71,12 @@ func (d *Deps) scoped(next http.Handler) http.Handler {
 				writeProblem(w, r, errNotYours(what, id))
 				return
 			}
+			if strings.HasPrefix(r.URL.Path, Prefix+"/app/") {
+				if err := d.appOperatorListed(r.Context(), a, operator); err != nil {
+					writeProblem(w, r, err)
+					return
+				}
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -87,7 +93,7 @@ func (d *Deps) operatorOf(path string) (operator, what, id string, ok bool) {
 		return "", "", "", false
 	}
 	switch parts[0] {
-	case "playground", "chat", "attachments":
+	case "playground", "chat", "attachments", "app":
 		return parts[1], "operator", parts[1], true
 	case "workers":
 		if d.Workers == nil {
