@@ -225,7 +225,8 @@ An operator whose assistant failed to start is an operator all the same: their m
   ([brain.md](brain.md#workers)): a reply to a question answers that question and no other. The gateway remembers
   which of the last 1000 messages it sent carried a note of the brain (each part of a long one, a voice note, the
   text of an unanswered call). Once Telegram confirms such a message, a `telegram.note` item records it, so that a
-  reply still finds its question after a restart of wisp. When wisp stops, or a settings change replaces the gateway,
+  reply still finds its question after a restart of wisp; if those items can't be read within 2 s, the reply answers no
+  question. When wisp stops, or a settings change replaces the gateway,
   before Telegram has confirmed a message, there is no item: a reply to it answers no question, and the operator
   answers in a message of its own.
 - **Video calls** are taken as voice calls; `telegram_video_call` deliveries go to the call like

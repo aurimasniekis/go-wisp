@@ -119,7 +119,8 @@ type Gateway struct {
 	byOp    map[string]*call // the operator's current call
 	// sending: messages TDLib has queued and not yet confirmed or failed,
 	// by their temporary id. early are the verdicts that came before their
-	// message was noted here.
+	// message was noted here. The ids are the account's: a new login forgets
+	// both.
 	sending map[sentID]queued
 	early   map[sentID]verdict
 	closed  bool
@@ -128,6 +129,10 @@ type Gateway struct {
 	down map[int64]bool
 	// found says the last Resolve found every operator's account.
 	found bool
+	// resolving has room for one: the Service holds it from a Resolve until
+	// its result is stored, as one that began before a change of the setup
+	// must not end after the one that began after it.
+	resolving chan struct{}
 	// told is when an operator was last told their message can't be answered.
 	told map[string]time.Time
 
@@ -165,7 +170,7 @@ func NewGateway(cfg GatewayConfig) *Gateway {
 	}
 	return &Gateway{cfg: cfg, byUser: map[int64]persona.Operator{}, userOf: map[string]int64{}, allowed: map[int64]bool{},
 		inboxes: map[string]chan func(){}, calls: map[int32]*call{}, byOp: map[string]*call{}, sending: map[sentID]queued{},
-		early: map[sentID]verdict{}, told: map[string]time.Time{}, holding: true}
+		early: map[sentID]verdict{}, told: map[string]time.Time{}, holding: true, resolving: make(chan struct{}, 1)}
 }
 
 // Channel is the sources' channel the gateway serves.
@@ -348,9 +353,14 @@ type incomingReply struct {
 	MessageID td.Int64 `json:"message_id"`
 }
 
+// sentNoteWait bounds the look into the items for a sent message's note: it is
+// made in TDLib's update loop, which calls' signalling also goes through.
+const sentNoteWait = 2 * time.Second
+
 // replyTo is front.Msg.ReplyTo of a message: the note carried by the message
-// it replies to, from memory or else from the items, or else that message's id, which answers nothing. A reply to
-// something outside this chat (another chat's message, a story) is one too.
+// it replies to, from memory or else from the items, or else that message's id,
+// which answers nothing. A reply to something outside this chat (another chat's
+// message, a story) is one too.
 func (g *Gateway) replyTo(ctx context.Context, in *incoming, k claim) string {
 	r := in.Message.ReplyTo
 	if r == nil {
@@ -364,6 +374,8 @@ func (g *Gateway) replyTo(ctx context.Context, in *incoming, k claim) string {
 		return note
 	}
 	if k.account != 0 {
+		ctx, cancel := context.WithTimeout(ctx, sentNoteWait)
+		defer cancel()
 		note, err := g.cfg.Assistants.SentNote(ctx, k.operator, k.account, k.message)
 		if err != nil {
 			g.cfg.Log.Warn("telegram: look up what a reply answers", "operator", k.operator, "message", k.message, "err", err)
@@ -891,6 +903,16 @@ func (g *Gateway) queued(chat, id int64, q queued) {
 	if came {
 		g.settle(q, v)
 	}
+}
+
+// newLogin forgets what is waited for: temporary ids start again with a new
+// login, also of the same account. Not at the log-out, during which failures
+// are still reported.
+func (g *Gateway) newLogin() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	clear(g.sending)
+	clear(g.early)
 }
 
 // maxSending bounds the messages waiting for TDLib's verdict, and the
