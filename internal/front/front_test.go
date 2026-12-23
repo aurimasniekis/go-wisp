@@ -253,6 +253,26 @@ func TestFallback(t *testing.T) {
 	}
 }
 
+// TestReminderFallback: the envelope of a note that says that a question is
+// still open asks to name it; the operator doesn't read that when the note's
+// text is passed on as it is.
+func TestReminderFallback(t *testing.T) {
+	t.Parallel()
+	f, s, _ := newFront(t, front.Implied)
+	s.fail = 99
+	n := front.Note{ID: "n-1", Thread: "J1", Kind: front.NoteTell, At: at, Reminds: "q-1", Text: "This question is still open: May it deploy?"}
+	out, err := f.Handle(t.Context(), front.Input{Notes: []front.Note{n}})
+	if err == nil {
+		t.Fatal("a session that fails is an error")
+	}
+	if len(out.Deliveries) != 1 || out.Deliveries[0].Text != n.Text {
+		t.Errorf("deliveries %+v", out.Deliveries)
+	}
+	if env := s.last(); !strings.Contains(env, "May it deploy?\n(Whoever passes this on must name what the question is about") {
+		t.Errorf("envelope:\n%s", env)
+	}
+}
+
 // TestRefusedTask: an "On it." whose task stays refused is not said. The
 // advisor gets a try, and then the message hears that the assistant got stuck.
 func TestRefusedTask(t *testing.T) {

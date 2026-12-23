@@ -324,6 +324,7 @@ func (s *Supervisor) ShownLate(source string, notes ...string) {
 // counts.
 func (s *Supervisor) Seen(source string, notes ...string) {
 	at, now := s.place(source), s.now()
+	s.arrived(notes)
 	s.questions(notes, func(q *Question) {
 		if _, ok := q.Seen[at]; ok {
 			return
@@ -333,6 +334,22 @@ func (s *Supervisor) Seen(source string, notes ...string) {
 		q.Seen = seen
 	})
 	s.shown(notes, false)
+}
+
+// arrived notes which of the reminders (remind) are among notes.
+func (s *Supervisor) arrived(notes []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ss := range s.sessions {
+		q := ss.question
+		if q == nil || !slices.ContainsFunc(notes, func(n string) bool { return q.Unarrived[n] != "" }) {
+			continue
+		}
+		left := maps.Clone(q.Unarrived)
+		maps.DeleteFunc(left, func(n, _ string) bool { return slices.Contains(notes, n) })
+		q.Unarrived = left
+		s.markDirty(ss)
+	}
 }
 
 func (s *Supervisor) questions(notes []string, change func(*Question)) {
@@ -378,8 +395,9 @@ func (s *Supervisor) byPlace() bool {
 // remind tells the operator that the open question still is, when words among
 // wakes can't answer it only because of where they were written (missed): they
 // may take it for answered. It does so once for each place, or they would get
-// it for every word there. A note of the session's own could be left out. s.mu
-// is held.
+// it for every word there, also while that note is on its way or when it is
+// lost: then the session hears that they were not told. A note of the
+// session's own could be left out. s.mu is held.
 func (s *Supervisor) remind(ss *session, wakes []Wake) {
 	q, last := ss.question, -1
 	for i, w := range wakes {
@@ -390,6 +408,13 @@ func (s *Supervisor) remind(ss *session, wakes []Wake) {
 			}
 		}
 	}
+	// The session is told when wisp's note is neither there already nor goes
+	// out now.
+	for i, w := range wakes {
+		if wakes[i].missed && (last < 0 || w.Place != wakes[last].Place) {
+			wakes[i].untold = !slices.Contains(q.Reminded, w.Place) || slices.Contains(slices.Collect(maps.Values(q.Unarrived)), w.Place)
+		}
+	}
 	if last < 0 {
 		return
 	}
@@ -398,9 +423,12 @@ func (s *Supervisor) remind(ss *session, wakes []Wake) {
 	n := front.Note{ID: trace.NewID(now), Thread: ss.thread, Kind: front.NoteTell, Urgency: q.Urgency, At: now, Outside: w.Place != front.ChannelApp,
 		Reminds: q.Note,
 		Text: fmt.Sprintf("This question is still open: %s\nThe message %q doesn't count as its answer, because the question had not arrived yet where it came from. "+
-			"%s\n(Whoever passes this on must name what the question is about: the operator may be thinking of another one.)", q.Text, clip(w.Said, 100), q.howToAnswer(w.Place))}
+			"%s", q.Text, clip(w.Said, 100), q.howToAnswer(w.Place))}
 	q.Reminders = append(slices.Clip(q.Reminders), n.ID)
 	q.Reminded = append(slices.Clip(q.Reminded), w.Place)
+	unarrived := map[string]string{n.ID: w.Place}
+	maps.Copy(unarrived, q.Unarrived)
+	q.Unarrived = unarrived
 	ss.notes++
 	s.emit(ss, "brain.note", n, w.ID)
 	ss.outbox = append(ss.outbox, n)
