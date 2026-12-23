@@ -340,8 +340,9 @@ the operator's words of the failed one again, marked `again` (as are their words
 again), unless the job was already finished. A process that did
 not start counts as a failed turn. A message that only waits behind the turn doesn't count: it gets its own
 turn. If it still says
-nothing, the runtime notes the Front that the job stopped without a result, and why: in plain words, saying that
-part of it may already be done, and without
+nothing, the runtime notes the Front that the job stopped without a result, and why: in plain words, saying that it
+was not done when it never had a turn, else that part of it may already be done (a first turn that a restart cut
+counts as one: it may have acted), and without
 the error's text, which stays in the `brain.problem` item with its `cause`
 ([A session that fails](front.md#the-turn-loop): at a usage limit the note says when it resets). The Front handles its own
 turns the same way ([front.md](front.md#the-turn-loop)).
@@ -418,7 +419,8 @@ is the wake's time too, however long the Front or a queue held it:
 
 The hub (`internal/hub`) holds one operator's Front and brain:
 - What the operator says goes to the Front. The tasks a Front turn hands over go to the brain; a task the brain
-  refuses (an unknown thread) becomes a problem in that turn's output.
+  refuses (an unknown thread) becomes a problem in that turn's output. A turn that fails after it answered some
+  messages still hands over the tasks of those answers, with its error.
 - The brain's notes queue in the hub. When the Front is free, the queued notes go to it together in one turn,
   and that turn's deliveries and tasks are handled like any other.
 - Both write to one item list under the operator's trace, and both show times in the operator's zone

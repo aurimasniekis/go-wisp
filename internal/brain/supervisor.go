@@ -332,6 +332,11 @@ func (s *Supervisor) restore() error {
 		case ss.state == StateDone:
 			ss.finished = true
 		}
+		// A cut turn is counted only when it returns, so a first one that never
+		// did is counted here: it may have acted.
+		if v.Interrupted && ss.turns == 0 {
+			ss.turns = 1
+		}
 		if q := ss.question; q != nil && q.Shown.IsZero() {
 			ss.stored = q
 		}
@@ -1369,7 +1374,8 @@ func (s *Supervisor) startFailed(ss *session, wakes []Wake, caused []string, err
 		ss.lose(ss.unseen[:more])
 		ss.unseen = ss.unseen[more:]
 	}
-	s.emit(ss, "brain.problem", map[string]any{"error": err.Error()}, caused...)
+	cause, _ := claudefail.Of(err)
+	s.emit(ss, "brain.problem", map[string]any{"error": err.Error(), "cause": string(cause)}, caused...)
 	owed := ss.owed
 	s.needsRescue(ss, "failed: "+err.Error(), err)
 	if ss.rescue != "" {
