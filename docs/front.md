@@ -181,8 +181,8 @@ into the next one. Each turn runs these steps:
    - **The iOS app:** what answers a message of the app stays in the app, but for a call, and a send to Telegram
      beside a reply when the operator's words name Telegram. Nothing else goes there: a send for another
      channel's message goes to that message's text companion, and news to `quiet_to`, unless the setup itself names
-     the app for it. What a job says that was asked in the app goes there too, and its question is asked in both
-     places: two deliveries, the one outside the app marked `copy` ([ios-app.md](ios-app.md#answers-stay-in-the-app)).
+     the app for it. What a job says that was asked in the app goes there too. Its question is asked nowhere
+     else, not in a call either ([ios-app.md](ios-app.md#answers-stay-in-the-app)).
 
    Each change is recorded as an item.
 7. **Output.** The Front returns:
@@ -371,7 +371,7 @@ The Front hands each item to a sink as it happens and does not wait on it. The S
 | `front.output` | The raw answer: latency (first text, first words, total), tokens, cost. |
 | `front.rejected` | A malformed answer sent back, with the problems. |
 | `runtime.guard` | A target the Front changed, with the rule and the before and after. |
-| `front.block` | Each block as delivered or handed over. A delivery has its number in the turn, `n`, and `spoken` when its target is heard; what answers a note of a job with a home in the iOS app has that `job`, and of a question asked in both places the app's has `asked` and the other `copy` (that of a note that goes to both has `copy` too); the blocks of one answer and its `runtime.guard` items are written in one transaction. |
+| `front.block` | Each block as delivered or handed over. A delivery has its number in the turn, `n`, and `spoken` when its target is heard; what answers a note of a job with a home in the iOS app has that `job`; versions up to 0.2.0 asked a question in two places, and marked the app's `asked` and the other `copy`; the blocks of one answer and its `runtime.guard` items are written in one transaction. |
 | `front.check` | A live check's findings on a block: the check, its mode, the block and the problems. |
 | `front.problem` | Something left unhandled after the retries. |
 | `front.advice` | The advisor's advice for a turn still unanswered after the retries, or why there is none, with its cost. |

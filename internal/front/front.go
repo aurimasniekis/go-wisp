@@ -127,9 +127,6 @@ type Note struct {
 	// Files go to the operator with the note's first written delivery, or
 	// on their own when it has none.
 	Files []attachment.Attachment
-	// Outside says that it goes outside the iOS app too when its job has a home
-	// there, as a question does.
-	Outside bool `json:",omitempty"`
 	// Reminds is the id of the question's note, when the note says that the
 	// question is still open: a reply to this one answers that one.
 	Reminds string `json:",omitempty"`
@@ -180,10 +177,6 @@ type Delivery struct {
 	// Job is the brain job whose note it delivers, when that has a home in the
 	// app (Config.Home).
 	Job string
-	// Asked says that it is the app's copy of a question that is asked outside
-	// the app too. The delivery outside, after it, is marked Copy, also that of
-	// a note with Outside.
-	Asked, Copy bool
 	// Stored is the turn's Output.Stored.
 	Stored func(context.Context) error
 	// Seen, when set, is for the gateway to call once the text has arrived where
@@ -1206,35 +1199,24 @@ func (f *Front) apply(t *turn, blocks []Block, b Block, out *Output) {
 				guard("do not disturb: "+why, KindSend, c.Settings.QuietTo)
 			}
 		}
-		both := note.Kind == NoteAsk || note.Outside
-		home := t.homes[note.ID]
-		if home != "" {
+		if home := t.homes[note.ID]; home != "" {
 			d.Job = note.Thread
 			home = f.inHome(home, cmp.Or(b.As, f.threadAs[note.Thread]), note.Urgency)
-		}
-		if home == "" || both {
-			// A question that expires is asked outside the app too, as the app
-			// can't notify: there it goes where any other job's would.
+			switch {
+			// A question is asked in the app only, so not in a call either, and
+			// so is the note that says that it is still open.
+			case d.Kind == KindCall && note.Kind != NoteAsk && note.Reminds == "":
+				d.Home = c.inForm(home, false)
+			case d.Kind == KindCall || d.Target != home:
+				guard("answers stay in the app", KindSend, home)
+			}
+		} else {
 			if target, rule := f.home(blocks, b, msg, isMsg, d); rule != "" {
 				guard(rule, d.Kind, target)
 			}
-		}
-		switch {
-		case home == "":
 			if isMsg && d.Kind == KindCall && c.app(msg.Source) {
 				d.Home = c.inForm(msg.Source, false)
 			}
-		case d.Kind == KindCall && !both:
-			d.Home = c.inForm(home, false)
-		case !both || c.app(d.Target):
-			if d.Target != home {
-				guard("answers stay in the app", KindSend, home)
-			}
-		default:
-			copied := d
-			copied.Kind, copied.Target, copied.Asked = KindSend, home, note.Kind == NoteAsk
-			f.deliver(t, item, data, b, copied, out)
-			d.N, d.Copy = d.N+1, true
 		}
 		f.deliver(t, item, data, b, d, out)
 		return
@@ -1259,15 +1241,9 @@ func (f *Front) deliver(t *turn, item trace.Item, data map[string]any, b Block, 
 	}
 	if src.Spoken() {
 		d.Spoken, data["spoken"] = true, true
-	} else if from, _ := f.cfg.Catalog.Source(b.Target); from.Spoken() && d.Job != "" && !d.Copy && d.Kind != KindCall {
+	} else if from, _ := f.cfg.Catalog.Source(b.Target); from.Spoken() && d.Job != "" && d.Kind != KindCall {
 		d.Text = speech.StripTags(d.Text) // written to be spoken, and shown in the app
 		data["text"] = d.Text
-	}
-	if d.Asked {
-		data["asked"] = true
-	}
-	if d.Copy {
-		data["copy"] = true
 	}
 	data["kind"], data["target"], data["n"] = d.Kind, d.Target, d.N
 	item.Source, item.Data = d.Target, data

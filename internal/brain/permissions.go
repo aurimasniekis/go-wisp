@@ -420,8 +420,7 @@ func (s *Supervisor) remind(ss *session, wakes []Wake) {
 	}
 	w, now := wakes[last], s.now()
 	// The Front passes it on as it is when it can't say it itself.
-	n := front.Note{ID: trace.NewID(now), Thread: ss.thread, Kind: front.NoteTell, Urgency: q.Urgency, At: now, Outside: w.Place != front.ChannelApp,
-		Reminds: q.Note,
+	n := front.Note{ID: trace.NewID(now), Thread: ss.thread, Kind: front.NoteTell, Urgency: q.Urgency, At: now, Reminds: q.Note,
 		Text: fmt.Sprintf("This question is still open: %s\nThe message %q doesn't count as its answer, because the question had not arrived yet where it came from. "+
 			"%s", q.Text, clip(w.Said, 100), q.howToAnswer(w.Place))}
 	q.Reminders = append(slices.Clip(q.Reminders), n.ID)

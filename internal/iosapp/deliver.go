@@ -24,6 +24,9 @@ const maxText = 16_000
 type delivery struct {
 	front.Delivery
 	turn string
+	// askedOut says that it is a question that an earlier version asked outside
+	// the app too (answer.Asked).
+	askedOut bool
 }
 
 // words says that d has a text to read: more than audio tags and files.
@@ -258,7 +261,7 @@ func (o *dispatcher) store(ctx context.Context, d delivery, speak bool) (stored 
 			return err
 		}
 		stored = len(out) > 0
-		if d.Asked && stored && home.Source != "" {
+		if d.askedOut && stored && home.Source != "" {
 			home.AskedOut = out[0].ID
 			return tx.SetJob(d.Job, home)
 		}

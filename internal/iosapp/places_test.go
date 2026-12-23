@@ -31,7 +31,7 @@ func reminded(t *testing.T, q string, texts func() []string) {
 	})
 }
 
-// TestYesInTheOldHome: a question asked in both places was answered on Telegram,
+// TestYesInTheOldHome: a question that an earlier version asked in both places was answered on Telegram,
 // and the job moved there. The app still shows it: a plain yes there doesn't
 // allow what the job asks next, on Telegram only. The operator is told so in the
 // app, and a reply to that counts.
@@ -43,7 +43,7 @@ func TestYesInTheOldHome(t *testing.T) {
 	w.startWith(t, tg)
 	w.send(t, 1, "new deploy", 0)
 	waitFor(t, "a start", func() bool { return slices.Contains(w.told(t), "Started.") })
-	w.askedBoth(t, f, "p1", tg.sent)
+	w.askedBoth(t, f, "p1")
 	w.on(t, "telegram_chat", "tg-1", "yes", "")
 	decided(t, f, "p1 true")
 	time.Sleep(second)
@@ -65,26 +65,21 @@ func TestYesInTheOldHome(t *testing.T) {
 	decided(t, f, "p1 true", "p2 true")
 }
 
-// TestReplyKeepsTheJob: words on Telegram came before the question did, so they
-// left it open. A reply there to the question, or to the note that says that it
+// TestReplyKeepsTheJob: an earlier version asked a question in the app and on
+// Telegram. Words on Telegram came before the question did, so they left it open. A reply there to the question, or to the note that says that it
 // is still open, answers it and leaves the job in the app.
 func TestReplyKeepsTheJob(t *testing.T) {
 	t.Parallel()
 	for _, to := range []string{"question", "reminder"} {
 		t.Run(to, func(t *testing.T) {
 			t.Parallel()
-			w := run(t, seeded(t), passing(), options{brain: asking(30), held: true})
-			tg := &hooked{}
-			w.startWith(t, tg)
+			w := run(t, seeded(t), passing(), options{brain: asking(30)})
 			w.send(t, 1, "new clean-up", 0)
-			waitFor(t, "the question", func() bool {
-				return slices.Contains(w.told(t), "Delete it?") && slices.Contains(tg.sent(), "Delete it?")
-			})
+			w.outside(t, "Delete it?")
 			reply := w.sessions()[0].Question.Note
 			if _, err := w.lm.Message(context.Background(), "me", front.Msg{ID: "tg-1", Source: "telegram_chat", Text: "hurry", At: time.Now().Add(-time.Minute)}); err != nil {
 				t.Fatal(err)
 			}
-			reminded(t, "Delete it?", tg.sent)
 			reminded(t, "Delete it?", func() []string { return w.told(t) })
 			if to == "reminder" {
 				rows := w.rows(t)
@@ -126,7 +121,7 @@ func twoJobs() (*jobBrain, *model) {
 	return b, m
 }
 
-// TestYesToAnotherJob: job A was asked about in both places and is answered. Job
+// TestYesToAnotherJob: an earlier version asked about job A in both places, and it is answered. Job
 // B's question is not where A's still looks open: a plain yes there is none to B,
 // and the operator learns it there.
 func TestYesToAnotherJob(t *testing.T) {
@@ -136,9 +131,7 @@ func TestYesToAnotherJob(t *testing.T) {
 		w := run(t, seeded(t), m, options{brain: b, held: true})
 		w.startWith(t, tg)
 		w.send(t, 1, "new ajob", 0)
-		waitFor(t, "question A", func() bool {
-			return slices.Contains(w.told(t), "Question A?") && slices.Contains(tg.sent(), "Question A?")
-		})
+		w.outside(t, "Question A?")
 		time.Sleep(second)
 		return w
 	}
@@ -179,25 +172,28 @@ func TestYesToAnotherJob(t *testing.T) {
 	})
 }
 
-// TestReminderWhereTheyWrote: a question of the app's job failed on Telegram. A
-// yes there leaves it open, and the operator is told there too, not in the app
-// alone, where the job's other news goes.
+// TestReminderWhereTheyWrote: a permission question of the app's job is asked in
+// the app only. A yes on Telegram allows nothing and takes the job there, so the
+// operator is told there, and only there, that the question is still open. A
+// reply to that note allows it.
 func TestReminderWhereTheyWrote(t *testing.T) {
 	t.Parallel()
-	tg := &hooked{before: func(text string) error {
-		if text == "Delete it?" {
-			return errors.New("the network is down")
-		}
-		return nil
-	}}
-	w := run(t, seeded(t), passing(), options{brain: asking(30), held: true})
-	w.startWith(t, tg)
-	w.send(t, 1, "new clean-up", 0)
-	waitFor(t, "the question", func() bool { return slices.Contains(w.told(t), "Delete it?") })
-	time.Sleep(second)
+	f := &workers{}
+	w := run(t, seeded(t), passing(), options{brain: allows(f), workers: f})
+	w.send(t, 1, "new deploy", 0)
+	w.heard(t, []string{"Started."}, nil)
+	w.asked(t, f, "p1")
+	w.heard(t, []string{"Started.", "May it do p1?"}, nil)
 	w.on(t, "telegram_chat", "tg-1", "yes", "")
-	reminded(t, "Delete it?", tg.sent)
-	reminded(t, "Delete it?", func() []string { return w.told(t) })
+	reminded(t, "May it do p1?", w.tg.sent)
+	undecided(t, f)
+	if got := w.told(t); len(got) != 2 {
+		t.Errorf("the app was told %q", got)
+	}
+	s := w.sessions()[0].Question
+	time.Sleep(second)
+	w.on(t, "telegram_chat", "tg-2", "yes", s.Reminders[0])
+	decided(t, f, "p1 true")
 }
 
 // TestNeverUsedTheApp: the setup has the app's sources, and the operator never
@@ -275,8 +271,8 @@ func TestUsedTheAppLongAgo(t *testing.T) {
 }
 
 // TestSetupChangeInADelivery: a question waits behind slow news on Telegram as a
-// setup change begins. Both copies arrive while the assistant is replaced, and
-// the new one knows it: a plain yes from either place answers the question.
+// setup change begins. It arrives, in the app or on Telegram, while the assistant
+// is replaced, and the new one knows it: a plain yes there answers the question.
 func TestSetupChangeInADelivery(t *testing.T) {
 	t.Parallel()
 	for _, source := range []string{front.SourceApp, "telegram_chat"} {
@@ -284,11 +280,19 @@ func TestSetupChangeInADelivery(t *testing.T) {
 			t.Parallel()
 			db := seeded(t)
 			f := &workers{}
-			w := run(t, db, passing(), options{brain: allows(f), workers: f, held: true})
+			w := run(t, db, greeted(), options{brain: allows(f), workers: f, held: true})
 			tg, in, goOn := slowNews(t, "Other 1.", "Other 2.")
 			w.startWith(t, tg)
-			w.send(t, 1, "new deploy", 0)
-			waitFor(t, "a start", func() bool { return slices.Contains(w.told(t), "Started.") })
+			there := tg.sent
+			if source == front.SourceApp {
+				there = func() []string { return w.told(t) }
+				w.send(t, 1, "new deploy", 0)
+			} else {
+				w.send(t, 1, "hello", 0) // they use the app
+				w.settled(t)
+				w.on(t, source, "tg-0", "new deploy", "")
+			}
+			waitFor(t, "a start", func() bool { return slices.Contains(there(), "Started.") })
 			w.on(t, "telegram_chat", "tg-1", "new other", "")
 			<-in["Other 1."]
 			w.on(t, "telegram_chat", "tg-2", "new other", "")
@@ -310,9 +314,7 @@ func TestSetupChangeInADelivery(t *testing.T) {
 			time.Sleep(300 * time.Millisecond)
 			goOn["Other 2."]()
 			within(t, 30*time.Second, "the setup change", func() { <-changed })
-			waitFor(t, "both copies", func() bool {
-				return slices.Contains(w.told(t), "May it do p1?") && slices.Contains(tg.sent(), "May it do p1?")
-			})
+			waitFor(t, "the question", func() bool { return slices.Contains(there(), "May it do p1?") })
 			time.Sleep(second)
 			if w.open() == "" {
 				t.Fatal("the question is gone")

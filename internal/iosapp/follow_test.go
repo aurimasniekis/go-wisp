@@ -472,7 +472,7 @@ func TestAnsweringARowFromTelegram(t *testing.T) {
 			w.opened(t)
 			w.on(t, "telegram_chat", "tg-1", "new deploy", "")
 			waitFor(t, "a start", func() bool { return slices.Contains(w.told(t), "Started.") })
-			w.askedBoth(t, f, "p1", w.tg.sent)
+			w.asked(t, f, "p1", func() []string { return w.told(t) }, w.tg.sent)
 			rows := w.rows(t)
 			i := slices.IndexFunc(rows, func(r applog.Row) bool { return r.Text == "May it do p1?" })
 			if rows[i].Via != "telegram" {

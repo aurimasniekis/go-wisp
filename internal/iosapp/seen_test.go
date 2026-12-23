@@ -2,7 +2,6 @@ package iosapp_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -25,12 +24,10 @@ import (
 // second is long enough for what follows to count as written later.
 const second = 1100 * time.Millisecond
 
-// hooked is Telegram with a hook before a text is taken. One that queued says
-// yes to is taken and never reported as sent.
+// hooked is Telegram with a hook before a text is taken.
 type hooked struct {
 	telegram
 	before func(text string) error
-	queued func(text string) bool
 }
 
 func (g *hooked) Deliver(ctx context.Context, op persona.Operator, d front.Delivery, turn string) error {
@@ -38,9 +35,6 @@ func (g *hooked) Deliver(ctx context.Context, op persona.Operator, d front.Deliv
 		if err := g.before(d.Text); err != nil {
 			return err
 		}
-	}
-	if g.queued != nil && g.queued(d.Text) {
-		d.Seen = nil
 	}
 	return g.telegram.Deliver(ctx, op, d, turn)
 }
@@ -79,13 +73,74 @@ func allows(f *workers) *jobBrain {
 	}}
 }
 
-// askedBoth asks for p and waits until its question is in the app and in out.
-func (w *wisp) askedBoth(t *testing.T, f *workers, p string, out func() []string) {
+// asked asks for p and waits until its question is there in each of the places,
+// the app when there is none.
+func (w *wisp) asked(t *testing.T, f *workers, p string, places ...func() []string) {
 	t.Helper()
+	if len(places) == 0 {
+		places = append(places, func() []string { return w.told(t) })
+	}
 	f.ask(p)
-	q := "May it do " + p + "?"
-	waitFor(t, "the question about "+p, func() bool { return slices.Contains(w.told(t), q) && slices.Contains(out(), q) })
+	for _, texts := range places {
+		waitFor(t, "the question about "+p, func() bool { return slices.Contains(texts(), "May it do "+p+"?") })
+	}
 	time.Sleep(second)
+}
+
+// askedBoth is asked for a question that an earlier version asked on Telegram
+// too.
+func (w *wisp) askedBoth(t *testing.T, f *workers, p string) {
+	t.Helper()
+	w.asked(t, f, p)
+	w.outside(t, "May it do "+p+"?")
+	time.Sleep(second)
+}
+
+// greeted is passing for an operator who says "hello" in the app first, and so
+// uses it.
+func greeted() *model {
+	m := passing()
+	say := m.say
+	m.say = func(id, text string) string {
+		if text == "hello" {
+			return echo(id, text)
+		}
+		return say(id, text)
+	}
+	return m
+}
+
+// outside leaves the open question q of one of the app's jobs as an update finds
+// it that an earlier version asked in the app and on Telegram.
+func (w *wisp) outside(t *testing.T, q string) {
+	t.Helper()
+	var s brain.SessionView
+	waitFor(t, "the question in the app", func() bool {
+		all := w.sessions()
+		i := slices.IndexFunc(all, func(s brain.SessionView) bool {
+			return s.Question != nil && s.Question.Text == q && len(s.Question.Seen) > 0
+		})
+		if i >= 0 {
+			s = all[i]
+		}
+		return i >= 0
+	})
+	rows := w.rows(t)
+	i := slices.IndexFunc(rows, func(r applog.Row) bool { return r.Re == s.Question.Note })
+	err := w.app.Write(t.Context(), "me", func(tx *applog.Tx) error {
+		j, err := tx.Job(s.Thread)
+		if err != nil {
+			return err
+		}
+		j.AskedOut = rows[i].ID
+		return tx.SetJob(s.Thread, j)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.lm.Seen("me", "telegram_chat", s.Question.Note); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // undecided checks that nothing more is decided than want.
@@ -103,8 +158,8 @@ func decided(t *testing.T, f *workers, want ...string) {
 	undecided(t, f, want...)
 }
 
-// deploying is a run whose first request was asked about in both places and
-// answered in the app, so that it still looks open on Telegram.
+// deploying is a run whose first request an earlier version asked about in both
+// places. It was answered in the app, so that it still looks open on Telegram.
 func deploying(t *testing.T, tg *hooked) (*wisp, *workers) {
 	t.Helper()
 	f := &workers{}
@@ -112,49 +167,38 @@ func deploying(t *testing.T, tg *hooked) (*wisp, *workers) {
 	w.startWith(t, tg)
 	w.send(t, 1, "new deploy", 0)
 	waitFor(t, "a start", func() bool { return slices.Contains(w.told(t), "Started.") })
-	w.askedBoth(t, f, "p1", tg.sent)
+	w.askedBoth(t, f, "p1")
 	w.send(t, 2, "yes", 0)
 	decided(t, f, "p1 true")
 	return w, f
 }
 
-// TestUnseenOnTelegram: the second question never arrived on Telegram, which
-// shows only the first one: a yes there allows nothing. One in the app does, and
-// so does a reply that names the question.
+// TestUnseenOnTelegram: the second question is asked in the app only, and
+// Telegram still shows the first one: a yes there allows nothing. One in the app
+// does, and so does a reply that names the question.
 func TestUnseenOnTelegram(t *testing.T) {
 	t.Parallel()
-	p2 := func(text string) bool { return strings.Contains(text, "p2") }
-	for name, tg := range map[string]func() *hooked{
-		"it failed": func() *hooked {
-			return &hooked{before: func(text string) error {
-				if p2(text) {
-					return errors.New("the network is down")
-				}
-				return nil
-			}}
-		},
-		"Telegram never says that it was sent": func() *hooked { return &hooked{queued: p2} },
-	} {
-		for _, reply := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, a reply %v", name, reply), func(t *testing.T) {
-				t.Parallel()
-				w, f := deploying(t, tg())
-				f.ask("p2")
-				waitFor(t, "the second question", func() bool { return slices.Contains(w.told(t), "May it do p2?") })
-				time.Sleep(second)
-				w.on(t, "telegram_chat", "tg-1", "yes", "")
-				undecided(t, f, "p1 true")
-				time.Sleep(second)
-				if reply {
-					rows := w.rows(t)
-					i := slices.IndexFunc(rows, func(r applog.Row) bool { return r.Text == "May it do p2?" })
-					w.on(t, "telegram_chat", "tg-2", "yes", rows[i].Re)
-				} else {
-					w.send(t, 3, "yes", 0)
-				}
-				decided(t, f, "p1 true", "p2 true")
-			})
-		}
+	for _, reply := range []bool{false, true} {
+		t.Run(fmt.Sprintf("a reply %v", reply), func(t *testing.T) {
+			t.Parallel()
+			tg := &hooked{}
+			w, f := deploying(t, tg)
+			w.asked(t, f, "p2")
+			if slices.Contains(tg.sent(), "May it do p2?") {
+				t.Fatal("it was asked on Telegram too")
+			}
+			w.on(t, "telegram_chat", "tg-1", "yes", "")
+			undecided(t, f, "p1 true")
+			time.Sleep(second)
+			if reply {
+				rows := w.rows(t)
+				i := slices.IndexFunc(rows, func(r applog.Row) bool { return r.Text == "May it do p2?" })
+				w.on(t, "telegram_chat", "tg-2", "yes", rows[i].Re)
+			} else {
+				w.send(t, 3, "yes", 0)
+			}
+			decided(t, f, "p1 true", "p2 true")
+		})
 	}
 }
 
@@ -189,7 +233,7 @@ func TestUnseenInTheApp(t *testing.T) {
 	w.startWith(t, tg)
 	w.send(t, 1, "new deploy", 0)
 	waitFor(t, "a start", func() bool { return slices.Contains(w.told(t), "Started.") })
-	w.askedBoth(t, f, "p1", tg.sent)
+	w.askedBoth(t, f, "p1")
 	w.on(t, "telegram_chat", "tg-1", "yes", "")
 	decided(t, f, "p1 true")
 	w.on(t, "telegram_chat", "tg-2", "new other", "")
@@ -220,9 +264,8 @@ func TestNoAgainstYes(t *testing.T) {
 	t.Parallel()
 	t.Run("no first", func(t *testing.T) {
 		t.Parallel()
-		tg := &hooked{}
-		w, f := deploying(t, tg)
-		w.askedBoth(t, f, "p2", tg.sent)
+		w, f := deploying(t, &hooked{})
+		w.askedBoth(t, f, "p2")
 		w.on(t, "telegram_chat", "tg-1", "no", "")
 		decided(t, f, "p1 true", "p2 false")
 		w.send(t, 3, "yes", 0)
@@ -230,10 +273,8 @@ func TestNoAgainstYes(t *testing.T) {
 	})
 	t.Run("a no from where it can't be seen", func(t *testing.T) {
 		t.Parallel()
-		w, f := deploying(t, &hooked{queued: func(text string) bool { return strings.Contains(text, "p2") }})
-		f.ask("p2")
-		waitFor(t, "the second question", func() bool { return slices.Contains(w.told(t), "May it do p2?") })
-		time.Sleep(second)
+		w, f := deploying(t, &hooked{})
+		w.asked(t, f, "p2")
 		w.on(t, "telegram_chat", "tg-1", "no", "")
 		decided(t, f, "p1 true", "p2 false") // the job may go by it
 		if w.sessions()[0].Question == nil {
@@ -242,12 +283,13 @@ func TestNoAgainstYes(t *testing.T) {
 	})
 }
 
-// TestWebChatOutside: Telegram is away, so the question is asked in the app and
-// the web chat, and a yes in either counts from when it is there.
+// TestWebChatOutside: Telegram is away, so a question of a job that was asked
+// there is in the web chat, and a yes there counts from when it is, for an
+// operator who uses the app too.
 func TestWebChatOutside(t *testing.T) {
 	t.Parallel()
 	f := &workers{}
-	w := run(t, seeded(t), passing(), options{brain: allows(f), workers: f, held: true})
+	w := run(t, seeded(t), greeted(), options{brain: allows(f), workers: f, held: true})
 	web := webchat.New("web")
 	w.lm.AddGateway(web)
 	w.startWith(t, &live.Fallback{Of: "telegram", Web: web, Record: w.lm.Emit})
@@ -258,9 +300,11 @@ func TestWebChatOutside(t *testing.T) {
 		}
 		return texts
 	}
-	w.send(t, 1, "new deploy", 0)
-	waitFor(t, "a start", func() bool { return slices.Contains(w.told(t), "Started.") })
-	w.askedBoth(t, f, "p1", out)
+	w.send(t, 1, "hello", 0)
+	w.settled(t)
+	w.on(t, "telegram_chat", "tg-0", "new deploy", "")
+	waitFor(t, "a start", func() bool { return slices.Contains(out(), "Started.") })
+	w.asked(t, f, "p1", out)
 	w.on(t, "telegram_chat", "tg-1", "yes", "") // it is not there
 	undecided(t, f)
 	time.Sleep(second)
@@ -281,10 +325,7 @@ func TestTwoOperators(t *testing.T) {
 	if err := setup.Save(t.Context(), setup.NewStores(db), d, "test"); err != nil {
 		t.Fatal(err)
 	}
-	// Telegram has only the first operator's question.
-	tg := &perOperator{}
-	w := run(t, db, passing(), options{brain: asking(30), held: true})
-	w.startWith(t, tg)
+	w := run(t, db, passing(), options{brain: asking(30)})
 	send := func(op string, client int64, text string) {
 		t.Helper()
 		if _, _, err := w.app.Accept(t.Context(), op, applog.Send{ClientID: client, Chat: applog.QuickChat, Written: time.Now(), Text: text, Format: "plain"}); err != nil {
@@ -304,7 +345,8 @@ func TestTwoOperators(t *testing.T) {
 		send(op, 1, "new clean-up")
 		waitFor(t, "a question in the app", func() bool { q := open(op); return q != nil && len(q.Seen) > 0 })
 	}
-	waitFor(t, "it on Telegram", func() bool { return len(open("me").Seen) == 2 })
+	// Telegram has only the first operator's question.
+	w.outside(t, "Delete it?")
 	time.Sleep(second)
 	if q := open("you"); len(q.Seen) != 1 {
 		t.Fatalf("the other's question %+v", q)
@@ -326,20 +368,10 @@ func TestTwoOperators(t *testing.T) {
 	}
 }
 
-// perOperator is Telegram that reaches only "me".
-type perOperator struct{ telegram }
-
-func (g *perOperator) Deliver(ctx context.Context, op persona.Operator, d front.Delivery, turn string) error {
-	if op.ID != "me" {
-		return errors.New("no such account")
-	}
-	return g.telegram.Deliver(ctx, op, d, turn)
-}
-
-// TestKilledBetweenTheCopies: only one place has the question as wisp is killed.
-// After the restart words from the other one leave it open, also when the kill
-// came before the brain had saved that it was shown.
-func TestKilledBetweenTheCopies(t *testing.T) {
+// TestKilledAfterTheQuestion: the app has the question as wisp is killed. After
+// the restart words from Telegram leave it open, also when the kill came before
+// the brain had saved that it was shown.
+func TestKilledAfterTheQuestion(t *testing.T) {
 	t.Parallel()
 	for name, prepare := range map[string]string{
 		"saved":     "",
@@ -349,23 +381,18 @@ func TestKilledBetweenTheCopies(t *testing.T) {
 			t.Parallel()
 			db := seeded(t)
 			path := filepath.Join(t.TempDir(), "killed.db")
-			var w *wisp
-			w = run(t, db, passing(), options{brain: asking(30), held: true})
-			w.startWith(t, &hooked{before: func(string) error {
-				waitFor(t, "a question that is saved", func() bool {
-					s := w.sessions()
-					return len(s) == 1 && s[0].State == brain.StateWaiting
-				})
-				time.Sleep(100 * time.Millisecond)
-				w.items.Flush()
-				if err := db.Snapshot(context.Background(), path); err != nil {
-					t.Error(err)
-				}
-				return nil
-			}})
+			w := run(t, db, passing(), options{brain: asking(30)})
 			w.send(t, 1, "new clean-up", 0)
-			waitFor(t, "the question", func() bool { return len(w.told(t)) == 1 })
-			waitFor(t, "both copies", func() bool { q := w.sessions()[0].Question; return q != nil && len(q.Seen) == 2 })
+			w.heard(t, []string{"Delete it?"}, nil)
+			waitFor(t, "a question that is saved", func() bool {
+				s := w.sessions()
+				return len(s) == 1 && s[0].State == brain.StateWaiting && len(s[0].Question.Seen) == 1
+			})
+			time.Sleep(100 * time.Millisecond)
+			w.items.Flush()
+			if err := db.Snapshot(context.Background(), path); err != nil {
+				t.Fatal(err)
+			}
 			thread := w.sessions()[0].Thread
 			w.stop(t)
 
@@ -422,7 +449,7 @@ func TestToldAfterAnotherStop(t *testing.T) {
 		}
 	}})
 	w.send(t, 1, "new clean-up", 0)
-	w.heard(t, []string{"Delete it?"}, []string{"Delete it?"})
+	w.heard(t, []string{"Delete it?"}, nil)
 	thread := w.sessions()[0].Thread
 	w.stop(t)
 
@@ -468,8 +495,8 @@ type absent struct{ *live.Manager }
 
 func (absent) Has(string) bool { return false }
 
-// TestTwoTasksOfOneAnswer: the Front makes two tasks of a yes on Telegram. The
-// job keeps its home.
+// TestTwoTasksOfOneAnswer: the Front makes two tasks of a yes on Telegram to a
+// question asked in both places. The job keeps its home.
 func TestTwoTasksOfOneAnswer(t *testing.T) {
 	t.Parallel()
 	m := passing()
@@ -482,18 +509,19 @@ func TestTwoTasksOfOneAnswer(t *testing.T) {
 	}
 	w := run(t, seeded(t), m, options{brain: asking(30)})
 	w.send(t, 1, "new clean-up", 0)
-	w.heard(t, []string{"Delete it?"}, []string{"Delete it?"})
+	w.heard(t, []string{"Delete it?"}, nil)
+	w.outside(t, "Delete it?")
 	time.Sleep(second)
 	w.on(t, "telegram_chat", "tg-1", "yes", "")
 	waitFor(t, "what came of it", func() bool { return slices.Contains(w.told(t), "Deleted.") })
 	time.Sleep(200 * time.Millisecond)
-	if got := w.tg.sent(); !slices.Equal(got, []string{"Delete it?"}) {
+	if got := w.tg.sent(); len(got) != 0 {
 		t.Errorf("Telegram was told %q", got)
 	}
 }
 
-// TestWordsAfterTheQuestion: once a question has run out, words on Telegram are
-// no answer to it any more, and take the job there.
+// TestWordsAfterTheQuestion: once a question asked in both places has run out,
+// words on Telegram are no answer to it any more, and take the job there.
 func TestWordsAfterTheQuestion(t *testing.T) {
 	t.Parallel()
 	db := seeded(t)
@@ -507,11 +535,11 @@ func TestWordsAfterTheQuestion(t *testing.T) {
 	}
 	w := run(t, db, passing(), options{brain: asking(0)})
 	w.send(t, 1, "new clean-up", 0)
-	w.heard(t, []string{"Delete it?"}, []string{"Delete it?"})
-	w.heard(t, []string{"Delete it?", "Dropped."}, []string{"Delete it?"})
+	w.outside(t, "Delete it?")
+	w.heard(t, []string{"Delete it?", "Dropped."}, nil)
 	w.jobDone(t)
 	w.on(t, "telegram_chat", "tg-1", "run it again", "")
-	w.heard(t, []string{"Delete it?", "Dropped."}, []string{"Delete it?", "Deleted."})
+	w.heard(t, []string{"Delete it?", "Dropped."}, []string{"Deleted."})
 }
 
 // TestStartWithAnUnreadableSetup: a message that waits is answered once the

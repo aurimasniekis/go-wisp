@@ -241,9 +241,9 @@ An operator whose assistant failed to start is an operator all the same: their m
   reply still finds its question after a restart of wisp; if those items can't be read within 2 s, the reply answers no
   question. When wisp stops, or a settings change replaces the gateway,
   before Telegram has confirmed a message, there is no item: a reply to it answers no question, and the operator
-  answers in a message of its own. A question that the iOS app has too is then answered there
-  ([ios-app.md](ios-app.md#answers-stay-in-the-app)): the gateway tells the brain that a copy is shown only once it is
-  confirmed, or played in a call.
+  answers in a message of its own. For an operator who uses the iOS app that doesn't count either, and the question runs
+  out ([ios-app.md](ios-app.md#answers-stay-in-the-app)): the gateway tells the brain that a question is shown only once
+  it is confirmed, or played in a call.
 - **Video calls** are taken as voice calls; `telegram_video_call` deliveries go to the call like
   `telegram_call`'s.
 

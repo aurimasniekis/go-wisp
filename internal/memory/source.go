@@ -135,7 +135,7 @@ func evidence(id string, at time.Time, typ, source, conv, data string) (dreamer.
 	var d struct {
 		Text string `json:"text"`
 		Kind string `json:"kind"`
-		Copy bool   `json:"copy"` // the same question, asked in a second place
+		Copy bool   `json:"copy"` // a question that a version up to 0.2.0 asked in a second place
 	}
 	if err := json.Unmarshal([]byte(data), &d); err != nil {
 		return dreamer.Evidence{}, false

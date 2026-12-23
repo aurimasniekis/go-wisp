@@ -678,9 +678,10 @@ The brain's sessions stay headless; only workers are interactive.
       asked. A question the Front left out of its turn was not passed on. A question about a request stays open until the
       operator's own words come, written after that. Words they wrote before, and a task the Front hands over without a
       message of theirs, don't close it.
-    - **For an operator who uses the iOS app, every question counts by place.** Questions of the app's jobs are asked there
-      and outside it ([ios-app.md](ios-app.md#answers-stay-in-the-app)), so one that is answered can still look open in the
-      other place, and a "yes" there may be meant for it, not for what was asked since. An operator uses the app once they
+    - **For an operator who uses the iOS app, every question counts by place.** Questions of the app's jobs are asked
+      in the app only, those of other jobs elsewhere ([ios-app.md](ios-app.md#answers-stay-in-the-app)), and earlier
+      versions asked in both places. So another question can still look open where the operator writes, and a "yes" there
+      may be meant for it. An operator uses the app once they
       ever sent a message from it (`Config.ByPlace`, read before each turn from the app's log, which keeps that for good):
       from the first message on, for open questions too. A turn before which it can't be read counts it as so. For everybody else words
       from any place answer, as above. By place, a question is shown only once it has arrived there, which the
@@ -690,8 +691,9 @@ The brain's sessions stay headless; only workers are interactive.
       The operator is told too, by a note that wisp writes itself (`Supervisor.remind`): which question is still open, and
       how to answer it. That is a reply to that note or to the question, or words where it was asked; in a call, where
       nobody can reply to a message, it says to write; for one that arrived nowhere, that only a reply counts. With such
-      a note, the Front's envelope asks to name what the question is about. When a job of the app is written to from elsewhere, the
-      note goes outside the app as well. **One note for each question and place:** later words from that place get none,
+      a note, the Front's envelope asks to name what the question is about. It goes where the job's news goes. A job of the app
+      that is written to from elsewhere has its home there by then.
+      **One note for each question and place:** later words from that place get none,
       also after a restart, also while the first one is on its way, and also if it never arrives. The session is told every
       time, and also whether the operator is known to have been told: until a note for that place has arrived, it isn't
       told that they were. A reply to the note

@@ -263,9 +263,9 @@ func asking(wait float64) *jobBrain {
 
 const answered = `type = 'brain.ask_end' AND json_extract(data, '$.outcome') = 'answered'`
 
-// TestQuestionInBothPlaces: a job's question is asked in the app and on
-// Telegram. An answer in either closes it for both, what the job then says comes
-// in the app alone, and words in the other place answer it no second time.
+// TestQuestionInBothPlaces: an earlier version asked a job's question in the app
+// and on Telegram. An answer in either closes it for both, what the job then says
+// comes in the app alone, and words in the other place answer it no second time.
 func TestQuestionInBothPlaces(t *testing.T) {
 	t.Parallel()
 	inApp := func(reply bool) func(*testing.T, *wisp, int64, applog.Row) {
@@ -300,19 +300,17 @@ func TestQuestionInBothPlaces(t *testing.T) {
 			db := seeded(t)
 			w := run(t, db, passing(), options{brain: asking(30)})
 			w.send(t, 1, "new clean-up", 0)
-			w.heard(t, []string{"Delete it?"}, []string{"Delete it?"})
+			w.heard(t, []string{"Delete it?"}, nil)
+			w.outside(t, "Delete it?")
 			q := w.rows(t)[1]
-			if n := w.count(t, db, `type = 'front.block' AND json_extract(data, '$.copy')`); n != 1 {
-				t.Errorf("%d deliveries marked as copies", n)
-			}
 			time.Sleep(1100 * time.Millisecond) // times count in whole seconds
 			tc.first(t, w, 2, q)
-			w.heard(t, []string{"Delete it?", "Deleted."}, []string{"Delete it?"})
+			w.heard(t, []string{"Delete it?", "Deleted."}, nil)
 			if n := w.count(t, db, answered); n != 1 {
 				t.Errorf("answered %d times", n)
 			}
 			tc.second(t, w, 3, q)
-			waitFor(t, "a turn for the second answer", func() bool { return len(w.told(t))+len(w.tg.sent()) > 3 })
+			waitFor(t, "a turn for the second answer", func() bool { return len(w.told(t))+len(w.tg.sent()) > 2 })
 			if n := w.count(t, db, answered); n != 1 {
 				t.Errorf("after the second answer: answered %d times", n)
 			}
@@ -320,7 +318,8 @@ func TestQuestionInBothPlaces(t *testing.T) {
 	}
 }
 
-// TestQuestionNobodyAnswers: what the job then says comes in the app alone.
+// TestQuestionNobodyAnswers: the question is asked in the app alone, and what the
+// job says when nobody answers comes there too.
 func TestQuestionNobodyAnswers(t *testing.T) {
 	t.Parallel()
 	db := seeded(t)
@@ -334,8 +333,8 @@ func TestQuestionNobodyAnswers(t *testing.T) {
 	}
 	w := run(t, db, passing(), options{brain: asking(0)})
 	w.send(t, 1, "new clean-up", 0)
-	w.heard(t, []string{"Delete it?"}, []string{"Delete it?"})
-	w.heard(t, []string{"Delete it?", "Dropped."}, []string{"Delete it?"})
+	w.heard(t, []string{"Delete it?"}, nil)
+	w.heard(t, []string{"Delete it?", "Dropped."}, nil)
 }
 
 // TestQuestionOverAtTheStart: a stop kept a question from the Front, and it ran
@@ -383,7 +382,7 @@ func TestQuestionOverAtTheStart(t *testing.T) {
 				want = nil
 			}
 			w = run(t, db, passing(), options{})
-			w.heard(t, want, want)
+			w.heard(t, want, nil)
 		})
 	}
 }
@@ -448,8 +447,8 @@ func (f *workers) decisions() []string {
 	return slices.Clone(f.decided)
 }
 
-// TestPermissionInBothPlaces: a worker's request is asked about in the app and
-// on Telegram. A yes in both allows it once and not the next request, which a
+// TestPermissionInBothPlaces: an earlier version asked about a worker's requests
+// in the app and on Telegram. A yes in both allows it once and not the next request, which a
 // reply to the old question in the app doesn't allow either.
 func TestPermissionInBothPlaces(t *testing.T) {
 	t.Parallel()
@@ -472,7 +471,8 @@ func TestPermissionInBothPlaces(t *testing.T) {
 	w.send(t, 1, "new deploy", 0)
 	w.heard(t, []string{"Started."}, nil)
 	f.ask("p1")
-	w.heard(t, []string{"Started.", "May it do p1?"}, []string{"May it do p1?"})
+	w.heard(t, []string{"Started.", "May it do p1?"}, nil)
+	w.outside(t, "May it do p1?")
 	first := w.rows(t)[2]
 	if got := f.decisions(); len(got) != 0 {
 		t.Fatalf("decided %q before any answer", got)
@@ -490,9 +490,7 @@ func TestPermissionInBothPlaces(t *testing.T) {
 
 	w.send(t, 3, "go on", 0) // the job is the app's again
 	w.settled(t)
-	f.ask("p2")
-	asked := func(texts []string) bool { return slices.Contains(texts, "May it do p2?") }
-	waitFor(t, "the second question in both places", func() bool { return asked(w.told(t)) && asked(w.tg.sent()) })
+	w.askedBoth(t, f, "p2")
 	time.Sleep(1100 * time.Millisecond)
 	w.send(t, 4, "yes", first.ID) // to the first question
 	w.settled(t)
@@ -691,8 +689,9 @@ func TestNewsAfterAKill(t *testing.T) {
 	}
 }
 
-// TestQuestionSeenLate: a kill kept a question from the app that Telegram got.
-// It counts as shown from when the app had it, and a yes after that answers it.
+// TestQuestionSeenLate: a kill kept a question from the app that an earlier
+// version asked on Telegram too. It counts as shown from when the app had it, and
+// a yes after that answers it.
 func TestQuestionSeenLate(t *testing.T) {
 	t.Parallel()
 	db := seeded(t)
@@ -713,11 +712,12 @@ func TestQuestionSeenLate(t *testing.T) {
 		}
 	}})
 	w.send(t, 1, "new clean-up", 0)
-	w.heard(t, []string{"Delete it?"}, []string{"Delete it?"})
+	w.heard(t, []string{"Delete it?"}, nil)
 	thread := w.sessions()[0].Thread
 	w.stop(t)
 
 	db = openDB(t, path)
+	change(t, db, "UPDATE items SET data = json_set(data, '$.asked', json('true')) WHERE type = 'front.block' AND json_extract(data, '$.text') = 'Delete it?'")
 	restart := time.Now()
 	b := asking(30)
 	b.n = map[string]int{thread: 1}
@@ -726,6 +726,9 @@ func TestQuestionSeenLate(t *testing.T) {
 		s := w.sessions()
 		return len(w.told(t)) == 1 && len(s) == 1 && s[0].Question != nil && s[0].Question.Seen["ios"].After(restart)
 	})
+	if j, err := w.app.Job(t.Context(), "me", thread); err != nil || j.AskedOut != w.rows(t)[1].ID {
+		t.Errorf("home %+v, %v", j, err)
+	}
 	time.Sleep(1100 * time.Millisecond)
 	w.send(t, 2, "yes", w.rows(t)[1].ID)
 	w.heard(t, []string{"Delete it?", "Deleted."}, nil)

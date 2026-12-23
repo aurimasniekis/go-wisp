@@ -301,8 +301,8 @@ func TestJobAnswerInTwoParts(t *testing.T) {
 			deliver := func(n int, text string) {
 				t.Helper()
 				// Without a voice, a spoken one is stored as its text.
-				d := delivery{front.Delivery{Kind: front.KindSend, Target: tc.target, Re: "n1",
-					Note: true, Job: "t1", N: n, Text: text, Spoken: tc.spoken}, "turn-1"}
+				d := delivery{Delivery: front.Delivery{Kind: front.KindSend, Target: tc.target, Re: "n1",
+					Note: true, Job: "t1", N: n, Text: text, Spoken: tc.spoken}, turn: "turn-1"}
 				if _, err := k.o.store(t.Context(), d, false); err != nil {
 					t.Fatal(err)
 				}

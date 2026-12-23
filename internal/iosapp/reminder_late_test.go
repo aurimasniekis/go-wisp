@@ -19,8 +19,8 @@ func TestReminderStoredLate(t *testing.T) {
 		Type: "brain.note", Data: map[string]any{"ID": "n-2", "Kind": front.NoteTell, "Reminds": "n-1"}}); err != nil {
 		t.Fatal(err)
 	}
-	d := delivery{front.Delivery{Kind: front.KindSend, Target: front.SourceApp, Re: "n-2", Note: true, N: 1,
-		Text: "This question is still open."}, "turn1"}
+	d := delivery{Delivery: front.Delivery{Kind: front.KindSend, Target: front.SourceApp, Re: "n-2", Note: true, N: 1,
+		Text: "This question is still open."}, turn: "turn1"}
 	for range 2 { // the second finds it stored
 		if err := k.o.storeLate(t.Context(), d); err != nil {
 			t.Fatal(err)
