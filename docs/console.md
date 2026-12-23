@@ -482,8 +482,9 @@ the last 500 events since the last clear and replays them, so a page that comes 
 Events are numbered in order; the numbers start at the Unix time in milliseconds at which wisp began the log, so
 they are higher after a restart, and `after` (or `Last-Event-ID`) with a number not given yet replays all that is
 kept. The stream begins with a `log` event (`{"start": …}`), by which the page sees a restart and drops what the
-earlier run showed. The
-playground's conversations are tracked apart from real ones, so a real message never joins a playground
+earlier run showed.
+
+The playground's conversations are tracked apart from real ones, so a real message never joins a playground
 conversation. `wisp chat` and the playground run the same assistant code; both take the brain's credential and the
 MCP servers' `${NAME}` values from the secrets store first, then from the secrets folder and the environment.
 

@@ -216,6 +216,44 @@ describe('playground', () => {
     expect(streams()).toHaveLength(1)
   })
 
+  it.each([
+    ['the operator is no longer the account\'s', 404, 'not_found'],
+    ['the account may no longer use it', 403, 'forbidden'],
+  ])('stops opening the stream when %s', async (_, status, code) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    renderAt('/playground')
+    await screen.findByRole('region', { name: 'Source web_chat' })
+    const streams = () => FakeEventSource.instances.filter((e) => e.url.includes('/playground/'))
+    const es = streams()[0]
+    // GET /playground only lists what the account sees: it still answers 200 then.
+    mockApi({
+      'GET /playground': { items: [] },
+      'GET /chat/me/messages': () => Response.json({ status, code }, { status, headers: { 'Content-Type': 'application/problem+json' } }),
+    })
+    act(() => {
+      es.readyState = FakeEventSource.CLOSED
+      es.onerror?.()
+    })
+    await act(() => vi.advanceTimersByTimeAsync(120_000))
+    expect(streams()).toHaveLength(1)
+  })
+
+  it('counts the unread lines of a record that started again from none', async () => {
+    renderAt('/playground')
+    await screen.findByRole('region', { name: 'Source web_chat' })
+    const es = FakeEventSource.last('/playground/me/events')!
+    const note = (seq: number) => ({ seq, at: '2026-01-01T10:01:00Z', kind: 'turn', cause: 'note', problems: [], tasks: [],
+      deliveries: [{ kind: 'send', target: 'voice_note', text: `Line ${seq}.`, note: true }] })
+    act(() => es.emit('log', { start: 1 }))
+    act(() => es.emit('playground', note(1)))
+    act(() => es.emit('playground', note(2)))
+    fireEvent.click(screen.getByRole('tab', { name: /Voice note/ })) // read both
+    fireEvent.click(screen.getByRole('tab', { name: /Web chat/ }))
+    act(() => es.emit('log', { start: 2 })) // wisp restarted
+    act(() => es.emit('playground', note(1)))
+    expect(await screen.findByLabelText('1 unread')).toBeInTheDocument()
+  })
+
   it('shows the whole run again when the page comes back, from the stream', async () => {
     renderAt('/playground')
     await screen.findByRole('region', { name: 'Source web_chat' })

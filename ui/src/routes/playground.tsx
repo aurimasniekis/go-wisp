@@ -70,6 +70,13 @@ function Playground() {
     if (source) setRead((r) => (r[source] === shown ? r : { ...r, [source]: shown }))
   }, [source, shown])
   useEffect(() => setRead({}), [operator])
+  // A record that started again (a clear, a restart of wisp) holds fewer lines than were read of the one before.
+  useEffect(() => {
+    setRead((r) => {
+      const next = Object.fromEntries(Object.entries(r).map(([s, n]) => [s, Math.min(n, state.panes[s]?.length ?? 0)]))
+      return Object.keys(r).some((s) => next[s] !== r[s]) ? next : r
+    })
+  }, [state.panes])
 
   return (
     <>
