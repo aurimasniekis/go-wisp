@@ -96,10 +96,12 @@ type Files struct {
 	store *attachment.Store
 	// lookup is store.Lookup, but for a test.
 	lookup func(operator, id string) (*os.File, error)
-	l      *slog.Logger
-	now    func() time.Time
-	free   func(dir string) (uint64, error)
-	known  func(ctx context.Context, operator string) (bool, error)
+	// followedTo is log.FollowedTo, but for a test.
+	followedTo func(ctx context.Context, operator string) (time.Time, error)
+	l          *slog.Logger
+	now        func() time.Time
+	free       func(dir string) (uint64, error)
+	known      func(ctx context.Context, operator string) (bool, error)
 
 	mu      sync.Mutex      // admission and the marker
 	running map[string]hold // the uploads under way, per operator
@@ -145,7 +147,7 @@ func New(log *applog.Log, store *attachment.Store, o Options) *Files {
 	if o.Known == nil {
 		o.Known = func(context.Context, string) (bool, error) { return true, nil }
 	}
-	return &Files{known: o.Known, log: log, store: store, lookup: store.Lookup, l: o.Log, now: o.Now, free: o.Free,
+	return &Files{known: o.Known, log: log, store: store, lookup: store.Lookup, followedTo: log.FollowedTo, l: o.Log, now: o.Now, free: o.Free,
 		running: map[string]hold{}, inspect: make(chan struct{}, 2)}
 }
 
@@ -562,6 +564,12 @@ func (f *Files) sweepOne(ctx context.Context, operator string, e os.DirEntry, ol
 	// Asked before the record: what read the items through made their rows
 	// before it said so.
 	caughtUp := f.CaughtUp(operator)
+	var to time.Time
+	if a, err := f.store.Get(operator, e.Name()); err == nil && a.Source == TelegramVoice && a.At.Before(f.now().Add(-rowWait)) {
+		if to, err = f.followedTo(ctx, operator); err != nil {
+			return err
+		}
+	}
 	rec, err := f.log.File(ctx, operator, e.Name())
 	switch {
 	case err == nil:
@@ -576,10 +584,6 @@ func (f *Files) sweepOne(ctx context.Context, operator string, e os.DirEntry, ol
 		swept := (a.Source == Source || a.Source == VoiceSource) && a.At.Before(old)
 		if a.Source == TelegramVoice && a.At.Before(f.now().Add(-rowWait)) {
 			// Its row can still come while the items are behind.
-			to, err := f.log.FollowedTo(ctx, operator)
-			if err != nil {
-				return err
-			}
 			swept = to.After(a.At) || caughtUp && a.At.Before(f.now().Add(-keptWait))
 			if !swept {
 				known, err := f.known(ctx, operator)
