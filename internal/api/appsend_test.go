@@ -95,7 +95,7 @@ func TestAppSendRefuses(t *testing.T) {
 		{"another format", "", `{` + ok + `,"text":"hi","format":"html"}`, 422, "validation_failed"},
 		{"reply_to nothing", "", `{` + ok + `,"text":"hi","reply_to":0}`, 422, "validation_failed"},
 		{"reply_to over 32 bits", "", `{` + ok + `,"text":"hi","reply_to":2147483648}`, 422, "validation_failed"},
-		{"a file", "", `{` + ok + `,"text":"hi","file":"f-1"}`, 422, "validation_failed"},
+		{"a file that is no text", "", `{` + ok + `,"text":"hi","file":7}`, 422, "validation_failed"},
 		{"a group", "", `{` + ok + `,"text":"hi","group":"1"}`, 422, "validation_failed"},
 		{"an unknown field", "", `{` + ok + `,"text":"hi","txt":"hi"}`, 422, "validation_failed"},
 		{"another chat", "", `{` + ok + `,"text":"hi","chat":2}`, 404, "not_found"},

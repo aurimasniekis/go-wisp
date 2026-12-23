@@ -669,6 +669,35 @@
         ],
         "type": "object"
       },
+      "AppSendGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "description": "From 0, below size",
+            "format": "int64",
+            "maximum": 9,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "key": {
+            "description": "Random, and never used for another group",
+            "pattern": "^[A-Za-z0-9-]{16,64}$",
+            "type": "string"
+          },
+          "size": {
+            "format": "int64",
+            "maximum": 10,
+            "minimum": 2,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "index",
+          "size"
+        ],
+        "type": "object"
+      },
       "AppSent": {
         "additionalProperties": false,
         "properties": {
@@ -691,6 +720,9 @@
           "client_id": {
             "type": "string"
           },
+          "file": {
+            "$ref": "#/components/schemas/AppSentFile"
+          },
           "id": {
             "format": "int64",
             "type": "integer"
@@ -701,6 +733,57 @@
           "chat",
           "at",
           "client_id"
+        ],
+        "type": "object"
+      },
+      "AppSentFile": {
+        "additionalProperties": false,
+        "properties": {
+          "detected_mime": {
+            "type": "string"
+          },
+          "duration": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "gone": {
+            "type": "boolean"
+          },
+          "height": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "mime": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "size": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "thumbnail": {
+            "$ref": "#/components/schemas/AppThumbnail"
+          },
+          "waveform": {
+            "type": "string"
+          },
+          "width": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "size"
         ],
         "type": "object"
       },
@@ -6560,6 +6643,10 @@
                     "description": "A random signed 64-bit integer in decimal; a repeat of it gets the first answer again",
                     "type": "string"
                   },
+                  "file": {
+                    "description": "A file this operator uploaded and no row has yet",
+                    "type": "string"
+                  },
                   "format": {
                     "default": "plain",
                     "enum": [
@@ -6567,6 +6654,9 @@
                       "markdown"
                     ],
                     "type": "string"
+                  },
+                  "group": {
+                    "$ref": "#/components/schemas/AppSendGroup"
                   },
                   "reply_to": {
                     "description": "The row it answers",

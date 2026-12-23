@@ -18,16 +18,18 @@ import (
 // so it is never given to another message.
 func ref(clientID int64) string { return "app-" + strconv.FormatInt(clientID, 10) }
 
-const sentQuery = `SELECT id, chat, at FROM app_sends WHERE operator = ? AND client_id = ?`
+const sentQuery = `SELECT id, chat, at, file FROM app_sends WHERE operator = ? AND client_id = ?`
 
 func sent(ctx context.Context, tx *store.Tx, operator string, clientID int64) (Accepted, bool, error) {
 	a := Accepted{ClientID: clientID}
 	var at int64
-	err := tx.QueryRowContext(ctx, sentQuery, operator, clientID).Scan(&a.ID, &a.Chat, &at)
+	var file string
+	err := tx.QueryRowContext(ctx, sentQuery, operator, clientID).Scan(&a.ID, &a.Chat, &at, &file)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Accepted{}, false, nil
 	}
 	a.At = fromMillis(at)
+	a.File = file
 	return a, err == nil, err
 }
 

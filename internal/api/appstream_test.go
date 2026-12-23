@@ -11,6 +11,7 @@ import (
 	"net/http/cookiejar"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -557,6 +558,105 @@ func TestAppStreamEndsWithTheCredential(t *testing.T) {
 			s.untilReady()
 			tt.end(t, c, account)
 			s.end(tt.reason)
+		})
+	}
+}
+
+// deleteOnce deletes the account the first time it runs.
+func deleteOnce(t *testing.T, c *client, account string) func() {
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			if _, err := c.db.Write().ExecContext(context.Background(), `DELETE FROM accounts WHERE id = ?`, account); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// An account deleted during a check, after its credential held, ends the
+// stream as a deleted account, not as one that lost the operator.
+func TestAppStreamAccountDeletedDuringACheck(t *testing.T) {
+	t.Parallel()
+	c, _, deps := appStreamServer(t, 20*time.Millisecond, 0, 0)
+	account, phone := operatorAccount(t, c, "olive", "", nil)
+	api.SetAppStreamRechecked(deps, deleteOnce(t, c, account))
+	s := phone.events("/app/me/events?cursor=0-0")
+	s.end("unauthenticated")
+}
+
+// An account deleted after its request was authenticated answers as a deleted
+// account, not as one without the operator.
+func TestAppAccountDeletedDuringARequest(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{"/app", "/app/me/events?cursor=0-0"} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			c, _, deps := appStreamServer(t, 0, 0, 0)
+			account, phone := operatorAccount(t, c, "olive", "", nil)
+			api.SetAccessHook(deps, deleteOnce(t, c, account))
+			st, _, body := phone.do("GET", path, nil)
+			if st != http.StatusUnauthorized || body["code"] != "unauthenticated" {
+				t.Errorf("got %d %v", st, body)
+			}
+		})
+	}
+}
+
+// A refusal stands when the second look at the credential fails for another
+// reason: the stream ends either way.
+func TestAppStreamRefusalStandsWhenTheCredentialCannotBeChecked(t *testing.T) {
+	t.Parallel()
+	c, _, deps := appStreamServer(t, 20*time.Millisecond, 0, 0)
+	account, phone := operatorAccount(t, c, "olive", "", nil)
+	var once sync.Once
+	api.SetAppStreamRechecked(deps, func() {
+		once.Do(func() {
+			if err := c.sign.Accounts.SetAccess(context.Background(), account, "operator", nil); err != nil {
+				t.Error(err)
+			}
+			if _, err := c.db.Write().ExecContext(context.Background(), `ALTER TABLE api_tokens RENAME TO api_tokens_gone`); err != nil {
+				t.Error(err)
+			}
+		})
+	})
+	s := phone.events("/app/me/events?cursor=0-0")
+	s.end("forbidden")
+}
+
+// An account that is there but sees no operator is answered as before, also
+// when it can't be told whether it is there.
+func TestAppAccountWithoutOperators(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		hook func(t *testing.T, c *client) func()
+	}{
+		{"there", func(*testing.T, *client) func() { return nil }},
+		{"lookup fails", func(t *testing.T, c *client) func() {
+			var once sync.Once
+			return func() {
+				once.Do(func() {
+					if _, err := c.db.Write().ExecContext(context.Background(),
+						`ALTER TABLE accounts RENAME COLUMN display_name TO display_name_gone`); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c, _, deps := appStreamServer(t, 0, 0, 0)
+			account, phone := operatorAccount(t, c, "olive", "", nil)
+			if err := c.sign.Accounts.SetAccess(t.Context(), account, "operator", nil); err != nil {
+				t.Fatal(err)
+			}
+			api.SetAccessHook(deps, tt.hook(t, c))
+			st, _, body := phone.do("GET", "/app/me/events?cursor=0-0", nil)
+			if st != http.StatusNotFound || body["code"] != "not_found" {
+				t.Errorf("got %d %v", st, body)
+			}
 		})
 	}
 }

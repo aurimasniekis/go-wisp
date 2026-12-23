@@ -150,30 +150,36 @@ func (t *Tx) Insert(rows ...Row) ([]Row, error) {
 	out := slices.Clone(rows)
 	for i := range out {
 		r := &out[i]
-		r.ID, r.Rev, r.At, r.StoredAt = next+int64(i), 1, fromMillis(at), fromMillis(now)
-		if r.Kind == "" {
-			r.Kind = KindMessage
-		}
-		if err := t.touch(r.Chat); err != nil {
-			return nil, err
-		}
-		if _, err := t.tx.ExecContext(t.ctx, `INSERT INTO app_messages (operator, `+rowColumns+`)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			t.operator, r.ID, r.Chat, r.Kind, r.Rev, at, now, r.From, r.Via, r.ClientID, orNull(r.ReplyTo), r.Text, r.Format,
-			r.Group.Key, r.Group.Index, r.Group.Size, r.File, r.Transcript, r.TranscriptReason, r.State, r.Progress,
-			r.Ref, millis(r.Written), r.Tries, r.Re, r.Turn, r.N, r.Part); err != nil {
-			return nil, err
-		}
-		if err := t.markSent(r.File); err != nil {
-			return nil, err
-		}
-		if err := t.event(eventMessage, r.ID); err != nil {
+		r.ID, r.At = next+int64(i), fromMillis(at)
+		if err := t.put(r); err != nil {
 			return nil, err
 		}
 	}
 	_, err := t.tx.ExecContext(t.ctx, `UPDATE app_operators SET next_id = ?, last_at = ? WHERE operator = ?`,
 		next+int64(len(rows)), at, t.operator)
 	return out, err
+}
+
+// put stores a row under the id and time it was given.
+func (t *Tx) put(r *Row) error {
+	r.Rev, r.StoredAt = 1, fromMillis(t.now.UnixMilli())
+	if r.Kind == "" {
+		r.Kind = KindMessage
+	}
+	if err := t.touch(r.Chat); err != nil {
+		return err
+	}
+	if _, err := t.tx.ExecContext(t.ctx, `INSERT INTO app_messages (operator, `+rowColumns+`)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		t.operator, r.ID, r.Chat, r.Kind, r.Rev, r.At.UnixMilli(), r.StoredAt.UnixMilli(), r.From, r.Via, r.ClientID,
+		orNull(r.ReplyTo), r.Text, r.Format, r.Group.Key, r.Group.Index, r.Group.Size, r.File, r.Transcript,
+		r.TranscriptReason, r.State, r.Progress, r.Ref, millis(r.Written), r.Tries, r.Re, r.Turn, r.N, r.Part); err != nil {
+		return err
+	}
+	if err := t.markSent(r.File); err != nil {
+		return err
+	}
+	return t.event(eventMessage, r.ID)
 }
 
 // Change lets fn change a row's text, format, file, transcript, state,

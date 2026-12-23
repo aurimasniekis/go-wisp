@@ -13,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aurimasniekis/go-wisp/internal/appfiles"
 	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/assistant"
+	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/iosapp"
@@ -196,6 +198,8 @@ type wisp struct {
 	lm     *live.Manager
 	gw     *iosapp.Gateway
 	app    *applog.Log
+	store  *attachment.Store
+	files  *appfiles.Files
 	items  *trace.DBSink
 	tg     *telegram
 	refuse atomic.Bool
@@ -213,6 +217,8 @@ type options struct {
 	workers brain.Workers
 	// homes, when set, is called before homes are written; its error is theirs.
 	homes func(tasks []front.Task) error
+	// idle and most are how long a group waits for its rows.
+	idle, most time.Duration
 }
 
 // homes is the gateway's keeping of homes, with before called first.
@@ -244,7 +250,10 @@ func run(t *testing.T, db *store.DB, m *model, o options) *wisp {
 		t.Fatal(err)
 	}
 	w := &wisp{app: app, items: trace.NewDBSink(db, nil), tg: &telegram{}}
-	w.gw = iosapp.New(iosapp.Config{DB: db, App: app, Flush: w.items.Flush, Retry: 20 * time.Millisecond, Poll: 10 * time.Millisecond})
+	w.store = attachment.New(filepath.Join(filepath.Dir(db.Path()), "attachments"))
+	w.files = appfiles.New(app, w.store, appfiles.Options{})
+	w.gw = iosapp.New(iosapp.Config{DB: db, App: app, Files: w.files, Flush: w.items.Flush, Retry: 20 * time.Millisecond,
+		Poll: 10 * time.Millisecond, GroupIdle: o.idle, GroupMax: o.most})
 	w.lm = live.New(live.Config{DB: db, Items: w.gw.Items(writes{w.items, o.at, &w.refuse}), Flush: w.items.Flush, Unwritten: w.items.Unwritten,
 		Homes: homes{w.gw, o.homes}, Workers: o.workers,
 		Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {

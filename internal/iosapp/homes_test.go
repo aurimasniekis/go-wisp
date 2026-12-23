@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/aurimasniekis/go-wisp/internal/applog"
+	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
@@ -475,8 +477,9 @@ func TestPermissionInBothPlaces(t *testing.T) {
 	}
 	time.Sleep(1100 * time.Millisecond)
 	w.send(t, 2, "yes", 0)
-	w.on(t, "telegram_chat", "tg-1", "yes", first.Re)
+	// Newer words that come before the job used the yes would hold it up.
 	waitFor(t, "a decision", func() bool { return len(f.decisions()) > 0 })
+	w.on(t, "telegram_chat", "tg-1", "yes", first.Re)
 	w.settled(t)
 	time.Sleep(200 * time.Millisecond)
 	if got := f.decisions(); !slices.Equal(got, []string{"p1 true"}) {
@@ -763,31 +766,155 @@ func TestNewsWaitingAtAStop(t *testing.T) {
 	w.heard(t, []string{"On it.", "News."}, nil)
 }
 
-// TestFilesAfterAKill: files that went out by themselves are found in the item
-// of their guard, and come in the chat of their job.
+// TestFilesAfterAKill: what a job with a home said is in its items when wisp is
+// killed, and has no rows yet. The start stores it with its files, once: those
+// of the job's words, and those that went out by themselves, which are in the
+// item of their guard. A file that is gone or damaged holds up nothing: the
+// tasks of notes and the messages behind it have their turn.
 func TestFilesAfterAKill(t *testing.T) {
 	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		files int
+		guard bool // the files went out by themselves
+		harm  func(w *wisp, a attachment.Attachment) error
+		gone  bool // the first file
+	}{
+		{name: "one file", files: 1},
+		{name: "several files", files: 3},
+		{name: "files by themselves", files: 2, guard: true},
+		{name: "a file by itself", files: 1, guard: true},
+		{name: "a file that is gone", files: 2, gone: true, harm: func(w *wisp, a attachment.Attachment) error {
+			return w.store.Remove("me", a.ID)
+		}},
+		{name: "a damaged file", files: 2, harm: func(w *wisp, a attachment.Attachment) error {
+			_, path, err := w.store.Path("me", a.ID)
+			if err != nil {
+				return err
+			}
+			return errors.Join(os.Remove(path), os.Mkdir(path, 0o700)) // it is there and can't be read
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := seeded(t)
+			w := run(t, db, &model{say: echo}, options{held: true})
+			asked := w.send(t, 1, "make a plan", 0)
+			if err := w.app.Write(t.Context(), "me", func(tx *applog.Tx) error {
+				return tx.SetJob("job-1", applog.Job{Source: front.SourceApp, Row: asked.ID, Chat: applog.QuickChat})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			change(t, db, "UPDATE app_messages SET state = 'done'")
+			var files []map[string]any
+			var ids []string
+			for i := range tc.files {
+				a := w.made(t, fmt.Sprintf("plan%d.txt", i), []byte("a plan"))
+				ids = append(ids, a.ID)
+				files = append(files, map[string]any{"id": a.ID, "kind": a.Kind, "name": a.Name, "mime": a.MIME, "size": a.Size})
+				if i == 0 && tc.harm != nil {
+					if err := tc.harm(w, a); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			item := func(kind string, data map[string]any) {
+				at := time.Now()
+				w.items.Emit(trace.Item{ID: trace.NewID(at), TS: at, Trace: "me", Span: "turn1", Thread: "job-1", Type: kind,
+					Actor: trace.Actor{Kind: trace.ActorRuntime, ID: "test"}, Data: data})
+			}
+			text := "Here it is."
+			to := map[string]string{"kind": front.KindSend, "target": front.SourceApp}
+			if tc.guard {
+				text = ""
+				item("runtime.guard", map[string]any{"rule": "files go in writing", "re": "note-1", "n": 2, "job": "job-1", "after": to, "files": files})
+				// The item of a guard that only changed a block is no delivery.
+				item("runtime.guard", map[string]any{"rule": "answers stay in the app", "re": "note-1", "after": to})
+			} else {
+				item("front.block", map[string]any{"kind": front.KindSend, "target": front.SourceApp, "re": "note-1", "text": text, "n": 1,
+					"job": "job-1", "files": files})
+			}
+			item("front.block", map[string]any{"kind": front.KindTask, "re": "note-1", "text": "go on", "new": true, "job": "job-1"})
+			w.stop(t)
+
+			for i := range 2 {
+				w = run(t, db, &model{say: echo}, options{})
+				w.send(t, int64(2+i), "and?", 0)
+				w.settled(t)
+				waitFor(t, "the note's task", func() bool { return w.jobs() == 1 })
+				var got []applog.Row
+				for _, r := range w.rows(t) {
+					if r.Re == "note-1" {
+						got = append(got, r)
+					}
+				}
+				if len(got) != tc.files {
+					t.Fatalf("%d rows for %d files", len(got), tc.files)
+				}
+				for i, r := range got {
+					want := ""
+					if i == 0 {
+						want = text
+					}
+					f := r.Attachment
+					if r.Text != want || r.ReplyTo != asked.ID || r.File != ids[i] || f == nil || f.Gone() != (tc.gone && i == 0) {
+						t.Errorf("row %d: %+v, file %+v", i, r, f)
+					}
+					if r.Group.Size != tc.files && tc.files > 1 || r.Group.Key != got[0].Group.Key {
+						t.Errorf("row %d: group %+v", i, r.Group)
+					}
+				}
+				if got := w.told(t); got[len(got)-1] != "Re: and?" {
+					t.Errorf("told %q", got)
+				}
+				w.stop(t)
+			}
+		})
+	}
+}
+
+// TestJobAskedWithAGroup: a job asked with several files answers their first
+// row, also when wisp was killed before the brain had its task. The answer and
+// the task come once, however many rows the message has.
+func TestJobAskedWithAGroup(t *testing.T) {
+	t.Parallel()
 	db := seeded(t)
-	at := time.Now().Add(-time.Hour)
-	if err := trace.Insert(t.Context(), db, trace.Item{ID: trace.NewID(at), TS: at, Trace: "me", Span: "turn-1", Type: "runtime.guard", Source: front.SourceApp,
-		Data: map[string]any{"rule": "files go in writing", "re": "note-1", "n": 2, "job": "job-1",
-			"after": map[string]string{"kind": front.KindSend, "target": front.SourceApp},
-			"files": []map[string]any{{"id": "f-1", "name": "plan.pdf", "mime": "application/pdf", "size": 3}}}}); err != nil {
-		t.Fatal(err)
+	path := filepath.Join(t.TempDir(), "killed.db")
+	var once sync.Once
+	m := passing()
+	m.say = func(id, _ string) string {
+		return fmt.Sprintf(`<reply to="ios_client" re=%[1]q>On it.</reply><task re=%[1]q>Look at them.</task>`, id)
 	}
-	// A guard's item of a block's own delivery is none.
-	if err := trace.Insert(t.Context(), db, trace.Item{ID: trace.NewID(at), TS: at, Trace: "me", Span: "turn-1", Type: "runtime.guard", Source: front.SourceApp,
-		Data: map[string]any{"rule": "answers stay in the app", "re": "note-1", "after": map[string]string{"kind": front.KindSend, "target": front.SourceApp}}}); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		w := run(t, db, passing(), options{})
-		waitFor(t, "the file", func() bool { return len(w.told(t)) > 0 })
-		time.Sleep(50 * time.Millisecond)
-		if got := w.told(t); len(got) != 1 || !strings.Contains(got[0], "plan.pdf") {
-			t.Errorf("told %q", got)
+	check := func(w *wisp) {
+		t.Helper()
+		w.settled(t)
+		w.heard(t, []string{"On it.", "News."}, nil)
+		if got := w.replied(t); !slices.Equal(got, []int64{1, 1}) {
+			t.Errorf("replies to %v", got)
 		}
-		w.stop(t)
+		if n := w.jobs(); n != 1 {
+			t.Errorf("%d jobs", n)
+		}
+	}
+	w := run(t, db, m, options{brain: tells("News."), idle: time.Minute, most: time.Minute, at: func(step string) {
+		if step == "answer written" {
+			once.Do(func() {
+				if err := db.Snapshot(context.Background(), path); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	}})
+	for _, i := range []int{2, 0, 1} { // the first to come isn't the group's first
+		w.sendPart(t, i, 3)
+	}
+	check(w)
+	w.stop(t)
+
+	w = run(t, openDB(t, path), m, options{brain: tells("News.")})
+	check(w)
+	if n := m.turns.Load(); n != 1 {
+		t.Errorf("%d turns", n)
 	}
 }
 

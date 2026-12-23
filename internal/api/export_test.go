@@ -14,6 +14,14 @@ func AppStreams(d *Deps, operator string) int {
 	return len(d.appStreams.open[operator])
 }
 
+// SetAccessHook runs f before the caller's access is read, after the request
+// was authenticated.
+func SetAccessHook(d *Deps, f func()) { d.accessing = f }
+
+// SetAppStreamRechecked runs f in each check of an open stream, after the
+// credential held and before the account is read.
+func SetAppStreamRechecked(d *Deps, f func()) { d.appStreams.rechecked = f }
+
 // SetAppStreamHooks runs checking at the start of each check of an open
 // stream, and afterRead after each of its reads of the log.
 func SetAppStreamHooks(d *Deps, checking, afterRead func()) {

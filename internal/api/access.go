@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -17,16 +18,33 @@ import (
 // access is what the caller may see: an admin every operator, an operator
 // account its own (docs/console.md, "Accounts and sign-in"). The area
 // permissions decide what the caller may do; this narrows it to operators.
+// An account deleted since its request was authenticated is a 401.
 func (d *Deps) access(ctx context.Context) (accounts.Access, error) {
+	a, err := d.readAccess(ctx)
+	return a, fail(err)
+}
+
+// readAccess is access with the error as writeProblem takes it.
+func (d *Deps) readAccess(ctx context.Context) (accounts.Access, error) {
 	if d.SignIn == nil {
-		return accounts.Access{}, fail(errNoSignIn)
+		return accounts.Access{}, errNoSignIn
 	}
 	p, ok := webapi.PrincipalFrom(ctx)
 	if !ok {
 		return accounts.Access{}, nil
 	}
+	if d.accessing != nil {
+		d.accessing()
+	}
 	a, err := d.SignIn.Accounts.AccessOf(ctx, p.UserID)
-	return a, fail(err)
+	// A deleted account reads as one that sees nothing: tell them apart. A
+	// lookup that fails changes nothing.
+	if err == nil && !a.All && len(a.Operators) == 0 {
+		if _, err := d.SignIn.Accounts.UserByID(ctx, p.UserID); errors.Is(err, webapi.ErrNotFound) {
+			return accounts.Access{}, apperr.New(apperr.CodeUnauthenticated, "sign in required")
+		}
+	}
+	return a, err
 }
 
 // only is the operator filter for queries: nil for every operator.
@@ -65,7 +83,7 @@ func (d *Deps) scoped(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		operator, what, id, ok := d.operatorOf(r.URL.EscapedPath())
 		if ok {
-			a, err := d.access(r.Context())
+			a, err := d.readAccess(r.Context())
 			if err != nil {
 				writeProblem(w, r, err)
 				return

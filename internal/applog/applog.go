@@ -45,6 +45,17 @@ var (
 	ErrNoRow = errors.New("applog: no such row")
 	// ErrFull says that the operator's ids are used up.
 	ErrFull = errors.New("applog: no ids left")
+	// ErrFileGone says that the file of a send was deleted.
+	ErrFileGone = errors.New("applog: the file is gone")
+	// ErrFileTaken says that a row has the file of a send, or that it isn't
+	// one the app sends (a thumbnail).
+	ErrFileTaken = errors.New("applog: a row has the file")
+	// ErrFileVoice says that a send names a voice file, which can't be sent yet.
+	ErrFileVoice = errors.New("applog: voice messages can't be sent yet")
+	// ErrGroupSize says that a row names another size than its group's others.
+	ErrGroupSize = errors.New("applog: the group has another size")
+	// ErrGroupIndex says that a row of the group has this index already.
+	ErrGroupIndex = errors.New("applog: the group's index is used")
 )
 
 // Log is the log of all operators.
@@ -149,6 +160,13 @@ type Send struct {
 	Text    string
 	Format  string
 	ReplyTo int64 // 0: none
+	File    string
+	Group   Group // needs a File
+	// Intact, when set, says in the transaction that stores the send whether
+	// File's bytes are there. It must not use the database. Answer is what of
+	// File the answer to the send keeps.
+	Intact func(File) error
+	Answer func(File) (string, error)
 	// Check, when set, says in the transaction that stores the send whether it
 	// may be; its error stores nothing. A repeat isn't checked.
 	Check func(context.Context, *store.Tx) error
@@ -160,6 +178,8 @@ type Accepted struct {
 	Chat     int64
 	At       time.Time
 	ClientID int64
+	// File is Send.Answer's, or what retention left of it.
+	File string
 }
 
 // Accept stores a send and returns its answer. It is on disk by then, so the
@@ -176,14 +196,28 @@ func (l *Log) Accept(ctx context.Context, operator string, s Send) (a Accepted, 
 				return err
 			}
 		}
-		rows, err := t.Insert(Row{Chat: s.Chat, From: FromOperator, ClientID: sql.NullInt64{Int64: s.ClientID, Valid: true},
-			ReplyTo: s.ReplyTo, Text: s.Text, Format: s.Format, State: StateQueued, Ref: ref(s.ClientID), Written: s.Written})
+		var answer string
+		if s.File != "" {
+			if answer, err = t.sendable(s); err != nil {
+				return err
+			}
+		}
+		row := Row{Chat: s.Chat, From: FromOperator, ClientID: sql.NullInt64{Int64: s.ClientID, Valid: true}, ReplyTo: s.ReplyTo,
+			Text: s.Text, Format: s.Format, File: s.File, Group: s.Group, State: StateQueued, Ref: ref(s.ClientID), Written: s.Written}
+		if s.Group.Key != "" {
+			row, err = t.insertGrouped(row)
+		} else {
+			var rows []Row
+			if rows, err = t.Insert(row); err == nil {
+				row = rows[0]
+			}
+		}
 		if err != nil {
 			return err
 		}
-		a = Accepted{ID: rows[0].ID, Chat: rows[0].Chat, At: rows[0].At, ClientID: s.ClientID}
-		_, err = t.tx.ExecContext(ctx, `INSERT INTO app_sends (operator, client_id, id, chat, at) VALUES (?, ?, ?, ?, ?)`,
-			operator, s.ClientID, a.ID, a.Chat, a.At.UnixMilli())
+		a = Accepted{ID: row.ID, Chat: row.Chat, At: row.At, ClientID: s.ClientID, File: answer}
+		_, err = t.tx.ExecContext(ctx, `INSERT INTO app_sends (operator, client_id, id, chat, at, file) VALUES (?, ?, ?, ?, ?, ?)`,
+			operator, s.ClientID, a.ID, a.Chat, a.At.UnixMilli(), answer)
 		return err
 	})
 	if err != nil {
