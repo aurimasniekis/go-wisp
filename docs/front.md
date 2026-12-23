@@ -75,6 +75,13 @@ into the next one. Each turn runs these steps:
        claude may be silent for 3 minutes; anything it writes, a ping of the service too, starts them again. A
        compaction of the context needs no more time: claude repeats its status every 30 seconds. The 6 minutes
        always hold.
+     - All the tries of one turn together have **10 minutes**: the starts, the turns, the format retries and the
+       advice. A first try has its own limits in full. What follows gets only the time that is left: at least 4
+       of the 10 minutes when the session was already running, at least 2 when it was not. A turn still running
+       when they are up is cut as above; advice still running is given up, and what is unanswered gets the
+       fallback for refused answers.
+     - The 10 minutes start with the turn. A message that waits behind another turn is not counted until its
+       own turn starts.
      - A first turn that is cut counts as a failed session and is sent once more to a fresh one. A start, a format
        retry or an advised retry that is cut is not sent again: the messages get their line at once.
      - So a process that hangs without a word gives the line after about 3 minutes (two turns of 90 seconds; about
@@ -82,7 +89,8 @@ into the next one. Each turn runs these steps:
        take as long again if the next process hangs too.
      - claude retries an overloaded or unreachable service before it reports it: about 3 minutes when the service
        fails at once, over 5 when it is slow to fail or names a wait. The 6 minutes leave room for that. The turn is
-       then sent once more, so the line can take twice as long.
+       then sent once more, in the time that is left, so the line comes after about 6 minutes, or after 10 when
+       the service is slow to fail.
      - The line says that Claude didn't answer in time, unless claude said why, such as a retry it was on.
 3. **Parse.** The answer must be blocks and nothing else:
 

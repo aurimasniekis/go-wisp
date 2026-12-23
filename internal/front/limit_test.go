@@ -2,6 +2,7 @@ package front_test
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"slices"
 	"testing"
@@ -16,7 +17,8 @@ import (
 
 // plan is what one session of a stall does.
 type plan struct {
-	noStart bool // the start never returns
+	noStart bool          // the start never returns
+	startIn time.Duration // how long it takes
 	answers []reply
 }
 
@@ -26,6 +28,7 @@ type reply struct {
 	beats []beat
 	after time.Duration
 	raw   string
+	err   error // the turn fails with it, after the wait
 }
 
 // beat is one report that the process is alive.
@@ -60,7 +63,12 @@ func (s *stall) start(ctx context.Context, _, _ string) (front.Session, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	return ss, nil
+	select {
+	case <-time.After(p.startIn):
+		return ss, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func (s *stalled) Turn(ctx context.Context, text string) (front.Answer, error) {
@@ -76,7 +84,7 @@ func (s *stalled) Turn(ctx context.Context, text string) (front.Answer, error) {
 			return front.Answer{}, ctx.Err()
 		}
 	}
-	if r.raw == "" {
+	if r.raw == "" && r.err == nil {
 		<-ctx.Done()
 		return front.Answer{}, ctx.Err()
 	}
@@ -86,7 +94,7 @@ func (s *stalled) Turn(ctx context.Context, text string) (front.Answer, error) {
 			ids := msgID.FindAllStringSubmatch(text, -1)
 			r.raw = `<reply to="web_chat" re="` + ids[len(ids)-1][1] + `">Yes.</reply>`
 		}
-		return front.Answer{Raw: r.raw}, nil
+		return front.Answer{Raw: r.raw}, r.err
 	case <-ctx.Done():
 		return front.Answer{}, ctx.Err()
 	}
@@ -97,7 +105,15 @@ func (s *stalled) Close() error {
 	return nil
 }
 
+// advisor is Config.Advise in a test; nil for none.
+type advisor = func(context.Context, string, string) (string, float64, error)
+
 func stallFront(t *testing.T, s *stall) *front.Front {
+	t.Helper()
+	return advisedFront(t, s, nil)
+}
+
+func advisedFront(t *testing.T, s *stall, advise advisor) *front.Front {
 	t.Helper()
 	d := setup.Default()
 	d.Operators = []persona.Operator{{ID: "me", Name: "Sam Rivera", CallAs: "Sam"}}
@@ -105,7 +121,7 @@ func stallFront(t *testing.T, s *stall) *front.Front {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := front.New(front.Config{Catalog: c, Persona: p, Operator: o, Start: s.start, Sink: &trace.Mem{}})
+	f, err := front.New(front.Config{Catalog: c, Persona: p, Operator: o, Start: s.start, Sink: &trace.Mem{}, Advise: advise})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +203,7 @@ func TestHungSession(t *testing.T) {
 
 // TestSilenceLimit: a process that says nothing for 90 s is cut; one that
 // goes on reporting, such as retries or a long answer as it streams, is not,
-// up to the limit of the whole turn.
+// up to the limit of the whole turn, and of the message for both tries.
 func TestSilenceLimit(t *testing.T) {
 	t.Parallel()
 	const s = time.Second
@@ -225,8 +241,83 @@ func TestSilenceLimit(t *testing.T) {
 				if err == nil || !slices.Equal(texts(out), []string{cutLine}) {
 					t.Errorf("%q, %v", texts(out), err)
 				}
-				if took != 2*tc.cut {
-					t.Errorf("took %s, want %s", took, 2*tc.cut)
+				if want := min(2*tc.cut, 10*time.Minute); took != want {
+					t.Errorf("took %s, want %s", took, want)
+				}
+			})
+		})
+	}
+}
+
+// TestMessageLimit: all the tries of one message share 10 minutes, though
+// each is within its own limit, and the first try has all of its own.
+func TestMessageLimit(t *testing.T) {
+	t.Parallel()
+	const s, m = time.Second, time.Minute
+	// after returns a reply that comes d later, from a process that reports.
+	after := func(d time.Duration, r reply) reply {
+		r.beats = every(30*s, int(d/(30*s)))
+		r.after = d % (30 * s)
+		return r
+	}
+	hung := after(time.Hour, reply{})
+	answer := reply{raw: yes}
+	refused := reply{raw: "no blocks"}
+	broken := reply{err: errors.New("broken")}
+	slowStart := 119 * s
+	advises := func(d time.Duration) advisor {
+		return func(ctx context.Context, _, _ string) (string, float64, error) {
+			select {
+			case <-time.After(d):
+				return "Reply yes.", 0, nil
+			case <-ctx.Done():
+				return "", 0, ctx.Err()
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		plans  []plan
+		advise advisor
+		want   string
+		took   time.Duration
+	}{
+		{"a healthy long first answer", []plan{{startIn: slowStart, answers: []reply{after(359*s, answer)}}}, nil, "Yes.", slowStart + 359*s},
+		// A service that is slow to fail: claude's retries, on both tries.
+		{"two slow failures", []plan{{answers: []reply{after(328*s, broken)}}, {answers: []reply{after(328*s, broken)}}}, nil, cutLine, 10 * m},
+		{"a second try after a turn cut at its limit", []plan{{answers: []reply{hung}}, {answers: []reply{after(239*s, answer)}}}, nil, "Yes.", 6*m + 239*s},
+		{"two slow starts", []plan{{startIn: slowStart, answers: []reply{hung}}, {startIn: slowStart, answers: []reply{answer}}}, nil, "Yes.", 2*slowStart + 6*m},
+		{"no time for the second turn", []plan{{startIn: slowStart, answers: []reply{hung}}, {startIn: slowStart, answers: []reply{after(5*s, answer)}}}, nil, cutLine, 10 * m},
+		{"a slow second start", []plan{{answers: []reply{after(359*s, broken)}}, {startIn: slowStart, answers: []reply{after(3*m, answer)}}}, nil, cutLine, 10 * m},
+		{"format retry", []plan{{answers: []reply{after(5*m, refused), hung}}}, nil, cutLine, 10 * m},
+		// The answers were refused and the advisor is out of time: the
+		// fallback for that, not for a session that failed.
+		{"advice", []plan{{answers: []reply{after(4*m, refused), after(4*m, refused)}}}, advises(239 * s), front.FallbackReply, 10 * m},
+		{"advised retry", []plan{{answers: []reply{after(4*m, refused), after(4*m, refused), hung}}}, advises(m), cutLine, 10 * m},
+		// Two starts, two turns, a format retry, advice and an advised retry.
+		{"the whole chain", []plan{
+			{startIn: slowStart, answers: []reply{after(3*m, broken)}},
+			{startIn: 30 * s, answers: []reply{after(m, refused), after(m, refused), hung}},
+		}, advises(m), cutLine, 10 * m},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				st := &stall{plans: tc.plans}
+				f := advisedFront(t, st, tc.advise)
+				began := time.Now()
+				out, _ := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("a", "web_chat", "hi")}})
+				if took := time.Since(began); !slices.Equal(texts(out), []string{tc.want}) || took != tc.took {
+					t.Errorf("%q after %s, want %q after %s", texts(out), took, tc.want, tc.took)
+				}
+				// The next message has its own time.
+				st.plans = append(st.plans[:len(st.sessions)], plan{answers: []reply{after(5*m, answer)}})
+				if len(st.sessions) > 0 && !st.sessions[len(st.sessions)-1].closed {
+					st.sessions[len(st.sessions)-1].answers = []reply{after(5*m, answer)}
+				}
+				out, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("z", "web_chat", "again")}})
+				if err != nil || !slices.Equal(texts(out), []string{"Yes."}) {
+					t.Errorf("next message: %q, %v", texts(out), err)
 				}
 			})
 		})
