@@ -1153,7 +1153,8 @@ only 15 minutes, and an app's message may be older.)
 
 **At the start,** after the items are flushed and before the app gets anything new, the dispatcher closes the gaps of
 the last 24 hours (less, if `conversations.keep` is shorter: an older row was removed on purpose; a message that is
-still there and had its turn gets no second one all the same, but a task older than that isn't given):
+still there and had its turn gets no second one all the same, and the tasks of that turn are given however short
+`keep` is: a job the operator was promised runs):
 
 - **Deliveries:** each one in the items for channel `ios` that has no rows is stored, with its files: answers to
   messages **and to notes**, blocks and leftover files. A spoken one is encoded again, or becomes text. For a

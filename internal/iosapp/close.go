@@ -136,9 +136,16 @@ func (o *dispatcher) storeAll(ctx context.Context, as []answer) error {
 
 // closeTasks gives the brain the tasks for ref, or for every message and every
 // note of a job with a home of the last day, that it doesn't have: a message's
-// with the operator's own words and time.
+// with the operator's own words and time. A job that was promised runs: for one
+// message conversations.keep doesn't matter (see answered).
 func (o *dispatcher) closeTasks(ctx context.Context, ref string) error {
-	as, err := o.answers(ctx, ref)
+	var as []answer
+	var err error
+	if ref == "" {
+		as, err = o.answers(ctx, ref)
+	} else {
+		as, err = o.answersFrom(ctx, ref, lookBack())
+	}
 	if err != nil {
 		return err
 	}
