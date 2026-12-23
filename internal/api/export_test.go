@@ -7,6 +7,9 @@ func SetAppStreamTimes(d *Deps, check, ping, reread time.Duration) {
 	d.appStreams.check, d.appStreams.ping, d.appStreams.reread = check, ping, reread
 }
 
+// SetAppStreamRepeat shortens how often an open progress is sent again.
+func SetAppStreamRepeat(d *Deps, repeat time.Duration) { d.appStreams.repeat = repeat }
+
 // AppStreams is how many places the operator's streams hold.
 func AppStreams(d *Deps, operator string) int {
 	d.appStreams.mu.Lock()

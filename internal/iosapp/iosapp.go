@@ -35,6 +35,8 @@ type Assistants interface {
 	Ensure() error
 	Has(operator string) bool
 	Source(operator, source string) (front.Source, bool)
+	// TurnTimeout is the longest a brain turn may take, 0 for the default.
+	TurnTimeout(operator string) time.Duration
 	Message(ctx context.Context, operator string, m front.Msg) (front.Output, error)
 	// Send sends what a turn said whose Message returned front.ErrNotStored.
 	Send(ctx context.Context, operator string, out front.Output) error
@@ -69,6 +71,11 @@ type Config struct {
 	// GroupIdle is how long a group waits for its next row, and GroupMax how
 	// long in all; 30 seconds and 2 minutes when zero (tests set them).
 	GroupIdle, GroupMax time.Duration
+	// HoldLimit is how long one progress can hold the next message, NoteLimit
+	// how long a job's note can stay on its way, and JobLimit how long a job
+	// of which nothing is heard is shown (longer with a long turn_timeout); 5
+	// minutes, 30 minutes and 2 hours when zero (tests set them).
+	HoldLimit, NoteLimit, JobLimit time.Duration
 	// Flush waits until the items emitted so far are written to DB.
 	Flush func()
 	Log   *slog.Logger
@@ -125,6 +132,15 @@ func New(cfg Config) *Gateway {
 	if cfg.LaterLimit == 0 {
 		cfg.LaterLimit = laterLimit
 	}
+	if cfg.HoldLimit == 0 {
+		cfg.HoldLimit = holdLimit
+	}
+	if cfg.NoteLimit == 0 {
+		cfg.NoteLimit = noteLimit
+	}
+	if cfg.JobLimit == 0 {
+		cfg.JobLimit = jobLimit
+	}
 	g := &Gateway{cfg: cfg, log: cfg.Log, operators: map[string]*dispatcher{}, decoding: make(chan struct{}, hearing)}
 	g.ctx, g.stop = context.WithCancel(context.Background())
 	return g
@@ -179,6 +195,7 @@ func (g *Gateway) start(operator string, sends bool) *dispatcher {
 		o = &dispatcher{g: g, operator: operator, kick: make(chan struct{}, 1), begun: make(chan struct{}, 1),
 			writing: make(chan struct{}, 1), tell: make(chan struct{}, 1)}
 		o.sends.Store(sends)
+		o.p = newProgress(o)
 		g.operators[operator] = o
 		g.run(o)
 	}
@@ -197,6 +214,7 @@ func (g *Gateway) run(o *dispatcher) {
 	g.done.Go(o.run)
 	g.done.Go(o.listen)
 	g.done.Go(o.write)
+	g.done.Go(o.p.follow)
 }
 
 // Close stops the dispatchers and waits for them. The assistants are stopped
@@ -228,7 +246,7 @@ func (g *Gateway) Deliver(ctx context.Context, op persona.Operator, d front.Deli
 }
 
 // Items passes the live assistants' items on to next and sees in them when a
-// turn with a message of the app begins.
+// turn with a message of the app begins, and what progress there is.
 func (g *Gateway) Items(next trace.Sink) trace.Sink { return tap{g, next} }
 
 type tap struct {
@@ -242,22 +260,27 @@ func (t tap) Emit(it trace.Item) {
 }
 
 func (t tap) EmitAll(items []trace.Item) (stored func(context.Context) error) {
-	for _, it := range items {
-		t.g.saw(it)
-	}
+	t.g.saw(items...)
 	return trace.EmitAll(t.next, items)
 }
 
-func (g *Gateway) saw(it trace.Item) {
-	if it.Type != "operator.message" && it.Type != "front.turn" {
+// saw takes items of one operator: they were emitted together.
+func (g *Gateway) saw(items ...trace.Item) {
+	if len(items) == 0 {
 		return
 	}
 	g.mu.Lock()
-	o := g.operators[it.Trace]
+	o := g.operators[items[0].Trace]
 	g.mu.Unlock()
-	if o != nil {
-		o.saw(it)
+	if o == nil {
+		return
 	}
+	for _, it := range items {
+		if it.Type == "operator.message" || it.Type == "front.turn" {
+			o.saw(it)
+		}
+	}
+	o.p.items(items)
 }
 
 // saw notes that the turn with the message given last has begun: a front.turn

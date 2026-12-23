@@ -523,6 +523,16 @@ func (m *Manager) Source(operator, source string) (front.Source, bool) {
 	return r.a.Catalog.Source(source)
 }
 
+// TurnTimeout returns the setup's brain.turn_timeout as the operator's
+// assistant has it: 0 when it sets none, or there is no assistant.
+func (m *Manager) TurnTimeout(operator string) time.Duration {
+	r, err := m.get(operator)
+	if err != nil {
+		return 0
+	}
+	return r.a.Data.Brain.TurnTimeout
+}
+
 // Message is the operator saying something on a source; the output's
 // deliveries have gone to the gateways when it returns.
 func (m *Manager) Message(ctx context.Context, operator string, msg front.Msg) (front.Output, error) {

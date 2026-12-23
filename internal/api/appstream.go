@@ -20,6 +20,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 
 	"github.com/aurimasniekis/go-wisp/internal/applog"
+	"github.com/aurimasniekis/go-wisp/internal/iosapp"
 )
 
 // The iOS app's event stream (docs/ios-app.md, "Events"). It reads the log's
@@ -49,6 +50,8 @@ const (
 	// appStreamLastWrite is what is left for writing once the server stops or
 	// the stream is replaced: a stalled client holds neither up.
 	appStreamLastWrite = time.Second
+	// appStreamRepeat is how often an open progress is sent again.
+	appStreamRepeat = 8 * time.Second
 	// appStreamBatch is how many events are read at once.
 	appStreamBatch = 100
 )
@@ -62,9 +65,9 @@ const (
 // AppEvent is the envelope of every event of the stream but end.
 type AppEvent struct {
 	Cursor string `json:"cursor" doc:"Where to resume after this event"`
-	Type   string `json:"type" doc:"message, read, removed or ready; later versions add others"`
+	Type   string `json:"type" doc:"message, read, removed, ready or progress; later versions add others"`
 	At     string `json:"at" doc:"The server's clock when the event was stored"`
-	Data   any    `json:"data" doc:"A row (message), a read state (read), {up_to} (removed) or {progress} (ready)"`
+	Data   any    `json:"data" doc:"A row (message), a read state (read), {up_to} (removed), {progress} (ready) or a progress (progress)"`
 }
 
 // AppRemoved is the data of a removed event.
@@ -74,7 +77,75 @@ type AppRemoved struct {
 
 // AppReady is the data of a ready event: the progress still open.
 type AppReady struct {
-	Progress []any `json:"progress"`
+	Progress []AppProgress `json:"progress"`
+}
+
+// AppProgress is the data of a progress event: the whole state of one.
+type AppProgress struct {
+	Chat    int64  `json:"chat"`
+	ID      string `json:"id"`
+	Message int64  `json:"message,omitempty" doc:"The operator's row that caused it"`
+	Holds   bool   `json:"holds" doc:"Whether the app may keep back the operator's next message"`
+	State   string `json:"state" doc:"waiting, transcribing, thinking, handed_over, working, note_received or ended; later versions add others"`
+	Since   string `json:"since" doc:"When this progress began"`
+	Outcome string `json:"outcome,omitempty" doc:"With ended: no_message, failed, replaced or delayed"`
+}
+
+func appProgress(p iosapp.Progress) AppProgress {
+	return AppProgress{Chat: p.Chat, ID: p.ID, Message: p.Message, Holds: p.Holds, State: p.State,
+		Since: p.Since.UTC().Format(appTime), Outcome: p.Outcome}
+}
+
+// appProgressSent is what one stream has said of progress.
+type appProgressSent struct {
+	// last is the open progress as it was last sent, and at when; its ID is ""
+	// when the app has none.
+	last AppProgress
+	at   time.Time
+	// over are the ids that have ended for this stream: none is sent again.
+	over map[string]bool
+}
+
+// row notes the progress that a row just sent has ended.
+func (s *appProgressSent) row(id string) {
+	if id == "" {
+		return
+	}
+	s.over[id] = true
+	if s.last.ID == id {
+		s.last = AppProgress{}
+	}
+}
+
+// next are the progress events to send now: the end of the one the app has,
+// when it ended without a row, and the open one, when it changed or is due
+// again.
+func (s *appProgressSent) next(v iosapp.ProgressView, repeat time.Duration) []AppProgress {
+	if v.Ending {
+		return nil // its row is coming
+	}
+	var out []AppProgress
+	open := AppProgress{}
+	if v.Open != nil && !s.over[v.Open.ID] {
+		open = appProgress(*v.Open)
+	}
+	if id := s.last.ID; id != "" && id != open.ID {
+		i := slices.IndexFunc(v.Ended, func(p iosapp.Progress) bool { return p.ID == id })
+		switch {
+		case i < 0: // too long ago to know how
+			e := s.last
+			e.State, e.Holds, e.Outcome = iosapp.ProgressEnded, false, iosapp.OutcomeReplaced
+			out = append(out, e)
+		case v.Ended[i].Outcome != "":
+			out = append(out, appProgress(v.Ended[i]))
+		}
+		s.over[id], s.last = true, AppProgress{}
+	}
+	if open.ID != "" && (open != s.last || time.Since(s.at) >= repeat) {
+		out = append(out, open)
+		s.last, s.at = open, time.Now()
+	}
+	return out
 }
 
 // appStreams holds the open streams of each operator. The zero value is
@@ -84,7 +155,7 @@ type appStreams struct {
 	// open has each operator's streams, oldest first.
 	open map[string][]appPlace
 
-	check, ping, reread time.Duration
+	check, ping, reread, repeat time.Duration
 	// checking runs at the start of each check, and afterRead after each read
 	// of the log, before the stream looks at what changed (tests).
 	checking, afterRead func()
@@ -141,6 +212,7 @@ func registerAppStream(a huma.API, d *Deps) {
 		Cursor      string `query:"cursor" doc:"Where to resume: the cursor of a snapshot or of an event"`
 		LastEventID string `header:"Last-Event-ID" doc:"The same, when the query has none"`
 	}
+	a.OpenAPI().Components.Schemas.Schema(reflect.TypeFor[AppReady](), true, "AppReady")
 	o := op("stream-app-events", http.MethodGet, "/app/{operator}/events",
 		"The iOS app's event stream: the events after a cursor, then new ones", "App")
 	o.Responses = map[string]*huma.Response{"200": {Description: "Server-sent events; the data of each but end is an AppEvent",
@@ -161,6 +233,7 @@ func registerAppStream(a huma.API, d *Deps) {
 		if !cursor.WellFormed() {
 			return nil, appCursorError(applog.ErrCursorUnknown)
 		}
+		progress, progressed := d.appProgressOf(in.Operator) // before the read, as in the stream
 		first, changed, err := d.appRead(ctx, in.Operator, cursor)
 		if err != nil {
 			return nil, appCursorError(err)
@@ -179,7 +252,7 @@ func registerAppStream(a huma.API, d *Deps) {
 			}
 			replaced, done := d.appStreams.add(operator, by)
 			defer done()
-			d.appStream(r, w, operator, first, changed, replaced)
+			d.appStream(r, w, operator, appRead{first, changed, progress, progressed}, replaced)
 		}}, nil
 	})
 }
@@ -198,6 +271,24 @@ func appCursorError(err error) error {
 	return &humakit.ProblemError{Title: http.StatusText(http.StatusGone), Status: http.StatusGone, Code: code, Detail: detail}
 }
 
+// appRead is one read of the log, with the progress as it was just before:
+// whatever that says, the rows it is about are in this read or an earlier one.
+type appRead struct {
+	page    applog.Page
+	changed <-chan struct{}
+
+	progress   iosapp.ProgressView
+	progressed <-chan struct{}
+}
+
+// appProgressOf is the operator's progress; none without the app's gateway.
+func (d *Deps) appProgressOf(operator string) (iosapp.ProgressView, <-chan struct{}) {
+	if d.IOSApp == nil {
+		return iosapp.ProgressView{}, nil
+	}
+	return d.IOSApp.Progress(operator)
+}
+
 // appRead reads the operator's events after cursor. changed is closed by any
 // change since before the read, so that none falls between it and the wait.
 func (d *Deps) appRead(ctx context.Context, operator string, cursor applog.Cursor) (page applog.Page, changed <-chan struct{}, err error) {
@@ -211,8 +302,8 @@ func (d *Deps) appRead(ctx context.Context, operator string, cursor applog.Curso
 
 // appStream writes the stream until the client leaves, the server stops, a
 // newer stream takes its place or a check fails. first is the page after the
-// request's cursor, and changed is that read's.
-func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string, first applog.Page, changed, replaced <-chan struct{}) {
+// request's cursor, with what was there before it.
+func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string, first appRead, replaced <-chan struct{}) {
 	ctx, cancel := context.WithCancel(r.Context())
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Time{})
@@ -274,8 +365,15 @@ func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string
 	}
 	reread := time.NewTicker(or(d.appStreams.reread, appStreamReread))
 	defer reread.Stop()
-	page, ready := first, false
+	read, ready := first, false
+	sent := &appProgressSent{over: map[string]bool{}}
+	repeat := or(d.appStreams.repeat, appStreamRepeat)
+	// send sends an event that isn't history.
+	send := func(typ string, at applog.Cursor, data any) error {
+		return sw.Event(typ, "", AppEvent{Cursor: string(at), Type: typ, At: time.Now().UTC().Format(appTime), Data: data})
+	}
 	for {
+		page, changed := read.page, read.changed
 		for _, e := range page.Events {
 			if ctx.Err() != nil {
 				return
@@ -293,6 +391,9 @@ func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string
 			if err := sendAppEvent(sw, e); err != nil {
 				return
 			}
+			if e.Message != nil {
+				sent.row(e.Message.Progress)
+			}
 		}
 		at := page.Next
 		if page.More {
@@ -306,13 +407,30 @@ func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string
 			default:
 			}
 		} else {
-			// ready follows a read after which nothing changed, so every
-			// event stored before it has been sent.
-			if !ready && !closed(changed) {
-				ready = true
-				if err := sw.Event("ready", "", AppEvent{Cursor: string(at), Type: "ready",
-					At: time.Now().UTC().Format(appTime), Data: AppReady{Progress: []any{}}}); err != nil {
-					return
+			// ready and progress follow a read after which nothing changed, so
+			// every event stored before them has been sent.
+			var due <-chan time.Time
+			if !closed(changed) {
+				if !ready {
+					ready = true
+					open := []AppProgress{}
+					if p := read.progress.Open; p != nil && !sent.over[p.ID] {
+						open = append(open, appProgress(*p))
+						sent.last, sent.at = open[0], time.Now()
+					}
+					if err := send("ready", at, AppReady{Progress: open}); err != nil {
+						return
+					}
+				} else {
+					for _, p := range sent.next(read.progress, repeat) {
+						if err := send("progress", at, p); err != nil {
+							return
+						}
+					}
+				}
+				// While its row is being stored there is nothing to repeat.
+				if sent.last.ID != "" && !read.progress.Ending {
+					due = time.After(time.Until(sent.at.Add(repeat)))
 				}
 			}
 			select {
@@ -325,10 +443,13 @@ func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string
 				last(appEndReplaced)
 				return
 			case <-changed:
+			case <-read.progressed:
+			case <-due:
 			case <-reread.C:
 			}
 		}
-		if page, changed, err = d.appRead(ctx, operator, at); err != nil {
+		read.progress, read.progressed = d.appProgressOf(operator)
+		if read.page, read.changed, err = d.appRead(ctx, operator, at); err != nil {
 			// The events after the position can have been pruned under a slow
 			// reader. The app reconnects with its cursor, which is no later,
 			// and then gets the 410 cursor_expired.

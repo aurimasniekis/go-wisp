@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -45,6 +46,35 @@ func TestStoppedJobSaysWhy(t *testing.T) {
 				t.Errorf("problem items %+v", problems)
 			}
 		})
+	}
+}
+
+// TestFailedTurnIsSettled: after a turn or a start that failed, an item says
+// whether the session is tried again at once.
+func TestFailedTurnIsSettled(t *testing.T) {
+	retries := func(r *rig) (out []bool) {
+		for _, it := range r.of("brain.turn_failed") {
+			out = append(out, it.Data.(map[string]any)["retry"].(bool))
+		}
+		return out
+	}
+	r := newRig(t, Config{})
+	r.eng.errs = 2 // the task's turn and its rescue
+	r.eng.turnErr = errors.New("boom")
+	r.task(t, front.Task{Thread: "J1", New: true, Text: "book a table"})
+	if got := retries(r); !slices.Equal(got, []bool{true, false}) {
+		t.Errorf("after failed turns: %v", got)
+	}
+
+	r = newRig(t, Config{})
+	r.on("water the plants", tellAndFinish)
+	r.failStarts(-1)
+	r.task(t, front.Task{Thread: "J1", New: true, Text: "water the plants"})
+	for i := 0; i < 10 && len(r.Notes()) == 0; i++ {
+		r.advance(t, time.Hour)
+	}
+	if got := retries(r); len(got) < 2 || !got[0] || got[len(got)-1] {
+		t.Errorf("after failed starts: %v", got)
 	}
 }
 

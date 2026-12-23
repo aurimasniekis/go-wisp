@@ -274,13 +274,7 @@ func (o *dispatcher) unheard(ctx context.Context, row applog.Row) error {
 			line = svc.Settings().SystemLines[voice.LineSTTDown]
 		}
 	}
-	return o.g.cfg.App.Write(ctx, o.operator, func(tx *applog.Tx) error {
-		if err := tx.Change(row.ID, func(r *applog.Row) { r.State = applog.StateFailed }); err != nil {
-			return err
-		}
-		_, err := tx.Insert(applog.Row{Chat: row.Chat, From: applog.FromSystem, ReplyTo: row.ID, Text: line, Format: "plain"})
-		return err
-	})
+	return o.giveLine(ctx, []applog.Row{row}, line)
 }
 
 // speakable says whether a delivery is to be a voice message: what is meant to

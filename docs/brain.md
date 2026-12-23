@@ -523,6 +523,7 @@ Everything the brain does becomes an item in the same list as the Front's (see [
 | `brain.thinking` | The model's thinking. |
 | `brain.tool_call` | A tool call: name, input, output (its first 64 KB) or error, when it was asked for (`at`) and how long its result took (`duration_ms`). |
 | `brain.turn_end` | The turn's result: duration, process start, steps, tokens, cost, and any error. |
+| `brain.turn_failed` | A turn, or its start, failed and has been seen to: `retry` says that the session is tried again at once. |
 | `brain.note` | A note handed to the Front, questions included. |
 | `brain.ask_end` | A question closed: `answered`, `expired` (with the default applied, if any) or `dropped`. |
 | `brain.hold` | A subscription, watch or timer was added, fired, cancelled or dropped. |

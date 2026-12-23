@@ -173,6 +173,10 @@ func (o *dispatcher) store(ctx context.Context, d delivery, speak bool) (stored 
 	// What has its rows is not spoken again: a start comes through here with
 	// every answer of the last day.
 	if has, err := o.g.cfg.App.HasDelivery(ctx, o.operator, d.turn, d.N); err != nil || has {
+		// The note has had its answer: a commit whose reply was lost ends here.
+		if has && d.Note {
+			o.p.settle("", d.Re, true)
+		}
 		return false, err
 	}
 	var voiced *applog.File
@@ -203,6 +207,16 @@ func (o *dispatcher) store(ctx context.Context, d delivery, speak bool) (stored 
 		files = []applog.File{*voiced}
 	}
 	rows := o.rows(d, files)
+	// The first row ends the progress of what it answers, in one transaction.
+	re, note := d.Re, ""
+	if d.Note {
+		re, note = "", d.Re
+	}
+	ending := ""
+	if len(rows) > 0 {
+		ending = o.p.claim(re, note)
+		rows[0].Progress = ending
+	}
 	dropped := false
 	err = o.g.cfg.App.Write(ctx, o.operator, func(tx *applog.Tx) error {
 		stored = false
@@ -248,6 +262,12 @@ func (o *dispatcher) store(ctx context.Context, d delivery, speak bool) (stored 
 		}
 		return nil
 	})
+	o.p.settle(ending, "", stored && err == nil)
+	// A note is done with once its delivery is through, also one that made no
+	// row or was dropped.
+	if note != "" && err == nil {
+		o.p.settle("", note, true)
+	}
 	if err != nil || !stored {
 		drop()
 	}

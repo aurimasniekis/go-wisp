@@ -40,7 +40,7 @@ func TestAppSendFile(t *testing.T) {
 	t.Parallel()
 	c, l, _ := appFilesServer(t, false)
 	_, _, info := c.do("GET", "/app", nil)
-	if f, _ := info["features"].([]any); !slices.Equal(f, []any{"messages", "files", "groups"}) {
+	if f, _ := info["features"].([]any); !slices.Equal(f, []any{"messages", "files", "groups", "progress"}) {
 		t.Errorf("features: %v", info["features"])
 	}
 	id := uploaded(c, "hello")

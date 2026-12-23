@@ -1439,9 +1439,9 @@ export interface components {
             at: string;
             /** @description Where to resume after this event */
             cursor: string;
-            /** @description A row (message), a read state (read), {up_to} (removed) or {progress} (ready) */
+            /** @description A row (message), a read state (read), {up_to} (removed), {progress} (ready) or a progress (progress) */
             data: unknown;
-            /** @description message, read, removed or ready; later versions add others */
+            /** @description message, read, removed, ready or progress; later versions add others */
             type: string;
         };
         AppFile: {
