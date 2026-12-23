@@ -759,7 +759,8 @@ The brain's sessions stay headless; only workers are interactive.
       The same message given to two jobs answers at most one. Otherwise the question stays open, and one note
       (`Supervisor.whichQuestion`) names both questions. Words written after that note has arrived count, and so does a
       reply to the note or to the question. If yet another job's question is shown after the note, the next words are asked
-      about once more. The cost is one more "yes" while several jobs ask.
+      about once more. When questions count by place and the note arrived elsewhere than where they write, it is written
+      once more for their place. The cost is one more "yes" while several jobs ask.
     - **Words written too early.** When an answer doesn't count because of when it was written (before the question
       arrived, or before words that came first), one note for each question tells the operator
       to say it again if they meant it as the answer, and a
@@ -770,8 +771,8 @@ The brain's sessions stay headless; only workers are interactive.
       and how to link an account of their own, and such words may still start and steer work, and answer a question that is not about a request. Both take back a
       yes not yet used, as a reply to something else does.
     - **A question that could not be delivered** anywhere, or that Telegram took and then reported as not
-      sent, counts as not shown (`Supervisor.Unshown`), so only a reply
-      or words after it is told again answer it.
+      sent, counts as not shown (`Supervisor.Unshown`), so only a reply, to it or to a note of wisp's that names it,
+      or words after such a note arrived in a known place answer it.
     - **It can still take a yes back.** Their "no" may well be a reply to the question they just answered, which is
       closed by then. So every reply that doesn't answer the open question takes back each yes the session got and
       has not used: `decide_permission` says that words that came after it may take it back, and the session

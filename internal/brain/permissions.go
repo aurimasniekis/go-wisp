@@ -185,6 +185,11 @@ func (s *Supervisor) hear(ss *session, w Wake) string {
 		if shown.IsZero() && q == ss.stored && len(q.Permissions) == 0 && w.Place != front.ChannelApp {
 			shown = q.Asked
 		}
+		// What they reply to has arrived, whatever was reported of the question
+		// since: a send refused later, or the second half of a long one.
+		if shown.IsZero() && w.ReplyTo != "" && w.ReplyTo == q.Note {
+			shown = q.Asked
+		}
 	}
 	// By place it is known by now that they saw it (missed).
 	answers := w.Said != "" && (q == nil || q.ByPlace || !shown.IsZero() && later(w.At, shown))
@@ -366,14 +371,40 @@ func (q *Question) checked(w Wake) bool {
 
 // whichQuestion tells the operator, naming the open question, that w does not
 // answer it as it may be meant for rival: once, and again only for a question
-// shown after they were told. It returns what the session is told. s.mu is held.
+// shown after they were told, or once more for a place when the note is known to
+// have arrived in others only. It returns what the session is told. s.mu is held.
 func (s *Supervisor) whichQuestion(ss *session, q *Question, w Wake, rival string) string {
-	if q.check == nil || q.checked(w) {
-		id := s.stillOpen(ss, q, w, fmt.Sprintf("it may be meant for another question: %s", rival),
-			"To answer the first one, say the answer again now, or reply to this message or to the question.")
-		q.check = &Question{Text: q.Text, Note: id}
+	first := q.check == nil || q.checked(w)
+	if !first && !q.checkedElsewhere(w.Place) {
+		return refusedNotice
 	}
+	if rival == "" { // no longer in the way
+		rival = q.check.Text
+	}
+	id := s.stillOpen(ss, q, w, fmt.Sprintf("it may be meant for another question: %s", rival),
+		"To answer the first one, say the answer again now, or reply to this message or to the question.")
+	if first {
+		q.check = &Question{Text: rival, Note: id}
+		return refusedNotice
+	}
+	q.check.Reminders = append(q.check.Reminders, id)
+	q.check.Reminded = append(q.check.Reminded, w.Place)
 	return refusedNotice
+}
+
+// checkedElsewhere says the note that asked which question they meant has
+// arrived, but not in place, for which it wasn't written again yet.
+func (q *Question) checkedElsewhere(place string) bool {
+	c := q.check
+	_, here := c.Seen[place]
+	return q.ByPlace && len(c.Seen) > 0 && !here && !slices.Contains(c.Reminded, place)
+}
+
+// checkedBy says one of notes asked them which question they meant.
+func (q *Question) checkedBy(notes []string) bool {
+	return q.check != nil && slices.ContainsFunc(notes, func(n string) bool {
+		return n == q.check.Note || slices.Contains(q.check.Reminders, n)
+	})
 }
 
 // mistimed tells the operator once that w does not answer q because of when it
@@ -506,7 +537,7 @@ func (s *Supervisor) Unshown(notes ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, ss := range s.sessions {
-		if q := ss.question; q != nil && q.check != nil && len(q.check.Seen) == 0 && slices.Contains(notes, q.check.Note) {
+		if q := ss.question; q != nil && q.checkedBy(notes) && len(q.check.Seen) == 0 {
 			q.check = nil
 		}
 	}
@@ -535,8 +566,7 @@ func (s *Supervisor) Seen(source string, notes ...string) {
 	s.arrived(notes)
 	s.questions(notes, func(q *Question) {
 		if _, ok := q.Seen[at]; ok {
-			q.again(at, now)
-			return
+			return // reported again, as after a restart: nobody was told anew
 		}
 		seen := map[string]time.Time{at: now}
 		maps.Copy(seen, q.Seen)
@@ -555,12 +585,16 @@ func (q *Question) again(place string, now time.Time) {
 }
 
 // reminded notes when the open questions that notes remind of were told again.
+// Such a note has the question in it, so in a known place it is shown by it too.
 func (s *Supervisor) reminded(place string, notes []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, ss := range s.sessions {
 		if q := ss.question; q != nil && slices.ContainsFunc(notes, func(n string) bool { return slices.Contains(q.Reminders, n) }) {
 			q.again(place, s.now())
+			if q.Shown.IsZero() && place != "" {
+				q.Shown = s.now()
+			}
 			s.markDirty(ss)
 		}
 	}
@@ -594,7 +628,7 @@ func (s *Supervisor) questions(notes []string, change func(*Question)) {
 			change(q)
 			s.markDirty(ss)
 		}
-		if q.check != nil && slices.Contains(notes, q.check.Note) {
+		if q.checkedBy(notes) {
 			change(q.check)
 		}
 	}
@@ -693,7 +727,7 @@ func (s *Supervisor) shown(notes []string, late bool) {
 	defer s.mu.Unlock()
 	now := s.now()
 	for _, ss := range s.sessions {
-		if q := ss.question; q != nil && q.check != nil && (late || q.check.Shown.IsZero()) && slices.Contains(notes, q.check.Note) {
+		if q := ss.question; q != nil && q.checkedBy(notes) && (late || q.check.Shown.IsZero()) {
 			q.check.Shown = now
 		}
 		if q := ss.question; q != nil && (late && len(q.Seen) < 2 || q.Shown.IsZero()) && slices.Contains(notes, q.Note) {
