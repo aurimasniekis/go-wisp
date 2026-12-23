@@ -45,6 +45,16 @@ func openLog(t *testing.T, db *store.DB) {
 	}
 }
 
+// TestFollowerCatchesUp: the app's files learn that an operator's items were
+// read through, from when a voice note's 30 days count.
+func TestFollowerCatchesUp(t *testing.T) {
+	t.Parallel()
+	db := seeded(t)
+	openLog(t, db)
+	w := run(t, db, &model{}, options{})
+	waitFor(t, "the items read through", func() bool { return w.files.CaughtUp("me") })
+}
+
 // item is an item as the assistants and the gateways write it, made at at.
 func item(at time.Time, typ, source, span string, data object) trace.Item {
 	return trace.Item{ID: trace.NewID(at), TS: at, Trace: "me", Span: span, Source: source,
