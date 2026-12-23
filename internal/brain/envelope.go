@@ -31,7 +31,7 @@ func (s *Supervisor) permissions(b *strings.Builder, ss *session, wakes []Wake) 
 	for _, w := range s.unasked(ss) {
 		waits := ss.question != nil
 		p := ss.perms[w.name()]
-		late, lost, replied := p.late, p.lost, p.replied
+		late, lost, doubted := p.late, p.lost, p.doubted
 		if !waits && !late && slices.ContainsFunc(wakes, func(k Wake) bool { return k.Ref == w.id && k.Data["permission"] == w.p.ID }) {
 			continue
 		}
@@ -45,8 +45,8 @@ func (s *Supervisor) permissions(b *strings.Builder, ss *session, wakes []Wake) 
 			what = "Your open question is not about it. It waits until that is answered or given up, and its time stands still meanwhile; ask about it then."
 		case lost:
 			what = "The operator's earlier yes no longer counts, as you may lack something they wrote after it (your process has ended since, a turn failed, or your conversation was lost or compacted). " + what
-		case replied:
-			what = "The operator's earlier yes no longer counts, as a reply that came after their yes may take it back. " + what
+		case doubted:
+			what = "The operator's earlier yes no longer counts, as words that came after it may take it back (a reply to something else, or a message they wrote before others you had already). " + what
 		case late:
 			what = "The operator's last words came after a question of yours was given up or closed without an answer, and may answer that one, so they don't allow this. " + what
 		}
@@ -71,8 +71,8 @@ func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
 		b.WriteString("<wake")
 		attr(&b, "origin", w.Origin)
 		attr(&b, "at", s.stamp(w.At))
-		// The operator's words a turn had before: a failed one's, or one a
-		// restart cut.
+		// The operator's words given before: to a turn that failed or that a
+		// restart cut, or set aside while a question is open.
 		if w.Origin == OriginFront && w.Heard {
 			attr(&b, "again", "true")
 		}

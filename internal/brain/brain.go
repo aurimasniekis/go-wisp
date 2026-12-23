@@ -51,6 +51,9 @@ type Wake struct {
 	// Heard says a turn that failed, or that a restart cut, had this wake and
 	// it is given again.
 	Heard bool `json:"heard,omitempty"`
+	// taken says hear took it in for a turn whose start failed: the next turn
+	// gives it again as it was, and it changes nothing twice.
+	taken bool
 }
 
 // Urgencies of notes and questions.
@@ -133,6 +136,9 @@ type Question struct {
 	// Shown is when the Front passed it on (Supervisor.Shown); zero until
 	// then. The operator can't answer it before.
 	Shown time.Time `json:"shown,omitzero"`
+	// aside are the operator's words that came while it was open and don't
+	// answer it (setAside).
+	aside []Wake
 }
 
 // Event is a Pulse event.

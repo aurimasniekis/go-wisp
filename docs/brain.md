@@ -684,7 +684,7 @@ The brain's sessions stay headless; only workers are interactive.
       either.
     - **It can still take a yes back.** Their "no" may well be a reply to the question they just answered, which is
       closed by then. So every reply that doesn't answer the open question takes back each yes the session got and
-      has not used: `decide_permission` says that a reply that came after their yes may take it back, and the session
+      has not used: `decide_permission` says that words that came after it may take it back, and the session
       asks once more, also when the reply was only thanks, or a second reply to the same question ("yes", then "go
       ahead"). The reply can change the job too. The session is told (`reply="elsewhere"` on the wake and a sentence
       that explains it), so that it reads it as theirs and, where they seem to have meant an answer, asks them to send
@@ -694,10 +694,20 @@ The brain's sessions stay headless; only workers are interactive.
       is marked as a reply to something else, and it still answers nothing. It is the same message when it has the same
       id from the gateway, replies to the same, and has the same words and time. Another message with equal words is a
       reply like any other.
-    - Words can also arrive out of order. Once a reply that doesn't answer the open question has reached the job, words
-      written no later than it answer no question about a request: that reply may be their "no" to them. The question
-      stays open, and words written after the reply answer it. `decide_permission` tells the session, so that it can ask
-      them to answer again. A restart forgets this: it ends the workers and their requests with them.
+    - **Words can arrive out of order.** Words that reach the job after others the operator wrote later answer no question
+      about a request, and they take back each yes the session got and has not used: it would take them for their last
+      word. While the question is open, what overtook them is a reply to something else, which may be their "no". The
+      question stays open, and words written after that reply answer it; `decide_permission` tells the session, so that
+      it can ask them to answer again. Once it is answered, the session asks once more. An ordinary answer is asked for
+      twice only when an older message is slower than it: a voice note still being transcribed when they type "yes", or
+      two messages written within one second.
+    - **Times are compared in whole seconds**, as Telegram gives no finer ones. Words written in the same second as the
+      question was shown, or as words that came before them, count as the earlier ones, so the operator is asked again.
+    - **Words that leave a question about a request open stay with it.** Every turn gives them to the session again
+      (`again="true"`), the last time in the turn that closes the question. So a "no" among them is next to a later "yes",
+      also when a start or a turn failed or claude did not write its transcript.
+    - A restart forgets the order and these words: it ends the workers and their requests with them, and a new request
+      needs a question of its own, which only words written after it answer.
     - Nothing is allowed while a newer message of the operator waits for the session: it may take the yes back. The
       session reads it first, then decides.
     - A yes counts only while the process that got it runs. Claude Code can fail to write its transcript and still

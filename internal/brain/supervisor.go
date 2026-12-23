@@ -165,12 +165,11 @@ type session struct {
 	// be heard twice (answeredWith). Not stored: a restart drops every
 	// permission it could take back.
 	answer Wake
-	// repliedElsewhere is when the operator wrote their latest reply to
-	// something else than the open question: words written before it answer no
-	// permission question. Not stored: a restart ends the workers and with them
-	// their requests, and a question about a new one is shown later than such
-	// words were written.
-	repliedElsewhere                time.Time
+	// latest are the last words the operator wrote, of those that came: words
+	// written before them that come later were overtaken (hear). Not stored: a
+	// restart ends the workers and with them their requests, and a question
+	// about a new one is shown later than such words were written.
+	latest                          Wake
 	claudeID, model                 string
 	conv                            Conversation
 	queue                           []Wake
@@ -1043,7 +1042,7 @@ func (s *Supervisor) run(ss *session) {
 		s.markDirty(ss) // a killed wisp is to find the turn, not an older state
 		asked := ss.question
 		for i, w := range wakes {
-			if w.Origin == OriginFront {
+			if w.Origin == OriginFront && !w.taken {
 				// Owed again: a note of the turn before may have cleared
 				// it while this message waited.
 				ss.owed = true
@@ -1053,6 +1052,17 @@ func (s *Supervisor) run(ss *session) {
 			if p, ok := w.Data["permission"].(string); ok && w.Origin == OriginWorker {
 				ss.told(w.Ref, p)
 			}
+		}
+		// Also when a wake of this turn closed the question: the session needs
+		// them to decide.
+		if asked != nil {
+			aside := slices.DeleteFunc(slices.Clone(asked.aside), func(a Wake) bool {
+				return slices.ContainsFunc(wakes, func(w Wake) bool { return w.ID == a.ID })
+			})
+			for i := range aside {
+				aside[i].elsewhere = aside[i].ReplyTo != "" && aside[i].ReplyTo != asked.Note
+			}
+			wakes = append(aside, wakes...)
 		}
 		ss.turnOwes = ss.owed
 		text := s.envelope(ss, wakes)
@@ -1380,9 +1390,13 @@ func (s *Supervisor) startFailed(ss *session, wakes []Wake, caused []string, err
 	}
 	ss.starting = false
 	for _, w := range wakes {
-		if w.Origin != OriginRescue { // its advice is about one failure
-			ss.unseen = append(ss.unseen, w)
+		// A rescue's advice is about one failure, and what an open question
+		// set aside comes with every turn.
+		if w.Origin == OriginRescue || w.Heard && ss.question.hasAside(w) {
+			continue
 		}
+		w.taken = true
+		ss.unseen = append(ss.unseen, w)
 	}
 	if more := len(ss.unseen) - maxUnseen; more > 0 {
 		ss.lose(ss.unseen[:more])

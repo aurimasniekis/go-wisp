@@ -257,5 +257,5 @@ func TestReplyElsewhereTakesAYesBack(t *testing.T) {
 
 const (
 	elsewhereAttr = ` reply="elsewhere"`
-	repliedSince  = "a reply that came after their yes"
+	repliedSince  = "words that came after it may take it back"
 )
