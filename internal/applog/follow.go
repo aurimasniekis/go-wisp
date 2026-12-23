@@ -22,6 +22,7 @@ type Following struct {
 	From     string // the items up to it give no rows
 	At       string // the newest one that was read
 	Inner    string // the items up to it give no inner rows; empty: none does
+	Workers  string // those up to it give no worker rows either
 }
 
 // begin has the logs that are open and not followed yet followed from the
@@ -50,7 +51,7 @@ func (l *Log) BeginFollowing(ctx context.Context, until string) error {
 
 // Following returns the logs that are followed.
 func (l *Log) Following(ctx context.Context) ([]Following, error) {
-	rows, err := l.db.Read().QueryContext(ctx, `SELECT operator, follow_from, followed, inner_from FROM app_operators
+	rows, err := l.db.Read().QueryContext(ctx, `SELECT operator, follow_from, followed, inner_from, workers_from FROM app_operators
 		WHERE opened_at IS NOT NULL AND follow_from <> '' ORDER BY operator`)
 	if err != nil {
 		return nil, fmt.Errorf("applog: %w", err)
@@ -59,7 +60,7 @@ func (l *Log) Following(ctx context.Context) ([]Following, error) {
 	var out []Following
 	for rows.Next() {
 		var f Following
-		if err := rows.Scan(&f.Operator, &f.From, &f.At, &f.Inner); err != nil {
+		if err := rows.Scan(&f.Operator, &f.From, &f.At, &f.Inner, &f.Workers); err != nil {
 			return nil, fmt.Errorf("applog: %w", err)
 		}
 		out = append(out, f)

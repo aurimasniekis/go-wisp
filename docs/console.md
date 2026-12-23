@@ -147,7 +147,7 @@ can be linked to operators, and there are two roles:
 | Role | Can |
 |---|---|
 | `admin` | Everything: configuration, secrets, accounts, every operator's conversations. |
-| `operator` | Their operators' conversations (`conversations:read`), feedback on them (`feedback:read`/`write`), their playgrounds (`playground:read`/`write`), their chats (`chat:read`/`write`) and files (`attachments:read`/`write`), their workers and recordings (`workers:read`), their brain sessions (`brain:read`), stored audio (`audio:read`), the overview (`system:read`), the iOS app (`app:read`/`write`: its chat, what is said on Telegram and in the web chat, and what the brain's tools were given and answered, secrets included) and live updates (`watch:read`). |
+| `operator` | Their operators' conversations (`conversations:read`), feedback on them (`feedback:read`/`write`), their playgrounds (`playground:read`/`write`), their chats (`chat:read`/`write`) and files (`attachments:read`/`write`), their workers and recordings (`workers:read`), their brain sessions (`brain:read`), stored audio (`audio:read`), the overview (`system:read`), the iOS app (`app:read`/`write`: its chat, what is said on Telegram and in the web chat, and what the brain's tools were given and answered, and the workers' terminals, secrets included) and live updates (`watch:read`). |
 
 An admin sets an account's role and operators on the Accounts page, or with `PUT /api/v1/accounts/{id}/access
 {"role": "operator", "operators": ["me"]}` (a step-up, like the other account changes). The links are kept in

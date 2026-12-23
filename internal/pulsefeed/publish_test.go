@@ -80,6 +80,9 @@ func TestFromItem(t *testing.T) {
 			t.Errorf("%s published", typ)
 		}
 	}
+	if _, ok := FromItem(with("brain.worker", map[string]any{"event": "working", "worker": "w1"})); ok {
+		t.Error("a worker that works again published")
+	}
 	if _, ok := FromItem(with("front.block", map[string]any{"kind": "none", "why": secret})); ok {
 		t.Error("a none block published")
 	}

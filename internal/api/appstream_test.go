@@ -82,6 +82,7 @@ func openStream(t *testing.T, hc *http.Client, url string, header ...string) *st
 	go func() {
 		defer close(s.frames)
 		sc := bufio.NewScanner(res.Body)
+		sc.Buffer(nil, 1<<20) // a terminal's output is one line of up to 90 kB
 		var f frame
 		for sc.Scan() {
 			line := sc.Text()

@@ -24,6 +24,25 @@ const (
 	KindSessionStart = "session_start"
 	KindSessionEnd   = "session_end"
 	KindToolCall     = "tool_call"
+	KindWorker       = "worker"
+)
+
+// The states of a worker. The last three say that it is over.
+const (
+	WorkerRunning  = "running"
+	WorkerWaiting  = "waiting"
+	WorkerFinished = "finished"
+	WorkerStopped  = "stopped"
+	WorkerFailed   = "failed"
+)
+
+// What a waiting worker waits for.
+const (
+	WaitsBrain      = "brain"
+	WaitsPermission = "permission"
+	WaitsAnswer     = "answer"
+	WaitsDialog     = "dialog"
+	WaitsSignIn     = "sign_in"
 )
 
 // Who an inner row is from.
@@ -48,6 +67,31 @@ type Inner struct {
 	Note    *InnerNote    `json:"note,omitempty"`
 	Session *InnerSession `json:"session,omitempty"`
 	Tool    *InnerTool    `json:"tool,omitempty"`
+	Worker  *InnerWorker  `json:"worker,omitempty"`
+	// Result says that a worker has reported one. The app isn't sent it.
+	Result bool `json:"result,omitempty"`
+}
+
+// InnerWorker is a worker, as it is now.
+type InnerWorker struct {
+	ID        string `json:"id" doc:"w-…, for its terminal"`
+	Goal      string `json:"goal,omitempty" doc:"Its first message"`
+	GoalCut   bool   `json:"goal_cut,omitempty"`
+	State     string `json:"state" doc:"running, waiting, finished, stopped or failed"`
+	WaitsFor  string `json:"waits_for,omitempty" doc:"With waiting: brain, permission, answer, dialog or sign_in"`
+	Wants     string `json:"wants,omitempty" doc:"With permission and answer: what it asks, masked"`
+	WantsCut  bool   `json:"wants_cut,omitempty"`
+	TakenOver bool   `json:"taken_over,omitempty" doc:"A person has its terminal, in the console"`
+	Turns     uint64 `json:"turns" doc:"Turns it has ended"`
+	StartedAt string `json:"started_at"`
+	EndedAt   string `json:"ended_at,omitempty"`
+	Report    string `json:"report,omitempty" doc:"Its result, or its last word on how it goes"`
+	ReportCut bool   `json:"report_cut,omitempty"`
+}
+
+// Over says whether the worker no longer runs.
+func (w InnerWorker) Over() bool {
+	return w.State == WorkerFinished || w.State == WorkerStopped || w.State == WorkerFailed
 }
 
 // InnerTask is what the Front asked the brain to do.
@@ -71,6 +115,7 @@ type InnerSession struct {
 	Turns     *int     `json:"turns,omitempty"`
 	ActiveMS  *int64   `json:"active_ms,omitempty" doc:"The time its turns took"`
 	Tools     *int     `json:"tools,omitempty" doc:"Its tool calls"`
+	Workers   *int     `json:"workers,omitempty" doc:"The workers it started"`
 	CostUSD   *float64 `json:"cost_usd,omitempty" doc:"The brain's own, without its workers and its advisor"`
 }
 
@@ -95,6 +140,7 @@ type Thread struct {
 	Session   int64     // its session_start row; 0 when it was begun before there were any
 	StartedAt time.Time // with Session
 	Tools     int
+	Workers   int
 	ActiveMS  int64
 	TurnEnd   string // the last brain.turn_end item that ActiveMS has
 }
@@ -164,11 +210,15 @@ func (l *Log) loadInner(ctx context.Context) error {
 const (
 	innerQuery = `SELECT id FROM app_messages INDEXED BY app_messages_ref
 		WHERE operator = ? AND ref = ? AND ref <> '' AND kind = ? ORDER BY id LIMIT 1`
-	threadQuery = `SELECT via, session, started_at, tools, active_ms, turn_end FROM app_threads WHERE operator = ? AND thread = ?`
+	threadQuery = `SELECT via, session, started_at, tools, workers, active_ms, turn_end FROM app_threads WHERE operator = ? AND thread = ?`
 	// sessionsQuery repeats the condition of app_messages_sessions.
 	sessionsQuery = `SELECT ` + rowColumns + ` FROM app_messages INDEXED BY app_messages_sessions
 		WHERE operator = ? AND kind = 'session_start' AND changed_by < ?
 		AND json_extract("inner", '$.session.state') <> 'ended' ORDER BY id`
+	// workersQuery repeats the condition of app_messages_workers.
+	workersQuery = `SELECT ` + rowColumns + ` FROM app_messages INDEXED BY app_messages_workers
+		WHERE operator = ? AND kind = 'worker' AND changed_by < ?
+		AND json_extract("inner", '$.worker.state') IN ('running', 'waiting') ORDER BY id`
 )
 
 // HasInner says whether an inner row of this kind was made from the item ref.
@@ -192,6 +242,19 @@ func (l *Log) HasThread(ctx context.Context, operator, thread string) (yes bool,
 func (l *Log) OpenSessions(ctx context.Context, operator, before string) (rows []Row, err error) {
 	err = l.db.ReadTx(ctx, "applog.sessions", func(tx *store.Tx) error {
 		rows, err = queryRows(ctx, tx, sessionsQuery, operator, before)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("applog: %w", err)
+	}
+	return rows, nil
+}
+
+// OpenWorkers are the operator's worker rows that aren't over and that nothing
+// has changed since the stamp before.
+func (l *Log) OpenWorkers(ctx context.Context, operator, before string) (rows []Row, err error) {
+	err = l.db.ReadTx(ctx, "applog.workers", func(tx *store.Tx) error {
+		rows, err = queryRows(ctx, tx, workersQuery, operator, before)
 		return err
 	})
 	if err != nil {
@@ -266,7 +329,7 @@ func (t *Tx) Thread(thread string) (*Thread, error) {
 	var th Thread
 	var started int64
 	err := t.tx.QueryRowContext(t.ctx, threadQuery, t.operator, thread).
-		Scan(&th.Via, &th.Session, &started, &th.Tools, &th.ActiveMS, &th.TurnEnd)
+		Scan(&th.Via, &th.Session, &started, &th.Tools, &th.Workers, &th.ActiveMS, &th.TurnEnd)
 	if err != nil {
 		return nil, noRow(err)
 	}
@@ -326,9 +389,9 @@ func (t *Tx) flush() error {
 		if !h.now.StartedAt.IsZero() {
 			started = h.now.StartedAt.UnixMilli()
 		}
-		if _, err := t.tx.ExecContext(t.ctx, `UPDATE app_threads SET session = ?, started_at = ?, tools = ?, active_ms = ?, turn_end = ?
+		if _, err := t.tx.ExecContext(t.ctx, `UPDATE app_threads SET session = ?, started_at = ?, tools = ?, workers = ?, active_ms = ?, turn_end = ?
 			WHERE operator = ? AND thread = ?`,
-			h.now.Session, started, h.now.Tools, h.now.ActiveMS, h.now.TurnEnd, t.operator, thread); err != nil {
+			h.now.Session, started, h.now.Tools, h.now.Workers, h.now.ActiveMS, h.now.TurnEnd, t.operator, thread); err != nil {
 			return err
 		}
 	}

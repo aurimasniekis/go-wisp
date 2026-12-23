@@ -19,13 +19,22 @@ import (
 
 var secrets = redact.New(redact.WithPatterns(curlUser))
 
-// curlUser is the password that curl gets as "-u name:password".
-var curlUser = regexp.MustCompile(`\bcurl\b(?:\\\r?\n|[^\r\n])*?(?:[ \t]-[A-Za-z]*[uU]|[ \t]--(?:proxy-)?user[ \t=])[ \t]*` +
-	`(?:'[^'\r\n:]*:(?P<secret>[^'\r\n]+)'|"[^"\r\n:]*:(?P<secret>(?:[^"\\\r\n]|\\.)+)"|[^\s'":]+:(?P<secret>[^\s'"]+))`)
+// curlUser is the password that curl gets as "-u name:password". The option is
+// looked for up to the end of the command: a ";", "|" or "&" outside quotes,
+// but not the "&" of a redirection as ">&" or "&>".
+// The quotes around the pair can be escaped, as in JSON inside a string, and
+// one that was cut off has no closing quote.
+var curlUser = regexp.MustCompile(`\bcurl\b(?:\\\r?\n|'[^'\r\n]*'|"(?:[^"\\\r\n]|\\.)*"|>&|&>|[^\r\n;|&])*?` +
+	`(?:[ \t]-[A-Za-z]*[uU]|[ \t]--(?:proxy-)?user[ \t=])[ \t]*` +
+	`(?:'[^'\r\n:]*:(?P<secret>[^'\r\n]+)(?:'|\z)|"[^"\r\n:]*:(?P<secret>(?:[^"\\\r\n]|\\.)+)(?:"|\z)|` +
+	`\\+"[^"\\\r\n:]*:(?P<secret>[^"\r\n]+?)(?:\\+"|\z)|[^\s'":]+:(?P<secret>[^\s'"]+))`)
 
 // maskText masks the secrets in a text. In JSON the keys tell of secrets too,
 // whether the text is one JSON value or only has some in it.
-func maskText(s string) string {
+func maskText(s string) string { return maskWith(s, false) }
+
+// maskWith is maskText for a text that was cut off or not.
+func maskWith(s string, cut bool) string {
 	t := strings.TrimSpace(s)
 	if strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[") {
 		if v, ok := decode([]byte(t)); ok {
@@ -37,18 +46,99 @@ func maskText(s string) string {
 			return secrets.Text(s)
 		}
 	}
-	return secrets.Text(maskPairs(s))
+	return secrets.Text(maskLoose(maskPairs(s, cut)))
+}
+
+// maxLastWord is how much of a cut text's last word goes at most: one without a
+// space, as of base64 or a long array, would leave nothing.
+const maxLastWord = 4 << 10
+
+// maskCut masks a text that was cut at its end, where the ellipsis is. Half a
+// secret may not look like one: the last word goes. It goes after the masking,
+// so that no secret is cut in two before it is recognised.
+func maskCut(s string) string {
+	out := maskWith(strings.TrimSuffix(s, ellipsis), true)
+	keep := max(strings.LastIndexAny(out, " \t\r\n\"")+1, len(out)-maxLastWord)
+	for keep < len(out) && !utf8.RuneStart(out[keep]) {
+		keep++
+	}
+	return out[:keep] + ellipsis
 }
 
 // maskOutput is maskText for a call's output. The brain cuts a long one before
-// anything is masked, and half a secret may not look like one: its last word
-// goes.
+// anything is masked.
 func maskOutput(s string) string {
 	if len(s) >= claude.MaxToolOutput && strings.HasSuffix(s, ellipsis) {
-		s = strings.TrimSuffix(s, ellipsis)
-		s = s[:strings.LastIndexAny(s, " \t\r\n\"")+1] + ellipsis
+		return maskCut(s)
 	}
 	return maskText(s)
+}
+
+// loose are the other ways a key and its value are written: a line of YAML, a
+// line of a .env file or of env's output, and single quotes, as Python prints.
+// They are kept narrow, so that ordinary output stays readable: the first two
+// only as a whole line or at its start.
+var loose = []*regexp.Regexp{
+	regexp.MustCompile(`(?m)^[ \t]*(?:-[ \t]+)?(?P<key>[A-Za-z_][A-Za-z0-9_.-]{0,80}):[ \t]+` +
+		`(?P<value>"(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*'|[^\s"'#]+)[ \t]*(?:#[^\r\n]*)?\r?$`),
+	regexp.MustCompile(`(?m)^[ \t]*(?:export[ \t]+)?(?P<key>[A-Za-z_][A-Za-z0-9_]{0,80})=` +
+		`(?P<value>"(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*'|[^\s"']+)`),
+	// Without a space before the colon, which a ternary has, and a value in
+	// quotes or a number: a type or a name isn't one.
+	regexp.MustCompile(`'(?P<key>[A-Za-z_][A-Za-z0-9_.-]{0,80})':[ \t]*` +
+		`(?P<value>'(?:[^'\\\r\n]|\\.)*'?|"(?:[^"\\\r\n]|\\.)*"?|[0-9]+)`),
+}
+
+// maskLoose masks the values of the keys of loose that name a secret.
+func maskLoose(s string) string {
+	for _, re := range loose {
+		var out strings.Builder
+		done := 0
+		for _, m := range re.FindAllStringSubmatchIndex(s, -1) {
+			key, value := s[m[2]:m[3]], s[m[4]:m[5]]
+			if placed(key) || !secrets.IsSensitiveKey(key) {
+				continue
+			}
+			start, end := m[4], m[5]
+			if q := value[0]; q == '"' || q == '\'' {
+				start++
+				if len(value) > 1 && value[len(value)-1] == q {
+					end--
+				}
+			} else if plain(value) {
+				continue
+			}
+			if end <= start {
+				continue
+			}
+			out.WriteString(s[done:start])
+			out.WriteString(redact.Redacted)
+			done = end
+		}
+		if done > 0 {
+			out.WriteString(s[done:])
+			s = out.String()
+		}
+	}
+	return s
+}
+
+// placed says that a key names a place, not the secret in it: PWD is where a
+// shell is.
+func placed(key string) bool {
+	low := strings.ToLower(key)
+	return key == "PWD" || strings.HasSuffix(low, "_dir") || strings.HasSuffix(low, "_file") || strings.HasSuffix(low, "_path")
+}
+
+// plain says that an unquoted value is no secret: a constant, a type, a
+// reference or a piece of code.
+func plain(value string) bool {
+	switch strings.ToLower(value) {
+	case "true", "false", "null", "nil", "none", "~", "yes", "no", "string", "number", "boolean", "bool", "str", "int":
+		return true
+	}
+	return strings.ContainsRune("$[{|>*&<", rune(value[0])) || strings.ContainsAny(value, "(") ||
+		strings.ContainsRune(",;{", rune(value[len(value)-1]))
 }
 
 // maxKey is the longest key, or name of a value, that is looked at.
@@ -58,8 +148,8 @@ const maxKey = 256
 // secret, in a text that isn't one JSON value: several of them, one with other
 // text around it or one that was cut. The quotes can be escaped, as in JSON
 // inside a string: a quote's depth is the number of backslashes before it. It
-// reads the text once.
-func maskPairs(s string) string {
+// reads the text once. cut says that the text was cut off.
+func maskPairs(s string, cut bool) string {
 	var out strings.Builder
 	done := 0             // s[:done] is in out
 	last := map[int]int{} // depth: the last quote of it
@@ -109,7 +199,12 @@ func maskPairs(s string) string {
 			next = min(len(s), end+d)
 			last[d] = next
 		case s[v] == '{' || s[v] == '[':
-			start, end = v, bracketEnd(s, v, depth)
+			var found bool
+			if start = v; cut {
+				end, _ = bracketEnd(s, v, depth)
+			} else if end, found = bracketEnd(s, v, depth); !found {
+				end = jsonLines(s, v)
+			}
 			next = end - 1
 		default:
 			start, end = v, v
@@ -190,8 +285,9 @@ func closing(s string, start, depth int) int {
 }
 
 // bracketEnd is where the object or array that begins at start ends: after its
-// last bracket, or at the end of the text when that isn't there.
-func bracketEnd(s string, start, depth int) int {
+// last bracket, or at the end of the text when that isn't there, which found
+// says.
+func bracketEnd(s string, start, depth int) (end int, found bool) {
 	open, run := 0, 0
 	for i := start; i < len(s); i++ {
 		switch s[i] {
@@ -202,7 +298,7 @@ func bracketEnd(s string, start, depth int) int {
 			open++
 		case '}', ']':
 			if open--; open == 0 {
-				return i + 1
+				return i + 1, true
 			}
 		case '"':
 			if run%(2*depth+2) == depth {
@@ -211,7 +307,26 @@ func bracketEnd(s string, start, depth int) int {
 		}
 		run = 0
 	}
-	return len(s)
+	return len(s), false
+}
+
+// jsonLines is where an object or array without its end stops in a text that
+// wasn't cut off, such as a line that grep found: after its first line and those
+// that still look like JSON.
+func jsonLines(s string, start int) int {
+	end := start
+	for {
+		i := strings.IndexByte(s[end:], '\n')
+		if i < 0 {
+			return len(s)
+		}
+		end += i
+		next := strings.TrimLeft(s[end+1:], " \t\r\n")
+		if next == "" || !strings.ContainsRune(`"{}[]0123456789`, rune(next[0])) {
+			return end
+		}
+		end++
+	}
 }
 
 // mask masks the secrets in a decoded JSON value.

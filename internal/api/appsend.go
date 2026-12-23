@@ -34,6 +34,8 @@ const (
 	featureProgress = "progress"
 	featureOthers   = "other_channels"
 	featureInner    = "inner"
+	featureWorkers  = "workers"
+	featureTerminal = "terminal"
 )
 
 // AppSend is a message the app sends. A repeat of its client_id isn't checked

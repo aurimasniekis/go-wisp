@@ -11,6 +11,7 @@ import (
 
 	"github.com/aurimasniekis/go-wisp/internal/assistant"
 	"github.com/aurimasniekis/go-wisp/internal/brain"
+	"github.com/aurimasniekis/go-wisp/internal/iosapp"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
 	"github.com/aurimasniekis/go-wisp/internal/tools"
@@ -96,6 +97,14 @@ func workerRules(conn *store.DB, lookup assistant.Lookup, log *slog.Logger) func
 		}
 		return worker.Rules{Allow: d.Brain.Workers.Allow, MCP: servers, Model: d.Brain.Workers.ModelOrDefault()}, nil
 	}
+}
+
+// appWorkers is m for the iOS app's log: nil without one.
+func appWorkers(m *worker.Manager) iosapp.Workers {
+	if m == nil {
+		return nil
+	}
+	return m
 }
 
 // brainWorkers is m for the brain: nil (no worker tools) without one.

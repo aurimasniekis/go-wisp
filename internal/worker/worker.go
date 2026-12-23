@@ -65,6 +65,9 @@ const (
 	EventFinished   = "finished"   // the program ended
 	EventTakeover   = "takeover"   // a person took the terminal over
 	EventHandback   = "handback"   // they handed it back
+	// EventWorking is the worker working again, after any other phase. Nobody
+	// is woken by it: it only says that what was waited on is over.
+	EventWorking = "working"
 )
 
 // Errors.
@@ -253,6 +256,9 @@ type job struct {
 	stopping bool
 	// rec is the recording's writer while it records.
 	rec *recording.Writer
+	// recording says that the recording is still written, or about to be, and
+	// full that it reached MaxRecordingBytes.
+	recording, full bool
 	// take is a person's attachment while they have the terminal, and
 	// takeIdle hands it back after TakeoverIdle without input.
 	take     *core.Stream
@@ -515,6 +521,38 @@ func (m *Manager) RecordingDir(id string) string {
 	return filepath.Join(m.cfg.Dir, "recordings", id)
 }
 
+// Recording says whether the worker's recording is still written, or about to
+// be. It is false for a worker that isn't known.
+func (m *Manager) Recording(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	j := m.workers[id]
+	return j != nil && j.recording
+}
+
+// Full says whether a recording that is being written has reached its limit:
+// nothing more is stored, or given to the Hub, although the worker may go on.
+// A recording that is no longer written says it with a trunc record.
+func (m *Manager) Full(id string) bool {
+	m.mu.Lock()
+	j := m.workers[id]
+	if j == nil || j.full || j.rec == nil {
+		full := j != nil && j.full
+		m.mu.Unlock()
+		return full
+	}
+	w := j.rec
+	m.mu.Unlock()
+	// The writer says it once.
+	_, full := w.Truncation()
+	if full {
+		m.mu.Lock()
+		j.full = true
+		m.mu.Unlock()
+	}
+	return full
+}
+
 // Flush writes what the worker's recording buffers, so a reader of the
 // stored recording sees every record published so far.
 func (m *Manager) Flush(id string) {
@@ -695,6 +733,7 @@ func (m *Manager) Start(ctx context.Context, spec Spec) (Info, error) {
 	}
 	m.mu.Lock()
 	j.sess, j.info.Session = sess, sess.ID()
+	j.recording = true
 	snap := j.snapshot()
 	m.mu.Unlock()
 	m.save(snap)
@@ -842,6 +881,14 @@ func (m *Manager) launch(id, dir string, allowRules []string, servers settings.P
 func (m *Manager) record(ctx context.Context, id string, sess *interactive.Session) {
 	defer m.wg.Done()
 	defer m.hub.End(id)
+	// Runs before the viewers are told, and after the writer is closed.
+	defer func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if j := m.workers[id]; j != nil {
+			j.recording = false
+		}
+	}()
 	w, err := recording.Open(m.RecordingDir(id), recording.WithMaxBytes(m.cfg.MaxRecordingBytes))
 	if err != nil {
 		m.cfg.Log.Warn("worker: recording", "worker", id, "err", err)
@@ -883,12 +930,17 @@ func (m *Manager) watch(ctx context.Context, id string, sess *interactive.Sessio
 		case interactive.EventTurn:
 			m.mu.Lock()
 			j := m.workers[id]
+			was := j.info.Phase
 			j.info.Turn, j.info.Phase, j.info.Blocked = ev.State.Turn, string(ev.State.Phase), string(ev.State.Kind)
 			snap := j.snapshot()
 			m.mu.Unlock()
 			if ev.State.Phase != interactive.PhaseBlocked {
 				m.emit(Event{Kind: EventTurn, Worker: snap})
+				// The turn is told as one that waits for its next message: a
+				// next one that has begun already is told after it.
+				was = ""
 			}
+			m.worksAgain(was, snap)
 		case interactive.EventTitle:
 			m.mu.Lock()
 			m.workers[id].info.Title = ev.Title
@@ -918,6 +970,14 @@ func (m *Manager) state(id string, st interactive.State) {
 	m.mu.Unlock()
 	if st.Phase == interactive.PhaseBlocked && was != PhaseBlocked && (st.Kind != core.BlockedPermission || !hookAsks) {
 		m.emit(Event{Kind: EventBlocked, Worker: snap})
+	}
+	m.worksAgain(was, snap)
+}
+
+// worksAgain reports a worker whose phase was was and is working now.
+func (m *Manager) worksAgain(was string, now Info) {
+	if was != PhaseWorking && now.Phase == PhaseWorking && now.Live() {
+		m.emit(Event{Kind: EventWorking, Worker: now})
 	}
 }
 

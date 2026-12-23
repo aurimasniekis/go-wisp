@@ -297,6 +297,15 @@ func (s *Supervisor) onWorker(ev worker.Event) {
 		kept = s.keepFiles(in, r.Files)
 	}
 	data := map[string]any{"event": ev.Kind, "worker": in.ID, "phase": in.Phase, "turn": in.Turn}
+	// What is asked and not decided, oldest first: an event names only its own
+	// request.
+	if len(in.Pending) > 0 {
+		pending := make([]map[string]any, len(in.Pending))
+		for i, p := range in.Pending {
+			pending[i] = map[string]any{"id": p.ID, "summary": p.Summary}
+		}
+		data["pending"] = pending
+	}
 	switch ev.Kind {
 	case worker.EventStarted:
 		data["goal"] = in.Goal

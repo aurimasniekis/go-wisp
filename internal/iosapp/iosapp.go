@@ -61,6 +61,9 @@ type Config struct {
 	// for its spoken answers; without it, or with a side off, voice messages
 	// get no transcript and answers are texts.
 	Voice *voice.Holder
+	// Workers are the brain's workers, asked at a start how those of the last
+	// run ended; nil without them.
+	Workers Workers
 	// HearLimit and SpeakLimit bound all of a transcript and of making a
 	// spoken answer; 2 minutes when zero (tests set them).
 	HearLimit, SpeakLimit time.Duration
@@ -170,11 +173,12 @@ func New(cfg Config) *Gateway {
 func (g *Gateway) Start(ctx context.Context, a Assistants) error {
 	context.AfterFunc(ctx, g.stop)
 	// Read before an assistant runs and changes them.
-	if stored, err := g.sessions(ctx); err != nil {
+	stored, err := g.sessions(ctx)
+	if err != nil {
 		g.log.Warn("iosapp: the brain's sessions can't be read; none is closed in the app's log", "err", err)
-	} else {
-		g.follower.start = &atStart{applog.Stamp(time.Now(), ""), stored}
+		stored = nil
 	}
+	g.follower.start = &atStart{applog.Stamp(time.Now(), ""), stored}
 	g.mu.Lock()
 	g.assistants = a
 	for _, o := range g.operators {

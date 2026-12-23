@@ -88,6 +88,42 @@ func TestMaskLoose(t *testing.T) {
 	}
 }
 
+// TestMaskOtherShapes: keys are found in YAML, .env lines and single quotes
+// too, curl's option only in its own command, and ordinary output stays.
+func TestMaskOtherShapes(t *testing.T) {
+	t.Parallel()
+	const secret = "s3cr3t" + "value"
+	for name, tt := range map[string]struct{ in, want string }{
+		"yaml":          {"user: alice\n  password: %s\nport: 1", "user: alice\n  password: [REDACTED]\nport: 1"},
+		"yaml quoted":   {"- api_key: \"a b %s\" # the key", "- api_key: \"[REDACTED]\" # the key"},
+		"env":           {"A=1\nSESSION_ID=%s\nexport DSN=\"host=x %s\"", "A=1\nSESSION_ID=[REDACTED]\nexport DSN=\"[REDACTED]\""},
+		"single quotes": {"{'user': 'alice', 'password': '%s', 'n': 1}", "{'user': 'alice', 'password': '[REDACTED]', 'n': 1}"},
+		"single cut":    {"{'password': '%s", "{'password': '[REDACTED]"},
+		"escaped curl":  {`x {"cmd":"curl -u \"a:%s\" https://x"}`, `x {"cmd":"curl -u \"a:[REDACTED]\" https://x"}`},
+		"curl quoted ;": {`curl -H "a; b|c" -u alice:%s x`, `curl -H "a; b|c" -u alice:[REDACTED] x`},
+		"curl 2>&1":     {`curl https://x 2>&1 -u alice:%s`, `curl https://x 2>&1 -u alice:[REDACTED]`},
+		"curl &>":       {`curl https://x &>out -u alice:%s`, `curl https://x &>out -u alice:[REDACTED]`},
+		"open line":     {"  \"password\": {\nDone: 3 files", "  \"password\": \"[REDACTED]\"\nDone: 3 files"},
+		"open json":     {"\"password\": {\n  \"a\": \"%s\",\n  \"b\": 1\nDone", "\"password\": \"[REDACTED]\"\nDone"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := maskText(strings.ReplaceAll(tt.in, "%s", secret)); got != tt.want {
+				t.Errorf("became %q\nwant   %q", got, tt.want)
+			}
+		})
+	}
+	for _, plain := range []string{
+		"curl https://a.example/x; docker run -u 1000:1000 img", "curl x | docker run -u 1000:1000 img", "curl x && ls -u a:b",
+		"PWD=/home/alice", "password: string", "  Password: cfg.Password,", "token := next()", "max_tokens: 100", "a token: the next one",
+		"'password': None", "auth: $AUTH", "  WISP_SECRETS_DIR: /run/secrets", "x ? 'password' : 'mfa'", "  '/secrets': typeof SecretsRoute",
+	} {
+		if got := maskText(plain); got != plain {
+			t.Errorf("%q became %q", plain, got)
+		}
+	}
+}
+
 // TestMaskCutOutput: an output that the brain cut loses its last word, which
 // may be the half of a secret.
 func TestMaskCutOutput(t *testing.T) {
@@ -98,6 +134,10 @@ func TestMaskCutOutput(t *testing.T) {
 		if got := maskOutput(in); strings.Contains(got, half) || !strings.HasSuffix(got, "…") || len(got) < claude.MaxToolOutput {
 			t.Errorf("%q", got[len(got)-40:])
 		}
+	}
+	// A long one without a space loses its end only.
+	if got := maskOutput(strings.Repeat("QUJD", claude.MaxToolOutput/4) + "…"); len(got) < claude.MaxToolOutput-maxLastWord-8 {
+		t.Errorf("%d bytes are left", len(got))
 	}
 	const short = "and so on" + "…"
 	if got := maskOutput(short); got != short {

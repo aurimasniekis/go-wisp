@@ -3,13 +3,13 @@
 **Status: milestone 1 is built.** This document is the contract for the iOS app and
 the design of the server side behind it.
 Milestone 1 (chat with voice messages, images and files) is specified in full, and so is the part of milestone 2 that
-comes first, [inner traffic](#inner-traffic). Of that the brain's work is built (`inner`); its workers and their
-terminals aren't yet. For the rest (topics, audio calls, a System tab) it only says what is kept free.
+comes first, [inner traffic](#inner-traffic). It is built: the brain's work (`inner`), its workers
+(`workers`) and their terminals (`terminal`). For the rest (topics, audio calls, a System tab) it only says what is kept free.
 
 It has three parts:
 1. [The contract](#the-contract): routes, shapes, events, limits, errors. The app can be built from this part alone.
 2. [The server](#the-server): how the server keeps those promises, and what was rejected.
-3. [Walk-through](#walk-through): the whole of milestone 1, and the brain's work, with `curl`.
+3. [Walk-through](#walk-through): the whole of milestone 1, and the brain's work and its workers, with `curl`.
 
 ## In short
 
@@ -1123,7 +1123,7 @@ data: {"position":1890420,"data":"G1sySBtbMTsxSA…"}
 
 | Event | `data` |
 |---|---|
-| `start` | Always the first event. With `reset` `true` the app empties its terminal, sizes it to `cols` by `rows`, writes `prelude` (it restores modes that output before `position` had set; absent when there are none) and goes on from `position`. With `reset` `false` it goes on with what it has: `position` is its `from`. `live` says whether the worker still runs |
+| `start` | Always the first event. The app sizes its terminal to `cols` by `rows`, whatever `reset` says: a size that changed at its position comes in no `size` event. With `reset` `true` it empties the terminal first, writes `prelude` (it restores modes that output before `position` had set; absent when there are none) and goes on from `position`. With `reset` `false` it goes on with what it has: `position` is its `from`. `live` says whether the worker still runs |
 | `output` | `data`: the next bytes, at most 64 KiB, as standard base64. `position` is the one after them: store it with the bytes |
 | `size` | `cols`, `rows`: the terminal has another size from here on |
 | `gap` | Some output here may be missing. The program's next full redraw puts it right |
@@ -1158,10 +1158,16 @@ Before a tool call's `input`, `error` or `output`, or a worker's `wants`, leaves
 
 - values under a JSON key that names a secret, such as `password`, `api_key`, `authorization` or one that ends in `token`:
   objects and arrays whole, `null`, `true` and `false` not. So also in a text that only has JSON in it, escaped or cut
-  off; when the end of a value can't be found, everything after it goes;
+  off; when the end of a value can't be found, everything after it goes in a text that was cut, and in another one its
+  first line and the lines after it that still look like JSON;
 - a `value` beside a `name` or `key` that names a secret, as in `{"name": "PASSWORD", "value": "…"}`. In a text that
   isn't one JSON value, only when the `value` follows directly;
-- the password in `curl -u name:password`;
+- the password in `curl -u name:password`, the pair in quotes or not, escaped or not, when the `-u` belongs to that
+  command: it isn't looked for past a `;`, `|` or `&` outside quotes;
+- in a text that isn't one JSON value, the value of a key that names a secret, written as a line of YAML
+  (`password: …`), as `NAME=…` at the start of a line, or in single quotes (`'password': '…'`). A constant, a type, a
+  reference or a piece of code isn't taken for a value, nor is a key that names a place (`PWD`, `…_DIR`, `…_FILE`,
+  `…_PATH`);
 - in every text: what follows `Bearer`, a password in a URL, `token=…` and its like, JSON Web Tokens, private keys,
   and API keys with a well-known beginning.
 
@@ -1736,7 +1742,7 @@ to the log, and none of them knows whether it works.
 | `brain.note`, the brain's own (the Front writes one of the same type for each note it was given, which is skipped) | `brain_reply` |
 | `brain.advice` with `withdrawn` | `note.withdrawn` on those rows |
 | `brain.session` | `session_start` |
-| `brain.wake`, `brain.turn`, `brain.paused` (new), `brain.restored`, `brain.end` | `state` and `waits_for` of `session_start`, see [below](#what-sets-a-state) |
+| `brain.wake`, `brain.turn`, `brain.paused` (new), `brain.restored`, `brain.end` | `state` and `waits_for` of `session_start`, see [below](#what-sets-a-state). `brain.restored` also ends the `worker` rows of those it names in `workers` |
 | `brain.turn_end` | Its duration, added to `active_ms` |
 | `brain.end` | `session_end` |
 | `brain.tool_call` | `tool_call` |
@@ -1753,7 +1759,7 @@ to the log, and none of them knows whether it works.
 | How long a job worked, and how many calls and workers it had. `brain.end` has the turns and the cost | Nothing in the brain: the log counts them as it makes the rows |
 | **A worker that goes on.** There is an event when a turn ends and when it waits on a dialog, none when it works again | The worker event `working`, when the phase becomes working after another. It wakes nobody and is an item only: `pulsefeed.FromItem` leaves it out, so there is no `worker.working` on Pulse |
 | **What a worker's other permission requests ask.** Each item names its own request only, so when the oldest is decided nothing says what the next one wants | `pending` in every `brain.worker` item: `id` and `summary` of each open request, oldest first, from `worker.Info.Pending`. Left out when there is none. Pulse doesn't get it: `FromItem` picks its fields by name |
-| The end of a worker that a stop of wisp ended. The brain no longer listens then | Nothing: it is found [at the next start](#at-a-start) |
+| The end of a worker that a stop of wisp or a setup change ended. The brain no longer listens then | Nothing: the next assistant's `brain.restored` names it in `workers`, and it is also found [at the next start](#at-a-start) |
 | Where a task was said | `source` in the data of the `task` block's item: the message's |
 
 **Storage.** `app_messages` gets `job` and `inner`, the JSON of the kind's own object. `ref` is the item's id, for a
@@ -1852,10 +1858,11 @@ never by dropping rows afterwards: `limit` and `has_more` are exact and no page 
 **What is masked** is masked in `internal/iosapp`, with go-x `redact`: a call's `input` and `error` and a worker's
 `wants` before they are stored, so the log never has them, and the details' `input` and `output` as they are sent.
 Masking comes before cutting, so that a cut can't hide a secret's shape. One cut comes first: the brain keeps 64 KiB
-of an output in its item, so an output that was cut there loses its last word before it is masked. A text that is one
+of an output in its item, so an output that was cut there loses its last word, or its last 4 KiB when the word is longer. That is done after the
+masking of the whole text, so that no secret is cut in two before it is recognised. A text that is one
 JSON value is decoded for its keys; any other is read once for its `"key": value` pairs. A permission's summary is the raw command or
-input, already cut at 300 characters by `worker.summarize`: one that ends in `…` loses its last word before it is
-masked, as that may be half a secret. **The items are not masked, today or by this:** the console shows
+input, already cut at 300 characters by `worker.summarize`: one that ends in `…` is masked as a cut text and loses
+its last word, as that may be half a secret. **The items are not masked, today or by this:** the console shows
 a tool's input and output as they were, and the input whole, whatever its size.
 
 *Rejected:*
@@ -1901,6 +1908,11 @@ holds: `worker` (its live workers), `answer` (its question), `timer`, `event` (s
 
 Besides, a `report` of the kind `result` or `progress` sets `report`, and `result` with the first. `takeover` sets
 `taken_over`, `handback` and the end take it away. `turns` is the item's `turn`.
+
+**A worker that a restored session had** runs no more: `brain.restored` names it in `workers`, after a restart and after
+a setup change, which replaces the assistant. Its row, unless it is over, becomes `finished` when it has `result`, else
+`stopped`, as [at a start](#at-a-start). Its own `finished`
+item, when there is one and it comes first, sets the state instead, and the row then stays.
 
 #### At a start
 
@@ -2247,7 +2259,7 @@ One pull request per line. Each keeps main working on its own.
 | 10 | The whole path as one test, and the walk-through run for real. **Built** | 1 to 9 | The walk-through's web chat step needs 11 and is run with it |
 | 11 | `other_channels`: rows from Telegram and the web chat, and the rule in [voice.md](voice.md) for Telegram's voice notes. **Built.** `other_channels` is in `features` | 4, 6b, 7, 9 | Nothing on the way of a Telegram or web chat message but saving a voice note. The fields `said` and `files` of `operator.message`, `attachment` and `n` of `telegram.message`, the three new items; an item marked `copy` by a version up to 0.2.0 is skipped. Late items, repeats after a restart, the playground. Its changelog entry repeats that a token for `app` now reads Telegram and the web chat. Nothing before it waits for it |
 | 12 | `inner`: tasks, brain replies, sessions and tool calls, with everything they stand on. **Built.** The items: a tool call written when it ends, `brain.paused`, `waits_for` in `brain.restored`, `unfinished`, `source` on a task. The migration, the follower, masking, the event type and its limits, sessions compared [at a start](#at-a-start). `inner=true` on history and the stream, a call's details, the text on the API tokens page. `inner` is in `features` | 11 | Large, and the hard one: it touches the brain's turn, the log and the follower at once. The app can show the brain's work with it. Without `inner=true` every answer but `GET /app` is byte for byte what it was, with inner rows in the database too. The measurements under [Inner rows](#inner-rows) are in the pull request. Its changelog entry says under "Upgrading" that [existing tokens read tool calls](#permission-and-scoping), and that the database changes |
-| 13 | `workers` and `terminal`: the worker event `working`, kept off Pulse, and `pending` in the items; the worker's row, compared [at a start](#at-a-start) too; the terminal's stream on code shared with the console's; the text on the API tokens page | 12 | Medium: the terminal is a new route on recordings that exist. The console's recording page works as before. The bytes a phone puts together from a stream broken at any place are those of the recording. Its changelog entry says under "Upgrading" that [existing tokens show the terminals](#permission-and-scoping), and that the database changes |
+| 13 | `workers` and `terminal`, both in `features`. **Built.** The worker event `working`, kept off Pulse, and `pending` in the items; the worker's row, compared [at a start](#at-a-start) too; the terminal's stream on code shared with the console's; the text on the API tokens page | 12 | Medium: the terminal is a new route on recordings that exist. The console's recording page works as before. The bytes a phone puts together from a stream broken at any place are those of the recording. Its changelog entry says under "Upgrading" that [existing tokens show the terminals](#permission-and-scoping), and that the database changes |
 
 12 and 13 are [inner traffic](#inner-traffic), the first part of milestone 2. Each is complete with its tests, the
 documents it changes ([brain.md](brain.md), [console.md](console.md)) and a step in the walk-through. A name is in `features` from the part that brings it.
@@ -2371,6 +2383,19 @@ json -d '{"client_id":"'$(number)'","written_at":"'$(now)'","text":"Have your br
 api -N --max-time 90 "$base/$op/events?cursor=$cursor&inner=true" | grep -Eo '"kind":"(task|brain_reply|session_[a-z]+|tool_call)"'
 call=$(api "$base/$op/chats/1/messages?limit=200&inner=true" | jq '[.messages[] | select(.kind == "tool_call")][-1].id')
 api "$base/$op/tools/$call" | jq .
+# A worker and its terminal (features workers and terminal; workers must run). Ask for a job that needs one
+json -d '{"client_id":"'$(number)'","written_at":"'$(now)'","text":"Have your brain start a worker that prints the date"}' \
+  "$base/$op/messages" | jq .
+api -N --max-time 90 "$base/$op/events?cursor=$cursor&inner=true" | grep '"kind":"worker"'
+worker=$(api "$base/$op/chats/1/messages?limit=200&inner=true" | jq -r '[.messages[] | select(.kind == "worker")][-1].worker.id')
+# start, output and, once the worker is over, end. While it runs, curl reports its time limit (28)
+api -N --max-time 20 "$base/$op/workers/$worker/terminal" > terminal; grep -c '^event: output' terminal
+# the bytes, as the program wrote them
+sed -n '/^event: output/{n;n;s/^data: //p;}' terminal | jq -r .data | while read -r b; do printf '%s' "$b" | base64 -d; done | cat -v | tail -n 20
+# from the last position: nothing is repeated
+position=$(sed -n 's/^id: //p' terminal | tail -n 1)
+api -N --max-time 5 "$base/$op/workers/$worker/terminal?from=$position"
+
 # nothing: who doesn't ask gets messages only
 api "$base/$op/chats/1/messages?limit=200" | jq -c '.messages[] | select(.kind != "message")'
 

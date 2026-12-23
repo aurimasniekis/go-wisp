@@ -15,5 +15,5 @@ Design docs for Wisp: what each part does, why, and the decisions behind it. A p
   existing data folder.
 - [The iOS app](ios-app.md): the source and API for the iOS app: the contract, the durable message log and its event
   stream. Milestone 1 (chat with voice messages, images and files) is built;
-  of inner traffic the brain's work is built; its workers and their terminals are specified and not built yet.
+  and so is inner traffic: the brain's work, its workers and their terminals.
 - [Gateways](gateways.md): live assistants and the Telegram gateway (user account, voice notes, calls).
