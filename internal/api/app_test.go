@@ -5,14 +5,18 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/aurimasniekis/go-x/auth/rbac"
 
 	"github.com/aurimasniekis/go-wisp/internal/api"
+	"github.com/aurimasniekis/go-wisp/internal/setup"
 )
 
 // appTimePattern is the layout of the app's times: UTC with milliseconds.
@@ -29,7 +33,13 @@ func withToken(c *client, tok string) *client {
 // content type and the body, which do() would not decode when it isn't JSON.
 func rawGet(c *client, path string) (int, string, []byte) {
 	c.t.Helper()
-	req, err := http.NewRequestWithContext(c.t.Context(), http.MethodGet, c.srv.URL+api.Prefix+path, nil)
+	return rawGetURL(c, c.srv.URL+api.Prefix+path)
+}
+
+// rawGetURL is rawGet for a whole URL.
+func rawGetURL(c *client, u string) (int, string, []byte) {
+	c.t.Helper()
+	req, err := http.NewRequestWithContext(c.t.Context(), http.MethodGet, u, nil)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -123,7 +133,7 @@ func TestAppWhoAmI(t *testing.T) {
 		t.Errorf("limits: %v", limits)
 	}
 
-	// The id is made once and kept.
+	// The id is kept.
 	_, _, again := o.do("GET", "/app", nil)
 	if got := again["server"].(map[string]any)["id"]; got != id {
 		t.Errorf("server id changed: %v, was %q", got, id)
@@ -210,4 +220,155 @@ func TestAppOperatorScope(t *testing.T) {
 	// An administrator sees every operator, but not one the setup doesn't have.
 	st, ct, body := rawGet(c, "/app/gone/snapshot")
 	assertOperatorNotFound(t, "gone", st, ct, body)
+}
+
+// The scope reads a path as the router does, so nothing encoded gets past it
+// under another operator's id.
+func TestAppEncodedOperator(t *testing.T) {
+	t.Parallel()
+	c := newServer(t)
+	ctx := t.Context()
+	olive, err := c.sign.Accounts.Create(ctx, "olive", "Olive", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.sign.Accounts.SetAccess(ctx, olive.ID, "operator", []string{"me"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.sign.Grants(ctx); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := c.sign.IssueToken(ctx, olive.ID, "phone", nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := withToken(c, tok)
+
+	for _, tc := range []struct {
+		name, path, operator string // operator is what the scope reads
+	}{
+		{"app, encoded slash", "/app/me%2Fabe/x", "me/abe"},
+		{"app, encoded dots", "/app/%2E%2E/x", ".."},
+		{"app, double encoding", "/app/me%252Fabe/x", "me%2Fabe"},
+		{"app, encoded area", "/%61pp/other/x", "other"},
+		{"chat, encoded slash", "/chat/me%2Fother/messages", "me/other"},
+		{"chat, encoded dot", "/chat/me%2E/messages", "me."},
+		{"chat, double encoding", "/chat/me%252Fother/messages", "me%2Fother"},
+		{"chat, encoded area", "/%63hat/other/messages", "other"},
+		{"attachments, encoded slash", "/attachments/me%2F..%2Fother/f-abcd", "me/../other"},
+		{"attachments, encoded dots", "/attachments/%2E%2E/f-abcd", ".."},
+		{"attachments, double encoding", "/attachments/me%252Fother/f-abcd", "me%2Fother"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, ct, body := rawGet(o, tc.path)
+			assertOperatorNotFound(t, tc.operator, st, ct, body)
+		})
+	}
+	// The prefix may be encoded too: the router takes it, so the scope must.
+	st, ct, body := rawGetURL(o, c.srv.URL+"/%61pi/v%31/chat/other/messages")
+	assertOperatorNotFound(t, "other", st, ct, body)
+	// Nobody's id has a slash, an administrator's operators included.
+	for _, path := range []string{"/app/me%2Fabe/x", "/chat/me%2Fabe/messages", "/attachments/me%2Fabe/f-abcd"} {
+		st, ct, body := rawGet(c, path)
+		assertOperatorNotFound(t, "me/abe", st, ct, body)
+	}
+}
+
+func TestAppSetupUnreadable(t *testing.T) {
+	t.Parallel()
+	c := newServer(t)
+	if _, err := c.db.Write().ExecContext(t.Context(), `DELETE FROM meta WHERE key = 'seeded'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/app", "/app/me/x"} {
+		if st, _, body := c.do("GET", path, nil); st != http.StatusServiceUnavailable || body["code"] != "unavailable" {
+			t.Errorf("%s: %d %v, want 503 unavailable", path, st, body)
+		}
+	}
+}
+
+func TestAppSession(t *testing.T) {
+	t.Parallel()
+	c := newServer(t)
+	ctx := t.Context()
+	h, err := c.sign.Hasher.Hash(ctx, "correct horse battery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.sign.Accounts.Create(ctx, "sam", "Sam", h); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.sign.Grants(ctx); err != nil {
+		t.Fatal(err)
+	}
+	jar, _ := cookiejar.New(nil)
+	b := &browser{t: t, c: c, http: &http.Client{Jar: jar}}
+	if st, me := b.do("POST", "/auth/login", map[string]any{"username": "sam", "password": "correct horse battery"}); st != http.StatusOK {
+		t.Fatalf("sign-in: %d %v", st, me)
+	}
+	st, info := b.do("GET", "/app", nil)
+	if st != http.StatusOK {
+		t.Fatalf("GET /app: %d %v", st, info)
+	}
+	cred := info["credential"].(map[string]any)
+	if _, has := cred["expires_at"]; has || cred["kind"] != "session" {
+		t.Errorf("credential: %v, want a session without expires_at", cred)
+	}
+}
+
+func TestAppOperatorOrder(t *testing.T) {
+	t.Parallel()
+	c := newServer(t)
+	for _, o := range [][2]string{{"zed", "Aaron"}, {"abe", "Zoe"}} {
+		doc := map[string]any{"id": o[0], "name": o[1]}
+		if st, _, body := c.do("PUT", "/config/operator/"+o[0], map[string]any{"doc": doc}); st != http.StatusOK {
+			t.Fatalf("add %s: %d %v", o[0], st, body)
+		}
+	}
+	sd, err := setup.Load(t.Context(), c.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want, got []string
+	for _, o := range sd.Operators {
+		want = append(want, o.ID)
+	}
+	_, _, info := c.do("GET", "/app", nil)
+	for _, o := range info["operators"].([]any) {
+		got = append(got, o.(map[string]any)["id"].(string))
+	}
+	if len(got) != 3 || !slices.Equal(got, want) {
+		t.Errorf("operators: %v, want the setup's order %v", got, want)
+	}
+}
+
+func TestAppServerIDAtOnce(t *testing.T) {
+	t.Parallel()
+	c := newServer(t)
+	ctx := t.Context()
+	if _, err := c.db.Write().ExecContext(ctx, `DELETE FROM meta WHERE key = 'app.server_id'`); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	ids := make([]any, 8)
+	for i := range ids {
+		wg.Go(func() {
+			if err := api.EnsureAppServerID(ctx, c.db); err != nil {
+				t.Error(err)
+				return
+			}
+			var id string
+			if err := c.db.Read().QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'app.server_id'`).Scan(&id); err != nil {
+				t.Error(err)
+			}
+			ids[i] = id
+		})
+	}
+	wg.Wait()
+	_, _, info := c.do("GET", "/app", nil)
+	for _, id := range ids {
+		if id != info["server"].(map[string]any)["id"] {
+			t.Errorf("server ids: %v, GET /app: %v", ids, info["server"])
+		}
+	}
 }

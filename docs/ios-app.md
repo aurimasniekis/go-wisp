@@ -1,8 +1,9 @@
 # The iOS app: source and API
 
-**Status: design, nothing here is built.** This document is the contract for the iOS app and the design of the server
-side behind it. Milestone 1 (chat with voice messages, images and files) is specified in full. For the milestones
-after it (topics and inner traffic, audio calls, a System tab) it only says what milestone 1 leaves room for.
+**Status: design. Built so far: the `app` permission area and `GET /app`.** This document is the contract for the iOS
+app and the design of the server side behind it. Milestone 1 (chat with voice messages, images and files) is specified
+in full. For the milestones after it (topics and inner traffic, audio calls, a System tab) it only says what milestone 1
+leaves room for.
 
 It has three parts:
 1. [The contract](#the-contract): routes, shapes, events, limits, errors. The app can be built from this part alone.
@@ -59,6 +60,8 @@ The app and the server are updated apart from each other. `GET /app` says what t
   Everything added later gets a name here, new request fields included. The app uses a route, a request field or a kind
   of file that belongs to a feature only when it is listed. Unknown names are ignored. A name never goes away within
   one `contract`.
+- **The base has no name.** A server built between two parts of [Building it](#building-it) answers `contract` 1
+  without all of the base. A route it doesn't have yet answers as [Errors](#errors) says for a 404 without a `code`.
 - **`contract`** rises only when something here changes incompatibly. When it isn't one the app knows, the app calls
   nothing but `GET /app`, keeps its copy and its unsent messages, and says what must be updated: the app if the number
   is higher, the server if it is lower. It doesn't sign out.
@@ -112,7 +115,11 @@ Errors are `application/problem+json`, as in the rest of the API:
 **401 has one meaning.** On these routes a token gets no other 401. Something in front of the server can answer 401
 too, so the app wipes only when the body is a problem document with `code` `unauthenticated`.
 
-**What isn't in the table** (another status, a 5xx without one of these codes, a broken connection): repeat with
+**A 404 without a `code` on a route of this contract** means that this server doesn't have the route yet. That holds for
+every part and every later addition. The app doesn't repeat the request, tells the operator that Wisp needs an update,
+and tries again after the next `GET /app`.
+
+**What else isn't in the table** (another status, a 5xx without one of these codes, a broken connection): repeat with
 backoff.
 
 #### Needs a repair
@@ -159,9 +166,12 @@ something is held back. Once the code is gone, it goes on by itself, with the sa
 }
 ```
 
-- `server.id` is made once and kept in the database: it doesn't change with the address, a restart or an upgrade. A
-  restored backup keeps it. The first `GET /app` makes it, and it is kept under the key `app.server_id` in `meta`.
-- `operators` are those the account may use, by name, and that the setup still has: an administrator sees all of the setup's. It can be empty.
+- `server.id` is made once, when `wisp serve` starts, and kept in the database under the key `app.server_id` in
+  `meta`: it doesn't change with the address, a restart or an upgrade, and a restored backup keeps it. A backup made
+  before a server with this id first started has none, so the server makes a new one after it is restored. A copy of the
+  database, such as for a test server, has the original's id, so the app can't tell the two apart.
+- `operators` are those the account may use and that the setup still has, in the setup's order. An administrator sees
+  all of the setup's. It can be empty.
 - `assistant.name` is the persona's display name for that operator.
 - `problems` has `not_set_up` or `files_missing` while they last, see [Needs a repair](#needs-a-repair). Often empty. Until the app's sources exist (part 6a under [Building it](#building-it)) it is always empty.
 - `credential.expires_at` is absent when the credential doesn't expire. Tokens last a year at most.
@@ -1397,7 +1407,7 @@ One pull request per line. Each keeps main working on its own.
 | # | What | Needs | Take care |
 |---|---|---|---|
 | 1 | The log: tables, ids, events, cursors, client ids, the `FULL` connection | | The columns for 11 from the start: `via`, `opened_at`, `follow_from`, `followed`. `rev` on rows and chats; `0-0`, and "oldest" per operator, as in [Events and cursors](#events-and-cursors) |
-| 2 | The `app` area and `GET /app` | | No sources yet. `features` starts empty: 6a, 6b, 8, 9 and 11 each add their names. `problems`. The text on the API tokens page: the area also reads what is said on Telegram and in the web chat. A removed operator answers 404: look in the setup, not only at the account's links |
+| 2 | The `app` area and `GET /app`. **Built** | | No sources yet. `features` starts empty: 6a, 6b, 8, 9 and 11 each add their names. `problems`. The text on the API tokens page: the area also reads what is said on Telegram and in the web chat. A removed operator answers 404: look in the setup, not only at the account's links |
 | 3 | Snapshot, history, read state | 1, 2 | `removed_up_to`. The first snapshot sets `opened_at`. `unread` leaves out rows with `via`, and `taken_up_to` stops before a `queued` row |
 | 4 | The event stream | 1, 2 | `sse.Guard` does the check of a credential. The guard also looks for the operator in the setup |
 | 5 | Files: upload, download, retention | 1, 2 | The check route, metadata that never refuses, the 60 seconds (`httpmw.ReadProgress`), the orientation reader. The marker file, `code` in the outer 413, reserving `Content-Length`, several rows per file. Uploads answer 503 without `ios_client`, which comes in 6a: the tests add it to their setup |

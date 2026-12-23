@@ -290,7 +290,7 @@ function AccessEditor({ account, onSaved }: { account: Schemas['AccountsAccount'
         <Text size="xs" c="dimmed">
           {role === 'admin'
             ? 'Everything: configuration, secrets, accounts and every operator\'s conversations.'
-            : 'Only these operators\' conversations, feedback, playground and workers.'}
+            : 'Only these operators\' conversations, chats, files, feedback, playground, workers, memory and the iOS app.'}
         </Text>
         {role === 'operator' && (
           <MultiSelect label="Operators" placeholder="Pick operators" data={(operators.data ?? []).map((o) => o.id)} value={ops} onChange={setOps} searchable />

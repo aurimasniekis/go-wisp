@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -17,6 +15,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/accounts"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/store"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
 
@@ -153,7 +152,7 @@ func (d *Deps) appInfo(ctx context.Context) (AppInfo, error) {
 			info.Credential.ExpiresAt = exp.UTC().Format(appTime)
 		}
 	}
-	id, err := d.appServerID(ctx)
+	id, err := readAppServerID(ctx, d.DB)
 	if err != nil {
 		return AppInfo{}, fail(err)
 	}
@@ -161,33 +160,26 @@ func (d *Deps) appInfo(ctx context.Context) (AppInfo, error) {
 	return info, nil
 }
 
-// appServerID is the server's id for the app. The first GET /app makes it and
-// the database keeps it, so a restart, an upgrade or a restored backup keeps
-// it. Requests that race keep the first id.
-func (d *Deps) appServerID(ctx context.Context) (string, error) {
-	id, err := d.readAppServerID(ctx)
-	if err == nil {
-		return id, nil
+// EnsureAppServerID makes the server's id for the app, unless the database has
+// one. `wisp serve` calls it when it starts, so that GET /app only reads. The
+// database keeps the id, so a restart, an upgrade or a restored backup keeps
+// it. Calls that race keep the first id.
+func EnsureAppServerID(ctx context.Context, db *store.DB) error {
+	_, err := db.Write().ExecContext(ctx, `INSERT INTO meta (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING`,
+		appServerIDKey, "s-"+strings.ToLower(trace.NewID(time.Now())), time.Now().UnixMicro())
+	if err != nil {
+		return fmt.Errorf("app: server id: %w", err)
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("app: server id: %w", err)
-	}
-	fresh := "s-" + strings.ToLower(trace.NewID(time.Now()))
-	if _, err := d.DB.Write().ExecContext(ctx, `INSERT INTO meta (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING`,
-		appServerIDKey, fresh, time.Now().UnixMicro()); err != nil {
-		return "", fmt.Errorf("app: server id: %w", err)
-	}
-	id, err = d.readAppServerID(ctx)
+	return nil
+}
+
+func readAppServerID(ctx context.Context, db *store.DB) (string, error) {
+	var id string
+	err := db.Read().QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, appServerIDKey).Scan(&id)
 	if err != nil {
 		return "", fmt.Errorf("app: server id: %w", err)
 	}
 	return id, nil
-}
-
-func (d *Deps) readAppServerID(ctx context.Context) (string, error) {
-	var id string
-	err := d.DB.Read().QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, appServerIDKey).Scan(&id)
-	return id, err
 }
 
 // listedOperators returns the setup and the operators of it that the access

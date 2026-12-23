@@ -62,6 +62,9 @@ func newServerSignIn(t *testing.T, cfg func(*signin.Config), mod func(*api.Deps)
 	if _, err := setup.Seed(ctx, setup.NewStores(db), d, "test"); err != nil {
 		t.Fatal(err)
 	}
+	if err := api.EnsureAppServerID(ctx, db); err != nil {
+		t.Fatal(err)
+	}
 	kek := make([]byte, keyring.KEKSize)
 	_, _ = rand.Read(kek)
 	kr, err := secrets.OpenKeyring(ctx, db, kek)
