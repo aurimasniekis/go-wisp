@@ -133,6 +133,9 @@ type Note struct {
 	Expired bool `json:"-"`
 }
 
+// nameTheQuestion goes with a note that has Reminds, in the envelope.
+const nameTheQuestion = "(Whoever passes this on must name what the question is about: the operator may be thinking of another one.)"
+
 // Input is everything that arrived for the operator since the last turn.
 type Input struct {
 	// Status replaces the operator's status; nil leaves it as it is.
@@ -495,7 +498,12 @@ func (f *Front) turn(ctx, mctx context.Context, in Input) (Output, error) {
 		}
 		t.cause[id] = f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorBrain}, Type: "brain.note", Thread: n.Thread,
 			Data: noteData(n, id)})
-		env.notes = append(env.notes, envNote{id: id, thread: short, kind: n.Kind, urgency: n.Urgency, via: n.Via, as: f.threadAs[n.Thread], text: n.Text, content: n.Content, def: n.Default,
+		said := n.Text
+		// Only here: the fallback passes a note's text on to the operator.
+		if n.Reminds != "" {
+			said += "\n" + nameTheQuestion
+		}
+		env.notes = append(env.notes, envNote{id: id, thread: short, kind: n.Kind, urgency: n.Urgency, via: n.Via, as: f.threadAs[n.Thread], text: said, content: n.Content, def: n.Default,
 			expires: n.Expires, at: n.At, files: fileNames(n.Files)})
 	}
 	if len(f.status) > 0 && !f.status.Equal(f.shown) {

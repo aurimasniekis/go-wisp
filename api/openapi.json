@@ -1233,6 +1233,12 @@
           "text": {
             "type": "string"
           },
+          "unarrived": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "urgency": {
             "type": "string"
           }

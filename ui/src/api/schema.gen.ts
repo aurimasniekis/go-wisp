@@ -1806,6 +1806,9 @@ export interface components {
             /** Format: date-time */
             shown?: string;
             text: string;
+            unarrived?: {
+                [key: string]: string;
+            };
             urgency: string;
         };
         BrainRoutineView: {

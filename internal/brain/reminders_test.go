@@ -46,6 +46,7 @@ func TestOneReminderPerPlace(t *testing.T) {
 		if got := len(reminders(r)); got != want {
 			t.Fatalf("yes %d, in %s: %d reminders, want %d", i+1, source, got, want)
 		}
+		r.sup.Seen("telegram_chat", reminders(r)[want-1].ID)
 		if last := envs[len(envs)-1]; !strings.Contains(last, missedNotice) {
 			t.Errorf("yes %d: the session wasn't told: %s", i+1, last)
 		}
@@ -54,9 +55,54 @@ func TestOneReminderPerPlace(t *testing.T) {
 		t.Errorf("decided %q", fw.decided)
 	}
 	for _, n := range reminders(r) {
-		if n.Reminds != q || !strings.Contains(n.Text, "must name what the question is about") {
+		// What is for the Front only is not in the note's text.
+		if n.Reminds != q || strings.Contains(n.Text, "Whoever passes") {
 			t.Errorf("reminder %+v", n)
 		}
+	}
+}
+
+// TestReminderNeverArrived: no second note is written for a place, and until the
+// first is known to have arrived the session isn't told that they were told.
+func TestReminderNeverArrived(t *testing.T) {
+	var envs []string
+	st := &memStore{m: map[string]SessionView{}}
+	r, fw := deployRig(t, Config{Store: st, KeepWarm: true, ByPlace: byPlace}, func(text string, call callFunc) {
+		envs = append(envs, text)
+		if allowPerm(call, "p1") != allowedOnce {
+			askAbout(call, "Go ahead?", "p1")
+		}
+	})
+	fw.ask("w-1", perm(r, "p1"))
+	r.quiet(t)
+	notes := r.Notes()
+	q := notes[len(notes)-1].ID
+	r.sup.Seen("telegram_chat", q)
+	say := func(source, want string) {
+		t.Helper()
+		r.clock.Advance(time.Second)
+		task := said(r, "yes")
+		task.Source = source
+		r.task(t, task)
+		if last := envs[len(envs)-1]; !strings.Contains(last, want) {
+			t.Errorf("in %s the session got %s", source, last)
+		}
+	}
+	say("web_chat", missedNotice) // the note goes out now
+	for range 3 {
+		say("web_chat", untoldNotice)
+	}
+	if n := len(reminders(r)); n != 1 {
+		t.Fatalf("%d reminders", n)
+	}
+	// It arrives, on another channel than the words came from.
+	r.sup.Seen("telegram_chat", reminders(r)[0].ID)
+	say("web_chat", missedNotice)
+	if v := r.session(t, "J1").Question; len(v.Unarrived) != 0 || len(v.Seen) != 1 {
+		t.Errorf("after it arrived: unarrived %v, seen %v", v.Unarrived, v.Seen)
+	}
+	if len(reminders(r)) != 1 || len(fw.decided) != 0 {
+		t.Errorf("%d reminders, decided %q", len(reminders(r)), fw.decided)
 	}
 }
 

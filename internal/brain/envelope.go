@@ -60,11 +60,13 @@ const replyElsewhere = "They sent this as a reply to something other than an ope
 // setAsideNotice explains words given again, in the turn that closes the
 // question they were set aside from or that tells of its expiry. asideNotice
 // is for those that no turn had before this one, and missedNotice for those from
-// where the open question can't be seen (remind).
+// where the open question can't be seen (remind), untoldNotice when the note
+// that would tell them so is not known to be there.
 const (
 	setAsideNotice = "This came while your question was open and does not answer it. You may have had it already: don't do again what it asks. A \"no\" in it still counts."
 	asideNotice    = "This does not answer your question. A \"no\" in it still counts."
 	missedNotice   = "This does not answer your question, which had not arrived where they wrote this. It is still open, and wisp tells them so and how to answer it, once for each place: don't tell them again, and don't ask again. A \"no\" in it still counts."
+	untoldNotice   = "This does not answer your question, which had not arrived where they wrote this. It is still open. As far as is known they have not been told so there: wisp's note about it for that place has not arrived, and no other is sent for these words. Don't ask again. A \"no\" in it still counts."
 )
 
 // envelope renders one turn's input. s.mu is held.
@@ -99,6 +101,8 @@ func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
 		if w.aside {
 			notice := asideNotice
 			switch {
+			case w.untold:
+				notice = untoldNotice
 			case w.missed:
 				notice = missedNotice
 			case w.Heard:
