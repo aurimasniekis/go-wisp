@@ -14,5 +14,6 @@ Design docs for Wisp: what each part does, why, and the decisions behind it. A p
 - [Deployment](deployment.md): wisp on one server with Docker Compose: the host, the key, proxies, backup, moving an
   existing data folder.
 - [The iOS app](ios-app.md): the source and API for the iOS app: the contract, the durable message log and its event
-  stream. Milestone 1 (chat with voice messages, images and files) is built; the later milestones are design.
+  stream. Milestone 1 (chat with voice messages, images and files) is built;
+  inner traffic (the brain's work, workers and their terminals) is specified and not built yet.
 - [Gateways](gateways.md): live assistants and the Telegram gateway (user account, voice notes, calls).
