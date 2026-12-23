@@ -152,7 +152,7 @@ func (j *ruleJob) judge(request string) string {
 		}
 		missing := ""
 		for i, x := range j.written {
-			if x.at.After(q.shown) && !(x.reply && i < got) && (!x.read || x.forgotten || x.proc != j.proc) {
+			if x.at.After(q.shown) && (!x.reply || i >= got) && (!x.read || x.forgotten || x.proc != j.proc) {
 				missing = x.text
 			}
 		}
