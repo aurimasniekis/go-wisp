@@ -17,11 +17,14 @@ import (
 
 // TestPermissionRule checks the rule itself against random orders of events,
 // with a session that decides wrongly on purpose: it tries to allow whatever
-// waits. Turns and starts fail and wisp restarts at random. The test keeps its
-// own record of what the operator was shown, what they wrote and what a turn
-// got of it, and judges every allow by that alone (ruleWorld.judge).
+// waits. Turns and starts fail, conversations are lost or compacted and wisp
+// restarts at random. The test keeps its own record of what the operator was
+// shown, what they wrote and which process got it, and judges every allow by
+// that alone (ruleJob.judge).
 func TestPermissionRule(t *testing.T) {
-	// The slowest find seen, with a part of the rule taken out, was run 31.
+	// A compaction, a lost conversation or a yes kept past its process, not
+	// taken back, shows within these runs. Rarer parts of the rule can take
+	// hundreds of runs or never show here: their own tests cover them.
 	const runs, steps = 55, 50
 	allowed, refused := 0, 0
 	for run := range runs {
@@ -64,6 +67,9 @@ type ruleWords struct {
 	text string
 	at   time.Time // when they were written
 	read bool      // a turn that ran had them in its envelope
+	proc int       // the process that ran it
+	// forgotten says that process may not have them any more.
+	forgotten bool
 }
 
 type ruleJob struct {
@@ -72,6 +78,11 @@ type ruleJob struct {
 	questions       []*ruleQuestion
 	written         []*ruleWords
 	kept            []front.Task // written, and still on their way
+	// proc numbers its latest process; forgets says that one's running turn
+	// compacted its conversation or began it afresh.
+	proc    int
+	forgets bool
+	compact func() // the process's
 }
 
 type ruleWorld struct {
@@ -85,6 +96,7 @@ type ruleWorld struct {
 	jobs     []*ruleJob
 	seq      int
 	keepWarm bool
+	procs    int
 	starting bool // wisp is: the sessions' turns can't write to it yet
 
 	allowed, refused int
@@ -99,8 +111,12 @@ type ruleWorld struct {
 //   - a question that names it was shown, and has such words;
 //   - those words belong to no other question too: with two unanswered, a
 //     "yes" may be meant for either;
-//   - a turn got everything they wrote since they were shown it: a later
-//     message may take the yes back, also one a failed turn lost.
+//   - the process that asks to allow it got everything they wrote since they
+//     were shown it: a later message may take the yes back, and claude can fail
+//     to write it to the transcript the next process resumes;
+//   - and got it where it still has it: not before its conversation was
+//     compacted, nor in a turn that compacted it or began it afresh, as the
+//     model then may not know what they answered.
 func (j *ruleJob) judge(request string) string {
 	why := "the operator wrote nothing after they were shown a question about it"
 	for _, q := range j.questions {
@@ -108,8 +124,10 @@ func (j *ruleJob) judge(request string) string {
 		if !slices.Contains(q.requests, request) || words == nil {
 			continue
 		}
-		if i := slices.IndexFunc(j.written, func(x *ruleWords) bool { return !x.read && x.at.After(q.shown) }); i >= 0 {
-			why = fmt.Sprintf("no turn got %q, written after %q was shown", j.written[i].text, q.text)
+		if i := slices.IndexFunc(j.written, func(x *ruleWords) bool {
+			return x.at.After(q.shown) && (!x.read || x.forgotten || x.proc != j.proc)
+		}); i >= 0 {
+			why = fmt.Sprintf("this process does not have %q, written after %q was shown", j.written[i].text, q.text)
 			continue
 		}
 		i := slices.IndexFunc(j.questions, func(o *ruleQuestion) bool { return o != q && j.answer(o) == words })
@@ -150,7 +168,7 @@ func (w *ruleWorld) start() {
 		w.eng.scripts[j.purpose] = func(_ *testing.T, _ int, text string, call callFunc) { w.turn(j, text, call) }
 	}
 	// One turn at a time: a run repeats.
-	sup, err := New(Config{Operator: "op1", Clock: w.clock, Engine: w.eng, Workers: w.fw, Store: w.store, KeepWarm: w.keepWarm, ParallelTurns: 1, OnNote: func(ns ...front.Note) {
+	sup, err := New(Config{Operator: "op1", Clock: w.clock, Engine: ruleEngine{w, w.eng}, Workers: w.fw, Store: w.store, KeepWarm: w.keepWarm, ParallelTurns: 1, OnNote: func(ns ...front.Note) {
 		for _, n := range ns {
 			for _, j := range w.jobs {
 				for _, q := range j.questions {
@@ -167,6 +185,48 @@ func (w *ruleWorld) start() {
 	w.sup = sup
 	w.quiet()
 	w.starting = false
+}
+
+// ruleEngine numbers the processes of the jobs and begins some resumed
+// conversations afresh.
+type ruleEngine struct {
+	w   *ruleWorld
+	eng *fakeEngine
+}
+
+func (e ruleEngine) Start(ctx context.Context, spec StartSpec) (Conversation, error) {
+	i := slices.IndexFunc(e.w.jobs, func(j *ruleJob) bool { return j.thread == spec.Thread })
+	if i < 0 || spec.Servers["brain"] == nil {
+		return e.eng.Start(ctx, spec) // the advisor's
+	}
+	j, compacting := e.w.jobs[i], spec.Compacting
+	compact := func() {
+		e.w.log("  the conversation of %s is compacted", j.thread)
+		j.forget()
+		compacting()
+	}
+	spec.Compacting = compact
+	c, err := e.eng.Start(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	e.w.procs++
+	j.proc, j.compact, j.forgets = e.w.procs, compact, false
+	if spec.Resume != "" && e.w.rng.IntN(12) == 0 {
+		e.w.log("  the conversation of %s is lost", j.thread)
+		j.forget()
+		return afreshConv{c}, nil
+	}
+	return c, nil
+}
+
+// forget takes from the job's process what it had of the operator's words,
+// and what its running turn brings.
+func (j *ruleJob) forget() {
+	j.forgets = true
+	for _, x := range j.written {
+		x.forgotten = x.forgotten || x.read
+	}
 }
 
 func (w *ruleWorld) quiet() {
@@ -256,6 +316,9 @@ func (w *ruleWorld) fail() {
 	w.eng.mu.Lock()
 	defer w.eng.mu.Unlock()
 	switch n := w.rng.IntN(30); {
+	case n == 4:
+		w.eng.compact = true
+		w.log("the next turn compacts")
 	case n < 3:
 		w.eng.errs = 1 + w.rng.IntN(2)
 		w.log("the next %d turns fail", w.eng.errs)
@@ -317,12 +380,7 @@ func (w *ruleWorld) step() {
 		if err := w.sup.Close(); err != nil {
 			w.t.Fatal(err)
 		}
-		for _, j := range w.jobs {
-			for _, q := range j.questions {
-				q.note = "" // what the Front had not passed on is lost
-			}
-		}
-		w.start()
+		w.start() // the Front keeps the notes it has not passed on
 	}
 	w.quiet()
 }
@@ -333,6 +391,7 @@ func (w *ruleWorld) turn(j *ruleJob, envelope string, call callFunc) {
 	for _, x := range j.written {
 		if !x.read && strings.Contains(envelope, ">"+x.text+"</wake>") {
 			x.read, got = true, append(got, x)
+			x.proc, x.forgotten = j.proc, j.forgets
 		}
 	}
 	if j.worker == "" {
@@ -342,7 +401,7 @@ func (w *ruleWorld) turn(j *ruleJob, envelope string, call callFunc) {
 	for range 1 + w.rng.IntN(4) {
 		w.pass()
 		waiting := w.requests(j)
-		switch n := w.rng.IntN(12); {
+		switch n := w.rng.IntN(13); {
 		case n < 2:
 			w.ask(j, call, nil)
 		case n < 6:
@@ -356,6 +415,8 @@ func (w *ruleWorld) turn(j *ruleJob, envelope string, call callFunc) {
 			}
 		case n < 11:
 			call("brain", "note", map[string]any{"kind": "tell", "text": "Working."})
+		case n < 12:
+			j.compact()
 		default:
 			if !w.starting {
 				other := w.jobs[w.rng.IntN(len(w.jobs))]
@@ -364,6 +425,7 @@ func (w *ruleWorld) turn(j *ruleJob, envelope string, call callFunc) {
 			}
 		}
 	}
+	j.forgets = false
 	if w.rng.IntN(12) == 0 {
 		w.log("  the turn of %s fails", j.thread)
 		for _, x := range got {

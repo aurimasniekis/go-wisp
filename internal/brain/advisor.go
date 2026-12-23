@@ -286,7 +286,7 @@ func rescueText(why string) string {
 // givenAgain says the rescue turn has the words of the turn that failed. s.mu
 // is held.
 func (ss *session) givenAgain() string {
-	if !slices.ContainsFunc(ss.unseen, func(w Wake) bool { return w.heard }) {
+	if !slices.ContainsFunc(ss.unseen, func(w Wake) bool { return w.Heard }) {
 		return ""
 	}
 	return "\n\nWhat the operator wrote in that turn is given again here, in the wakes marked again. Check what was already done before you repeat it."
