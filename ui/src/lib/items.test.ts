@@ -47,6 +47,10 @@ describe('items', () => {
     expect(describeItem(item('gateway.inbox', { message: 'tg-1', kind: 'voice', user: 1 })).title).toBe('Telegram: a voice message is waiting to be taken in')
     expect(describeItem(item('gateway.inbox', { message: 'tg-1', done: true })).title).toBe('Telegram: done with a received message')
   })
+  it('reads a redirected delivery, with the send that failed', () => {
+    expect(describeItem(item('gateway.redirect', { target: 'telegram_chat', text: 'Hi.' })).text).toBe('Hi.')
+    expect(describeItem(item('gateway.redirect', { target: 'telegram_chat', text: 'Hi.', error: 'td: closed' })).text).toBe('Hi.\n\nThe send failed: td: closed')
+  })
   it('falls back to the type', () => {
     expect(describeItem(item('something.new', null)).title).toBe('something.new')
   })

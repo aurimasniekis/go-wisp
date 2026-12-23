@@ -2,9 +2,11 @@ package live_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,6 +69,9 @@ func TestSendFailsAsAccountGoes(t *testing.T) {
 			if err != nil || len(got) != 1 || got[0].Text != want || len(items) != 1 {
 				t.Fatalf("err %v, web chat %+v, items %d", err, got, len(items))
 			}
+			if data, _ := json.Marshal(items[0].Data); !strings.Contains(string(data), `"error":"the client is closed"`) {
+				t.Errorf("the item: %s", data)
+			}
 		})
 	}
 }
@@ -117,9 +122,23 @@ func TestRestoreSkipsUnreadable(t *testing.T) {
 	db := startDB(t, "me")
 	kept(t, db, "me", 3*time.Minute, line("before"))
 	kept(t, db, "me", 2*time.Minute, "not an object")
+	kept(t, db, "me", 90*time.Second, map[string]any{})
 	kept(t, db, "me", time.Minute, line("after"))
-	if got := restored(t, db, "me"); fmt.Sprint(got) != "[before after]" {
+	out := &logs{}
+	web := webchat.New("web")
+	if err := live.Restore(t.Context(), db, web, slog.New(slog.NewTextHandler(out, nil))); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	msgs, _ := web.Messages("me", 0)
+	for _, m := range msgs {
+		got = append(got, m.Text)
+	}
+	if fmt.Sprint(got) != "[before after]" {
 		t.Errorf("restored %v", got)
+	}
+	if n := out.count("level=WARN"); n != 2 {
+		t.Errorf("%d warnings, want one for each message left out", n)
 	}
 }
 

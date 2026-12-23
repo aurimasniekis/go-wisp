@@ -84,10 +84,11 @@ func NotSent(err error) bool {
 	if errors.Is(err, errMaybeSent) {
 		return false
 	}
-	// 500 is also TDLib dropping what was waiting as it closes.
+	// TDLib drops what was waiting with 500 as it closes, and with 401 when
+	// that is for a log-out.
 	var refused *td.Error
 	return errors.Is(err, ErrNotResolved) || errors.Is(err, ErrNoVoiceNotes) || errors.Is(err, td.ErrNotSent) ||
-		errors.As(err, &refused) && refused.Code != 500
+		errors.As(err, &refused) && refused.Code != 500 && refused.Code != 401
 }
 
 // GatewayConfig configures a Gateway.

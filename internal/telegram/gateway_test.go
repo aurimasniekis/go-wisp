@@ -57,6 +57,15 @@ type fakeClient struct {
 	account   int64                   // wisp's own, as Account gives it
 	refuse    error                   // SendText fails with it
 	onSend    func(id int64)          // runs before SendText returns
+	failFrom  int                     // texts and files fail with failWith from this send on
+	failWith  error
+	sends     int
+}
+
+// fails says whether this send is one that fails; the caller holds mu.
+func (f *fakeClient) fails() bool {
+	f.sends++
+	return f.failFrom > 0 && f.sends >= f.failFrom
 }
 
 func (f *fakeClient) Account() int64 {
@@ -89,6 +98,10 @@ func (f *fakeClient) SendText(_ context.Context, user int64, text string) (int64
 		f.mu.Unlock()
 		return 0, f.refuse
 	}
+	if f.fails() {
+		f.mu.Unlock()
+		return 0, f.failWith
+	}
 	f.sent = append(f.sent, text)
 	id, then := int64(len(f.sent)), f.onSend
 	f.mu.Unlock()
@@ -114,6 +127,9 @@ func (f *fakeClient) SendFile(_ context.Context, user int64, path string, photo 
 	defer f.mu.Unlock()
 	if user != samUser {
 		return 0, errors.New("wrong user")
+	}
+	if f.fails() {
+		return 0, f.failWith
 	}
 	kind := "document"
 	if photo {
