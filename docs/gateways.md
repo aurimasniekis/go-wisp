@@ -30,7 +30,7 @@ setup, the Front, the brain and the hub, with deliveries routed to the gateways 
   made. The same goes for a reply under way as the change is made.
 - The first start doesn't hold up the Telegram account: the login, the operators' accounts and setup changes go on
   beside it, however long a pull of the brain's image takes. Until an operator's assistant is there, what they write
-  waits for it and their calls are declined.
+  waits for it and their calls are declined, with a line in the chat that asks them to call again in a moment.
 - An assistant that fails to start is tried again until it does
   ([brain.md](brain.md), "When the assistant can't start"); without Docker, or without its brain's container,
   it starts without its brain ("When the brain can't start").

@@ -152,6 +152,8 @@ type Gateway struct {
 	inboxes map[string]chan func()
 	calls   map[int32]*call
 	byOp    map[string]*call // the operator's current call
+	// declined is each operator's last call declined with startingLine.
+	declined map[string]int32
 	// sending: messages TDLib has queued and not yet confirmed or failed,
 	// by their temporary id. early are the verdicts that came before their
 	// message was noted here. The ids are the account's: a new login forgets
@@ -239,7 +241,7 @@ func NewGateway(cfg GatewayConfig) *Gateway {
 		cfg.claims = &claims{}
 	}
 	return &Gateway{cfg: cfg, byUser: map[int64]persona.Operator{}, userOf: map[string]int64{}, allowed: map[int64]bool{},
-		inboxes: map[string]chan func(){}, calls: map[int32]*call{}, byOp: map[string]*call{}, sending: map[sentID]queued{},
+		inboxes: map[string]chan func(){}, calls: map[int32]*call{}, byOp: map[string]*call{}, declined: map[string]int32{}, sending: map[sentID]queued{},
 		early: map[sentID]verdict{}, told: map[string]time.Time{}, holding: true, resolving: make(chan struct{}, 1), closing: make(chan struct{})}
 }
 
@@ -355,11 +357,11 @@ func (g *Gateway) afterResume(ctx context.Context) {
 			g.cfg.claims.watch(g, func() { g.recoverAll(ctx) })
 		}
 		g.mu.Unlock()
-		if !closed {
-			if g.holding {
 		g.recoverAll(ctx)
 		g.gate.Lock()
 		closed := g.stopping()
+		if !closed {
+			if g.holding {
 				g.unhold(ctx, true)
 			}
 		}

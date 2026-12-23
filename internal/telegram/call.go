@@ -174,10 +174,13 @@ func (g *Gateway) incoming(ctx context.Context, tc td.Call) {
 		case down:
 			why = "the assistant isn't running"
 		case starting:
-			why = "the assistant is still starting"
+			why = startingWhy
 		}
 		g.emit(op.ID, "", SourceCall, "telegram.call", map[string]any{"state": "declined", "direction": "in", "reason": why})
 		_ = g.cfg.Client.DiscardCall(ctx, tc.ID, td.Discard{})
+		if why == startingWhy {
+			g.sayStarting(context.WithoutCancel(ctx), op, tc.ID)
+		}
 		return
 	}
 	c := g.newCall(tc.ID, tc.UserID, op, false, "", nil)
@@ -187,6 +190,24 @@ func (g *Gateway) incoming(ctx context.Context, tc td.Call) {
 		return
 	}
 	c.item("accepted", nil)
+}
+
+const (
+	startingWhy  = "the assistant is still starting"
+	startingLine = "I'm still starting. Please call again in a moment."
+)
+
+// sayStarting tells the operator in the chat why their call was declined, once
+// per call: TDLib may report a pending call again before it is discarded. It
+// doesn't go through the inbox, which may be waiting for that same start.
+func (g *Gateway) sayStarting(ctx context.Context, op persona.Operator, id int32) {
+	g.mu.Lock()
+	told := g.declined[op.ID] == id
+	g.declined[op.ID] = id
+	g.mu.Unlock()
+	if !told {
+		go g.tell(ctx, op, startingLine)
+	}
 }
 
 // dial calls the operator; d's text is the first line once they answer, or a

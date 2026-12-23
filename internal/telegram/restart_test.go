@@ -3,9 +3,11 @@ package telegram
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
-	"testing"
+	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/telegram/td"
@@ -113,7 +115,15 @@ func TestSlowFirstStart(t *testing.T) {
 	if c := f.a.itemsOf("telegram.call"); len(c) != 1 || data(c[0])["reason"] != "the assistant is still starting" {
 		t.Fatalf("call %+v", c)
 	}
+	// The caller is told why, once, also when the call is reported again; a
+	// stranger isn't told anything.
+	f.g.Handle(t.Context(), callUpdate(testCall, samUser, false, map[string]any{"@type": "callStatePending"}))
+	f.g.Handle(t.Context(), callUpdate(testCall+1, stranger, false, map[string]any{"@type": "callStatePending"}))
+	eventually(t, "the line", func() bool { return len(f.client.snapshot().sent) == 1 })
 	time.Sleep(5 * holdFor)
+	if s := f.client.snapshot().sent; len(s) != 1 || !strings.Contains(fmt.Sprint(s[0]), startingLine) {
+		t.Errorf("sent %q", s)
+	}
 	if got := f.texts(); len(got) != 0 {
 		t.Fatalf("not waited for: %q", got)
 	}
