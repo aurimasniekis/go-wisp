@@ -146,12 +146,15 @@ func (o *dispatcher) storeLate(ctx context.Context, d delivery) error {
 
 // question says whether the brain's note asks something, or says that a question
 // is still open, and whether that is still open: it hasn't run out, been answered
-// or been closed.
+// or been closed. A reminder ends and runs out with the question it reminds of.
 func (g *Gateway) question(ctx context.Context, operator, note string) (is, open bool, err error) {
 	var expires string
 	var ended bool
-	err = g.cfg.DB.Read().QueryRowContext(ctx, `SELECT COALESCE(json_extract(n.data, '$.Expires'), ''),
-			EXISTS (SELECT 1 FROM items e WHERE e.type = 'brain.ask_end' AND +e.trace = n.trace AND json_extract(e.data, '$.note') = ?2)
+	err = g.cfg.DB.Read().QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(q.data, '$.Expires') FROM items q
+				WHERE q.type = 'brain.note' AND +q.trace = n.trace
+				AND json_extract(q.data, '$.ID') = COALESCE(NULLIF(json_extract(n.data, '$.Reminds'), ''), ?2) LIMIT 1), ''),
+			EXISTS (SELECT 1 FROM items e WHERE e.type = 'brain.ask_end' AND +e.trace = n.trace
+				AND json_extract(e.data, '$.note') = COALESCE(NULLIF(json_extract(n.data, '$.Reminds'), ''), ?2))
 		FROM items n WHERE n.type = 'brain.note' AND +n.trace = ?1
 		AND json_extract(n.data, '$.ID') = ?2
 		AND (json_extract(n.data, '$.Kind') = 'ask' OR COALESCE(json_extract(n.data, '$.Reminds'), '') <> '') LIMIT 1`, operator, note).Scan(&expires, &ended)

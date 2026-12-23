@@ -1558,7 +1558,8 @@ The log follows `conversations.keep`: not set, everything stays. Set, the hourly
   while a message still shows it. The rows, the event and the files' marks change in one transaction, and the bytes are
   deleted after it. What a crash leaves (bytes marked as gone, or a file from an app source without a record) is swept
   once it is an hour old; a voice note kept for the log whose row never came, once it is a day old and the follower has
-  read past its time or its operator has left the setup, and in any case after 30 days.
+  read past its time or its operator has left the setup, and in any case after 30 days, once the follower has read the
+  operator's items through since the start.
 - A file that was pruned between the brain's note and its delivery gives a row with `gone`, not a lost answer.
 - **A file missing anyway** (deleted by hand, or a backup without the data folder): the first download marks it
   `gone`, sends every row that names it and answers 410.

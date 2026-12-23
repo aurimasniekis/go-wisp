@@ -363,6 +363,9 @@ func (f *follower) read(ctx context.Context, d setup.Data, l applog.Following, r
 		return true, nil
 	}
 	r.whole, r.late = began, ""
+	if f.g.cfg.Files != nil {
+		f.g.cfg.Files.SetCaughtUp(l.Operator)
+	}
 	maps.DeleteFunc(r.seen, func(id string, _ bool) bool { return id < first })
 	return false, nil
 }

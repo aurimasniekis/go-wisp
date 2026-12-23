@@ -48,7 +48,8 @@ const (
 	// What a crash leaves is swept once it is this old.
 	sweepAfter = time.Hour
 	// rowWait is how long a voice note kept for a row waits for it, and keptWait
-	// the longest it waits when the items of its time are never read.
+	// the longest it waits when the items of its time are never read. keptWait
+	// counts only once this process has read the operator's items through.
 	rowWait  = 24 * time.Hour
 	keptWait = 30 * 24 * time.Hour
 	// marker tells the store from an empty folder where it should be.
@@ -104,6 +105,8 @@ type Files struct {
 	running map[string]hold // the uploads under way, per operator
 	// inspect lets so few uploads be read into memory at once.
 	inspect chan struct{}
+	// caughtUp are the operators whose items were read through.
+	caughtUp sync.Map
 }
 
 type hold struct {
@@ -144,6 +147,16 @@ func New(log *applog.Log, store *attachment.Store, o Options) *Files {
 	}
 	return &Files{known: o.Known, log: log, store: store, lookup: store.Lookup, l: o.Log, now: o.Now, free: o.Free,
 		running: map[string]hold{}, inspect: make(chan struct{}, 2)}
+}
+
+// SetCaughtUp says that the operator's items were read through since the start:
+// every row they make is there.
+func (f *Files) SetCaughtUp(operator string) { f.caughtUp.Store(operator, true) }
+
+// CaughtUp says whether SetCaughtUp was called for the operator.
+func (f *Files) CaughtUp(operator string) bool {
+	_, ok := f.caughtUp.Load(operator)
+	return ok
 }
 
 // Marker is the file whose presence says that the store is there.
@@ -509,7 +522,8 @@ func (f *Files) Tidy(ctx context.Context) error {
 // sweep deletes what is at least an hour old of: half-written uploads, the
 // bytes of files marked gone, and files of an app source without a record. A
 // voice note of Telegram waits a day for its row, and for the items to be read:
-// at most 30 days, and no longer once its operator has left the setup.
+// at most 30 days, counted once the items were read through after a start, and
+// no longer once its operator has left the setup.
 func (f *Files) sweep(ctx context.Context) error {
 	operators, err := os.ReadDir(f.store.Dir)
 	if err != nil {
@@ -545,6 +559,9 @@ func (f *Files) sweepOne(ctx context.Context, operator string, e os.DirEntry, ol
 		}
 		return nil
 	}
+	// Asked before the record: what read the items through made their rows
+	// before it said so.
+	caughtUp := f.CaughtUp(operator)
 	rec, err := f.log.File(ctx, operator, e.Name())
 	switch {
 	case err == nil:
@@ -563,7 +580,7 @@ func (f *Files) sweepOne(ctx context.Context, operator string, e os.DirEntry, ol
 			if err != nil {
 				return err
 			}
-			swept = to.After(a.At) || a.At.Before(f.now().Add(-keptWait))
+			swept = to.After(a.At) || caughtUp && a.At.Before(f.now().Add(-keptWait))
 			if !swept {
 				known, err := f.known(ctx, operator)
 				if err != nil {
