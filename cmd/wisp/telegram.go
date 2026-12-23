@@ -241,6 +241,9 @@ func (noAssistants) Greeted(context.Context, string, string, string) error    { 
 func (noAssistants) Greetings(string) []string                                { return nil }
 func (noAssistants) Emit(trace.Item)                                          {}
 func (noAssistants) Waiting(context.Context, string) ([]front.Waiting, error) { return nil, nil }
+func (noAssistants) SentNote(context.Context, string, int64, string) (string, error) {
+	return "", nil
+}
 
 // telegramLoad and the delays between the tries to start the gateway
 // (variables for the tests).
