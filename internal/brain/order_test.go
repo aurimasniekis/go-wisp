@@ -1,6 +1,7 @@
 package brain
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -153,6 +154,47 @@ func TestWordsSetAsideStay(t *testing.T) {
 				t.Errorf("given again after the question was closed: %s", got)
 			}
 		})
+	}
+}
+
+// TestWordsSetAsideAreNotRepeated: an order the operator sends as a reply to
+// another message while a question is open is not given with every turn, which
+// could have it done again: only once more, with the turn that closes the
+// question, and marked as not to be done twice.
+func TestWordsSetAsideAreNotRepeated(t *testing.T) {
+	var turns []string
+	r, fw := deployRig(t, Config{}, func(text string, call callFunc) {
+		turns = append(turns, text)
+		if len(turns) == 1 {
+			askAbout(call, "Delete the old site?", "p1")
+		}
+	})
+	fw.ask("w-1", perm(r, "p1"))
+	r.quiet(t)
+	r.clock.Advance(time.Second)
+	mail := said(r, "also mail Tom the link")
+	mail.ReplyTo = "tg-7"
+	r.task(t, mail)
+	for _, p := range []string{"p2", "p3", "p4"} {
+		r.clock.Advance(time.Second)
+		fw.ask("w-1", perm(r, p))
+		r.quiet(t)
+	}
+	r.answer(t, "hm, what is in it?")
+	var had []int
+	for i, text := range turns {
+		if strings.Contains(text, "also mail Tom the link") {
+			had = append(had, i)
+		}
+	}
+	if len(turns) != 6 || !slices.Equal(had, []int{1, 5}) {
+		t.Fatalf("given in turns %v of %d", had, len(turns))
+	}
+	if strings.Contains(turns[1], setAsideNote) || !strings.Contains(turns[5], setAsideNote+"also mail Tom the link") {
+		t.Fatalf("not explained where it is given again: %s", turns[5])
+	}
+	if strings.Contains(turns[5], setAsideNote+"hm, what") {
+		t.Fatalf("the words that close it are marked too: %s", turns[5])
 	}
 }
 

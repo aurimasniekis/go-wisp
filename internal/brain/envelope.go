@@ -57,6 +57,10 @@ func (s *Supervisor) permissions(b *strings.Builder, ss *session, wakes []Wake) 
 // replyElsewhere explains reply="elsewhere" in the wake that carries it.
 const replyElsewhere = "They sent this as a reply to something other than an open question of yours, so it answers none and allows nothing. It may still take a yes back or change the job."
 
+// setAsideNotice explains words given again in the turn that closes the
+// question they were set aside from.
+const setAsideNotice = "This came while your question was open and does not answer it. You may have had it already: don't do again what it asks. A \"no\" in it still counts."
+
 // envelope renders one turn's input. s.mu is held.
 func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
 	var b strings.Builder
@@ -72,7 +76,7 @@ func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
 		attr(&b, "origin", w.Origin)
 		attr(&b, "at", s.stamp(w.At))
 		// The operator's words given before: to a turn that failed or that a
-		// restart cut, or set aside while a question is open.
+		// restart cut, or set aside while a question was open.
 		if w.Origin == OriginFront && w.Heard {
 			attr(&b, "again", "true")
 		}
@@ -85,6 +89,10 @@ func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
 			attr(&b, "note", w.Note)
 		}
 		b.WriteString(">")
+		// An edited prompt may not know it, so it is said here.
+		if w.aside {
+			b.WriteString("<earlier>" + setAsideNotice + "</earlier>")
+		}
 		body := w.Text
 		// A Front wake's data is the Front's own id: the session does not
 		// need it. An expired question says it all in its text.

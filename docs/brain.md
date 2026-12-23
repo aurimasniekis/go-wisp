@@ -690,7 +690,9 @@ The brain's sessions stay headless; only workers are interactive.
       that explains it), so that it reads it as theirs and, where they seem to have meant an answer, asks them to send
       it as a message of its own.
     - The reply that answered the last question is the exception. The job can hear it again, after a failed start or
-      when the assistant made two tasks of it, and it takes nothing back then. If another question is open by then, it
+      when the assistant made two tasks of it, and it takes nothing back then, as long as it is still the operator's
+      latest message. After other words of theirs it takes every yes back like words out of order: the job would read it
+      as their last. If another question is open by then, it
       is marked as a reply to something else, and it still answers nothing. It is the same message when it has the same
       id from the gateway, replies to the same, and has the same words and time. Another message with equal words is a
       reply like any other.
@@ -699,13 +701,15 @@ The brain's sessions stay headless; only workers are interactive.
       word. While the question is open, what overtook them is a reply to something else, which may be their "no". The
       question stays open, and words written after that reply answer it; `decide_permission` tells the session, so that
       it can ask them to answer again. Once it is answered, the session asks once more. An ordinary answer is asked for
-      twice only when an older message is slower than it: a voice note still being transcribed when they type "yes", or
-      two messages written within one second.
+      twice only when an older message is slower than it, such as a voice note on Telegram still being transcribed when
+      they type "yes" in the web chat, or when two messages are written within one second.
     - **Times are compared in whole seconds**, as Telegram gives no finer ones. Words written in the same second as the
       question was shown, or as words that came before them, count as the earlier ones, so the operator is asked again.
-    - **Words that leave a question about a request open stay with it.** Every turn gives them to the session again
-      (`again="true"`), the last time in the turn that closes the question. So a "no" among them is next to a later "yes",
-      also when a start or a turn failed or claude did not write its transcript.
+    - **Words that leave a question about a request open stay with it.** The turn that closes the question gives them
+      to the session again (`again="true"`), each with a sentence that says it came while the question was open, does not
+      answer it, may have been given already and is not to be done again, and that a "no" in it still counts. So a "no"
+      among them is next to a later "yes", also when a start or a turn failed or claude did not write its transcript.
+      Turns in between don't repeat them: an order among them would be done again.
     - A restart forgets the order and these words: it ends the workers and their requests with them, and a new request
       needs a question of its own, which only words written after it answer.
     - Nothing is allowed while a newer message of the operator waits for the session: it may take the yes back. The

@@ -258,4 +258,5 @@ func TestReplyElsewhereTakesAYesBack(t *testing.T) {
 const (
 	elsewhereAttr = ` reply="elsewhere"`
 	repliedSince  = "words that came after it may take it back"
+	setAsideNote  = "<earlier>" + setAsideNotice + "</earlier>"
 )

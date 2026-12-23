@@ -43,7 +43,10 @@ type Wake struct {
 	// elsewhere says the envelope marks it as a reply to something else than
 	// what was asked (session.repliesElsewhere).
 	elsewhere bool
-	Data      map[string]any `json:"data,omitempty"`
+	// aside says the wake is one the closing turn of a question gets again, as
+	// it was set aside while the question was open.
+	aside bool
+	Data  map[string]any `json:"data,omitempty"`
 	// Ref is what caused it: a subscription, watch, timer or routine id.
 	Ref string `json:"ref,omitempty"`
 	// Note is the note that subscription, watch or timer carried.

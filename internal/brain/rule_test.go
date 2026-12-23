@@ -135,6 +135,8 @@ type ruleWorld struct {
 //     too: with two unanswered, a plain "yes" may be meant for either;
 //   - no reply reached wisp after those words: it may be a "no" to the question
 //     they just answered;
+//   - those words are newer than all they wrote after they were shown it that
+//     reached wisp before them;
 //   - nor did words that were written before others wisp had by then, from the
 //     answer on: the session would take them for the last ones;
 //   - the process that asks to allow it got everything they wrote since they
@@ -152,6 +154,12 @@ func (j *ruleJob) judge(request string) string {
 		}
 		// written is in the order wisp got the words.
 		got := slices.Index(j.written, words)
+		if i := slices.IndexFunc(j.written[:got], func(x *ruleWords) bool {
+			return x.at.After(q.shown) && !words.at.After(x.at)
+		}); i >= 0 {
+			why = fmt.Sprintf("%q, the answer to %q, came after %q, which is not older", words.text, q.text, j.written[i].text)
+			continue
+		}
 		if i := slices.IndexFunc(j.written[got+1:], func(x *ruleWords) bool { return x.reply }); i >= 0 {
 			why = fmt.Sprintf("the reply %q came after %q, the answer to %q", j.written[got+1+i].text, words.text, q.text)
 			continue

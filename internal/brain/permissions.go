@@ -55,9 +55,10 @@ func sameMessage(a, b Wake) bool {
 }
 
 // answeredWith says w is the reply that answered the last question, heard
-// again.
+// again while it is still the operator's latest message: after other words the
+// session would read it as their last.
 func (ss *session) answeredWith(w Wake) bool {
-	return w.ReplyTo != "" && sameMessage(w, ss.answer)
+	return w.ReplyTo != "" && sameMessage(w, ss.answer) && sameMessage(w, ss.latest)
 }
 
 // later says a is after b, in whole seconds: Telegram gives the time of a
@@ -92,7 +93,7 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 	// no request.
 	elsewhere := w.Said != "" && w.ReplyTo != "" && (q == nil || w.ReplyTo != q.Note)
 	// Words can arrive after others they wrote later.
-	overtaken := w.Said != "" && !later(w.At, ss.latest.At) && !sameMessage(w, ss.latest) && !sameMessage(w, ss.answer)
+	overtaken := w.Said != "" && !later(w.At, ss.latest.At) && !sameMessage(w, ss.latest)
 	if w.Said != "" && later(w.At, ss.latest.At) {
 		ss.latest = w
 	}
