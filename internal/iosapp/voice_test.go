@@ -44,6 +44,8 @@ type fakeSpeech struct {
 	// sayErr fails speaking; sayHang holds it for ever.
 	sayErr  error
 	sayHang bool
+	// hold, when set, is what speaking waits for first.
+	hold chan struct{}
 
 	heardCalls, sayCalls atomic.Int32
 	said                 []string
@@ -75,8 +77,11 @@ func (f *fakeSpeech) Synthesize(_ context.Context, text string) (*speech.Line, e
 	f.sayCalls.Add(1)
 	f.mu.Lock()
 	f.said = append(f.said, text)
-	err, hang := f.sayErr, f.sayHang
+	err, hang, hold := f.sayErr, f.sayHang, f.hold
 	f.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
 	if hang {
 		<-f.stuck
 		return nil, errors.New("over")
@@ -611,7 +616,7 @@ func TestVoiceFileNotReadableForTheMoment(t *testing.T) {
 		back  bool
 	}{
 		{name: "comes back", limit: time.Hour, back: true},
-		{name: "stays away", limit: 100 * time.Millisecond},
+		{name: "stays away", limit: time.Second},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

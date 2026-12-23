@@ -1,11 +1,15 @@
 package brain
 
 import (
+	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/internal/worker"
 )
 
@@ -91,6 +95,21 @@ func (q *Question) givenAgain() []Wake {
 	return out
 }
 
+// missed says that w can't answer q, which counts by place: it is no reply, and
+// q had not arrived where they wrote it by then. They may answer what
+// they do see there. In a call both times are the clock's own, elsewhere only
+// whole seconds count (later).
+func (q *Question) missed(w Wake) bool {
+	if q == nil || !q.ByPlace || w.Said == "" || w.ReplyTo != "" {
+		return false
+	}
+	at, ok := q.Seen[w.Place]
+	if ok && w.Place == front.PlaceCall {
+		return !w.At.After(at)
+	}
+	return !ok || !later(w.At, at)
+}
+
 // hear takes what a wake from the Front means for the open question and the
 // requests. s.mu is held.
 func (s *Supervisor) hear(ss *session, w Wake) {
@@ -123,6 +142,10 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 		}
 		return
 	}
+	if q.missed(w) {
+		q.setAside(w)
+		return // it stays open
+	}
 	// Not the operator's words, or words from before they saw the question,
 	// don't answer it.
 	var shown time.Time
@@ -130,12 +153,14 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 		shown = q.Shown
 		// Stored by an earlier version, which didn't say, or never passed on:
 		// they can't be told apart, so the words written after it was asked
-		// still answer a plain one. Shown stays zero until it is passed on.
-		if shown.IsZero() && q == ss.stored && len(q.Permissions) == 0 {
+		// still answer a plain one. Shown stays zero until it is passed on. Not
+		// from the iOS app: its gateway tells of every question the app has.
+		if shown.IsZero() && q == ss.stored && len(q.Permissions) == 0 && w.Place != front.ChannelApp {
 			shown = q.Asked
 		}
 	}
-	answers := w.Said != "" && (q == nil || !shown.IsZero() && later(w.At, shown))
+	// By place it is known by now that they saw it (missed).
+	answers := w.Said != "" && (q == nil || q.ByPlace || !shown.IsZero() && later(w.At, shown))
 	if q != nil {
 		// What overtook them while it is open was a reply to something else,
 		// which may be their "no".
@@ -271,12 +296,102 @@ func (s *Supervisor) unanswered(ss *session, q *Question) {
 // Shown tells the brain that the Front has passed these notes on to the
 // operator: a question among them can be answered from now on, also one that
 // was closed meanwhile.
-func (s *Supervisor) Shown(notes ...string) {
+func (s *Supervisor) Shown(notes ...string) { s.shown(notes, false) }
+
+// ShownLate is Shown for notes that arrived on source only now, although Shown
+// may have said so before: words written there until now answer none of them.
+func (s *Supervisor) ShownLate(source string, notes ...string) {
+	s.Seen(source, notes...)
+	s.shown(notes, true)
+}
+
+// Seen tells the brain that these notes have arrived on source: a question among
+// them can be answered from there by words written from now on. The first time
+// counts.
+func (s *Supervisor) Seen(source string, notes ...string) {
+	at, now := s.place(source), s.now()
+	s.questions(notes, func(q *Question) {
+		if _, ok := q.Seen[at]; ok {
+			return
+		}
+		seen := map[string]time.Time{at: now}
+		maps.Copy(seen, q.Seen)
+		q.Seen = seen
+	})
+	s.shown(notes, false)
+}
+
+func (s *Supervisor) questions(notes []string, change func(*Question)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ss := range s.sessions {
+		if q := ss.question; q != nil && slices.Contains(notes, q.Note) {
+			change(q)
+			s.markDirty(ss)
+		}
+	}
+}
+
+func (s *Supervisor) place(source string) string {
+	if s.cfg.Place == nil {
+		return source
+	}
+	return s.cfg.Place(source)
+}
+
+// byPlace says whether questions count only where they have arrived. It is read
+// anew before each turn until it is so: the operator's first message from the iOS
+// app may have come since. s.mu is not held.
+func (s *Supervisor) byPlace() bool {
+	if s.cfg.ByPlace == nil || s.placed.Load() {
+		return s.placed.Load()
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, front.StoreWait)
+	defer cancel()
+	yes, err := s.cfg.ByPlace(ctx)
+	if err != nil {
+		if s.ctx.Err() == nil {
+			s.cfg.Log.Warn("brain: whether the operator uses the iOS app; questions count by place", "err", err)
+		}
+		return true
+	}
+	if yes {
+		s.placed.Store(true)
+	}
+	return yes
+}
+
+// remind tells the operator that the open question still is, when words among
+// wakes can't answer it only because of where they were written (missed): they
+// may take it for answered. A note of the session's own could be left out. s.mu
+// is held.
+func (s *Supervisor) remind(ss *session, wakes []Wake) {
+	q, last := ss.question, -1
+	for i, w := range wakes {
+		if w.Origin == OriginFront && !w.taken && q.missed(w) {
+			wakes[i].missed, last = true, i
+		}
+	}
+	if last < 0 {
+		return
+	}
+	w, now := wakes[last], s.now()
+	// The Front passes it on as it is when it can't say it itself.
+	n := front.Note{ID: trace.NewID(now), Thread: ss.thread, Kind: front.NoteTell, Urgency: q.Urgency, At: now, Outside: w.Place != front.ChannelApp,
+		Text: fmt.Sprintf("This question is still open: %s\nThe message %q doesn't count as its answer, because the question had not arrived yet where it was written. "+
+			"To answer it, reply to this message or to the question, or write the answer again where the question was asked.", q.Text, clip(w.Said, 100))}
+	q.Reminders = append(slices.Clip(q.Reminders), n.ID)
+	ss.notes++
+	s.emit(ss, "brain.note", n, w.ID)
+	ss.outbox = append(ss.outbox, n)
+}
+
+func (s *Supervisor) shown(notes []string, late bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
 	for _, ss := range s.sessions {
-		if q := ss.question; q != nil && q.Shown.IsZero() && slices.Contains(notes, q.Note) {
+		if q := ss.question; q != nil && (late && len(q.Seen) < 2 || q.Shown.IsZero()) && slices.Contains(notes, q.Note) {
 			q.Shown = now
 			if ss.givenUp.After(now) { // the clock was set back
 				ss.givenUp = now
@@ -310,7 +425,9 @@ func (ss *session) notAnswered(name string) string {
 		return ""
 	case q != nil && slices.Contains(q.Permissions, name):
 		early := ""
-		if !q.Shown.IsZero() && later(ss.latest.At, q.Shown) {
+		if q.missed(ss.latest) {
+			early = " Words from where it had not arrived don't count: if such words just came, they are being told so, and how to answer."
+		} else if !q.Shown.IsZero() && later(ss.latest.At, q.Shown) {
 			early = " Words they wrote before their latest reply to something else don't count either: if such words just came, tell them so with note, so that they answer again, as a message of its own or as a reply to the question."
 		}
 		return "you asked, and they have not answered yet. Only their own words count, written after your question." + early + " It is still open, so don't ask again: end your turn, their answer wakes you"

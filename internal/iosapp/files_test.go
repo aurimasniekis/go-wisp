@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +19,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
+	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
 
@@ -125,10 +129,19 @@ func TestGroupInEveryOrder(t *testing.T) {
 func TestGroupLateRow(t *testing.T) {
 	t.Parallel()
 	m := &model{say: answerAll}
-	w := run(t, seeded(t), m, options{idle: 300 * time.Millisecond, most: time.Second})
+	// The rows are stored some minutes ago and the gateway starts afterwards, so
+	// that the wait is over for sure; the late row still gets its id.
+	var behind atomic.Int64
+	behind.Store(int64(5 * time.Minute))
+	w := run(t, seeded(t), m, options{idle: 4 * time.Minute, most: 4 * time.Minute, held: true,
+		now: func() time.Time { return time.Now().Add(-time.Duration(behind.Load())) }})
 	w.sendPart(t, 2, 3)
 	w.sendPart(t, 0, 3)
 	w.send(t, 7, "and a text", 0)
+	behind.Store(0)
+	if err := w.gw.Start(t.Context(), w.lm); err != nil {
+		t.Fatal(err)
+	}
 	w.settled(t)
 	if n := m.turns.Load(); n != 2 || strings.Contains(m.sent(), "p1.txt") {
 		t.Fatalf("%d turns: %q", n, m.sent())
@@ -194,6 +207,59 @@ func TestGroupStopped(t *testing.T) {
 				t.Errorf("states %q", got)
 			}
 		})
+	}
+}
+
+// TestGroupAnsweredWithShortKeep: a group had its turn and wisp was killed
+// before its rows were marked. The next start finds the answer, also when
+// conversations.keep is over since, so the row that comes afterwards is a
+// message of its own and isn't taken for an answered one.
+func TestGroupAnsweredWithShortKeep(t *testing.T) {
+	t.Parallel()
+	db := seeded(t)
+	d, err := setup.Load(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Conversations.Keep = time.Hour
+	if err := setup.Save(t.Context(), setup.NewStores(db), d, "test"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(filepath.Dir(db.Path()), "killed.db") // with the files
+	var once sync.Once
+	w := run(t, db, &model{say: answerAll}, options{idle: 50 * time.Millisecond, most: time.Second, held: true, at: func(step string) {
+		if step == "answer written" {
+			once.Do(func() {
+				if err := db.Snapshot(context.Background(), path); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	}})
+	w.sendPart(t, 0, 3)
+	w.sendPart(t, 1, 3)
+	if err := w.gw.Start(t.Context(), w.lm); err != nil {
+		t.Fatal(err)
+	}
+	w.settled(t)
+	w.stop(t)
+
+	db = openDB(t, path)
+	change(t, db, "UPDATE app_messages SET state = 'queued'")
+	// Ids begin with their time, in ten characters.
+	change(t, db, "UPDATE items SET id = ? || substr(id, 11)", trace.NewID(time.Now().Add(-2 * time.Hour))[:10])
+	m := &model{say: answerAll}
+	w = run(t, db, m, options{idle: 50 * time.Millisecond, most: time.Second, held: true})
+	w.sendPart(t, 2, 3)
+	if err := w.gw.Start(t.Context(), w.lm); err != nil {
+		t.Fatal(err)
+	}
+	w.settled(t)
+	if n := m.turns.Load(); n != 1 || !strings.Contains(m.sent(), "p2.txt") || strings.Contains(m.sent(), "p1.txt") {
+		t.Errorf("%d turns: %q", n, m.sent())
+	}
+	if got := w.replied(t); !slices.Equal(got, []int64{1, 3}) {
+		t.Errorf("replies to %v", got)
 	}
 }
 

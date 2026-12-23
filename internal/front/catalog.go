@@ -177,6 +177,24 @@ func (c Catalog) Source(id string) (Source, bool) {
 	return c.Sources[i], true
 }
 
+// PlaceCall is the place of every live source: what is said in a call is seen
+// nowhere else.
+const PlaceCall = "call"
+
+// Place is where the operator reads and writes on the source: what arrived in
+// one place can't be seen in another. The sources of a channel share one, but
+// for a call.
+func (c Catalog) Place(source string) string {
+	switch s, ok := c.Source(source); {
+	case !ok:
+		return source
+	case s.Live:
+		return PlaceCall
+	default:
+		return s.Channel
+	}
+}
+
 func (c Catalog) field(name string) (StatusField, bool) {
 	i := slices.IndexFunc(c.Status, func(f StatusField) bool { return f.Name == name })
 	if i < 0 {

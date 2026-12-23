@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/applog"
@@ -26,6 +27,7 @@ type dispatcher struct {
 	a        Assistants
 	kick     chan struct{} // a delivery waits to be stored
 	writing  chan struct{} // held by who stores what waits
+	tell     chan struct{} // late or there has a question more
 
 	// The goroutine's own.
 	deliveriesClosed bool // the gaps the last stop left, see close.go
@@ -34,6 +36,8 @@ type dispatcher struct {
 	// unwritten is what a turn answered whose items could not be written, so
 	// that nothing has come of it yet.
 	unwritten *front.Output
+	// sends says that the operator has sent something from the app.
+	sends atomic.Bool
 
 	begun chan struct{}
 
@@ -41,8 +45,12 @@ type dispatcher struct {
 	// given is the Front's id of the message it was given last, and span its
 	// turn's until that begins.
 	given, span string
-	// waiting are deliveries that couldn't be stored, in order.
+	// waiting are deliveries that aren't stored yet, in order.
 	waiting []delivery
+	// late are questions that a start stored, whatever the brain was told of them
+	// before, and there are open ones that are in the log: the brain is to be told
+	// of both, as a stop or a setup change may have kept it from it.
+	late, there []string
 }
 
 // forever is a wait only a change ends, and now is none.
@@ -69,6 +77,7 @@ func (o *dispatcher) run() {
 		select {
 		case <-o.g.ctx.Done():
 		case <-changed:
+		case <-o.tell:
 		case <-timer:
 		}
 	}
@@ -108,7 +117,10 @@ func (o *dispatcher) step() (time.Duration, error) {
 	if err != nil && !errors.Is(err, applog.ErrNoRow) {
 		return 0, err
 	}
-	if !open && o.tasksClosed {
+	o.mu.Lock()
+	late, seen := o.late, o.there
+	o.mu.Unlock()
+	if !open && len(late)+len(seen) == 0 && (o.tasksClosed || !o.sends.Load()) {
 		return forever, nil
 	}
 	var rows []applog.Row
@@ -136,6 +148,19 @@ func (o *dispatcher) step() (time.Duration, error) {
 	}
 	if !there {
 		return o.g.cfg.Poll, nil
+	}
+	// Before any words of the operator that could be taken for the answer.
+	if len(late)+len(seen) > 0 {
+		if err := o.a.ShownLate(o.operator, front.SourceApp, late...); err != nil {
+			return o.unlessCut(err)
+		}
+		if err := o.a.Seen(o.operator, front.SourceApp, seen...); err != nil {
+			return o.unlessCut(err)
+		}
+		o.mu.Lock() // only those: the writer may have added more
+		o.late, o.there = o.late[len(late):], o.there[len(seen):]
+		o.mu.Unlock()
+		return now, nil
 	}
 	if !o.tasksClosed {
 		if err := o.closeTasks(ctx, ""); err != nil {
@@ -189,9 +214,7 @@ func (o *dispatcher) assistant(ctx context.Context) (bool, error) {
 // finish brings the rows of a message to their end, or a step nearer to it.
 func (o *dispatcher) finish(ctx context.Context, rows []applog.Row) (time.Duration, error) {
 	row := rows[0]
-	// No answer is older than its message, which is given for giveUpAfter; the
-	// hour is for a clock set back.
-	answered, named, err := o.answered(ctx, row, trace.NewID(time.Now().Add(-giveUpAfter-time.Hour)))
+	answered, named, err := o.answered(ctx, row, lookBack())
 	if err != nil {
 		return 0, err
 	}
@@ -209,6 +232,11 @@ func (o *dispatcher) finish(ctx context.Context, rows []applog.Row) (time.Durati
 	}
 	return o.give(ctx, rows)
 }
+
+// lookBack is the item id from which on the answers of a message that is still
+// given can be. None is older than its message, which is given for giveUpAfter;
+// the hour is for a clock set back.
+func lookBack() string { return trace.NewID(time.Now().Add(-giveUpAfter - time.Hour)) }
 
 // tries is how often the Front was given a message.
 func tries(rows []applog.Row) (n int) {

@@ -35,6 +35,9 @@ func (f *Front) remember(t *turn, out Output) {
 		}
 	}
 	for _, d := range out.Deliveries {
+		if d.Copy {
+			continue // said once
+		}
 		f.recent = append(f.recent, recapLine{at: now, by: "you", source: d.Target, kind: d.Kind, text: d.Text})
 	}
 	if len(f.recent) > recapLines {

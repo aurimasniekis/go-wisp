@@ -68,7 +68,10 @@ func (s *Store) Load(ctx context.Context) ([]brain.SessionView, error) {
 		}
 		out = append(out, v)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("brainstate: load: %w", err)
+	}
+	return out, nil
 }
 
 // Save writes the sessions in one transaction.

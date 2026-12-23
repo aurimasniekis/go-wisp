@@ -55,14 +55,20 @@ func (f *Front) fileLeftovers(t *turn, blocks []Block, out *Output) {
 		if !answered {
 			continue // held on purpose (a hold note), or the turn failed
 		}
-		target := c.noteTarget(f.status)
+		target, job := c.noteTarget(f.status), ""
+		if home := t.homes[n.ID]; home != "" {
+			target, job = home, n.Thread
+		}
 		if src, ok := c.Source(target); ok && (src.Spoken() || src.Live) && src.Companion != "" {
 			target = src.Companion
 		}
 		src, _ := c.Source(target)
-		d := Delivery{Kind: KindSend, Target: target, Re: n.ID, Note: true, Files: n.Files, N: len(out.Deliveries) + 1, Spoken: src.Spoken()}
-		f.hold(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "runtime.guard", Source: target, CausedBy: []string{t.cause[id]},
-			Data: map[string]any{"rule": "files go in writing", "re": n.ID, "after": map[string]string{"kind": d.Kind, "target": target}, "files": fileRefs(n.Files), "n": d.N}})
+		d := Delivery{Kind: KindSend, Target: target, Re: n.ID, Note: true, Job: job, Files: n.Files, N: len(out.Deliveries) + 1, Spoken: src.Spoken()}
+		data := map[string]any{"rule": "files go in writing", "re": n.ID, "after": map[string]string{"kind": d.Kind, "target": target}, "files": fileRefs(n.Files), "n": d.N}
+		if job != "" {
+			data["job"] = job
+		}
+		f.hold(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "runtime.guard", Source: target, CausedBy: []string{t.cause[id]}, Data: data})
 		out.Deliveries = append(out.Deliveries, d)
 		t.filed[id] = true
 	}

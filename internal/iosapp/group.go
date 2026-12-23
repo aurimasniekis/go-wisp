@@ -38,11 +38,11 @@ func (o *dispatcher) batch(ctx context.Context, row applog.Row) ([]applog.Row, t
 		if r.Tries == 0 {
 			continue
 		}
-		as, err := o.answers(ctx, r.Ref)
+		answered, _, err := o.answered(ctx, r, lookBack())
 		if err != nil {
 			return nil, 0, err
 		}
-		if len(as) > 0 {
+		if answered {
 			return same(r.Ref), 0, nil
 		}
 	}

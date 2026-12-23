@@ -108,6 +108,7 @@ func (f *Fallback) redirect(operator string, d front.Delivery, turn, text string
 	f.Record(trace.Item{ID: r.ID, TS: now, Trace: operator, Span: turn, Source: d.Target,
 		Actor: trace.Actor{Kind: trace.ActorRuntime, ID: "live"}, Type: itemRedirect, Data: r})
 	r.show(f.Web, operator, now)
+	d.Arrived(webchat.Source)
 }
 
 // Hangup ends a call on the channel's own gateway.

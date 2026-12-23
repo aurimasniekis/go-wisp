@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aurimasniekis/go-x/apperr"
@@ -53,7 +54,15 @@ type Config struct {
 	// what the outbox held before it). It must not block for long; it may
 	// call Task (an answer) at once.
 	OnNote func(...front.Note)
-	Sink   trace.Sink
+	// Place is where the operator reads and writes on a source of the Front's
+	// (front.Catalog.Place); when nil each source is a place of its own.
+	Place func(source string) string
+	// ByPlace, when set, says whether every question counts as asked only where
+	// it has arrived (Supervisor.Seen): the operator uses the iOS app, so an
+	// answered question can still look open in another place. It never turns
+	// back to false. An error counts as true. It must not ask the live assistants.
+	ByPlace func(context.Context) (bool, error)
+	Sink    trace.Sink
 	// KeepWarm keeps a session's process between wakes; otherwise it ends
 	// after every turn and the next wake resumes the conversation.
 	KeepWarm bool
@@ -100,6 +109,9 @@ type Store interface {
 // saves the sessions a last time.
 var restartWait = 5 * time.Second // a variable for the tests
 
+// saveWait is how long one save of the sessions may take.
+const saveWait = 30 * time.Second
+
 // ErrClosing says a task or wake came after Close had saved the sessions
 // for the last time: it was not taken. The API answers it as unavailable, to
 // be sent again.
@@ -116,6 +128,7 @@ type Supervisor struct {
 	prompt string
 	zone   string
 	kick   chan struct{}
+	placed atomic.Bool // Config.ByPlace has said yes
 
 	mu       sync.Mutex
 	sessions map[string]*session
@@ -139,6 +152,7 @@ type Supervisor struct {
 
 	// dirty are the threads to save; dmu guards it and is never held while
 	// taking mu.
+	saving    sync.Mutex // held while sessions are saved, before every other lock
 	dmu       sync.Mutex
 	dirty     map[string]bool
 	saveKick  chan struct{}
@@ -442,17 +456,32 @@ func (s *Supervisor) saver() {
 	for {
 		select {
 		case <-s.saveKick:
-			s.save(false)
+			s.save(context.Background(), false)
 		case <-s.saveStop:
-			s.save(true)
+			s.save(context.Background(), true)
 			return
 		}
 	}
 }
 
+// saveNow returns once ss is saved as it is, or the save failed. Close cuts it,
+// or a stop would wait for every turn that begins: its last save has them all.
+func (s *Supervisor) saveNow(ss *session) {
+	if s.dirty != nil {
+		s.markDirty(ss)
+		s.save(s.ctx, false)
+	}
+}
+
 // save writes the dirty sessions' current state; the last save writes every
-// session's and seals the Supervisor.
-func (s *Supervisor) save(last bool) {
+// session's and seals the Supervisor. One runs at a time, so that an older
+// state never replaces a newer one.
+func (s *Supervisor) save(ctx context.Context, last bool) {
+	s.saving.Lock()
+	defer s.saving.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 	s.dmu.Lock()
 	threads := slices.Collect(maps.Keys(s.dirty))
 	clear(s.dirty)
@@ -461,6 +490,10 @@ func (s *Supervisor) save(last bool) {
 		return
 	}
 	s.mu.Lock()
+	if s.sealed {
+		s.mu.Unlock()
+		return // a turn that outlived the last save
+	}
 	if last {
 		// Under the same lock as the views: a message is either in them or
 		// refused.
@@ -473,10 +506,12 @@ func (s *Supervisor) save(last bool) {
 		}
 	}
 	s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	wctx, cancel := context.WithTimeout(ctx, saveWait)
 	defer cancel()
-	if err := s.cfg.Store.Save(ctx, views); err != nil {
-		s.cfg.Log.Error("brain: saving sessions failed", "err", err)
+	if err := s.cfg.Store.Save(wctx, views); err != nil {
+		if ctx.Err() == nil {
+			s.cfg.Log.Error("brain: saving sessions failed", "err", err)
+		}
 		s.dmu.Lock()
 		for _, th := range threads {
 			s.dirty[th] = true // the next change retries
@@ -629,7 +664,7 @@ func (s *Supervisor) emit(ss *session, typ string, data any, caused ...string) s
 // Task takes a task from the Front: a new job (New, with a thread id and an
 // session) or an answer or change for a job's thread.
 func (s *Supervisor) Task(t front.Task) error {
-	w := Wake{Origin: OriginFront, Thread: t.Thread, Text: t.Text, Said: t.Said, At: t.At, ReplyTo: t.ReplyTo}
+	w := Wake{Origin: OriginFront, Thread: t.Thread, Text: t.Text, Said: t.Said, At: t.At, ReplyTo: t.ReplyTo, Place: s.place(t.Source)}
 	if w.At.After(s.now()) {
 		w.At = time.Time{} // another machine's clock: now
 	}
@@ -1023,6 +1058,7 @@ func (s *Supervisor) fill() {
 
 func (s *Supervisor) run(ss *session) {
 	for ran := false; ; ran = true {
+		byPlace := s.byPlace()
 		s.mu.Lock()
 		// With others in line a session runs one turn, then goes behind them.
 		again := len(ss.queue) > 0 && !s.closed && ss.state != StateFailed
@@ -1051,17 +1087,28 @@ func (s *Supervisor) run(ss *session) {
 		ss.state = StateActive
 		s.markDirty(ss) // a killed wisp is to find the turn, not an older state
 		asked := ss.question
+		if asked != nil && byPlace {
+			asked.ByPlace = true
+		}
 		for i, w := range wakes {
 			if w.Origin == OriginFront && !w.taken {
 				// Owed again: a note of the turn before may have cleared
 				// it while this message waited.
 				ss.owed = true
+				if asked != nil && slices.Contains(asked.Reminders, w.ReplyTo) {
+					w.ReplyTo = asked.Note
+					wakes[i].ReplyTo = w.ReplyTo
+				}
+				wakes[i].aside = ss.question.missed(w)
 				s.hear(ss, w)
 				wakes[i].elsewhere = ss.repliesElsewhere(w, asked)
 			}
 			if p, ok := w.Data["permission"].(string); ok && w.Origin == OriginWorker {
 				ss.told(w.Ref, p)
 			}
+		}
+		if asked != nil && ss.question == asked {
+			s.remind(ss, wakes)
 		}
 		// The words set aside come again with the turn that closes the question,
 		// or that tells of its expiry: the session needs them to decide, and no
@@ -1087,6 +1134,7 @@ func (s *Supervisor) run(ss *session) {
 		ss.turnOwes = ss.owed
 		text := s.envelope(ss, wakes)
 		s.mu.Unlock()
+		s.flush(ss) // a reminder doesn't wait for the turn
 		s.turn(ss, wakes, text)
 		s.mu.Lock()
 		reason := ss.rescue // cleared once its wake is queued, so saved till then
@@ -1178,6 +1226,20 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 		}
 	} else {
 		text = s.withMemory(ss, text)
+	}
+	// The item says that the session has these wakes, and nothing gives them again
+	// after a restart: so the session is safe first.
+	s.saveNow(ss)
+	if s.ctx.Err() != nil {
+		// Close came first and may have cut the save. No model has the wakes and
+		// no item says so: the last save keeps them for the next start, and
+		// should it fail, whoever gave them can give them again.
+		s.mu.Lock()
+		ss.interrupted, ss.starting = true, true
+		ss.endProcess()
+		s.mu.Unlock()
+		_ = conv.Close()
+		return
 	}
 	s.cfg.Sink.Emit(trace.Item{ID: turnID, TS: s.now(), Trace: s.cfg.Operator, Span: turnID, CausedBy: ids, Thread: ss.thread,
 		Actor: trace.Actor{Kind: trace.ActorBrain, Model: ss.model, Session: resume}, Type: "brain.turn",

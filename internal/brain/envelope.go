@@ -59,10 +59,12 @@ const replyElsewhere = "They sent this as a reply to something other than an ope
 
 // setAsideNotice explains words given again, in the turn that closes the
 // question they were set aside from or that tells of its expiry. asideNotice
-// is for those that no turn had before this one.
+// is for those that no turn had before this one, and missedNotice for those from
+// where the open question can't be seen (remind).
 const (
 	setAsideNotice = "This came while your question was open and does not answer it. You may have had it already: don't do again what it asks. A \"no\" in it still counts."
 	asideNotice    = "This does not answer your question. A \"no\" in it still counts."
+	missedNotice   = "This does not answer your question, which had not arrived where they wrote this. It is still open, and they are being told so and how to answer it: don't tell them again, and don't ask again. A \"no\" in it still counts."
 )
 
 // envelope renders one turn's input. s.mu is held.
@@ -96,7 +98,10 @@ func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
 		// An edited prompt may not know it, so it is said here.
 		if w.aside {
 			notice := asideNotice
-			if w.Heard {
+			switch {
+			case w.missed:
+				notice = missedNotice
+			case w.Heard:
 				notice = setAsideNotice
 			}
 			b.WriteString("<earlier>" + notice + "</earlier>")

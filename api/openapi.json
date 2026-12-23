@@ -1207,6 +1207,19 @@
           "note": {
             "type": "string"
           },
+          "reminders": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "seen": {
+            "additionalProperties": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "type": "object"
+          },
           "shown": {
             "format": "date-time",
             "type": "string"
@@ -1487,6 +1500,9 @@
             "type": "string"
           },
           "origin": {
+            "type": "string"
+          },
+          "place": {
             "type": "string"
           },
           "ref": {

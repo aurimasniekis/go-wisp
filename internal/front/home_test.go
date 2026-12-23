@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
@@ -96,6 +97,139 @@ func TestNewsToTheAppBySetup(t *testing.T) {
 	out, err := f.Handle(t.Context(), front.Input{Notes: []front.Note{{ID: "note-1", Kind: front.NoteTell, Text: "Done.", At: at}}})
 	if err != nil || len(out.Deliveries) != 1 || out.Deliveries[0].Target != front.SourceApp {
 		t.Errorf("%+v, %v", out.Deliveries, err)
+	}
+}
+
+// TestJobAskedInTheApp: the notes of a job with a home go there whatever the
+// model says, and a question goes where it would without one as well.
+func TestJobAskedInTheApp(t *testing.T) {
+	t.Parallel()
+	note := front.Note{ID: "note-1", Thread: "job-1", Kind: front.NoteTell, Text: "Done.", At: at}
+	question := front.Note{ID: "note-1", Thread: "job-1", Kind: front.NoteAsk, Text: "Delete it?", At: at}
+	urgent := question
+	urgent.Urgency = "high"
+	filed := note
+	filed.Files = []attachment.Attachment{{ID: "f-1", Name: "plan.pdf"}}
+	const app, voice, telegram = front.SourceApp, front.SourceAppVoice, "telegram_chat"
+	for _, tc := range []struct {
+		name    string
+		home    string
+		err     error
+		note    front.Note
+		status  front.Status
+		without bool // the setup has no source of the app
+		answer  string
+		want    []string // kind and target, and what else there is to the delivery
+	}{
+		{name: "news", home: app, note: note, answer: `<send to="telegram_chat" re="n1">Done.</send>`, want: []string{"send ios_client"}},
+		{name: "already for the app", home: app, note: note, answer: `<send to="ios_client" re="n1">Done.</send>`, want: []string{"send ios_client"}},
+		{name: "asked by voice", home: voice, note: note, answer: `<send to="telegram_chat" re="n1">Done.</send>`, want: []string{"send ios_client_voice"}},
+		{name: "asked by voice, busy", home: voice, note: note, status: front.Status{"activity": "in_meeting"},
+			answer: `<send to="telegram_chat" re="n1">Done.</send>`, want: []string{"send ios_client"}},
+		{name: "a call", home: voice, note: note, answer: `<call to="telegram_call" re="n1">Done.</call>`, want: []string{"call telegram_call home=ios_client"}},
+		{name: "a call, busy", home: app, note: note, status: front.Status{"activity": "in_meeting"},
+			answer: `<call to="telegram_call" re="n1">Done.</call>`, want: []string{"send ios_client"}},
+		{name: "a question", home: app, note: question, answer: `<send to="telegram_chat" re="n1">Delete it?</send>`,
+			want: []string{"send ios_client asked", "send telegram_chat copy"}},
+		{name: "a question to the app", home: app, note: question, answer: `<send to="ios_client" re="n1">Delete it?</send>`,
+			want: []string{"send ios_client asked", "send telegram_chat copy"}},
+		{name: "a question in a call", home: app, note: urgent, answer: `<call to="telegram_call" re="n1">Delete it?</call>`,
+			want: []string{"send ios_client asked", "call telegram_call copy"}},
+		{name: "files", home: app, note: filed, answer: `<send to="telegram_chat" re="n1">Done.</send>`, want: []string{"send ios_client files"}},
+		{name: "files the answer left", home: voice, note: filed, answer: `<send to="telegram_chat" re="n1">Done.</send>`,
+			want: []string{"send ios_client_voice", "send ios_client files"}},
+		{name: "no home", note: note, answer: `<send to="telegram_chat" re="n1">Done.</send>`, want: []string{"send telegram_chat"}},
+		{name: "a question without a home", note: question, answer: `<send to="telegram_chat" re="n1">Delete it?</send>`, want: []string{"send telegram_chat"}},
+		{name: "a home that can't be read", home: app, err: errors.New("the disk is gone"), note: note,
+			answer: `<send to="telegram_chat" re="n1">Done.</send>`, want: []string{"send telegram_chat"}},
+		{name: "the app removed", home: app, without: true, note: note, answer: `<send to="telegram_chat" re="n1">Done.</send>`, want: []string{"send telegram_chat"}},
+		{name: "a source of the app that is gone", home: "ios_client_old", note: note, answer: `<send to="telegram_chat" re="n1">Done.</send>`, want: []string{"send ios_client"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d := setup.Default()
+			d.Operators = []persona.Operator{{ID: "me", Name: "Sam Rivera"}}
+			if tc.without {
+				d.Catalog.Sources = slices.DeleteFunc(d.Catalog.Sources, func(s front.Source) bool { return s.Channel == front.ChannelApp })
+			}
+			c, p, o, err := d.For("me")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := &script{answers: []string{tc.answer, tc.answer, tc.answer}}
+			sink := &batches{}
+			f, err := front.New(front.Config{Catalog: c, Persona: p, Operator: o, Start: s.start, Sink: sink,
+				Home: func(_ context.Context, job string) (string, error) {
+					if job != "job-1" {
+						t.Errorf("the home of %q", job)
+					}
+					if tc.err != nil {
+						return "", tc.err
+					}
+					return tc.home, nil
+				}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := f.Handle(t.Context(), front.Input{Notes: []front.Note{tc.note}, Status: tc.status})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for i, d := range out.Deliveries {
+				s := d.Kind + " " + d.Target
+				if d.Home != "" {
+					s += " home=" + d.Home
+				}
+				if len(d.Files) > 0 {
+					s += " files"
+				}
+				if d.Asked {
+					s += " asked"
+				}
+				if d.Copy {
+					s += " copy"
+				}
+				got = append(got, s)
+				if d.N != i+1 {
+					t.Errorf("delivery %d has the number %d", i+1, d.N)
+				}
+				if home := tc.home != "" && tc.err == nil && !tc.without; home != (d.Job == "job-1") {
+					t.Errorf("job %q", d.Job)
+				}
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("delivered %q, want %q (problems %q)", got, tc.want, out.Problems)
+			}
+		})
+	}
+}
+
+// A note passed on as it is needs no model, and a new job for a note carries
+// the job it comes from.
+func TestPlainNoteAndItsTask(t *testing.T) {
+	t.Parallel()
+	d := setup.Default()
+	d.Operators = []persona.Operator{{ID: "me", Name: "Sam Rivera"}}
+	c, p, o, err := d.For("me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &script{answers: []string{`<none re="n1" why="test"/><task re="n1">Look again.</task>`}}
+	f, err := front.New(front.Config{Catalog: c, Persona: p, Operator: o, Start: s.start,
+		Home: func(context.Context, string) (string, error) { return front.SourceApp, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := front.Note{ID: "note-1", Thread: "job-1", Kind: front.NoteTell, Text: "Done.", At: at}
+	out, err := f.Handle(t.Context(), front.Input{Notes: []front.Note{note}, Plain: true})
+	if err != nil || len(s.answers) != 1 || len(out.Deliveries) != 1 || out.Deliveries[0].Target != front.SourceApp || out.Deliveries[0].Text != "Done." {
+		t.Fatalf("%+v, %v", out.Deliveries, err)
+	}
+	note.ID = "note-2"
+	out, err = f.Handle(t.Context(), front.Input{Notes: []front.Note{note}})
+	if err != nil || len(out.Tasks) != 1 || !out.Tasks[0].New || out.Tasks[0].Job != "job-1" || out.Tasks[0].Source != "" {
+		t.Errorf("%+v, %v", out.Tasks, err)
 	}
 }
 

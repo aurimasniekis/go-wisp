@@ -12,12 +12,13 @@ import (
 // taskQuery finds a task the brain was given: a turn began for its wake, the
 // wake was dropped (the operator was told that it wasn't done, say), or it
 // refused it. A new task is known by its job and message, another one by its
-// words too: a turn can hand over several for one job.
+// words too: a turn can hand over several for one job. A new job that no
+// session has was lost, whatever turn it began: the session couldn't be saved.
 const taskQuery = `SELECT EXISTS (SELECT 1 FROM items w
 		WHERE w.type = 'brain.wake' AND w.thread = ?1 AND w.thread <> '' AND +w.trace = ?2
 		AND json_extract(w.data, '$.data.re') = ?3 AND (?4 OR json_extract(w.data, '$.text') = ?5)
 		AND EXISTS (SELECT 1 FROM items t, json_each(t.data, '$.wakes') j
-			WHERE t.type IN ('brain.turn', 'brain.dropped') AND t.thread = w.thread AND t.thread <> '' AND j.value = json_extract(w.data, '$.id')))
+			WHERE (t.type = 'brain.dropped' OR t.type = 'brain.turn' AND NOT ?4) AND t.thread = w.thread AND t.thread <> '' AND j.value = json_extract(w.data, '$.id')))
 	OR EXISTS (SELECT 1 FROM items u WHERE u.type = 'brain.unrouted' AND +u.trace = ?2
 		AND json_extract(u.data, '$.wake.thread') = ?1 AND json_extract(u.data, '$.wake.data.re') = ?3
 		AND json_extract(u.data, '$.wake.text') = ?5)`
@@ -63,11 +64,40 @@ func (m *Manager) GiveTask(ctx context.Context, operator string, t front.Task) e
 	if err := m.cfg.DB.Read().QueryRowContext(ctx, taskQuery, t.Thread, operator, t.Re, t.New, t.Text).Scan(&has); err != nil || has {
 		return err
 	}
+	if m.cfg.Homes != nil {
+		if err := m.cfg.Homes.Assign(ctx, operator, t); err != nil {
+			return err
+		}
+	}
 	if err := b.Task(t); err != nil {
 		if m.ctx.Err() != nil {
 			return &cutError{err}
 		}
 		m.cfg.Log.Warn("live: a task from before the restart", "operator", operator, "thread", t.Thread, "err", err)
+	}
+	return nil
+}
+
+// ShownLate tells the operator's brain that these notes have arrived on source
+// only now (brain.Supervisor.ShownLate). The error is Cut when there is no
+// assistant to tell.
+func (m *Manager) ShownLate(operator, source string, notes ...string) error {
+	return m.tellBrain(operator, func(b *brain.Supervisor) { b.ShownLate(source, notes...) })
+}
+
+// Seen tells the operator's brain that these notes are there on source, if it
+// doesn't know it yet (brain.Supervisor.Seen). The error is as ShownLate's.
+func (m *Manager) Seen(operator, source string, notes ...string) error {
+	return m.tellBrain(operator, func(b *brain.Supervisor) { b.Seen(source, notes...) })
+}
+
+func (m *Manager) tellBrain(operator string, tell func(*brain.Supervisor)) error {
+	r, err := m.get(operator)
+	if err != nil {
+		return &cutError{err}
+	}
+	if b := r.a.Brain(); b != nil {
+		tell(b)
 	}
 	return nil
 }

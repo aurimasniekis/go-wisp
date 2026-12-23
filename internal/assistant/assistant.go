@@ -66,6 +66,11 @@ type Options struct {
 	FrontStart front.StartFunc
 	// FindNote is front.Config.FindNote.
 	FindNote func(ctx context.Context, id string) (front.Note, error)
+	// Home is front.Config.Home, and Assign hub.Config.Assign.
+	Home   func(ctx context.Context, job string) (string, error)
+	Assign func(ctx context.Context, tasks ...front.Task) error
+	// UsesApp is brain.Config.ByPlace.
+	UsesApp func(ctx context.Context) (bool, error)
 	// KeepSession keeps the Front's session however long it is idle (the
 	// playground's lasts until it is cleared).
 	KeepSession bool
@@ -151,7 +156,7 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	}
 	a := &Assistant{keep: o.KeepSession, Data: d, Catalog: c, Persona: p, Operator: op, Location: loc, sink: o.Sink, logger: o.Log, mapper: m,
 		direct: front.Status{}, computed: front.Status{}, problems: map[string]string{}}
-	fcfg := front.Config{Catalog: c, Persona: p, Operator: op, Sink: o.Sink, Start: o.FrontStart, FindNote: o.FindNote}
+	fcfg := front.Config{Catalog: c, Persona: p, Operator: op, Sink: o.Sink, Start: o.FrontStart, FindNote: o.FindNote, Home: o.Home}
 	var mem brain.Memory
 	if o.Memory != nil && d.Memory.Enabled {
 		r := o.Memory.For(op.ID)
@@ -200,11 +205,11 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 		o.Sink.Emit(trace.Item{ID: trace.NewID(time.Now()), TS: time.Now(), Trace: op.ID, Type: "brain.problem",
 			Actor: trace.Actor{Kind: trace.ActorBrain}, Data: map[string]any{"error": p, "what": "MCP server left out"}})
 	}
-	h, err := hub.New(hub.Config{Front: fcfg, Deliver: o.Deliver, NoteTurn: o.NoteTurn, Log: o.Log,
+	h, err := hub.New(hub.Config{Front: fcfg, Deliver: o.Deliver, NoteTurn: o.NoteTurn, Assign: o.Assign, Log: o.Log,
 		Brain: brain.Config{Engine: eng, Model: d.Brain.Model, Location: loc, TurnTimeout: d.Brain.TurnTimeout,
 			ParallelTurns: containerLimits().turns(),
 			AskWait:       d.Brain.AskWait, Routines: d.Brain.Routines, Prompt: d.BrainPrompt, PromptRef: d.Prompts[prompts.Brain],
-			Workers: o.Workers, Attachments: o.Attachments, Store: o.State, MCP: d.Brain.MCP, ServiceTools: o.ServiceTools, Memory: mem}})
+			Workers: o.Workers, Attachments: o.Attachments, Store: o.State, ByPlace: o.UsesApp, MCP: d.Brain.MCP, ServiceTools: o.ServiceTools, Memory: mem}})
 	if err != nil {
 		_ = stop()
 		return nil, err

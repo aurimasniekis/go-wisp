@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aurimasniekis/go-x/apperr"
@@ -156,6 +157,33 @@ type sentID struct{ chat, id int64 }
 type queued struct {
 	op, turn, source, kind string
 	note                   string // the brain's note it carries, if any
+	// receipt is told when it has been sent; nil: nobody waits for that.
+	receipt *receipt
+}
+
+// receipt says that a delivery has arrived, once Telegram has all the messages
+// its text went out in. One that fails, or that nothing more is heard of, keeps
+// it from ever saying so.
+type receipt struct {
+	left    atomic.Int32
+	arrived func()
+}
+
+// receiptOf is the receipt of a text that goes out in that many messages; nil
+// when nobody waits for it.
+func receiptOf(arrived func(), messages int) *receipt {
+	if arrived == nil {
+		return nil
+	}
+	r := &receipt{arrived: arrived}
+	r.left.Store(int32(messages)) //nolint:gosec // a text's parts are few
+	return r
+}
+
+func (r *receipt) sent() {
+	if r != nil && r.left.Add(-1) == 0 {
+		r.arrived()
+	}
 }
 
 // NewGateway returns a Gateway; Resolve finds the operators' accounts, and
@@ -707,7 +735,7 @@ func (g *Gateway) voiceNote(ctx context.Context, op persona.Operator, id, reply 
 // tell sends the operator a line of the gateway's own in the chat; false when
 // it certainly did not go out.
 func (g *Gateway) tell(ctx context.Context, op persona.Operator, text string) bool {
-	err := g.send(ctx, op, SourceChat, "", "", text)
+	err := g.send(ctx, op, SourceChat, "", "", text, nil)
 	if err == nil {
 		return true
 	}
@@ -747,7 +775,7 @@ func (g *Gateway) fetchVoice(ctx context.Context, file td.File) (audio.PCM, erro
 
 // sendVoice speaks text and sends it as a voice note, with the text, its
 // audio tags taken out, as the caption.
-func (g *Gateway) sendVoice(ctx context.Context, op persona.Operator, turn, note, text string) error {
+func (g *Gateway) sendVoice(ctx context.Context, op persona.Operator, turn, note, text string, arrived func()) error {
 	svc := g.cfg.Voice.Get()
 	if svc == nil || !svc.CanSpeak() {
 		return ErrNoVoiceNotes
@@ -775,7 +803,7 @@ func (g *Gateway) sendVoice(ctx context.Context, op persona.Operator, turn, note
 		return err
 	}
 	if note != "" {
-		g.queued(user, id, queued{op: op.ID, turn: turn, source: SourceVoice, kind: "voice", note: note})
+		g.queued(user, id, queued{op: op.ID, turn: turn, source: SourceVoice, kind: "voice", note: note, receipt: receiptOf(arrived, 1)})
 	}
 	g.emit(op.ID, turn, SourceVoice, "telegram.message", map[string]any{"direction": "out", "kind": "voice", "message": id,
 		"duration_s": vn.Duration, "chars": len([]rune(text)), "cached": sp.Cached})
@@ -820,20 +848,21 @@ func (g *Gateway) Deliver(ctx context.Context, op persona.Operator, d front.Deli
 	if d.Note {
 		note = d.Re
 	}
+	arrived := func() { d.Arrived(d.Target) }
 	switch d.Target {
 	case SourceChat:
 		if len(d.Files) > 0 {
-			return g.sendFiles(ctx, op, turn, note, d.Text, d.Files)
+			return g.sendFiles(ctx, op, turn, note, d.Text, d.Files, arrived)
 		}
-		return g.send(ctx, op, SourceChat, turn, note, d.Text)
+		return g.send(ctx, op, SourceChat, turn, note, d.Text, arrived)
 	case SourceVoice:
-		return g.sendVoice(ctx, op, turn, note, d.Text)
+		return g.sendVoice(ctx, op, turn, note, d.Text, arrived)
 	case SourceCall, SourceVideoCall:
 		g.mu.Lock()
 		c := g.byOp[op.ID]
 		g.mu.Unlock()
 		if c != nil {
-			return c.say(ctx, turn, d.Text)
+			return c.say(ctx, turn, d.Text, arrived)
 		}
 		if d.Kind == front.KindCall {
 			return g.dial(ctx, op, note, d, turn)
@@ -860,13 +889,14 @@ func (g *Gateway) Hangup(_ context.Context, op persona.Operator, source, _ strin
 }
 
 // send sends text to the operator's chat; note is the brain's note it
-// carries, if any.
-func (g *Gateway) send(ctx context.Context, op persona.Operator, source, turn, note, text string) error {
+// carries, if any, and arrived, if not nil, is called once Telegram has all of it.
+func (g *Gateway) send(ctx context.Context, op persona.Operator, source, turn, note, text string, arrived func()) error {
 	user, ok := g.userID(op.ID)
 	if !ok {
 		return ErrNotResolved
 	}
 	parts := splitText(text, maxTextUnits)
+	all := receiptOf(arrived, len(parts))
 	for i, part := range parts {
 		id, err := g.cfg.Client.SendText(ctx, user, part)
 		if err != nil {
@@ -875,7 +905,7 @@ func (g *Gateway) send(ctx context.Context, op persona.Operator, source, turn, n
 			}
 			return err
 		}
-		g.queued(user, id, queued{op: op.ID, turn: turn, source: source, kind: "text", note: note})
+		g.queued(user, id, queued{op: op.ID, turn: turn, source: source, kind: "text", note: note, receipt: all})
 		data := map[string]any{"direction": "out", "kind": "text", "message": id, "chars": len([]rune(part))}
 		if len(parts) > 1 {
 			data["part"], data["parts"] = i+1, len(parts)
@@ -973,6 +1003,7 @@ func (g *Gateway) sent(u td.Update) {
 // was queued.
 func (g *Gateway) settle(q queued, v verdict) {
 	if !v.failed {
+		q.receipt.sent()
 		// The message has its lasting id now: the one a reply will name. It is
 		// recorded too, for after a restart.
 		if q.note == "" || v.Message.ID == 0 {
@@ -1002,8 +1033,8 @@ const (
 )
 
 // sendFiles sends files to the operator's chat, the text as the caption of
-// a single file or on its own before several.
-func (g *Gateway) sendFiles(ctx context.Context, op persona.Operator, turn, note, text string, files []attachment.Attachment) error {
+// a single file or on its own before several; arrived is send's.
+func (g *Gateway) sendFiles(ctx context.Context, op persona.Operator, turn, note, text string, files []attachment.Attachment, arrived func()) error {
 	if g.cfg.Attachments == nil {
 		return errors.New("telegram: files are off")
 	}
@@ -1017,7 +1048,7 @@ func (g *Gateway) sendFiles(ctx context.Context, op persona.Operator, turn, note
 	}
 	maybe := false // something of it may have gone out
 	if strings.TrimSpace(text) != "" {
-		if err := g.send(ctx, op, SourceChat, turn, note, text); err != nil {
+		if err := g.send(ctx, op, SourceChat, turn, note, text, arrived); err != nil {
 			return err
 		}
 		maybe = true
@@ -1042,7 +1073,11 @@ func (g *Gateway) sendFiles(ctx context.Context, op persona.Operator, turn, note
 			kind = "photo"
 		}
 		if note != "" { // the caption, or a file beside the text
-			g.queued(user, id, queued{op: op.ID, turn: turn, source: SourceChat, kind: kind, note: note})
+			q := queued{op: op.ID, turn: turn, source: SourceChat, kind: kind, note: note}
+			if caption != "" {
+				q.receipt = receiptOf(arrived, 1)
+			}
+			g.queued(user, id, q)
 		}
 		g.emit(op.ID, turn, SourceChat, "telegram.message", map[string]any{"direction": "out", "kind": kind, "message": id,
 			"attachment": a.ID, "size": a.Size, "chars": len([]rune(caption))})

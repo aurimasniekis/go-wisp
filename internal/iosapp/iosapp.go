@@ -15,6 +15,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
+	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/internal/voice"
@@ -39,6 +40,10 @@ type Assistants interface {
 	Send(ctx context.Context, operator string, out front.Output) error
 	// GiveTask gives the brain a task of an earlier turn, unless it has it.
 	GiveTask(ctx context.Context, operator string, t front.Task) error
+	// ShownLate tells the brain that these notes are on source only now, and
+	// Seen that they are there, if it doesn't know it yet.
+	ShownLate(operator, source string, notes ...string) error
+	Seen(operator, source string, notes ...string) error
 	Emit(it trace.Item)
 }
 
@@ -137,27 +142,48 @@ func (g *Gateway) Start(ctx context.Context, a Assistants) error {
 		g.run(o) // it was made for a delivery or a send before this
 	}
 	g.mu.Unlock()
-	ops, err := g.cfg.App.Senders(ctx)
-	for _, op := range ops {
-		g.Wake(op)
+	// Whoever has sent something first: their messages don't wait for a setup
+	// that can be read. The others have at most news that a stop kept from the
+	// app.
+	senders, err := g.cfg.App.Senders(ctx)
+	if err != nil {
+		return err
 	}
-	return err
+	for _, op := range senders { // also one the setup has lost
+		g.start(op, true)
+	}
+	d, err := setup.FromResources(ctx, g.cfg.DB.Read())
+	if err != nil {
+		return err
+	}
+	for _, op := range d.Operators {
+		g.start(op.ID, false)
+	}
+	return nil
 }
 
 // Wake sees to an operator's messages: a send was stored.
-func (g *Gateway) Wake(operator string) { g.dispatcher(operator) }
+func (g *Gateway) Wake(operator string) { g.start(operator, true) }
 
-// dispatcher returns the operator's dispatcher. The first call makes it, and
-// runs it once there are assistants.
-func (g *Gateway) dispatcher(operator string) *dispatcher {
+// dispatcher returns the operator's dispatcher.
+func (g *Gateway) dispatcher(operator string) *dispatcher { return g.start(operator, false) }
+
+// start returns the operator's dispatcher. The first call makes it, and runs it
+// once there are assistants. sends says that the operator has sent something
+// from the app: only then does it start them.
+func (g *Gateway) start(operator string, sends bool) *dispatcher {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	o := g.operators[operator]
 	if o == nil {
 		o = &dispatcher{g: g, operator: operator, kick: make(chan struct{}, 1), begun: make(chan struct{}, 1),
-			writing: make(chan struct{}, 1)}
+			writing: make(chan struct{}, 1), tell: make(chan struct{}, 1)}
+		o.sends.Store(sends)
 		g.operators[operator] = o
 		g.run(o)
+	}
+	if sends {
+		o.sends.Store(true)
 	}
 	return o
 }
@@ -192,10 +218,10 @@ func (g *Gateway) KeepsInbox() {}
 
 // Deliver stores a delivery in the operator's log. It never fails: one that
 // can't be stored now is tried again until it can, or until a stop, after
-// which the next start finds it in the items if it answers a message of the
-// app. It may run in the assistant's own loop that tells the brain's news, which
-// a setup change waits for: nothing on its way asks the live assistants
-// anything, and it waits no longer than front.StoreWait.
+// which the next start finds it in the items. It may run in the assistant's own
+// loop that tells the brain's news, which a setup change waits for: nothing on
+// its way asks the live assistants anything, and it waits no longer than
+// front.StoreWait.
 func (g *Gateway) Deliver(ctx context.Context, op persona.Operator, d front.Delivery, turn string) error {
 	g.dispatcher(op.ID).deliver(ctx, delivery{d, turn})
 	return nil
