@@ -8,6 +8,7 @@ import { BrainSessionList } from '@/components/BrainSessionList'
 import { CodeView } from '@/components/CodeView'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { ProblemAlert } from '@/components/ProblemAlert'
+import { SaveLock } from '@/components/SaveLock'
 import { fmtTime, shortId } from '@/lib/format'
 import { prettyJSON } from '@/lib/highlight'
 import { describe } from '@/lib/items'
@@ -37,9 +38,8 @@ export function StatusControls({ info, busy, setBusy, dispatch }: { info: PgInfo
   const dirty = !error && JSON.stringify(parsed.doc) !== JSON.stringify(info.status)
   const qc = useQueryClient()
   const apply = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (clean: Record<string, string>) => {
       setBusy(true)
-      const clean = Object.fromEntries(Object.entries(parsed.doc ?? {}).filter(([, v]) => v !== '')) as Record<string, string>
       return unwrap(await api.POST('/playground/{operator}/status', { params: { path: { operator: info.operator } }, body: { status: clean } }))
     },
     onSuccess: (ev) => {
@@ -59,10 +59,12 @@ export function StatusControls({ info, busy, setBusy, dispatch }: { info: PgInfo
           </>
         )}
         <Text size="xs" c="dimmed">Set directly</Text>
-        <JsonEditor aria-label="Status" minRows={3} maxRows={14} value={text} onChange={setText} error={text.trim() ? error : undefined} />
+        <SaveLock save={apply} gap={6}>
+          <JsonEditor aria-label="Status" minRows={3} maxRows={14} value={text} onChange={setText} error={text.trim() ? error : undefined} />
+        </SaveLock>
         <ProblemAlert error={apply.error} />
         <Group justify="flex-end">
-          <Button size="xs" disabled={!dirty || busy} loading={apply.isPending} onClick={() => apply.mutate()}>Apply status</Button>
+          <Button size="xs" disabled={!dirty || busy} loading={apply.isPending} onClick={() => apply.mutate(Object.fromEntries(Object.entries(parsed.doc ?? {}).filter(([, v]) => v !== '')) as Record<string, string>)}>Apply status</Button>
         </Group>
         {fields.length > 0 && (
           <Accordion variant="default" chevronPosition="left">
@@ -107,11 +109,11 @@ export function WorldControls({ info }: { info: PgInfo }) {
   }
   const parsed = parseDoc(data)
   const event = useMutation({
-    mutationFn: async () => check(await api.POST('/playground/{operator}/event', { params: { path: { operator: op } }, body: { subject, data: parsed.doc } })),
+    mutationFn: async (body: { subject: string; data: typeof parsed.doc }) => check(await api.POST('/playground/{operator}/event', { params: { path: { operator: op } }, body })),
     onSuccess: done('Event sent'),
   })
   const state = useMutation({
-    mutationFn: async () => check(await api.POST('/playground/{operator}/state', { params: { path: { operator: op } }, body: { name, value: typed(value) } })),
+    mutationFn: async (body: { name: string; value: ReturnType<typeof typed> }) => check(await api.POST('/playground/{operator}/state', { params: { path: { operator: op } }, body })),
     onSuccess: done('State changed'),
   })
   return (
@@ -125,21 +127,25 @@ export function WorldControls({ info }: { info: PgInfo }) {
         </Tabs.List>
         <Tabs.Panel value="state">
           <Stack gap={6}>
-            <TextInput label="Name" placeholder="car.driving" className="mono" value={name} onChange={(e) => setName(e.currentTarget.value)} />
-            <TextInput label="Value" description="JSON (true, 12, &quot;x&quot;) or text" className="mono" value={value} onChange={(e) => setValue(e.currentTarget.value)} />
+            <SaveLock save={state} gap={6}>
+              <TextInput label="Name" placeholder="car.driving" className="mono" value={name} onChange={(e) => setName(e.currentTarget.value)} />
+              <TextInput label="Value" description="JSON (true, 12, &quot;x&quot;) or text" className="mono" value={value} onChange={(e) => setValue(e.currentTarget.value)} />
+            </SaveLock>
             {Object.keys(info.states).length > 0 && (
               <Text size="xs" c="dimmed">Set here: {Object.entries(info.states).map(([k, v]) => `${k}=${v}`).join(', ')}</Text>
             )}
             <ProblemAlert error={state.error} />
-            <Group justify="flex-end"><Button size="xs" disabled={!name.trim()} loading={state.isPending} onClick={() => state.mutate()}>Set state</Button></Group>
+            <Group justify="flex-end"><Button size="xs" disabled={!name.trim()} loading={state.isPending} onClick={() => state.mutate({ name, value: typed(value) })}>Set state</Button></Group>
           </Stack>
         </Tabs.Panel>
         <Tabs.Panel value="event">
           <Stack gap={6}>
-            <TextInput label="Subject" placeholder="evt.home.door.opened" className="mono" value={subject} onChange={(e) => setSubject(e.currentTarget.value)} />
-            <JsonEditor label="Data" minRows={3} maxRows={8} value={data} onChange={setData} />
+            <SaveLock save={event} gap={6}>
+              <TextInput label="Subject" placeholder="evt.home.door.opened" className="mono" value={subject} onChange={(e) => setSubject(e.currentTarget.value)} />
+              <JsonEditor label="Data" minRows={3} maxRows={8} value={data} onChange={setData} />
+            </SaveLock>
             <ProblemAlert error={event.error} />
-            <Group justify="flex-end"><Button size="xs" disabled={!subject.trim() || !!parsed.error} loading={event.isPending} onClick={() => event.mutate()}>Send event</Button></Group>
+            <Group justify="flex-end"><Button size="xs" disabled={!subject.trim() || !!parsed.error} loading={event.isPending} onClick={() => event.mutate({ subject, data: parsed.doc })}>Send event</Button></Group>
           </Stack>
         </Tabs.Panel>
       </Tabs>
@@ -164,7 +170,7 @@ export function BrainControls({ info }: { info: PgInfo }) {
     void qc.invalidateQueries({ queryKey: ['playground', op, 'sessions'] })
   }
   const wakeM = useMutation({
-    mutationFn: async () => check(await api.POST('/playground/{operator}/brain/wake', { params: { path: { operator: op } }, body: { thread: thread ?? undefined, text: wake } })),
+    mutationFn: async (body: { thread?: string; text: string }) => check(await api.POST('/playground/{operator}/brain/wake', { params: { path: { operator: op } }, body })),
     onSuccess: () => { setWake(''); done('Wake sent')() },
   })
 
@@ -181,11 +187,13 @@ export function BrainControls({ info }: { info: PgInfo }) {
       <Title order={6} mb="xs">Brain</Title>
       <Text size="xs" c="dimmed" mb="xs">Wake a session as an outside system would.</Text>
       <Stack gap={6}>
-        <Select label="Session" placeholder="A new session (if a routine takes it)" clearable value={thread} onChange={setThread}
-        data={(sessions.data ?? []).map((s) => ({ value: s.thread, label: `${s.purpose.slice(0, 50)} (${shortId(s.thread, 6)})` }))} />
-        <TextInput label="Text" value={wake} onChange={(e) => setWake(e.currentTarget.value)} placeholder="What the outside system says" />
+        <SaveLock save={wakeM} gap={6}>
+          <Select label="Session" placeholder="A new session (if a routine takes it)" clearable value={thread} onChange={setThread}
+          data={(sessions.data ?? []).map((s) => ({ value: s.thread, label: `${s.purpose.slice(0, 50)} (${shortId(s.thread, 6)})` }))} />
+          <TextInput label="Text" value={wake} onChange={(e) => setWake(e.currentTarget.value)} placeholder="What the outside system says" />
+        </SaveLock>
         <ProblemAlert error={wakeM.error} />
-        <Group justify="flex-end"><Button size="xs" disabled={!wake.trim()} loading={wakeM.isPending} onClick={() => wakeM.mutate()}>Wake</Button></Group>
+        <Group justify="flex-end"><Button size="xs" disabled={!wake.trim()} loading={wakeM.isPending} onClick={() => wakeM.mutate({ thread: thread ?? undefined, text: wake })}>Wake</Button></Group>
       </Stack>
       <Title order={6} mt="md" mb="xs">Sessions</Title>
       <ProblemAlert error={sessions.error} />

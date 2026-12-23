@@ -716,6 +716,9 @@
             "additionalProperties": {},
             "type": "object"
           },
+          "heard": {
+            "type": "boolean"
+          },
           "id": {
             "type": "string"
           },

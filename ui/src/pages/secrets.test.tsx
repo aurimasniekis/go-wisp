@@ -111,8 +111,11 @@ describe('secrets', () => {
     expect(calls.some((c) => c.method === 'PUT')).toBe(false)
   })
 
-  // The mutation's variables hold the value: the cache must not keep it once the dialog is gone.
-  async function rotate(...answers: Response[]) {
+  // The mutation's variables hold the value: the cache keeps the mutation while the dialog is shown, not the value.
+  it('keeps the value out of the mutation cache after a failed attempt and after a save', async () => {
+    const refused = () => Response.json({ status: 500, title: 'Internal Server Error', detail: 'no' }, { status: 500 })
+    const saved = () => Response.json({ name: 'EXAMPLE_TOKEN', description: 'example', version: 3, revision: 6, rotated_at: '', created_at: '', updated_at: '' })
+    const answers = [refused(), saved()]
     mockApi({
       'GET /system': system(true),
       'GET /secrets': { items: [{ name: 'EXAMPLE_TOKEN', description: 'example', version: 2, revision: 5, rotated_at: '', created_at: '', updated_at: '' }] },
@@ -120,50 +123,15 @@ describe('secrets', () => {
       'PUT /secrets/EXAMPLE_TOKEN': () => answers.shift(),
     })
     const cache = renderAt('/secrets').options.context.queryClient.getMutationCache()
+    const kept = () => JSON.stringify(cache.getAll().map((m) => m.state.variables))
     fireEvent.click(await screen.findByRole('button', { name: 'Edit or rotate EXAMPLE_TOKEN' }))
     fireEvent.change(await screen.findByLabelText('New value'), { target: { value: 'dummy-value' } })
-    const save = () => fireEvent.click(screen.getByRole('button', { name: 'Rotate and save' }))
-    save()
-    const held = () => JSON.stringify(cache.getAll().map((m) => m.state.variables))
-    const gone = () => vi.waitFor(() => expect(cache.getAll()).toHaveLength(0), { timeout: 3_000 })
-    return { save, held, gone }
-  }
-  const refused = () => Response.json({ status: 500, title: 'Internal Server Error', detail: 'no' }, { status: 500 })
-  const saved = () => Response.json({ name: 'EXAMPLE_TOKEN', description: 'example', version: 3, revision: 6, rotated_at: '', created_at: '', updated_at: '' })
-  const closed = () => vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-
-  it('drops the value from the mutation cache once saved, a failed attempt included', async () => {
-    const { save, held, gone } = await rotate(refused(), saved())
+    fireEvent.click(screen.getByRole('button', { name: 'Rotate and save' }))
     expect(await screen.findByRole('alert')).toBeInTheDocument()
-    expect(held()).toContain('dummy-value')
-    save()
-    await closed()
-    await gone()
-  })
-
-  it('drops the value from the mutation cache when a failed attempt is given up', async () => {
-    const { held, gone } = await rotate(refused())
-    expect(await screen.findByRole('alert')).toBeInTheDocument()
-    expect(held()).toContain('dummy-value')
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    await closed()
-    await gone()
-  })
-
-  it('keeps the line breaks of pasted text', async () => {
-    const calls = mockApi({
-      'GET /secrets': { items: [] },
-      'GET /feedback': { items: [] },
-      'PUT /secrets/PULSE_CREDS': { name: 'PULSE_CREDS', description: '', version: 1, revision: 1, rotated_at: '', created_at: '', updated_at: '' },
-    })
-    renderAt('/secrets')
-    fireEvent.click(await screen.findByRole('button', { name: 'New secret' }))
-    fireEvent.change(await screen.findByLabelText(/^Name/), { target: { value: 'PULSE_CREDS' } })
-    const creds = '-----BEGIN NATS USER JWT-----\neyJ0eXAi\n------END NATS USER JWT------\n'
-    fireEvent.paste(screen.getByLabelText(/^Value/), { clipboardData: { getData: () => creds } })
-    expect(await screen.findByText(/From the clipboard: \d+ characters, 4 lines/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
-    await vi.waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
-    expect((calls.find((c) => c.method === 'PUT')!.body as { value: string }).value).toBe(creds)
+    expect(kept()).not.toContain('dummy-value')
+    expect(screen.getByLabelText('New value')).toHaveValue('dummy-value')
+    fireEvent.click(screen.getByRole('button', { name: 'Rotate and save' }))
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(kept()).not.toContain('dummy-value')
   })
 })

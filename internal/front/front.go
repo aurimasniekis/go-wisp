@@ -26,7 +26,8 @@ type Session interface {
 	Close() error
 }
 
-// StartFunc starts a session with a model and a system prompt.
+// StartFunc starts a session with a model and a system prompt. ctx bounds
+// only the start.
 type StartFunc func(ctx context.Context, model, systemPrompt string) (Session, error)
 
 // Answer is what one turn of a session produced.
@@ -391,7 +392,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 	f.emit(trace.Item{Span: t.span, Parent: f.sessionSpan, CausedBy: causes, Actor: f.actor(), Type: "front.turn",
 		Data: map[string]any{"envelope": text}})
 
-	ans, err := f.session.Turn(ctx, text)
+	ans, err := f.ask(ctx, text)
 	f.emitAnswer(t, ans)
 	if cause, _ := claudefail.Of(err); err != nil && ctx.Err() == nil && cause != claudefail.UsageLimit {
 		// Once more on a fresh session, with a recap: the operator still gets
@@ -407,7 +408,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		text = f.memory(ctx) + f.takeRecap() + env.render()
 		f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.turn",
 			Data: map[string]any{"envelope": text, "retry": true}})
-		ans, err = f.session.Turn(ctx, text)
+		ans, err = f.ask(ctx, text)
 		f.emitAnswer(t, ans)
 	}
 	if err != nil {
@@ -423,7 +424,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		attempts = append(attempts, attempt{raw: ans.Raw, problems: problems})
 		f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.rejected",
 			Data: map[string]any{"raw": ans.Raw, "problems": problems}})
-		ans, err = f.session.Turn(ctx, retryText(problems))
+		ans, err = f.ask(ctx, retryText(problems))
 		f.emitAnswer(t, ans)
 		if err != nil {
 			return f.failed(ctx, t, blocks, err)
@@ -437,7 +438,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		if advice := f.advise(ctx, t, text, attempts); advice != "" {
 			f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.rejected",
 				Data: map[string]any{"raw": ans.Raw, "problems": problems, "advised": true}})
-			ans, err = f.session.Turn(ctx, retryText(problems)+"\n<advice>"+bodyEscaper.Replace(advice)+"</advice>")
+			ans, err = f.ask(ctx, retryText(problems)+"\n<advice>"+bodyEscaper.Replace(advice)+"</advice>")
 			f.emitAnswer(t, ans)
 			if err != nil {
 				return f.failed(ctx, t, blocks, err)
@@ -607,8 +608,11 @@ func (f *Front) ensureSession(ctx context.Context) error {
 		return err
 	}
 	model := f.cfg.Catalog.Settings.Model
-	s, err := f.cfg.Start(ctx, model, prompt)
+	sctx, cancel := context.WithTimeout(ctx, startLimit)
+	defer cancel() // it bounds only the start: the session outlives it
+	s, err := f.cfg.Start(sctx, model, prompt)
 	if err != nil {
+		err = overran(ctx, sctx, startLimit, err)
 		f.emit(trace.Item{Type: "front.problem", Data: map[string]any{"problem": "session start: " + err.Error()}})
 		return fmt.Errorf("front: start session: %w", err)
 	}

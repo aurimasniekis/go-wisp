@@ -1,8 +1,10 @@
 package brain
 
 import (
+	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -65,5 +67,116 @@ func TestStoppedJobMayBePartDone(t *testing.T) {
 	const want = "It isn't finished, and part of it may already be done: check before asking for it again."
 	if !strings.Contains(n[0].Text, want) || strings.Contains(n[0].Text, "was not done") {
 		t.Errorf("note %q", n[0].Text)
+	}
+}
+
+// TestStartFailureKeepsCause: a session that did not start records the cause
+// of the failure, as a turn that failed does.
+func TestStartFailureKeepsCause(t *testing.T) {
+	r := newRig(t, Config{})
+	r.on("water the plants", tellAndFinish)
+	r.eng.mu.Lock()
+	r.eng.startErrs = 1
+	r.eng.startErr = &claudefail.Error{Cause: claudefail.NotInstalled, Err: errors.New("claude: not found")}
+	r.eng.mu.Unlock()
+	r.task(t, front.Task{Thread: "J1", New: true, Text: "water the plants"})
+	problems := r.of("brain.problem")
+	if len(problems) == 0 {
+		t.Fatal("no brain.problem")
+	}
+	if d := problems[0].Data.(map[string]any); d["cause"] != string(claudefail.NotInstalled) {
+		t.Errorf("problem %+v, want cause %q", d, claudefail.NotInstalled)
+	}
+}
+
+// TestNeverStartedSaysNotDone: a job whose session never had a turn did
+// nothing, so its note doesn't say that part of it may be done.
+func TestNeverStartedSaysNotDone(t *testing.T) {
+	r := newRig(t, Config{})
+	r.on("water the plants", tellAndFinish)
+	r.failStarts(-1)
+	r.task(t, front.Task{Thread: "J1", New: true, Text: "water the plants"})
+	for i := 0; i < 10 && len(r.Notes()) == 0; i++ {
+		r.advance(t, time.Hour) // the rescue's start fails too, after its retry
+	}
+	n := r.Notes()
+	if len(n) != 1 {
+		t.Fatalf("notes %+v", n)
+	}
+	if !strings.Contains(n[0].Text, "It was not done.") || strings.Contains(n[0].Text, "may already be done") {
+		t.Errorf("note %q", n[0].Text)
+	}
+}
+
+// TestCutFirstTurnMayBePartDone: a first turn that a kill cut, or that
+// outlived Close, is counted by nothing but may have sent the mail, so the job
+// is not called undone, over a second restart too.
+func TestCutFirstTurnMayBePartDone(t *testing.T) {
+	for name, tc := range map[string]struct{ kill, twice bool }{
+		"killed":                    {kill: true},
+		"outlived close":            {},
+		"killed, restarted twice":   {kill: true, twice: true},
+		"outlived, restarted twice": {twice: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			old := restartWait
+			restartWait = 50 * time.Millisecond
+			t.Cleanup(func() { restartWait = old })
+			st := &memStore{m: map[string]SessionView{}}
+			r := newRig(t, Config{Store: st})
+			release, started := make(chan struct{}), make(chan struct{})
+			r.on("email Anna", func(*testing.T, int, string, func(string, string, map[string]any) string) {})
+			r.eng.block = func(context.Context, string) {
+				close(started)
+				<-release // the mail is on its way
+			}
+			t.Cleanup(func() { close(release) })
+			if err := r.sup.Task(front.Task{Thread: "J1", New: true, Text: "email Anna that I'm late"}); err != nil {
+				t.Fatal(err)
+			}
+			<-started
+			if tc.kill {
+				waitSaved(t, st, "J1", func(v SessionView) bool { return v.State == StateActive })
+				st = &memStore{m: map[string]SessionView{"J1": st.get("J1")}} // as the kill left it
+			} else if err := r.sup.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if v := st.get("J1"); v.Turns != 0 {
+				t.Fatalf("saved: %+v", v)
+			}
+			// Docker is still down after the restart.
+			down := func() *fakeEngine {
+				return &fakeEngine{t: t, scripts: map[string]script{}, turns: map[string][]string{}, startErrs: -1}
+			}
+			if tc.twice {
+				// Stopped again while that start still hangs.
+				eng, hanging, free := down(), make(chan struct{}), make(chan struct{})
+				var once sync.Once
+				eng.onStart = func(int) {
+					once.Do(func() { close(hanging) })
+					<-free
+				}
+				again := newRigWith(t, Config{Store: st}, eng)
+				t.Cleanup(func() { close(free) })
+				<-hanging
+				if err := again.sup.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if v := st.get("J1"); v.Turns != 1 {
+					t.Fatalf("saved after the first restart: %+v", v)
+				}
+			}
+			r2 := newRigWith(t, Config{Store: st}, down())
+			for i := 0; i < 10 && len(r2.Notes()) == 0; i++ {
+				r2.advance(t, time.Hour)
+			}
+			n := r2.Notes()
+			if len(n) != 1 {
+				t.Fatalf("notes %+v", n)
+			}
+			if !strings.Contains(n[0].Text, "may already be done") || strings.Contains(n[0].Text, "was not done") {
+				t.Errorf("note %q", n[0].Text)
+			}
+		})
 	}
 }

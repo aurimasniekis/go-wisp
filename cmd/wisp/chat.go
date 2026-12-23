@@ -243,14 +243,11 @@ func statusLine(st front.Status) string {
 }
 
 func (ch *chat) turn(ctx context.Context, in front.Input) error {
+	// A failed turn is printed too: it says why it couldn't answer, and what
+	// it did answer may have handed over tasks.
 	out, err := ch.h.Handle(ctx, in)
-	if err != nil {
-		// A failed turn still says why it couldn't answer.
-		ch.print(front.Output{Deliveries: out.Deliveries})
-		return err
-	}
 	ch.print(out)
-	return nil
+	return err
 }
 
 func (ch *chat) print(out front.Output) {

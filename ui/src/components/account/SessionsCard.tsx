@@ -19,8 +19,9 @@ export function SessionsCard() {
   const qc = useQueryClient()
   const q = useQuery({ queryKey: sessionsKey, queryFn: auth.sessions })
   const refresh = () => qc.invalidateQueries({ queryKey: sessionsKey })
-  const revoke = useMutation({ mutationFn: (s: SessionInfo) => auth.revokeSession(s.id), onSuccess: () => { notifyOk('Signed out'); void refresh() }, onError: (e) => notifyError(e) })
+  const revoke = useMutation({ meta: { saysErrors: true }, mutationFn: (s: SessionInfo) => auth.revokeSession(s.id), onSuccess: () => { notifyOk('Signed out'); void refresh() }, onError: (e) => notifyError(e) })
   const others = useMutation({
+    meta: { saysErrors: true },
     mutationFn: auth.logoutOthers,
     onSuccess: (r) => { notifyOk(r.revoked === 1 ? 'Signed out 1 other session' : `Signed out ${r.revoked} other sessions`); void refresh() },
     onError: (e) => notifyError(e),

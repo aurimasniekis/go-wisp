@@ -10,6 +10,7 @@ import { DataTable, type ColumnDef } from '@/components/DataTable'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
 import { ProblemAlert } from '@/components/ProblemAlert'
+import { SaveLock } from '@/components/SaveLock'
 import { fmtAgo, fmtDateTime } from '@/lib/format'
 import { notifyOk } from '@/lib/notify'
 import { withStepUp } from '@/lib/stepUp'
@@ -71,7 +72,7 @@ function Accounts() {
         empty={q.isPending ? 'Loading…' : 'No accounts.'} filterLabel="Filter accounts" onRowClick={(a) => setOpen(a.id)} rowLabel={(a) => `Open ${a.username}`} />
       {creating && <NewAccount onClose={() => setCreating(false)} />}
       <Drawer opened={!!open} onClose={() => setOpen(null)} position="right" size="md" title="Account">
-        {open && <AccountDetail id={open} onDeleted={() => setOpen(null)} />}
+        {open && <AccountDetail key={open} id={open} onDeleted={() => setOpen(null)} />}
       </Drawer>
     </>
   )
@@ -84,14 +85,12 @@ function NewAccount({ onClose }: { onClose: () => void }) {
   const [password, setPassword] = useState('')
   const [ssoOnly, setSsoOnly] = useState(false)
   const create = useMutation({
-    mutationFn: () =>
-      withStepUp(async () =>
-        unwrap(await api.POST('/accounts', { body: { username: username.trim(), display_name: name.trim() || undefined, ...(ssoOnly ? {} : { password }) } })),
-      ),
+    mutationFn: (body: Schemas['CreateInBody']) => withStepUp(async () => unwrap(await api.POST('/accounts', { body }))),
+    // The cache keeps the variables as long as the form is shown: the password leaves them with the answer.
+    onSettled: (_data, _error, body) => { body.password = '' },
     onSuccess: (a) => {
       notifyOk(`Added ${a.username}`)
       void qc.invalidateQueries({ queryKey: accountsKey })
-      onClose()
     },
   })
   return (
@@ -99,18 +98,20 @@ function NewAccount({ onClose }: { onClose: () => void }) {
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          create.mutate()
+          create.mutate({ username: username.trim(), display_name: name.trim() || undefined, ...(ssoOnly ? {} : { password }) }, { onSuccess: onClose })
         }}
       >
         <Stack gap="sm">
-          <TextInput label="User name" description="Lower case letters, digits, dots, dashes and underscores" value={username}
-            onChange={(e) => setUsername(e.currentTarget.value)} data-autofocus required />
-          <TextInput label="Display name" value={name} onChange={(e) => setName(e.currentTarget.value)} />
-          <Checkbox label="Signs in through single sign-on only (no password)" checked={ssoOnly} onChange={(e) => setSsoOnly(e.currentTarget.checked)} />
-          {!ssoOnly && (
-            <PasswordInput label="Password" description={`At least ${MIN_PASSWORD} characters; they can change it on their account page`} autoComplete="new-password"
-              value={password} onChange={(e) => setPassword(e.currentTarget.value)} required minLength={MIN_PASSWORD} />
-          )}
+          <SaveLock save={create}>
+            <TextInput label="User name" description="Lower case letters, digits, dots, dashes and underscores" value={username}
+              onChange={(e) => setUsername(e.currentTarget.value)} data-autofocus required />
+            <TextInput label="Display name" value={name} onChange={(e) => setName(e.currentTarget.value)} />
+            <Checkbox label="Signs in through single sign-on only (no password)" checked={ssoOnly} onChange={(e) => setSsoOnly(e.currentTarget.checked)} />
+            {!ssoOnly && (
+              <PasswordInput label="Password" description={`At least ${MIN_PASSWORD} characters; they can change it on their account page`} autoComplete="new-password"
+                value={password} onChange={(e) => setPassword(e.currentTarget.value)} required minLength={MIN_PASSWORD} />
+            )}
+          </SaveLock>
           <ProblemAlert error={create.error} />
           <Group justify="flex-end" gap="xs">
             <Button variant="default" onClick={onClose}>Cancel</Button>
@@ -141,12 +142,14 @@ function AccountDetail({ id, onDeleted }: { id: string; onDeleted: () => void })
     onSuccess: () => { notifyOk('Saved'); setName(null); void refresh() },
   })
   const setPw = useMutation({
-    mutationFn: () => withStepUp(async () => check(await api.POST('/accounts/{id}/password', { params: { path: { id } }, body: { password } }))),
+    mutationFn: (body: { password: string }) => withStepUp(async () => check(await api.POST('/accounts/{id}/password', { params: { path: { id } }, body }))),
+    onSettled: (_data, _error, body) => { body.password = '' },
     onSuccess: () => { notifyOk('Password set; their sessions ended'); setPassword(''); void refresh() },
   })
   const reset = useMutation({
     mutationFn: () => withStepUp(async () => check(await api.POST('/accounts/{id}/reset-2fa', { params: { path: { id } } }))),
-    onSuccess: () => { notifyOk('Second factor removed'); setConfirm(null); void refresh() },
+    onSuccess: () => { notifyOk('Second factor removed'); closeFor('reset'); void refresh() },
+    onError: () => closeFor('reset'), // the drawer shows why
   })
   const unlink = useMutation({
     mutationFn: (i: Schemas['AccountsIdentity']) =>
@@ -157,8 +160,11 @@ function AccountDetail({ id, onDeleted }: { id: string; onDeleted: () => void })
   })
   const remove = useMutation({
     mutationFn: () => withStepUp(async () => check(await api.DELETE('/accounts/{id}', { params: { path: { id } } }))),
-    onSuccess: () => { notifyOk('Account deleted'); setConfirm(null); void refresh(); onDeleted() },
+    onSuccess: () => { notifyOk('Account deleted'); closeFor('delete'); void refresh() },
+    onError: () => closeFor('delete'), // the drawer shows why
   })
+  // The dialog may be the other one by the time the answer comes.
+  const closeFor = (which: 'reset' | 'delete') => setConfirm((c) => (c === which ? null : c))
 
   const a = q.data
   if (!a) return <ErrorAlert error={q.error} />
@@ -177,10 +183,12 @@ function AccountDetail({ id, onDeleted }: { id: string; onDeleted: () => void })
           rename.mutate(shown.trim())
         }}
       >
-        <Group align="flex-end" gap="xs">
-          <TextInput label="Display name" value={shown} onChange={(e) => setName(e.currentTarget.value)} style={{ flex: 1 }} />
-          <Button type="submit" variant="default" loading={rename.isPending} disabled={name === null || name === a.display_name}>Save</Button>
-        </Group>
+        <SaveLock save={rename}>
+          <Group align="flex-end" gap="xs">
+            <TextInput label="Display name" value={shown} onChange={(e) => setName(e.currentTarget.value)} style={{ flex: 1 }} />
+            <Button type="submit" variant="default" loading={rename.isPending} disabled={name === null || name === a.display_name}>Save</Button>
+          </Group>
+        </SaveLock>
       </form>
       <ProblemAlert error={rename.error} />
 
@@ -194,14 +202,16 @@ function AccountDetail({ id, onDeleted }: { id: string; onDeleted: () => void })
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            setPw.mutate()
+            setPw.mutate({ password })
           }}
         >
-          <Group align="flex-end" gap="xs">
-            <PasswordInput label={a.has_password ? 'New password' : 'Set a password'} description={`At least ${MIN_PASSWORD} characters; ends their sessions`}
-              autoComplete="new-password" value={password} onChange={(e) => setPassword(e.currentTarget.value)} style={{ flex: 1 }} />
-            <Button type="submit" variant="default" loading={setPw.isPending} disabled={password.length < MIN_PASSWORD}>Set</Button>
-          </Group>
+          <SaveLock save={setPw}>
+            <Group align="flex-end" gap="xs">
+              <PasswordInput label={a.has_password ? 'New password' : 'Set a password'} description={`At least ${MIN_PASSWORD} characters; ends their sessions`}
+                autoComplete="new-password" value={password} onChange={(e) => setPassword(e.currentTarget.value)} style={{ flex: 1 }} />
+              <Button type="submit" variant="default" loading={setPw.isPending} disabled={password.length < MIN_PASSWORD}>Set</Button>
+            </Group>
+          </SaveLock>
         </form>
       )}
       <ProblemAlert error={setPw.error} />
@@ -211,6 +221,7 @@ function AccountDetail({ id, onDeleted }: { id: string; onDeleted: () => void })
         <Text size="sm">{a.two_factor ? 'An authenticator app is set up.' : 'None.'}</Text>
         {a.two_factor && !self && <Button size="xs" variant="light" color="urgent" onClick={() => setConfirm('reset')}>Remove</Button>}
       </Group>
+      <ProblemAlert error={reset.error} />
 
       <Divider label="Single sign-on" labelPosition="left" />
       <ErrorAlert error={ids.error} />
@@ -245,15 +256,14 @@ function AccountDetail({ id, onDeleted }: { id: string; onDeleted: () => void })
           <Button color="urgent" variant="light" w="fit-content" onClick={() => setConfirm('delete')}>Delete account</Button>
         </>
       )}
+      <ProblemAlert error={remove.error} />
       <ConfirmModal opened={confirm === 'reset'} onClose={() => setConfirm(null)} title={`Remove ${a.username}'s second factor?`} confirmLabel="Remove" color="urgent"
         loading={reset.isPending} onConfirm={() => reset.mutate()}>
         <Text size="sm">Their password alone signs them in until they set up an authenticator app again.</Text>
-        <ProblemAlert error={reset.error} />
       </ConfirmModal>
       <ConfirmModal opened={confirm === 'delete'} onClose={() => setConfirm(null)} title={`Delete ${a.username}?`} confirmLabel="Delete" color="urgent"
-        loading={remove.isPending} onConfirm={() => remove.mutate()}>
+        loading={remove.isPending} onConfirm={() => remove.mutate(undefined, { onSuccess: onDeleted })}>
         <Text size="sm">They are signed out everywhere and their API tokens stop working.</Text>
-        <ProblemAlert error={remove.error} />
       </ConfirmModal>
     </Stack>
   )
@@ -268,24 +278,26 @@ function AccessEditor({ account, onSaved }: { account: Schemas['AccountsAccount'
     queryFn: async ({ signal }) => unwrap(await api.GET('/config/{kind}', { params: { path: { kind: 'operator' } }, signal })).items,
   })
   const save = useMutation({
-    mutationFn: () => withStepUp(async () => unwrap(await api.PUT('/accounts/{id}/access', {
-      params: { path: { id: account.id } }, body: { role: role as 'admin' | 'operator', operators: role === 'operator' ? ops : [] },
-    }))),
+    mutationFn: (body: { role: 'admin' | 'operator'; operators: string[] }) =>
+      withStepUp(async () => unwrap(await api.PUT('/accounts/{id}/access', { params: { path: { id: account.id } }, body }))),
     onSuccess: () => { notifyOk('Access saved'); onSaved() },
   })
   const changed = role !== account.role || (role === 'operator' && [...ops].sort().join() !== [...account.operators].sort().join())
   return (
     <Stack gap="xs">
-      <SegmentedControl value={role} onChange={setRole} data={[{ value: 'admin', label: 'Admin' }, { value: 'operator', label: 'Operator' }]} />
-      <Text size="xs" c="dimmed">
-        {role === 'admin'
-          ? 'Everything: configuration, secrets, accounts and every operator\'s conversations.'
-          : 'Only these operators\' conversations, feedback, playground and workers.'}
-      </Text>
-      {role === 'operator' && (
-        <MultiSelect label="Operators" placeholder="Pick operators" data={(operators.data ?? []).map((o) => o.id)} value={ops} onChange={setOps} searchable />
-      )}
-      <Group><Button variant="default" size="xs" loading={save.isPending} disabled={!changed} onClick={() => save.mutate()}>Save access</Button></Group>
+      <SaveLock save={save}>
+        <SegmentedControl value={role} onChange={setRole} data={[{ value: 'admin', label: 'Admin' }, { value: 'operator', label: 'Operator' }]} />
+        <Text size="xs" c="dimmed">
+          {role === 'admin'
+            ? 'Everything: configuration, secrets, accounts and every operator\'s conversations.'
+            : 'Only these operators\' conversations, feedback, playground and workers.'}
+        </Text>
+        {role === 'operator' && (
+          <MultiSelect label="Operators" placeholder="Pick operators" data={(operators.data ?? []).map((o) => o.id)} value={ops} onChange={setOps} searchable />
+        )}
+        <Group><Button variant="default" size="xs" loading={save.isPending} disabled={!changed}
+          onClick={() => save.mutate({ role: role as 'admin' | 'operator', operators: role === 'operator' ? ops : [] })}>Save access</Button></Group>
+      </SaveLock>
       <ProblemAlert error={save.error} />
     </Stack>
   )

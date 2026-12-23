@@ -14,7 +14,11 @@ setup, the Front, the brain and the hub, with deliveries routed to the gateways 
 - Each delivery goes to the gateway that owns its target source's channel (`telegram_*` → Telegram). A delivery
   that fails is recorded as a problem item and goes to the source's text companion. What a channel can't carry at
   all goes to the web chat ([When a channel has no gateway](#when-a-channel-has-no-gateway)).
-- Input from all gateways goes through the operator's assistant one turn at a time, as the Front requires.
+- Input from all gateways goes through the operator's assistant one turn at a time, as the Front requires, in
+  the order it arrived.
+- What is said while a setup change replaces the assistant waits for the new one, and a web chat message is taken
+  meanwhile. A stop ends the wait: a Telegram message is then left to be taken in
+  ([Over a restart](#over-a-restart)). An operator without an assistant gets the error at once.
 - A setup change rebuilds the live assistants when they are idle (no call in progress), like the playground's.
   A reply to a message that was being answered is still delivered, unless the change removed the operator.
 - A call puts the rebuild off. Until it is done, for an operator whose Telegram account was changed, a call that
@@ -214,7 +218,9 @@ in the message's `files`. An upload's type comes from its bytes for images, audi
 the declared type are hints), so only a real JPEG, PNG, GIF or WebP is a `photo`, shown inline and to the model;
 anything else is a `document`. The server caps every other request's body at 1 MiB and keeps short read and write
 times; the upload has its own (21 MiB, ten minutes for the body), and downloading a file, a stored audio or a
-recording's asciicast has ten minutes too. A reverse proxy with a lower body limit of its own refuses the upload
+recording's asciicast has ten minutes too. At most 6 uploads of one account and 16 in all run at once (each can hold
+21 MiB in the temporary folder for ten minutes); one more is answered 429, and the console sends its files three at a
+time. A reverse proxy with a lower body limit of its own refuses the upload
 first. The console shows a message's files: images as thumbnails that open full size,
 other files as downloads, on the chat, the playground and the conversation pages.
 

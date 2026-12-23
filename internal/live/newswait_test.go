@@ -194,8 +194,19 @@ func TestInterruptDuringSetupChange(t *testing.T) {
 }
 
 // TestSetupChangeWhileResuming: a setup change while a message is being
-// answered after a restart loses none of those behind it, of any operator.
+// answered after a restart loses none of those behind it, of any operator, also
+// once the resume's time for gateways has passed.
 func TestSetupChangeWhileResuming(t *testing.T) {
+	for name, limit := range map[string]time.Duration{"within the gateway wait": time.Minute, "past the gateway wait": 100 * time.Millisecond} {
+		t.Run(name, func(t *testing.T) {
+			defer live.SetGatewayWait(limit)()
+			setupChangeWhileResuming(t)
+		})
+	}
+}
+
+func setupChangeWhileResuming(t *testing.T) {
+	t.Helper()
 	db := startDB(t, "me", "you")
 	at := time.Now().Add(-time.Minute)
 	var ids []string

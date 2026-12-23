@@ -1,7 +1,7 @@
 import { Alert, Button, Group, SegmentedControl, Stack, Text, TextInput } from '@mantine/core'
 import { IconDeviceFloppy, IconRefresh, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { api, check, ifMatch, unwrap, type Resource } from '@/api/client'
 import { keys } from '@/api/keys'
 import { type FormField } from '@/lib/forms'
@@ -50,9 +50,7 @@ export function DocEditor({ kind, base, latest, template, noun, onSaved, onDelet
     save.reset()
   }
 
-  const saveKey = [useId()]
   const save = useMutation({
-    mutationKey: saveKey,
     mutationFn: async ({ id, doc }: { id: string; doc: typeof parsed.doc }) => {
       const res = await api.PUT('/config/{kind}/{id}', {
         params: { path: { kind, id }, header: opened ? { 'If-Match': ifMatch(opened.revision) } : {} },
@@ -65,7 +63,6 @@ export function DocEditor({ kind, base, latest, template, noun, onSaved, onDelet
       setOpened(r)
       setText(pretty(r.doc))
       void qc.invalidateQueries({ queryKey: keys.config(kind) })
-      onSaved?.(r)
     },
     // Someone saved first: fetch their version, so "Load it" has it.
     onError: (e) => {
@@ -74,12 +71,11 @@ export function DocEditor({ kind, base, latest, template, noun, onSaved, onDelet
   })
 
   const del = useMutation({
-    mutationFn: async () => check(await api.DELETE('/config/{kind}/{id}', { params: { path: { kind, id }, header: { 'If-Match': ifMatch(opened!.revision) } } })),
+    mutationFn: async (revision: number) => check(await api.DELETE('/config/{kind}/{id}', { params: { path: { kind, id }, header: { 'If-Match': ifMatch(revision) } } })),
     onSuccess: () => {
       notifyOk(`Deleted ${noun} ${id}`)
       setConfirmDelete(false)
       void qc.invalidateQueries({ queryKey: keys.config(kind) })
-      onDeleted?.()
     },
     onError: () => setConfirmDelete(false),
   })
@@ -88,7 +84,7 @@ export function DocEditor({ kind, base, latest, template, noun, onSaved, onDelet
 
   return (
     <Stack gap="sm">
-      <SaveLock save={save} mutationKey={saveKey}>
+      <SaveLock save={save}>
         {isNew && (
           <TextInput label="Id" required className="mono" value={id} error={idError} autoFocus
             description="Stays the same for the resource's life; other resources refer to it."
@@ -126,7 +122,7 @@ export function DocEditor({ kind, base, latest, template, noun, onSaved, onDelet
       <Group justify="space-between">
         <Group gap="xs">
           <Button leftSection={<IconDeviceFloppy size={14} />} loading={save.isPending} disabled={!dirty || !!parsed.error || (isNew && (!id.trim() || !!idError))}
-            onClick={() => save.mutate({ id: id.trim(), doc: parsed.doc })}>{isNew ? `Create ${noun}` : 'Save'}</Button>
+            onClick={() => save.mutate({ id: id.trim(), doc: parsed.doc }, { onSuccess: (r) => onSaved?.(r) })}>{isNew ? `Create ${noun}` : 'Save'}</Button>
           {!isNew && dirty && <Button variant="default" disabled={save.isPending} onClick={() => { setText(pretty(opened.doc)); save.reset() }}>Undo changes</Button>}
         </Group>
         {allowDelete && !isNew && (
@@ -134,7 +130,7 @@ export function DocEditor({ kind, base, latest, template, noun, onSaved, onDelet
         )}
       </Group>
       <ConfirmModal opened={confirmDelete} onClose={() => setConfirmDelete(false)} title={`Delete ${noun} ${id}?`} confirmLabel="Delete" color="urgent"
-        loading={del.isPending} onConfirm={() => del.mutate()}>
+        loading={del.isPending} onConfirm={() => del.mutate(opened!.revision, { onSuccess: () => onDeleted?.() })}>
         <Text size="sm">The setup is checked first: if anything still refers to it, nothing is deleted and you will see what.</Text>
       </ConfirmModal>
     </Stack>

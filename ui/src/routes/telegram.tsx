@@ -7,6 +7,7 @@ import { api, unwrap, type Schemas } from '@/api/client'
 import { ConfirmModal } from '@/components/ConfirmModal'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
+import { SaveLock } from '@/components/SaveLock'
 import { withStepUp } from '@/lib/stepUp'
 
 export const Route = createFileRoute('/telegram')({ component: Telegram })
@@ -43,23 +44,27 @@ function Telegram() {
   const [password, setPassword] = useState('')
   const [confirmLogout, setConfirmLogout] = useState(false)
   const login = useMutation({
-    mutationFn: () => withStepUp(async () => unwrap(await api.POST('/telegram/login', { body: { phone: phone.trim() } }))),
+    mutationFn: (body: { phone: string }) => withStepUp(async () => unwrap(await api.POST('/telegram/login', { body }))),
     onSuccess: done,
   })
   const sendCode = useMutation({
-    mutationFn: () => withStepUp(async () => unwrap(await api.POST('/telegram/code', { body: { code: code.trim() } }))),
+    mutationFn: (body: { code: string }) => withStepUp(async () => unwrap(await api.POST('/telegram/code', { body }))),
     onSuccess: (s) => { setCode(''); done(s) },
+    // The cache keeps the variables as long as the page is shown: code and password leave them with the answer.
+    onSettled: (_data, _error, body) => { body.code = '' },
   })
   const sendPassword = useMutation({
-    mutationFn: () => withStepUp(async () => unwrap(await api.POST('/telegram/password', { body: { password } }))),
+    mutationFn: (body: { password: string }) => withStepUp(async () => unwrap(await api.POST('/telegram/password', { body }))),
     onSuccess: (s) => { setPassword(''); done(s) },
+    onSettled: (_data, _error, body) => { body.password = '' },
   })
   const logout = useMutation({
     mutationFn: () => withStepUp(async () => unwrap(await api.POST('/telegram/logout'))),
     onSuccess: (s) => { setConfirmLogout(false); done(s) },
+    onError: () => setConfirmLogout(false), // the page shows why
   })
   const s = q.data
-  const submit = (m: { mutate: () => void }) => (e: FormEvent) => { e.preventDefault(); m.mutate() }
+  const submit = (send: () => void) => (e: FormEvent) => { e.preventDefault(); send() }
   return (
     <>
       <PageHeader title="Telegram" description="The Telegram account she uses: operators chat with her and call her there; she answers no one else."
@@ -88,30 +93,36 @@ function Telegram() {
           </Card>
 
           {s.state === 'phone' && (
-            <Card component="form" onSubmit={submit(login)}>
+            <Card component="form" onSubmit={submit(() => login.mutate({ phone: phone.trim() }))}>
               <Stack gap="xs">
                 <Text fw={600}>Log in</Text>
                 <Text size="sm" c="dimmed">Telegram sends a code to the account's other sessions, or by SMS.</Text>
-                <TextInput label="Phone number" placeholder="+370 600 00000" value={phone} onChange={(e) => setPhone(e.currentTarget.value)} autoComplete="tel" />
+                <SaveLock save={login}>
+                  <TextInput label="Phone number" placeholder="+370 600 00000" value={phone} onChange={(e) => setPhone(e.currentTarget.value)} autoComplete="tel" />
+                </SaveLock>
                 <Group><Button type="submit" loading={login.isPending} disabled={phone.trim().length < 5}>Send the code</Button></Group>
               </Stack>
             </Card>
           )}
           {s.state === 'code' && (
-            <Card component="form" onSubmit={submit(sendCode)}>
+            <Card component="form" onSubmit={submit(() => sendCode.mutate({ code: code.trim() }))}>
               <Stack gap="xs">
                 <Text fw={600}>The code</Text>
-                <TextInput label="Code Telegram sent" value={code} onChange={(e) => setCode(e.currentTarget.value)} autoComplete="one-time-code" inputMode="numeric" />
+                <SaveLock save={sendCode}>
+                  <TextInput label="Code Telegram sent" value={code} onChange={(e) => setCode(e.currentTarget.value)} autoComplete="one-time-code" inputMode="numeric" />
+                </SaveLock>
                 <Group><Button type="submit" loading={sendCode.isPending} disabled={code.trim().length < 3}>Continue</Button></Group>
               </Stack>
             </Card>
           )}
           {s.state === 'password' && (
-            <Card component="form" onSubmit={submit(sendPassword)}>
+            <Card component="form" onSubmit={submit(() => sendPassword.mutate({ password }))}>
               <Stack gap="xs">
                 <Text fw={600}>Two-step verification</Text>
-                <PasswordInput label="Password" description={s.hint ? `Hint: ${s.hint}` : undefined} value={password}
-                  onChange={(e) => setPassword(e.currentTarget.value)} autoComplete="current-password" />
+                <SaveLock save={sendPassword}>
+                  <PasswordInput label="Password" description={s.hint ? `Hint: ${s.hint}` : undefined} value={password}
+                    onChange={(e) => setPassword(e.currentTarget.value)} autoComplete="current-password" />
+                </SaveLock>
                 <Group><Button type="submit" loading={sendPassword.isPending} disabled={password === ''}>Log in</Button></Group>
               </Stack>
             </Card>

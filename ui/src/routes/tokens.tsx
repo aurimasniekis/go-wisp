@@ -9,9 +9,11 @@ import { DataTable, type ColumnDef } from '@/components/DataTable'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
 import { ProblemAlert } from '@/components/ProblemAlert'
+import { SaveLock } from '@/components/SaveLock'
 import { fmtAgo, fmtDateTime } from '@/lib/format'
-import { notifyOk } from '@/lib/notify'
+import { notifyLost, notifyOk } from '@/lib/notify'
 import { withStepUp } from '@/lib/stepUp'
+import { useGone } from '@/lib/useGone'
 
 export const Route = createFileRoute('/tokens')({ component: Tokens })
 
@@ -68,14 +70,18 @@ function Tokens() {
   const [creating, setCreating] = useState(false)
   const [issued, setIssued] = useState<IssuedToken | null>(null)
   const [revoking, setRevoking] = useState<TokenInfo | null>(null)
+  const gone = useGone()
   const revoke = useMutation({
     mutationFn: (t: TokenInfo) => auth.revokeToken(t.id),
     onSuccess: (_, t) => {
       notifyOk(`Revoked ${t.name}`)
-      setRevoking(null)
+      closeFor(t)
       void qc.invalidateQueries({ queryKey: tokensKey })
     },
+    onError: (_, t) => closeFor(t), // the page shows why
   })
+  // The dialog may be for another token by the time the answer comes.
+  const closeFor = (t: TokenInfo) => setRevoking((r) => (r?.id === t.id ? null : r))
 
   const columns: ColumnDef<TokenInfo>[] = [
     { header: 'Name', accessorKey: 'name', cell: (c) => <Text size="sm">{c.getValue<string>()}</Text> },
@@ -100,14 +106,15 @@ function Tokens() {
         actions={<Button leftSection={<IconPlus size={14} />} onClick={() => setCreating(true)}>New token</Button>} />
       {issued && <IssuedAlert token={issued} onDone={() => setIssued(null)} />}
       <ErrorAlert error={q.error} />
+      <ProblemAlert error={revoke.error} />
       <DataTable view="tokens" data={q.data ?? []} columns={columns} caption="API tokens" getRowId={(t) => t.id} defaultSort={[{ id: 'name', desc: false }]}
         empty={q.isPending ? 'Loading…' : 'No tokens yet.'} />
       {creating && (
         <NewToken
           onClose={() => setCreating(false)}
           onIssued={(t) => {
-            setCreating(false)
-            setIssued(t)
+            if (gone.current) notifyLost(`Token ${t.name} was created but its value was not shown: revoke it and create another.`)
+            else setIssued(t)
             void qc.invalidateQueries({ queryKey: tokensKey })
           }}
         />
@@ -115,7 +122,6 @@ function Tokens() {
       <ConfirmModal opened={!!revoking} onClose={() => setRevoking(null)} title={`Revoke ${revoking?.name ?? 'token'}?`} confirmLabel="Revoke" color="urgent"
         loading={revoke.isPending} onConfirm={() => revoking && revoke.mutate(revoking)}>
         <Text size="sm">Whatever uses it stops working at once.</Text>
-        <ProblemAlert error={revoke.error} />
       </ConfirmModal>
     </>
   )
@@ -152,7 +158,9 @@ function NewToken({ onClose, onIssued }: { onClose: () => void; onIssued: (t: Is
     )
   }
   const issue = useMutation({
-    mutationFn: () => withStepUp(() => auth.issueToken({ name: name.trim(), permissions: permissions(), expires_in: Number(expiry) })),
+    gcTime: 1_000, // the answer holds the token
+    mutationFn: (body: Parameters<typeof auth.issueToken>[0]) => withStepUp(() => auth.issueToken(body)),
+    // Also after the dialog is gone: the token is shown only now.
     onSuccess: onIssued,
   })
   const empty = scope === 'pick' && !Object.values(picked).some(Boolean)
@@ -161,38 +169,40 @@ function NewToken({ onClose, onIssued }: { onClose: () => void; onIssued: (t: Is
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          issue.mutate()
+          issue.mutate({ name: name.trim(), permissions: permissions(), expires_in: Number(expiry) }, { onSuccess: onClose })
         }}
       >
         <Stack gap="sm">
-          <TextInput label="Name" description="What uses it, such as terraform or a script's name" value={name} onChange={(e) => setName(e.currentTarget.value)} data-autofocus required />
-          <Radio.Group label="Scope" value={scope} onChange={(v) => setScope(v as Scope)}>
-            <Stack gap={6} mt={4}>
-              <Radio value="all" label="Everything your account can do" />
-              <Radio value="terralink" label="Terraform (Terralink)" />
-              <Radio value="pick" label="Chosen areas" />
-            </Stack>
-          </Radio.Group>
-          {scope === 'pick' && (
-            <Table verticalSpacing={2} aria-label="Areas">
-              <Table.Tbody>
-                {AREAS.map(({ area, label }) => (
-                  <Table.Tr key={area}>
-                    <Table.Td><Text size="sm">{label}</Text></Table.Td>
-                    <Table.Td>
-                      <Checkbox size="xs" label="read" aria-label={`${label}: read`} checked={!!picked[area]}
-                        onChange={(e) => setPicked({ ...picked, [area]: e.currentTarget.checked ? 'read' : undefined })} />
-                    </Table.Td>
-                    <Table.Td>
-                      <Checkbox size="xs" label="write" aria-label={`${label}: write`} checked={picked[area] === 'write'}
-                        onChange={(e) => setPicked({ ...picked, [area]: e.currentTarget.checked ? 'write' : picked[area] ? 'read' : undefined })} />
-                    </Table.Td>
-                  </Table.Tr>
-                ))}
-              </Table.Tbody>
-            </Table>
-          )}
-          <Select label="Expires after" data={EXPIRY} value={expiry} onChange={(v) => v && setExpiry(v)} allowDeselect={false} maw={200} />
+          <SaveLock save={issue}>
+            <TextInput label="Name" description="What uses it, such as terraform or a script's name" value={name} onChange={(e) => setName(e.currentTarget.value)} data-autofocus required />
+            <Radio.Group label="Scope" value={scope} onChange={(v) => setScope(v as Scope)}>
+              <Stack gap={6} mt={4}>
+                <Radio value="all" label="Everything your account can do" />
+                <Radio value="terralink" label="Terraform (Terralink)" />
+                <Radio value="pick" label="Chosen areas" />
+              </Stack>
+            </Radio.Group>
+            {scope === 'pick' && (
+              <Table verticalSpacing={2} aria-label="Areas">
+                <Table.Tbody>
+                  {AREAS.map(({ area, label }) => (
+                    <Table.Tr key={area}>
+                      <Table.Td><Text size="sm">{label}</Text></Table.Td>
+                      <Table.Td>
+                        <Checkbox size="xs" label="read" aria-label={`${label}: read`} checked={!!picked[area]}
+                          onChange={(e) => setPicked({ ...picked, [area]: e.currentTarget.checked ? 'read' : undefined })} />
+                      </Table.Td>
+                      <Table.Td>
+                        <Checkbox size="xs" label="write" aria-label={`${label}: write`} checked={picked[area] === 'write'}
+                          onChange={(e) => setPicked({ ...picked, [area]: e.currentTarget.checked ? 'write' : picked[area] ? 'read' : undefined })} />
+                      </Table.Td>
+                    </Table.Tr>
+                  ))}
+                </Table.Tbody>
+              </Table>
+            )}
+            <Select label="Expires after" data={EXPIRY} value={expiry} onChange={(v) => v && setExpiry(v)} allowDeselect={false} maw={200} />
+          </SaveLock>
           <ProblemAlert error={issue.error} />
           <Group justify="flex-end" gap="xs">
             <Button variant="default" onClick={onClose}>Cancel</Button>

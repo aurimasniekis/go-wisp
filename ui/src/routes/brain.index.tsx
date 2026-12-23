@@ -10,6 +10,7 @@ import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { PulseWorld } from '@/components/PulseWorld'
+import { SaveLock } from '@/components/SaveLock'
 import { toolName } from '@/lib/items'
 import { fmtAgo, fmtCost, fmtDateTime, fmtMs, shortId } from '@/lib/format'
 import { notifyOk } from '@/lib/notify'
@@ -372,7 +373,7 @@ function Wake({ brain }: { brain: Schemas['LiveBrain'] }) {
   const [thread, setThread] = useState<string | null>(null)
   const [text, setText] = useState('')
   const wake = useMutation({
-    mutationFn: async () => check(await api.POST('/brain/wake', { body: { operator: brain.operator, thread: thread ?? undefined, text } })),
+    mutationFn: async (body: { operator: string; thread?: string; text: string }) => check(await api.POST('/brain/wake', { body })),
     onSuccess: () => {
       notifyOk('Wake sent')
       setText('')
@@ -380,13 +381,15 @@ function Wake({ brain }: { brain: Schemas['LiveBrain'] }) {
     },
   })
   return (
-    <form onSubmit={(e) => { e.preventDefault(); wake.mutate() }}>
-      <Group align="flex-end" gap="xs">
-        <Select label="Wake" placeholder="A new session (if a routine takes it)" clearable value={thread} onChange={setThread} w={260}
-          data={brain.sessions.map((s) => ({ value: s.thread, label: `${s.purpose.slice(0, 40)} (${shortId(s.thread, 6)})` }))} />
-        <TextInput aria-label="Wake text" placeholder="What the outside system says" value={text} onChange={(e) => setText(e.currentTarget.value)} style={{ flex: 1 }} />
-        <Button type="submit" disabled={!text.trim()} loading={wake.isPending}>Wake</Button>
-      </Group>
+    <form onSubmit={(e) => { e.preventDefault(); wake.mutate({ operator: brain.operator, thread: thread ?? undefined, text }) }}>
+      <SaveLock save={wake}>
+        <Group align="flex-end" gap="xs">
+          <Select label="Wake" placeholder="A new session (if a routine takes it)" clearable value={thread} onChange={setThread} w={260}
+            data={brain.sessions.map((s) => ({ value: s.thread, label: `${s.purpose.slice(0, 40)} (${shortId(s.thread, 6)})` }))} />
+          <TextInput aria-label="Wake text" placeholder="What the outside system says" value={text} onChange={(e) => setText(e.currentTarget.value)} style={{ flex: 1 }} />
+          <Button type="submit" disabled={!text.trim()} loading={wake.isPending}>Wake</Button>
+        </Group>
+      </SaveLock>
       <ProblemAlert error={wake.error} />
     </form>
   )
