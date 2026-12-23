@@ -497,7 +497,8 @@ It ends at the first of these:
 - its brain turn ends and has nothing for the operator, also when the job then waits for a timer, a worker or an event:
   `no_message`;
 - the Front turn for its answer says nothing, or nothing that makes a message (an empty answer, a spoken one that is
-  only audio tags): `no_message`;
+  only audio tags): `no_message`. An answer in several parts ends it with the first that makes a message, and only
+  after the last as `no_message`;
 - its brain turn fails and isn't tried again at once: `failed`;
 - the operator sends a message in the app: `replaced`. It comes back with a new id when no message of the operator
   waits or is being answered, if the job still waits for a turn, runs, or has an answer on the way;

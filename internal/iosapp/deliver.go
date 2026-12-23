@@ -265,10 +265,14 @@ func (o *dispatcher) store(ctx context.Context, d delivery, speak bool) (stored 
 		return nil
 	})
 	o.p.settle(ending, "", stored && err == nil)
-	// A note is done with once its delivery is through, also one that made no
-	// row or was dropped.
-	if note != "" && err == nil {
+	// A note whose delivery is through has had its answer, unless that one made
+	// no row or was dropped and another is to come.
+	switch {
+	case note == "" || err != nil:
+	case stored:
 		o.p.settle("", note, true)
+	default:
+		o.p.rowless(note)
 	}
 	if err != nil || !stored {
 		drop()
