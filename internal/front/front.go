@@ -943,6 +943,9 @@ func (f *Front) inspect(t *turn, blocks []Block) []string {
 	var notes []string
 	for _, n := range t.notes {
 		notes = append(notes, n.Text)
+		if n.Reminds != "" {
+			notes = append(notes, nameTheQuestion)
+		}
 	}
 	ids := f.shortIDs()
 	var retry []string

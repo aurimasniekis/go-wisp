@@ -497,7 +497,8 @@ It ends at the first of these:
 - its brain turn ends and has nothing for the operator, also when the job then waits for a timer, a worker or an event:
   `no_message`;
 - the Front turn for its answer says nothing, or nothing that makes a message (an empty answer, a spoken one that is
-  only audio tags): `no_message`;
+  only audio tags): `no_message`. An answer in several parts ends it with the first that makes a message, and only
+  after the last as `no_message`;
 - its brain turn fails and isn't tried again at once: `failed`;
 - the operator sends a message in the app: `replaced`. It comes back with a new id when no message of the operator
   waits or is being answered, if the job still waits for a turn, runs, or has an answer on the way;
@@ -1173,7 +1174,8 @@ still there and had its turn gets no second one all the same, and the tasks of t
   messages **and to notes**, blocks and leftover files. A spoken one is encoded again, or becomes text. For a
   question, the brain is told that the app has it only now, before it gets any words from the app: a yes written before
   that doesn't count. The same holds for a question whose row could not be written at first and waited for its next try,
-  and for one that is still open and whose row is there already: a stop may have come before the brain was told.
+  and for one that is still open and whose row is there already: a stop may have come before the brain was told. So it
+  is for the note that says that a question is still open: the brain learns that it arrived.
   An operator who never sent anything from the app gets the deliveries too, without that starting the assistants,
   unless a question is among them.
 - **Tasks:** each `task` block for an app message, or for a note of a job with a home, is given to the brain, unless
@@ -1409,6 +1411,8 @@ gives the assistant's row its `file` once both are there, whichever of the two i
 | Case | Then |
 |---|---|
 | The log can't be written (a full disk, a bug) | Only the follower stops, is a problem on the Health page (`app_log.other_channels`), and tries again every minute from its position. Telegram and the web chat go on |
+| The log of one operator can't be written | The same, for that operator alone: the others' rows go on as usual |
+| The database hangs, as on a lock another process holds | The Health page says so once a pass over the items has run for 30 seconds. Telegram is answered all the same |
 | wisp is killed after the item, before the row | The next start goes on from the position |
 | Killed after Telegram handed over a message, before its item was written | The gateway takes the message in again ([gateways.md](gateways.md#over-a-restart)), and its item gives the row |
 | Killed after an answer was sent, before its item was written | The assistant answers again, as today. The app shows the second answer. If a web chat message's item was lost, the message is lost to the app too, as it is to the console |
@@ -1557,7 +1561,7 @@ The log follows `conversations.keep`: not set, everything stays. Set, the hourly
   while a message still shows it. The rows, the event and the files' marks change in one transaction, and the bytes are
   deleted after it. What a crash leaves (bytes marked as gone, or a file from an app source without a record) is swept
   once it is an hour old; a voice note kept for the log whose row never came, once it is a day old and the follower has
-  read past its time.
+  read past its time or its operator has left the setup, and in any case after 30 days.
 - A file that was pruned between the brain's note and its delivery gives a row with `gone`, not a lost answer.
 - **A file missing anyway** (deleted by hand, or a backup without the data folder): the first download marks it
   `gone`, sends every row that names it and answers 410.

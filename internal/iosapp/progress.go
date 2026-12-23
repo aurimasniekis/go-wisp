@@ -3,6 +3,7 @@ package iosapp
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -107,6 +108,9 @@ type job struct {
 	// way to a row of the app, with when each came.
 	waiting map[string]bool
 	notes   map[string]time.Time
+	// coming counts, by note, the deliveries to the app that a Front turn made
+	// for it and that aren't through.
+	coming  map[string]int
 	running bool
 	touched time.Time
 	changed int
@@ -185,7 +189,7 @@ func (p *progress) drain() {
 func (p *progress) touch(thread string) *job {
 	j := p.jobs[thread]
 	if j == nil {
-		j = &job{waiting: map[string]bool{}, notes: map[string]time.Time{}}
+		j = &job{waiting: map[string]bool{}, notes: map[string]time.Time{}, coming: map[string]int{}}
 		p.jobs[thread] = j
 	}
 	p.seq++
@@ -274,7 +278,7 @@ const retryWake = "retry"
 // blocks reads what a Front turn said about notes: one that gets no row in the
 // app is done with. p.mu is held.
 func (p *progress) blocks(batch []trace.Item) {
-	said := map[string]bool{} // by note: a row of the app is to come
+	said := map[string]int{} // by note: the deliveries to the app it has
 	for _, it := range batch {
 		if it.Type != "front.block" {
 			continue
@@ -286,12 +290,20 @@ func (p *progress) blocks(batch []trace.Item) {
 		if kind == front.KindTask {
 			continue
 		}
-		said[re] = said[re] || kind == front.KindSend && (target == front.SourceApp || target == front.SourceAppVoice)
+		n := said[re]
+		if kind == front.KindSend && (target == front.SourceApp || target == front.SourceAppVoice) {
+			n++
+		}
+		said[re] = n
 	}
 	for thread, j := range p.jobs {
 		for note := range j.notes {
-			if row, ok := said[note]; ok && !row {
+			switch n, ok := said[note]; {
+			case !ok:
+			case n == 0:
 				delete(p.touch(thread).notes, note)
+			default:
+				j.coming[note] = n
 			}
 		}
 	}
@@ -356,8 +368,7 @@ func (p *progress) claim(ref, note string) string {
 }
 
 // settle ends a claim: with stored the row is there, and names the progress id.
-// note is a note whose delivery is through, if stored: its rows are there, or
-// it gets none.
+// note is a note that has had its answer, if stored: rows of it are there.
 func (p *progress) settle(id, note string, stored bool) {
 	p.mu.Lock()
 	p.gen++
@@ -375,6 +386,26 @@ func (p *progress) settle(id, note string, stored bool) {
 			if _, ok := j.notes[note]; ok {
 				delete(p.touch(thread).notes, note)
 			}
+		}
+	}
+	p.mu.Unlock()
+	p.wake()
+}
+
+// rowless notes that a delivery of note is through and made no row. The note is
+// done with once none of its deliveries is still to come: a later one may make
+// the row that ends the progress.
+func (p *progress) rowless(note string) {
+	p.mu.Lock()
+	p.gen++
+	p.drain()
+	for thread, j := range p.jobs {
+		if _, ok := j.notes[note]; !ok {
+			continue
+		}
+		if j.coming[note]--; j.coming[note] <= 0 {
+			delete(j.coming, note)
+			delete(p.touch(thread).notes, note)
 		}
 	}
 	p.mu.Unlock()
@@ -486,11 +517,16 @@ func (p *progress) reconcile(ctx context.Context) (bool, error) {
 		}
 	}
 	p.mu.Lock()
-	some := len(p.jobs) > 0
+	some, silent := len(p.jobs) > 0, false
+	for _, j := range p.jobs {
+		silent = silent || time.Since(j.touched) >= o.g.cfg.JobLimit
+	}
 	p.mu.Unlock()
-	l.silent = o.g.cfg.JobLimit
-	if some {
-		l.silent = max(l.silent, 2*o.a.TurnTimeout(o.operator))
+	// turn_timeout is asked for only once a job may have to end: it can wait
+	// for a setup change. Without it no job ends for its silence this time.
+	l.silent = math.MaxInt64
+	if silent {
+		l.silent = max(o.g.cfg.JobLimit, 2*o.a.TurnTimeout(o.operator))
 	}
 	if l.row == nil && some && o.a.Has(o.operator) { // it may wait for a setup change
 		src, ok := o.a.Source(o.operator, front.SourceApp)

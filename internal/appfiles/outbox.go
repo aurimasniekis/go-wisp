@@ -54,7 +54,15 @@ func (f *Files) Intact(operator string, rec applog.File) error {
 	if _, err := os.Stat(f.Marker()); err != nil {
 		return fmt.Errorf("%w: %w", ErrMissing, err)
 	}
-	file, err := f.store.Lookup(operator, rec.ID)
+	file, err := f.lookup(operator, rec.ID)
+	if errors.Is(err, fs.ErrNotExist) {
+		// The store may have gone since it was looked for,
+		if _, err := os.Stat(f.Marker()); err != nil {
+			return fmt.Errorf("%w: %w", ErrMissing, err)
+		}
+		// and may be back since the file was.
+		file, err = f.lookup(operator, rec.ID)
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return ErrGone
 	}
@@ -88,31 +96,33 @@ func (f *Files) Shown(ctx context.Context, operator string, a attachment.Attachm
 	}
 	// The marker is made before the first record, or the store would be taken
 	// for missing from then on.
-	missing := false
-	if err := f.present(ctx); errors.Is(err, ErrMissing) {
-		missing = true
-		// Without a file that should be there, the marker itself can't be
-		// looked at, and no record may be stored.
-		has, herr := f.log.HasFiles(ctx)
-		if herr != nil {
-			return rec, herr
-		}
-		if !has {
-			return rec, fmt.Errorf("%w: %w", errUnmarked, err)
-		}
-	} else if err != nil {
+	missing, err := f.missingForRecord(ctx)
+	if err != nil {
 		return rec, err
 	}
-	rec = applog.File{ID: a.ID, Kind: a.Kind, MIME: a.MIME, Size: a.Size}
+	var stored attachment.Attachment
 	var b []byte
+	var readErr error
 	if !missing {
-		var stored attachment.Attachment
-		stored, b, err = f.read(operator, a.ID)
+		stored, b, readErr = f.read(operator, a.ID)
+		if errors.Is(readErr, fs.ErrNotExist) {
+			// The store may have gone since it was looked for,
+			if missing, err = f.missingForRecord(ctx); err != nil {
+				return rec, err
+			}
+			// and may be back since the file was.
+			if !missing {
+				stored, b, readErr = f.read(operator, a.ID)
+			}
+		}
+	}
+	rec = applog.File{ID: a.ID, Kind: a.Kind, MIME: a.MIME, Size: a.Size}
+	if !missing {
 		switch {
-		case errors.Is(err, fs.ErrNotExist):
+		case errors.Is(readErr, fs.ErrNotExist):
 			rec.GoneAt = f.now()
-		case err != nil:
-			f.l.Warn("app: a file that is sent couldn't be read", "operator", operator, "file", a.ID, "err", err)
+		case readErr != nil:
+			f.l.Warn("app: a file that is sent couldn't be read", "operator", operator, "file", a.ID, "err", readErr)
 			b = nil
 		default:
 			a = stored
@@ -139,6 +149,25 @@ func (f *Files) Shown(ctx context.Context, operator string, a attachment.Attachm
 	return rec, nil
 }
 
+// missingForRecord is present before a record is made: whether the store is
+// missing, or errUnmarked when no record may be stored then.
+func (f *Files) missingForRecord(ctx context.Context) (bool, error) {
+	err := f.present(ctx)
+	if !errors.Is(err, ErrMissing) {
+		return false, err
+	}
+	// Without a file that should be there, the marker itself can't be looked
+	// at, and no record may be stored.
+	has, herr := f.log.HasFiles(ctx)
+	if herr != nil {
+		return true, herr
+	}
+	if !has {
+		return true, fmt.Errorf("%w: %w", errUnmarked, err)
+	}
+	return true, nil
+}
+
 // assistantKind is the kind of a file the assistant made or found.
 func assistantKind(kind, sniffed string, width, height int, size int64) string {
 	switch {
@@ -154,7 +183,7 @@ func assistantKind(kind, sniffed string, width, height int, size int64) string {
 // is really not there.
 func (f *Files) read(operator, id string) (attachment.Attachment, []byte, error) {
 	// Lookup first: Get calls every error "not found".
-	file, err := f.store.Lookup(operator, id)
+	file, err := f.lookup(operator, id)
 	if err != nil {
 		return attachment.Attachment{}, nil, err
 	}

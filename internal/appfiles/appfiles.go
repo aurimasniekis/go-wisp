@@ -47,8 +47,10 @@ const (
 	diskReserve = uint64(1) << 30
 	// What a crash leaves is swept once it is this old.
 	sweepAfter = time.Hour
-	// rowWait is how long a voice note kept for a row waits for it.
-	rowWait = 24 * time.Hour
+	// rowWait is how long a voice note kept for a row waits for it, and keptWait
+	// the longest it waits when the items of its time are never read.
+	rowWait  = 24 * time.Hour
+	keptWait = 30 * 24 * time.Hour
 	// marker tells the store from an empty folder where it should be.
 	marker = ".app"
 )
@@ -96,6 +98,7 @@ type Files struct {
 	l      *slog.Logger
 	now    func() time.Time
 	free   func(dir string) (uint64, error)
+	known  func(ctx context.Context, operator string) (bool, error)
 
 	mu      sync.Mutex      // admission and the marker
 	running map[string]hold // the uploads under way, per operator
@@ -114,6 +117,9 @@ type Options struct {
 	Now func() time.Time // tests
 	// Free returns the bytes the disk under dir has free (tests).
 	Free func(dir string) (uint64, error)
+	// Known says whether the setup has the operator; without it each counts as
+	// there.
+	Known func(ctx context.Context, operator string) (bool, error)
 }
 
 // New returns the files of log, whose bytes are in store.
@@ -133,7 +139,10 @@ func New(log *applog.Log, store *attachment.Store, o Options) *Files {
 			return u.Avail, err
 		}
 	}
-	return &Files{log: log, store: store, lookup: store.Lookup, l: o.Log, now: o.Now, free: o.Free,
+	if o.Known == nil {
+		o.Known = func(context.Context, string) (bool, error) { return true, nil }
+	}
+	return &Files{known: o.Known, log: log, store: store, lookup: store.Lookup, l: o.Log, now: o.Now, free: o.Free,
 		running: map[string]hold{}, inspect: make(chan struct{}, 2)}
 }
 
@@ -499,7 +508,8 @@ func (f *Files) Tidy(ctx context.Context) error {
 
 // sweep deletes what is at least an hour old of: half-written uploads, the
 // bytes of files marked gone, and files of an app source without a record. A
-// voice note of Telegram waits a day for its row, and for the items to be read.
+// voice note of Telegram waits a day for its row, and for the items to be read:
+// at most 30 days, and no longer once its operator has left the setup.
 func (f *Files) sweep(ctx context.Context) error {
 	operators, err := os.ReadDir(f.store.Dir)
 	if err != nil {
@@ -553,7 +563,14 @@ func (f *Files) sweepOne(ctx context.Context, operator string, e os.DirEntry, ol
 			if err != nil {
 				return err
 			}
-			swept = to.After(a.At)
+			swept = to.After(a.At) || a.At.Before(f.now().Add(-keptWait))
+			if !swept {
+				known, err := f.known(ctx, operator)
+				if err != nil {
+					return err
+				}
+				swept = !known
+			}
 		}
 		if swept {
 			f.remove(operator, []string{a.ID})

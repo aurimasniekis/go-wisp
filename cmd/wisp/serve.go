@@ -179,7 +179,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		defer d.Workers.Close()
 	}
 	d.Attachments = attachment.New(filepath.Join(dataDir, "attachments"))
-	d.AppFiles = appfiles.New(appLog, d.Attachments, appfiles.Options{Log: log})
+	d.AppFiles = appfiles.New(appLog, d.Attachments, appfiles.Options{Log: log, Known: knownOperator(conn)})
 	if err := hl.Checker.Add(appFilesCheck(d.AppFiles)); err != nil {
 		return err
 	}

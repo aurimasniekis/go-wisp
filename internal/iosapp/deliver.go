@@ -141,15 +141,17 @@ func (o *dispatcher) storeLate(ctx context.Context, d delivery) error {
 	return nil
 }
 
-// question says whether the brain's note asks something, and whether that is
-// still open: it hasn't run out, been answered or been closed.
+// question says whether the brain's note asks something, or says that a question
+// is still open, and whether that is still open: it hasn't run out, been answered
+// or been closed.
 func (g *Gateway) question(ctx context.Context, operator, note string) (is, open bool, err error) {
 	var expires string
 	var ended bool
 	err = g.cfg.DB.Read().QueryRowContext(ctx, `SELECT COALESCE(json_extract(n.data, '$.Expires'), ''),
 			EXISTS (SELECT 1 FROM items e WHERE e.type = 'brain.ask_end' AND +e.trace = n.trace AND json_extract(e.data, '$.note') = ?2)
 		FROM items n WHERE n.type = 'brain.note' AND +n.trace = ?1
-		AND json_extract(n.data, '$.ID') = ?2 AND json_extract(n.data, '$.Kind') = 'ask' LIMIT 1`, operator, note).Scan(&expires, &ended)
+		AND json_extract(n.data, '$.ID') = ?2
+		AND (json_extract(n.data, '$.Kind') = 'ask' OR COALESCE(json_extract(n.data, '$.Reminds'), '') <> '') LIMIT 1`, operator, note).Scan(&expires, &ended)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, false, nil
 	}
@@ -263,10 +265,14 @@ func (o *dispatcher) store(ctx context.Context, d delivery, speak bool) (stored 
 		return nil
 	})
 	o.p.settle(ending, "", stored && err == nil)
-	// A note is done with once its delivery is through, also one that made no
-	// row or was dropped.
-	if note != "" && err == nil {
+	// A note whose delivery is through has had its answer, unless that one made
+	// no row or was dropped and another is to come.
+	switch {
+	case note == "" || err != nil:
+	case stored:
 		o.p.settle("", note, true)
+	default:
+		o.p.rowless(note)
 	}
 	if err != nil || !stored {
 		drop()

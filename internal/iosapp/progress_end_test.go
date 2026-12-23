@@ -21,9 +21,10 @@ type somebody struct {
 	Assistants
 	gone    bool
 	timeout time.Duration
+	asked   int // of TurnTimeout
 }
 
-func (s *somebody) TurnTimeout(string) time.Duration { return s.timeout }
+func (s *somebody) TurnTimeout(string) time.Duration { s.asked++; return s.timeout }
 
 func (s *somebody) Has(string) bool { return !s.gone }
 
@@ -274,6 +275,71 @@ func TestJobAnswerWithoutRow(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An answer in two parts whose first makes no row: the progress stays, and the
+// row of the second ends and names it. With no row from either it ends after
+// the second.
+func TestJobAnswerInTwoParts(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, target, first, second string
+		spoken                      bool
+		rows                        int
+		outcome                     string
+	}{
+		{"then a text", front.SourceApp, "", "Done.", false, 1, ""},
+		{"a voice answer without words, then a text", front.SourceAppVoice, "[laughs]", "Done.", true, 1, ""},
+		{"then nothing", front.SourceApp, "", "", false, 0, OutcomeNoMessage},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			k := track(t)
+			p := working(k)
+			k.emit(noteOf("t1", "n1"), turnEnd("t1", ""))
+			k.emit(block("n1", front.KindSend, tc.target), block("n1", front.KindSend, tc.target))
+			deliver := func(n int, text string) {
+				t.Helper()
+				// Without a voice, a spoken one is stored as its text.
+				d := delivery{front.Delivery{Kind: front.KindSend, Target: tc.target, Re: "n1",
+					Note: true, Job: "t1", N: n, Text: text, Spoken: tc.spoken}, "turn-1"}
+				if _, err := k.o.store(t.Context(), d, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			deliver(1, tc.first)
+			if q := k.open(ProgressNoteReceived); q.ID != p.ID {
+				t.Fatalf("progress %+v", q)
+			}
+			deliver(2, tc.second)
+			k.over(p.ID, tc.outcome)
+			rows, _, err := k.g.cfg.App.History(t.Context(), "me", applog.QuickChat, 0, 10)
+			if err != nil || len(rows) != tc.rows || tc.rows == 1 && rows[0].Progress != p.ID {
+				t.Fatalf("rows %+v, %v", rows, err)
+			}
+		})
+	}
+}
+
+// turn_timeout is asked of the assistants only once a job was silent for the
+// job limit, a message open or not: it can wait for a setup change.
+func TestTurnTimeoutAskedWhenSilent(t *testing.T) {
+	t.Parallel()
+	k := track(t)
+	p := working(k)
+	k.a.timeout = time.Hour
+	k.open(ProgressWorking)
+	if k.a.asked != 0 {
+		t.Fatalf("asked %d times", k.a.asked)
+	}
+	k.send(1)
+	k.g.cfg.JobLimit = time.Nanosecond
+	k.open(ProgressWaiting)
+	if k.a.asked != 1 {
+		t.Fatalf("asked %d times", k.a.asked)
+	}
+	// The job wasn't ended: it is shown again.
+	k.over(p.ID, OutcomeReplaced)
 }
 
 // The reply of a commit was lost: the rows are there and the note still is on

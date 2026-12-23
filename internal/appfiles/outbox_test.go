@@ -210,3 +210,48 @@ func TestOpenAwayForAMoment(t *testing.T) {
 	}
 	_ = file.Close()
 }
+
+// A store that is away exactly while a file is looked up loses nothing in
+// Shown and Intact either: back for the next look it changes nothing, still
+// away it counts as missing.
+func TestShownAndIntactAway(t *testing.T) {
+	t.Parallel()
+	for _, what := range []string{"for a moment", "and stays away"} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			// With a record in the log, a store without a marker counts as missing.
+			rec := r.mustSave(t, document("a"), "text/plain", []byte("x"))
+			a := r.kept(t, "b.txt", "worker", []byte("yz"))
+			real, stays := r.lookup, what == "and stays away"
+			var away bool
+			r.lookup = func(operator, id string) (*os.File, error) {
+				if !away {
+					return real(operator, id)
+				}
+				away = false
+				if stays {
+					if err := os.Remove(r.Marker()); err != nil {
+						t.Error(err)
+					}
+				}
+				return nil, fs.ErrNotExist
+			}
+			away = true
+			f, err := r.Shown(t.Context(), "alice", a)
+			if err != nil || f.Gone() || f.Name != "b.txt" || f.Size != 2 {
+				t.Errorf("shown: %+v %v", f, err)
+			}
+			if stays {
+				if err := os.WriteFile(r.Marker(), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			away = true
+			err = r.Intact("alice", rec)
+			if stays && !errors.Is(err, ErrMissing) || !stays && err != nil {
+				t.Errorf("intact: %v", err)
+			}
+		})
+	}
+}
