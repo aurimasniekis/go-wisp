@@ -188,7 +188,8 @@ func TestLeftOutIsNamed(t *testing.T) {
 func TestMessageAsTheSessionGivesUp(t *testing.T) {
 	r := reminder(t, Config{})
 	var asked string
-	r.on("still there", func(_ *testing.T, _ int, _ string, call callTool) {
+	// In place of reminder's own script: the message's envelope has the job too.
+	r.on("remind me", func(_ *testing.T, _ int, _ string, call callTool) {
 		asked = call("brain", "ask", map[string]any{"question": "Shall I try again?"})
 	})
 	onNote, sent := r.sup.cfg.OnNote, false
