@@ -734,19 +734,29 @@ The brain's sessions stay headless; only workers are interactive.
       either.
     - **Whose question a plain "yes" answers.** The Front chooses the job that words go to, and can choose the wrong
       one. So words that are no reply answer a question about a request only when no other job had a question they
-      may be meant for: one that is open and was shown before them, or one that ran out within the last hour
-      with no words of the operator's since. The same message given to two jobs answers at most one. Otherwise the question stays
-      open, and one note (`Supervisor.whichQuestion`) names both questions. Words written after that note has arrived
-      count, and so does a reply to the note or to the question. The cost is one more "yes" while several jobs ask.
+      may be meant for:
+      - one that was open when they were written, and was shown, or told again by a note of wisp's, **in the place where they
+        are written** (Telegram, the web chat, the app, a call) in the hour before. After an hour, or in another
+        place, it is not in the way: one unanswered question that waits a day must not cost a second "yes" all day.
+        Where it isn't known in which place it arrived, the time the Front passed it on counts for every place;
+      - one that ran out within the last hour with no words of the operator's since. When questions count by place, only
+        where it had arrived.
+
+      The same message given to two jobs answers at most one. Otherwise the question stays open, and one note
+      (`Supervisor.whichQuestion`) names both questions. Words written after that note has arrived count, and so does a
+      reply to the note or to the question. If yet another job's question is shown after the note, the next words are asked
+      about once more. The cost is one more "yes" while several jobs ask.
     - **Words written too early.** When an answer doesn't count because of when it was written (before the question
-      arrived, or before words that came first), one note for each question tells the operator to say it again, and a
+      arrived, or before words that came first), one note for each question tells the operator
+      to say it again if they meant it as the answer, and a
       `brain.problem` item records it.
     - **Only the operator's own words.** A message they forwarded answers no question and allows nothing; it is
       something to read or to act on. Nor does a message in their web chat allow anything when the account that wrote it is
-      not linked to them ([console.md](console.md)), an admin's included: the question stays open, one note says so, and
-      such words may still start and steer work, and answer a question that is not about a request. Both take back a
+      not linked to them ([console.md](console.md)), an admin's included: the question stays open, one note says so
+      and how to link an account of their own, and such words may still start and steer work, and answer a question that is not about a request. Both take back a
       yes not yet used, as a reply to something else does.
-    - **A question that could not be delivered** anywhere counts as not shown (`Supervisor.Unshown`), so only a reply
+    - **A question that could not be delivered** anywhere, or that Telegram took and then reported as not
+      sent, counts as not shown (`Supervisor.Unshown`), so only a reply
       or words after it is told again answer it.
     - **It can still take a yes back.** Their "no" may well be a reply to the question they just answered, which is
       closed by then. So every reply that doesn't answer the open question takes back each yes the session got and

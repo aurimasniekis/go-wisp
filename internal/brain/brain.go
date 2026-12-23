@@ -178,6 +178,10 @@ type Question struct {
 	// Seen is when it arrived in each place, as far as known (Supervisor.Seen).
 	// The map isn't changed: views share it.
 	Seen map[string]time.Time `json:"seen,omitempty"`
+	// RemindedAt is when it was last told again in each place, by one of
+	// Reminders or as itself; "" stands for a place that isn't known. The map isn't
+	// changed either.
+	RemindedAt map[string]time.Time `json:"reminded_at,omitempty"`
 	// aside are the operator's words that came while it was open and don't
 	// answer it (setAside).
 	aside []Wake

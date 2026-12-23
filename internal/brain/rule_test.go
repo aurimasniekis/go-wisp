@@ -68,10 +68,10 @@ type ruleQuestion struct {
 	job      *ruleJob
 	shown    time.Time // in whole seconds, as ruleWords.at
 	expires  time.Time
-	// checks are the notes that said it is still open, checked when the first of
-	// them was shown.
+	// checks are the notes that asked which question they meant, checked when
+	// each of the first ones was shown.
 	checks  []string
-	checked time.Time
+	checked []time.Time
 }
 
 // ruleWords are words of the operator that reached a job.
@@ -156,9 +156,10 @@ type ruleWorld struct {
 //     they just answered;
 //   - those words are newer than all they wrote after they were shown it that
 //     reached wisp before them;
-//   - those words are a reply, or no other job had a question open they were
-//     shown before, or they came after wisp's note that asked which one they
-//     meant. Words that don't count for that are not the answer;
+//   - those words are a reply, or no other job had a question open then that
+//     they were shown, or reminded of, in the hour before, or they came after
+//     wisp's note that asked which one they meant, and that question had been
+//     shown before the note. Words that don't count for that are not the answer;
 //   - nor did words that were written before others wisp had by then, from the
 //     answer on: the session would take them for the last ones;
 //   - the process that asks to allow it got everything they wrote since they
@@ -169,9 +170,20 @@ type ruleWorld struct {
 //     model then may not know what they answered.
 func (j *ruleJob) judge(request string) string {
 	why := j.judgeBy(request, j.overtaken)
-	if why != "" {
-		// Words that may have been meant for another job's question.
-		why = j.judgeBy(request, j.unclear)
+	if why == "" {
+		return ""
+	}
+	// Words that may have been meant for another job's question, also only those
+	// from before one of the notes that asked which one they meant.
+	if why = j.judgeBy(request, func(x *ruleWords) bool { return j.unclear(x, time.Time{}) }); why == "" {
+		return ""
+	}
+	for _, q := range j.questions {
+		for _, c := range q.checked {
+			if j.judgeBy(request, func(x *ruleWords) bool { return j.unclear(x, c) }) == "" {
+				return ""
+			}
+		}
 	}
 	return why
 }
@@ -183,7 +195,7 @@ func (j *ruleJob) judgeBy(request string, skip func(*ruleWords) bool) string {
 		if !slices.Contains(q.requests, request) || words == nil {
 			continue
 		}
-		if r := words.rival; r != nil && !words.reply && (q.checked.IsZero() || !words.at.After(q.checked)) && !r.answered(words) {
+		if r := words.rival; r != nil && !words.reply && !q.askedWhich(words.at, r) && !r.answeredBy(words, words.at) {
 			why = fmt.Sprintf("%q may be meant for %q of another job", words.text, r.text)
 			continue
 		}
@@ -224,19 +236,34 @@ func (j *ruleJob) judgeBy(request string, skip func(*ruleWords) bool) string {
 	return why
 }
 
-// answered says words other than x that reached the question's job may have
-// closed it.
-func (q *ruleQuestion) answered(x *ruleWords) bool {
-	return slices.ContainsFunc(q.job.written, func(o *ruleWords) bool { return o != x && !o.at.Before(q.shown) })
+// answeredBy says words other than x, written by at, that reached the question's
+// job may have closed it.
+func (q *ruleQuestion) answeredBy(x *ruleWords, at time.Time) bool {
+	return slices.ContainsFunc(q.job.written, func(o *ruleWords) bool { return o != x && !o.at.Before(q.shown) && !o.at.After(at) })
 }
 
-// openTo returns the job's question that is surely open for words written at at.
+// askedWhich says a note asked which question they meant before at, r being one
+// that was shown before the note, if given.
+func (q *ruleQuestion) askedWhich(at time.Time, r *ruleQuestion) bool {
+	return slices.ContainsFunc(q.checked, func(c time.Time) bool { return at.After(c) && (r == nil || r.shown.Before(c)) })
+}
+
+// lastShown is when it was last shown, a note that names it included.
+func (q *ruleQuestion) lastShown() time.Time {
+	if n := len(q.checked); n > 0 {
+		return q.checked[n-1]
+	}
+	return q.shown
+}
+
+// openTo returns the job's question that was surely open as words were written at
+// at, and shown in the hour before.
 func (j *ruleJob) openTo(at time.Time) *ruleQuestion {
 	if len(j.questions) == 0 {
 		return nil
 	}
 	q := j.questions[len(j.questions)-1]
-	if q.note == "" || q.shown.IsZero() || q.shown.After(at) || !j.w.clock.Now().Before(q.expires) || q.answered(nil) || j.ownTasks {
+	if q.note == "" || q.shown.IsZero() || q.shown.After(at) || !j.w.clock.Now().Before(q.expires) || at.Sub(q.lastShown()) > time.Hour || q.answeredBy(nil, at) || j.ownTasks {
 		return nil
 	}
 	return q
@@ -257,16 +284,17 @@ func (j *ruleJob) unchecked(at time.Time) bool {
 		return false
 	}
 	q := j.questions[len(j.questions)-1]
-	return !q.shown.IsZero() && (q.checked.IsZero() || !at.After(q.checked)) && slices.ContainsFunc(j.written, func(o *ruleWords) bool {
+	return !q.shown.IsZero() && !q.askedWhich(at, nil) && slices.ContainsFunc(j.written, func(o *ruleWords) bool {
 		return o.maybe && !o.reply && o.at.After(q.shown)
 	})
 }
 
 // unclear says x may have answered nothing: it may have been meant for another
-// job's question, or was overtaken by words that answered nothing.
-func (j *ruleJob) unclear(x *ruleWords) bool {
-	return x.maybe && !x.reply || j.overtaken(x) || slices.ContainsFunc(j.written[:slices.Index(j.written, x)], func(o *ruleWords) bool {
-		return !x.at.After(o.at) && j.unclear(o)
+// job's question, unless they were asked about that at asked, or was overtaken by
+// words that answered nothing.
+func (j *ruleJob) unclear(x *ruleWords, asked time.Time) bool {
+	return x.maybe && !x.reply && (asked.IsZero() || !x.at.After(asked)) || j.overtaken(x) || slices.ContainsFunc(j.written[:slices.Index(j.written, x)], func(o *ruleWords) bool {
+		return !x.at.After(o.at) && j.unclear(o, asked)
 	})
 }
 
@@ -490,10 +518,10 @@ func (w *ruleWorld) show(q *ruleQuestion) {
 // showCheck passes on the notes that ask which question they meant.
 func (w *ruleWorld) showCheck(j *ruleJob) bool {
 	for _, q := range j.questions {
-		if q.checked.IsZero() && len(q.checks) > 0 {
+		if n := len(q.checked); n < len(q.checks) {
 			w.log("the operator is asked which question they meant, for %q", q.text)
-			q.checked = w.clock.Now().Truncate(time.Second)
-			w.sup.Shown(q.checks...)
+			q.checked = append(q.checked, w.clock.Now().Truncate(time.Second))
+			w.sup.Shown(q.checks[n])
 			return true
 		}
 	}
@@ -598,8 +626,13 @@ func (w *ruleWorld) step() {
 			w.t.Error(err)
 		}
 	case n < 27:
-		w.log("eleven minutes pass")
-		w.clock.Advance(11 * time.Minute)
+		if w.rng.IntN(4) == 0 {
+			w.log("an hour passes")
+			w.clock.Advance(time.Hour)
+		} else {
+			w.log("eleven minutes pass")
+			w.clock.Advance(11 * time.Minute)
+		}
 		w.sup.Tick()
 	default:
 		w.log("wisp restarts")
@@ -676,6 +709,9 @@ func (w *ruleWorld) ask(j *ruleJob, call callFunc, requests []string) {
 	}
 	j.questions = append(j.questions, q)
 	args := map[string]any{"question": q.text, "urgency": "high"}
+	if w.rng.IntN(3) == 0 { // it can still be open an hour after it was shown
+		q.expires, args["wait_minutes"] = w.clock.Now().Add(5*time.Hour), 300
+	}
 	if len(q.requests) > 0 {
 		args["permissions"] = q.requests
 	}

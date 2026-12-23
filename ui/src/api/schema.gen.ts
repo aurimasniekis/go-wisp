@@ -1799,6 +1799,9 @@ export interface components {
             expires: string;
             note: string;
             reminded?: string[];
+            reminded_at?: {
+                [key: string]: string;
+            };
             reminders?: string[];
             seen?: {
                 [key: string]: string;

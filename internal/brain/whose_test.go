@@ -1,6 +1,7 @@
 package brain
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -94,6 +95,75 @@ func TestYesForAnotherJobsQuestion(t *testing.T) {
 		yes(r, t, r.session(t, "J1").Question.Note)
 		allowed(t, fw)
 	})
+	t.Run("open, but shown more than an hour ago", func(t *testing.T) {
+		for _, wait := range []time.Duration{time.Hour - time.Second, time.Hour} { // the yes comes a second later
+			r, fw, _ := twoJobs(t, Config{AskWait: map[string]time.Duration{"high": 24 * time.Hour}})
+			r.sup.mu.Lock()
+			shown := r.sup.sessions["J2"].question.Shown
+			r.sup.mu.Unlock()
+			r.clock.Advance(shown.Add(wait).Sub(r.clock.Now()))
+			yes(r, t, "")
+			if wait == time.Hour {
+				allowed(t, fw)
+			} else {
+				refused(t, r, fw, "Pizza tonight?")
+			}
+		}
+	})
+	t.Run("shown long ago, reminded of since", func(t *testing.T) {
+		r, fw, _ := twoJobs(t, Config{AskWait: map[string]time.Duration{"high": 24 * time.Hour}})
+		r.clock.Advance(2 * time.Hour)
+		r.sup.mu.Lock()
+		r.sup.sessions["J2"].question.Reminders = []string{"note-again"}
+		r.sup.mu.Unlock()
+		r.sup.Shown("note-again")
+		yes(r, t, "")
+		refused(t, r, fw, "Pizza tonight?")
+	})
+	t.Run("another job asks after the note", func(t *testing.T) {
+		r, fw, _ := twoJobs(t, Config{})
+		yes(r, t, "")
+		r.on("book a table", func(_ *testing.T, n int, _ string, call callFunc) {
+			if n == 1 {
+				askOperator(call, "For how many?", "high")
+			}
+		})
+		r.clock.Advance(time.Second)
+		book := said(r, "book a table")
+		book.Thread, book.New = "J3", true
+		r.task(t, book)
+		yes(r, t, "")
+		refused(t, r, fw, "For how many?")
+		yes(r, t, "")
+		allowed(t, fw)
+	})
+	t.Run("answered by later words while it waited", func(t *testing.T) {
+		r, fw, _ := twoJobs(t, Config{})
+		r.clock.Advance(time.Second)
+		waited := said(r, "yes")
+		r.clock.Advance(time.Second)
+		no := said(r, "no pizza")
+		no.Thread = "J2"
+		r.task(t, no)
+		if r.session(t, "J2").Question != nil {
+			t.Fatal("still open")
+		}
+		r.task(t, waited)
+		refused(t, r, fw, "Pizza tonight?")
+	})
+	t.Run("the note was not delivered", func(t *testing.T) {
+		r, fw, _ := twoJobs(t, Config{})
+		yes(r, t, "")
+		first := last(r).ID
+		r.sup.Unshown(first)
+		yes(r, t, "")
+		refused(t, r, fw, "Pizza tonight?")
+		if last(r).ID == first {
+			t.Fatal("they were not asked again")
+		}
+		yes(r, t, "")
+		allowed(t, fw)
+	})
 	t.Run("given to both", func(t *testing.T) {
 		r, fw, _ := twoJobs(t, Config{})
 		r.clock.Advance(time.Second)
@@ -136,6 +206,54 @@ func TestYesForAnotherJobsQuestion(t *testing.T) {
 		yes(r, t, "")
 		allowed(t, fw)
 	})
+}
+
+// TestRivalByPlace: while questions count by place, another job's question that
+// never arrived where they write is neither named there nor in the way, open or
+// run out.
+func TestRivalByPlace(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		there     bool // it arrived on Telegram too
+		out       bool // it ran out
+		forgotten bool // by a restart: where it arrived isn't known
+		want      string
+	}{
+		{"open in the app", false, false, false, ""},
+		{"open in both", true, false, false, "Pizza tonight?"},
+		{"ran out in the app", false, true, false, ""},
+		{"ran out in both", true, true, false, "Pizza tonight?"},
+		{"ran out before a restart", false, true, true, "another job that ran out"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, fw, _ := twoJobs(t, Config{ByPlace: func(context.Context) (bool, error) { return true, nil }})
+			r.sup.mu.Lock()
+			r.sup.sessions["J1"].question.Expires = t0.Add(24 * time.Hour)
+			r.sup.mu.Unlock()
+			r.sup.Seen("ios", r.session(t, "J2").Question.Note)
+			if tc.there {
+				r.sup.Seen("telegram_chat", r.session(t, "J2").Question.Note)
+			}
+			r.sup.Seen("telegram_chat", r.session(t, "J1").Question.Note)
+			if tc.out {
+				r.advance(t, 10*time.Minute)
+			}
+			if tc.forgotten {
+				r.sup.mu.Lock()
+				r.sup.sessions["J2"].ranOut.q, r.sup.sessions["J2"].closed = nil, nil
+				r.sup.mu.Unlock()
+			}
+			r.clock.Advance(time.Second)
+			w := said(r, "yes")
+			w.Source = "telegram_chat"
+			r.task(t, w)
+			n := r.Notes()
+			text := n[len(n)-1].Text
+			if (tc.want == "") != (len(fw.decided) == 1) || tc.want != "" && !strings.Contains(text, tc.want) || tc.want != "Pizza tonight?" && strings.Contains(text, "meant for another question: Pizza") {
+				t.Fatalf("decided = %v, last note = %q", fw.decided, text)
+			}
+		})
+	}
 }
 
 // TestRanOutIsSaved: a question that ran out is still known after a restart.
@@ -181,7 +299,7 @@ func TestMistimedAnswer(t *testing.T) {
 		r.task(t, early)
 	}
 	n := r.Notes()
-	if len(n) != 3 || !strings.Contains(n[2].Text, "before the question arrived") || !strings.Contains(n[2].Text, "say the answer again") || len(fw.decided) != 0 {
+	if len(n) != 3 || !strings.Contains(n[2].Text, "before the question arrived") || !strings.Contains(n[2].Text, "If that was your answer, say it again") || len(fw.decided) != 0 {
 		t.Fatalf("notes = %+v, decided = %v", n, fw.decided)
 	}
 	logged := 0
@@ -244,6 +362,10 @@ func TestNotTheirOwnWords(t *testing.T) {
 				}
 				if len(fw.decided) != 0 || r.session(t, "J1").Question == nil || len(r.Notes()) != notes || !strings.Contains(env[0], tc.say) {
 					t.Fatalf("decided = %v, notes = %+v, envelope = %q", fw.decided, r.Notes(), env[0])
+				}
+				// The web chat has no replies: linking the account is what helps there.
+				if n := r.Notes(); tc.told && !strings.Contains(n[len(n)-1].Text, "Accounts page") {
+					t.Errorf("they were told %q", n[len(n)-1].Text)
 				}
 				r.answer(t, "yes")
 				if len(fw.decided) != 1 {

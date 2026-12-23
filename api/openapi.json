@@ -1213,6 +1213,13 @@
             },
             "type": "array"
           },
+          "reminded_at": {
+            "additionalProperties": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "type": "object"
+          },
           "reminders": {
             "items": {
               "type": "string"

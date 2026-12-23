@@ -264,8 +264,15 @@ type session struct {
 		text  string
 		at    time.Time
 		since Wake
+		q     *Question // nil when it isn't known, as after a restart
 	}
 	answerTo string
+	// closed is the last question that was closed, and closedAt when: as the
+	// words that answered it were written. Words from before may still wait, here
+	// or in another session (Supervisor.rival). Not stored: a restart ends the
+	// requests.
+	closed   *Question
+	closedAt time.Time
 	// rescuing says the running turn is a rescue.
 	rescuing bool
 	// rescueID is the id of the wake that rescue becomes.
@@ -870,6 +877,7 @@ func (s *Supervisor) Tick() {
 func (s *Supervisor) expire(ss *session, q *Question) {
 	ss.question = nil
 	s.unanswered(ss, q)
+	ss.closed, ss.closedAt = q, s.now()
 	s.emit(ss, "brain.ask_end", map[string]any{"outcome": "expired", "question": q.Text, "default": q.Default, "note": q.Note})
 	by := q.Expires.In(s.cfg.Location).Format("15:04")
 	text := fmt.Sprintf("No answer by %s to your question %q.", by, q.Text)
@@ -1469,6 +1477,7 @@ func (s *Supervisor) drop(ss *session) {
 	ss.tries, ss.retryAt = 0, time.Time{}
 	if q := ss.question; q != nil {
 		s.unanswered(ss, q)
+		ss.closed, ss.closedAt = q, s.now()
 		s.emit(ss, "brain.ask_end", map[string]any{"outcome": "dropped", "question": q.Text, "note": q.Note})
 	}
 	ss.subs, ss.watches, ss.timers, ss.question = nil, nil, nil, nil
