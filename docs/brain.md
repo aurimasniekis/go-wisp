@@ -719,11 +719,11 @@ The brain's sessions stay headless; only workers are interactive.
       them can be done again.
     - **A restart gives up on the open question.** Saved words don't say which were heard before the stop, so a question
       that was open or given up when wisp stopped counts as given up at the restart: nothing written before it clears
-      it. That costs the operator at most one extra question for each job: the next request is asked about once more.
-      It costs nothing when no question was open or given up, when a given-up one had nothing written since (the next
-      request is asked about twice anyway), or when an open one is answered after the restart by a message not sent as
-      a reply. It costs the extra question when their answer was written before wisp was back, or is sent as a reply to
-      the old question.
+      it. That costs the operator at most one extra question for each job at each restart: the next request is asked
+      about once more. It costs nothing when no question was open or given up, when a given-up one had nothing written
+      since (the next request is asked about twice anyway), or when an open one is answered after the restart by a
+      message not sent as a reply. It costs the extra question when their answer was written before wisp was back, or
+      is sent as a reply to the old question.
     - Nothing is allowed while a newer message of the operator waits for the session: it may take the yes back. The
       session reads it first, then decides.
     - A yes counts only while the process that got it runs. Claude Code can fail to write its transcript and still

@@ -52,11 +52,12 @@ func TestExpiryDuringAFailingTurnDoesNotHearTheWordsAgain(t *testing.T) {
 	}
 }
 
-// restartedDeploy is the deploy job restored from st a minute later: it starts
-// its worker again, and answer, if any, brings the operator's words. An hour on
+// restartedDeploy is the deploy job restored from st with a clock that starts at
+// start: it starts its worker again, and answer, if any, brings the operator's
+// words. An hour on
 // the worker asks for p2, which the job tries to allow at each "ok", asking once
 // more after the first try. It returns what the tries said.
-func restartedDeploy(t *testing.T, st Store, answer func(*rig)) (*rig, *fakeWorkers, *[]string) {
+func restartedDeploy(t *testing.T, st Store, start time.Time, answer func(*rig)) (*rig, *fakeWorkers, *[]string) {
 	t.Helper()
 	allow := &[]string{}
 	fw := newFakeWorkers()
@@ -76,7 +77,7 @@ func restartedDeploy(t *testing.T, st Store, answer func(*rig)) (*rig, *fakeWork
 			}
 		},
 	}}
-	r := newRigAt(t, Config{Store: st, Workers: fw}, eng, t0.Add(time.Minute))
+	r := newRigAt(t, Config{Store: st, Workers: fw}, eng, start)
 	r.quiet(t)
 	if answer != nil {
 		answer(r)
@@ -169,7 +170,7 @@ func TestWordsFromBeforeARestartDoNotClearAGivenUpQuestion(t *testing.T) {
 				}
 			}
 
-			r2, fw2, allow := restartedDeploy(t, st, nil)
+			r2, fw2, allow := restartedDeploy(t, st, t0.Add(time.Minute), nil)
 			r2.answer(t, "ok")
 			if len(*allow) != 1 || !strings.Contains((*allow)[0], needsAnswer) || len(fw2.decided) != 0 {
 				t.Fatalf("allow = %q, decided = %v", *allow, fw2.decided)
@@ -212,7 +213,7 @@ func TestOpenQuestionAcrossARestart(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			r2, fw2, allow := restartedDeploy(t, st, func(r2 *rig) {
+			r2, fw2, allow := restartedDeploy(t, st, t0.Add(time.Minute), func(r2 *rig) {
 				if tc.before {
 					r2.task(t, early)
 				} else {
@@ -226,5 +227,78 @@ func TestOpenQuestionAcrossARestart(t *testing.T) {
 				t.Fatalf("allow = %q, decided = %v", *allow, fw2.decided)
 			}
 		})
+	}
+}
+
+// TestClockSetBackAfterARestart: wisp starts with a question open and a clock two
+// hours ahead, which is then set right. The restart's time must not stay in the
+// future once a question is shown, or no plain answer would be later than it.
+func TestClockSetBackAfterARestart(t *testing.T) {
+	st := &memStore{m: map[string]SessionView{}}
+	turns := 0
+	r, fw := deployRig(t, Config{Store: st}, func(_ string, call callFunc) {
+		turns++
+		if turns == 1 {
+			askAbout(call, "Delete the old site?", "p1")
+		}
+	})
+	fw.ask("w-1", perm(r, "p1"))
+	r.quiet(t)
+	if err := r.sup.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	r2, fw2, allow := restartedDeploy(t, st, t0.Add(2*time.Hour), func(r2 *rig) {
+		r2.clock.Set(t0.Add(time.Minute))
+	})
+	r2.answer(t, "ok")
+	r2.answer(t, "ok")
+	if len(*allow) != 2 || (*allow)[1] != allowedOnce {
+		t.Fatalf("allow = %q, decided = %v", *allow, fw2.decided)
+	}
+}
+
+// TestClockSetBackBeforeARestart: a question was given up, and a "no" with the
+// time of its showing is saved unheard. wisp starts with a clock 30 seconds
+// before that time. The restart must not move the given-up time back, or the
+// "no" would clear it and the first yes to the next request would count.
+func TestClockSetBackBeforeARestart(t *testing.T) {
+	st := &memStore{m: map[string]SessionView{}}
+	in := make(chan struct{})
+	var turns int
+	var r *rig
+	var fw *fakeWorkers
+	r, fw = deployRig(t, Config{Store: st}, func(text string, call callFunc) {
+		turns++
+		if turns == 1 {
+			askAbout(call, "Delete the old site?", "p1")
+			return
+		}
+		if strings.Contains(text, ">no, stop<") {
+			r.eng.mu.Lock()
+			r.eng.block = func(ctx context.Context, _ string) {
+				close(in)
+				<-ctx.Done()
+			}
+			r.eng.mu.Unlock()
+		}
+	})
+	fw.ask("w-1", perm(r, "p1"))
+	r.quiet(t)
+	no := said(r, "no, stop") // the clock still stands at the showing
+	r.advance(t, 11*time.Minute)
+	if err := r.sup.Task(no); err != nil {
+		t.Fatal(err)
+	}
+	<-in
+	if err := r.sup.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	r2, fw2, allow := restartedDeploy(t, st, no.At.Add(-30*time.Second), nil)
+	r2.answer(t, "ok")
+	r2.answer(t, "ok")
+	if len(*allow) != 2 || !strings.Contains((*allow)[0], needsAnswer) || (*allow)[1] != allowedOnce {
+		t.Fatalf("allow = %q, decided = %v", *allow, fw2.decided)
 	}
 }

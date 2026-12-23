@@ -352,8 +352,8 @@ func (s *Supervisor) restore() error {
 		// Saved words don't say which were heard before the stop, so none
 		// written before the restart clears a question that was open or given
 		// up: the next request is asked about once more.
-		if ss.question != nil || !ss.givenUp.IsZero() {
-			ss.givenUp = s.now()
+		if now := s.now(); (ss.question != nil || !ss.givenUp.IsZero()) && now.After(ss.givenUp) {
+			ss.givenUp = now
 		}
 		s.sessions[ss.thread] = ss
 		s.order = append(s.order, ss.thread)
