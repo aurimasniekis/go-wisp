@@ -71,12 +71,15 @@ into the next one. Each turn runs these steps:
    - **Limits.** A hanging process is cut and ended, so it doesn't keep every later message waiting: a turn
      in which claude writes nothing for 90 seconds, a turn that is not done after 6 minutes, and a start that takes
      more than 2 minutes.
-     - While claude says it is busy in a way it may be silent about, the 90 seconds don't count against it: a wait
-       before a retry that it announced, a compaction of the context, and the model's thinking. The 6 minutes still do.
+     - A wait before a retry that claude announced is added to the 90 seconds. While a thinking block is open,
+       claude may be silent for 3 minutes; anything it writes, a ping of the service too, starts them again. A
+       compaction of the context needs no more time: claude repeats its status every 30 seconds. The 6 minutes
+       always hold.
      - A first turn that is cut counts as a failed session and is sent once more to a fresh one. A start, a format
        retry or an advised retry that is cut is not sent again: the messages get their line at once.
-     - So a process that hangs without a word gives the line after about 3 minutes (two turns of 90 seconds), for
-       the messages of that turn; the ones that waited behind it take as long again if the next process hangs too.
+     - So a process that hangs without a word gives the line after about 3 minutes (two turns of 90 seconds; about
+       6 minutes if it hangs while the model thinks), for the messages of that turn; the ones that waited behind it
+       take as long again if the next process hangs too.
      - claude retries an overloaded or unreachable service before it reports it: about 3 minutes when the service
        fails at once, over 5 when it is slow to fail or names a wait. The 6 minutes leave room for that. The turn is
        then sent once more, so the line can take twice as long.

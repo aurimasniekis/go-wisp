@@ -149,10 +149,15 @@ type life struct {
 	ctx context.Context // the turn's
 	// retrying: the last request failed and no answer has come since.
 	retrying bool
-	// claude writes nothing while it compacts the conversation, and the API
-	// may write nothing while the model thinks: its text can be left out.
-	compacting, thinking bool
+	// thinking: a thinking block is open.
+	thinking bool
 }
+
+// thinkingExtra is how much longer claude may be silent while the model
+// thinks: the API may leave the text of the thinking out, and promises no
+// interval for its pings. A compaction needs none: claude repeats its status
+// every 30 s while it compacts (claude 2.1.317).
+const thinkingExtra = 90 * time.Second
 
 // see reports one of claude's messages.
 func (l *life) see(m headless.Message) {
@@ -161,17 +166,8 @@ func (l *life) see(m headless.Message) {
 	case *headless.APIRetry:
 		l.retrying = true
 		wait = time.Duration(m.RetryDelayMS) * time.Millisecond
-	case *headless.System:
-		if m.Subtype == "status" {
-			var s struct {
-				Status string `json:"status"`
-			}
-			l.compacting = json.Unmarshal(m.Raw(), &s) == nil && s.Status == "compacting"
-		}
-	case *headless.CompactBoundary:
-		l.compacting = false
 	case *headless.StreamEvent:
-		l.retrying, l.compacting = false, false
+		l.retrying = false
 		var e struct {
 			Type  string `json:"type"`
 			Block struct {
@@ -190,11 +186,11 @@ func (l *life) see(m headless.Message) {
 	case *headless.AssistantMessage:
 		// One with an error is claude's own report of a failed request.
 		if m.Error == "" {
-			l.retrying, l.compacting = false, false
+			l.retrying = false
 		}
 	}
-	if l.compacting || l.thinking {
-		wait = front.AnyTime
+	if l.thinking {
+		wait += thinkingExtra
 	}
 	front.Alive(l.ctx, wait)
 }

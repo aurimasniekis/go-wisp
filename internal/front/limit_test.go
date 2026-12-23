@@ -205,8 +205,7 @@ func TestSilenceLimit(t *testing.T) {
 		{"slow retries", reply{beats: every(48*s, 6), after: 40 * s, raw: yes}, 0},
 		{"long answer that streams", reply{beats: every(5*s, 70), raw: yes}, 0},
 		{"announced wait", reply{beats: []beat{{extra: 2 * time.Minute}}, after: 3 * time.Minute, raw: yes}, 0},
-		{"busy without saying", reply{beats: []beat{{extra: front.AnyTime}}, after: 5 * time.Minute, raw: yes}, 0},
-		{"busy for ever", reply{beats: []beat{{extra: front.AnyTime}}}, 6 * time.Minute},
+		{"announced wait past the turn's limit", reply{beats: []beat{{extra: time.Hour}}}, 6 * time.Minute},
 		{"reporting for ever", reply{beats: every(30*s, 100)}, 6 * time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

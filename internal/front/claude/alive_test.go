@@ -44,7 +44,7 @@ func started(t *testing.T, steps ...headlesstest.Step) *claude.Session {
 // than usual it may be silent after it.
 func TestAlive(t *testing.T) {
 	t.Parallel()
-	const busy = front.AnyTime
+	const thinks = 90 * time.Second
 	s := started(t, headlesstest.Emit(headlesstest.Init(sid),
 		apiRetry,
 		compacting, statusNone, compacting, compact,
@@ -58,9 +58,9 @@ func TestAlive(t *testing.T) {
 	}
 	want := []time.Duration{0, // init
 		30 * time.Second,
-		busy, 0, busy, 0,
-		busy, busy, 0,
-		busy, 0,
+		0, 0, 0, 0,
+		thinks, thinks, 0,
+		thinks, 0,
 		0, 0,
 	}
 	if !slices.Equal(got, want) {
