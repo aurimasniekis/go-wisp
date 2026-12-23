@@ -187,7 +187,7 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
   playground's, not one the Front was given three times already, and not a note the brain withdrew before it
   reached the Front (it asked for advice: `brain.advice`'s `withdrawn`) (`internal/live/resume.go`). A Telegram
   message the stop cut before it reached the Front is read again by the gateway
-  ([gateways.md](gateways.md#over-a-restart)). A question isn't given again once it expired or was closed
+  ([gateways.md](gateways.md#over-a-restart)). A question, or the note that says it is still open, isn't given again once the question expired or was closed
   (`brain.ask_end`): the job's next note says what came of it. A note of a job that was asked in the iOS app counts for
   24 hours, and is passed on as it is after the third try ([ios-app.md](ios-app.md#after-a-restart)).
 - **A setup change** rebuilds the assistants. It waits for the operator's own turns, but ends a turn about the
@@ -681,14 +681,18 @@ The brain's sessions stay headless; only workers are interactive.
       and outside it ([ios-app.md](ios-app.md#answers-stay-in-the-app)), so one that is answered can still look open in the
       other place, and a "yes" there may be meant for it, not for what was asked since. An operator uses the app once they
       ever sent a message from it (`Config.ByPlace`, read before each turn from the app's log, which keeps that for good):
-      from the first message on, for open questions too. While it can't be read, it counts as so. For everybody else words
+      from the first message on, for open questions too. A turn before which it can't be read counts it as so. For everybody else words
       from any place answer, as above. By place, a question is shown only once it has arrived there, which the
       gateway says (`front.Delivery.Seen`, `Supervisor.Seen`): not one that failed or is still on its way. Words that
       are no reply answer it only when they were written after it was shown in the place they come from. All others, a
       "no" too, leave it open, as the operator may mean the question they still see there. The session is told that they don't answer it.
-      The operator is told too, by a note that wisp writes itself (`Supervisor.remind`): which question is still open, and to
-      reply to that note or to the question, or to answer where it was asked. When a job of the app is written to from
-      elsewhere, the note goes outside the app as well.
+      The operator is told too, by a note that wisp writes itself (`Supervisor.remind`): which question is still open, and
+      how to answer it. That is a reply to that note or to the question, or words where it was asked; in a call, where
+      nobody can reply to a message, it says to write; for one that arrived nowhere, that only a reply counts. It asks
+      whoever passes it on to name what the question is about. When a job of the app is written to from elsewhere, the
+      note goes outside the app as well. **One note for each question and place:** later words from that place get none,
+      also after a restart, and also if the first one never arrived. The session is told every time. A reply to the note
+      stays one to the question when the same message is heard again after it closed.
       **The cost:** they can't answer a question asked on Telegram with a plain "yes" in the web chat or in a call any more,
       also when no other question was ever open. One that arrived nowhere, or whose arrival was lost in a stop, takes only
       a reply until it runs out. A reply to the question counts wherever it was sent. The sources of a channel are one place, and every call is
@@ -713,7 +717,7 @@ The brain's sessions stay headless; only workers are interactive.
       ahead"). The reply can change the job too. The session is told (`reply="elsewhere"` on the wake and a sentence
       that explains it), so that it reads it as theirs and, where they seem to have meant an answer, asks them to send
       it as a message of its own.
-    - The reply that answered the last question is the exception. The job can hear it again, after a failed start or
+    - The reply that answered the last question is the exception, one to its note saying it is still open included. The job can hear it again, after a failed start or
       when the assistant made two tasks of it, and it takes nothing back then, as long as it is still the operator's
       latest message. After other words of theirs it takes every yes back like words out of order: the job would read it
       as their last. If another question is open by then, it

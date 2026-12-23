@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -160,4 +161,52 @@ func TestIntactDamaged(t *testing.T) {
 	if err := r.Intact("alice", rec); !errors.Is(err, ErrDamaged) {
 		t.Errorf("a damaged description: %v", err)
 	}
+}
+
+// While no file should be there and the store can't be marked, there is no
+// record: one would make the store count as missing from then on.
+func TestShownUnmarked(t *testing.T) {
+	t.Parallel()
+	for _, what := range []string{"the marker can't be made", "the marker can't be looked at"} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			a := r.kept(t, "a.txt", "worker", []byte("x"))
+			if what == "the marker can't be made" {
+				// A link into a folder that isn't there.
+				if err := os.Symlink(filepath.Join(t.TempDir(), "no", "file"), r.Marker()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				// A file where the store's folder is.
+				if err := errors.Join(os.RemoveAll(r.store.Dir), os.WriteFile(r.store.Dir, nil, 0o600)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if f, err := r.Shown(t.Context(), "alice", a); !Unmarked(err) {
+				t.Errorf("%+v %v", f, err)
+			}
+		})
+	}
+}
+
+// A store that is away exactly while the file is looked up, and back before the
+// marker is looked at again, loses no file.
+func TestOpenAwayForAMoment(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	rec := r.mustSave(t, document("a"), "text/plain", []byte("x"))
+	real, away := r.lookup, true
+	r.lookup = func(operator, id string) (*os.File, error) {
+		if away {
+			away = false
+			return nil, fs.ErrNotExist
+		}
+		return real(operator, id)
+	}
+	_, file, err := r.Open(t.Context(), "alice", rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = file.Close()
 }

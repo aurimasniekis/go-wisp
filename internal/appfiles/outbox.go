@@ -22,6 +22,10 @@ const (
 	photoBytes = 5 << 20
 )
 
+// Unmarked says that Shown gave no record because the store can't be marked:
+// the file goes as a line of the text.
+func Unmarked(err error) bool { return errors.Is(err, errUnmarked) }
+
 // madeByWorker is the source of the files the assistant made or found; every
 // other one is of a file the operator sent.
 const madeByWorker = "worker"
@@ -75,7 +79,8 @@ func (f *Files) Intact(operator string, rec applog.File) error {
 // or one to store with the file's row. A file that was deleted meanwhile gets a
 // record that says so. While the whole store is missing nothing is marked: the
 // record says what a says of the file. It does the same for a file that is there
-// and can't be read: it must not hold up what comes after it.
+// and can't be read: it must not hold up what comes after it. When the store
+// can't be marked there is no record, and Unmarked says so.
 func (f *Files) Shown(ctx context.Context, operator string, a attachment.Attachment) (applog.File, error) {
 	rec, err := f.log.File(ctx, operator, a.ID)
 	if !errors.Is(err, applog.ErrNoFile) {
@@ -86,6 +91,15 @@ func (f *Files) Shown(ctx context.Context, operator string, a attachment.Attachm
 	missing := false
 	if err := f.present(ctx); errors.Is(err, ErrMissing) {
 		missing = true
+		// Without a file that should be there, the marker itself can't be
+		// looked at, and no record may be stored.
+		has, herr := f.log.HasFiles(ctx)
+		if herr != nil {
+			return rec, herr
+		}
+		if !has {
+			return rec, fmt.Errorf("%w: %w", errUnmarked, err)
+		}
 	} else if err != nil {
 		return rec, err
 	}

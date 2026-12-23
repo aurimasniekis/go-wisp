@@ -179,6 +179,10 @@ type session struct {
 	// be heard twice (answeredWith). Not stored: a restart drops every
 	// permission it could take back.
 	answer Wake
+	// viaReminder is the last wake that replied to a reminder, as it came, and
+	// viaQuestion the note of the question it was taken for (repliesTo).
+	viaReminder Wake
+	viaQuestion string
 	// latest are the last words the operator wrote, of those that came: words
 	// written before them that come later were overtaken (hear). Not stored: a
 	// restart ends the workers and with them their requests, and a question
@@ -1087,18 +1091,16 @@ func (s *Supervisor) run(ss *session) {
 		ss.state = StateActive
 		s.markDirty(ss) // a killed wisp is to find the turn, not an older state
 		asked := ss.question
-		if asked != nil && byPlace {
-			asked.ByPlace = true
+		if asked != nil {
+			asked.ByPlace = byPlace
 		}
 		for i, w := range wakes {
 			if w.Origin == OriginFront && !w.taken {
 				// Owed again: a note of the turn before may have cleared
 				// it while this message waited.
 				ss.owed = true
-				if asked != nil && slices.Contains(asked.Reminders, w.ReplyTo) {
-					w.ReplyTo = asked.Note
-					wakes[i].ReplyTo = w.ReplyTo
-				}
+				w.ReplyTo = ss.repliesTo(w, asked)
+				wakes[i].ReplyTo = w.ReplyTo
 				wakes[i].aside = ss.question.missed(w)
 				s.hear(ss, w)
 				wakes[i].elsewhere = ss.repliesElsewhere(w, asked)

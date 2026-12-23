@@ -585,6 +585,48 @@ func TestAppStreamAccountDeletedDuringACheck(t *testing.T) {
 	s.end("unauthenticated")
 }
 
+// An account deleted right after a check refused, for its permission or for an
+// operator that left the setup, ends the stream as a deleted account too.
+func TestAppStreamAccountDeletedAfterARefusal(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name   string
+		refuse func(deps *api.Deps, f func())
+		take   func(ctx context.Context, c *client, account string) error
+	}{
+		{"the permission", func(deps *api.Deps, f func()) { api.SetAppStreamHooks(deps, f, nil) },
+			func(ctx context.Context, c *client, account string) error {
+				// No role that the console has: SetAccess would refuse it.
+				if _, err := c.db.Write().ExecContext(ctx, `UPDATE accounts SET role = 'none' WHERE id = ?`, account); err != nil {
+					return err
+				}
+				return c.sign.Grants(ctx)
+			}},
+		{"the operator in the setup", api.SetAppStreamRechecked,
+			func(ctx context.Context, c *client, _ string) error {
+				_, err := c.db.Write().ExecContext(ctx,
+					`UPDATE resources SET id = 'sam', doc = json_set(doc, '$.id', 'sam') WHERE kind = ? AND id = 'me'`, setup.KindOperator)
+				return err
+			}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c, _, deps := appStreamServer(t, 20*time.Millisecond, 0, 0)
+			account, phone := operatorAccount(t, c, "olive", "", nil)
+			var once sync.Once
+			tt.refuse(deps, func() {
+				once.Do(func() {
+					if err := tt.take(context.Background(), c, account); err != nil {
+						t.Error(err)
+					}
+				})
+			})
+			api.SetAppStreamRefused(deps, deleteOnce(t, c, account))
+			phone.events("/app/me/events?cursor=0-0").end("unauthenticated")
+		})
+	}
+}
+
 // An account deleted after its request was authenticated answers as a deleted
 // account, not as one without the operator.
 func TestAppAccountDeletedDuringARequest(t *testing.T) {

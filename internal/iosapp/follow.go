@@ -94,6 +94,7 @@ type reading struct {
 	stored string          // at, as the log has it
 	saved  time.Time       // when that was stored
 	whole  time.Time       // when the last read began that read all there was
+	late   string          // the oldest item written late that wasn't read yet
 	seen   map[string]bool // the items done with that the next read meets again
 	// waits is since when a conversation isn't stored.
 	waits map[string]time.Time
@@ -225,7 +226,7 @@ func (f *follower) pass(ctx context.Context) (waits bool, err error) {
 
 // from is where a read begins, some way before the position: what has its rows
 // is met again and skipped.
-func (r *reading) from(l applog.Following, late string, keep time.Duration, now time.Time) string {
+func (r *reading) from(l applog.Following, keep time.Duration, now time.Time) string {
 	back, last := firstOverlap, now
 	if !r.whole.IsZero() {
 		// By the running clock, so that nothing written since the last read is
@@ -236,8 +237,8 @@ func (r *reading) from(l applog.Following, late string, keep time.Duration, now 
 		last = at
 	}
 	id := trace.NewID(last.Add(-back))
-	if late != "" {
-		id = min(id, trace.NewID(trace.TimeOf(late).Add(-time.Millisecond)))
+	if r.late != "" {
+		id = min(id, trace.NewID(trace.TimeOf(r.late).Add(-time.Millisecond)))
 	}
 	if keep > 0 {
 		// The rows of what is older and was read may have been removed.
@@ -254,14 +255,17 @@ func (f *follower) read(ctx context.Context, d setup.Data, l applog.Following) (
 		f.logs[l.Operator] = r
 	}
 	f.mu.Lock()
-	late := f.late[l.Operator]
+	if late, ok := f.late[l.Operator]; ok && (r.late == "" || late < r.late) {
+		r.late = late
+	}
+	delete(f.late, l.Operator) // what is written from now on is noted anew
 	f.mu.Unlock()
 	began := time.Now()
 	var newest string
 	if err := f.g.cfg.DB.Read().QueryRowContext(ctx, `SELECT COALESCE(MAX(id), '') FROM items WHERE trace = ?`, l.Operator).Scan(&newest); err != nil {
 		return false, fmt.Errorf("iosapp: %w", err)
 	}
-	first := r.from(l, late, d.Conversations.Keep, began)
+	first := r.from(l, d.Conversations.Keep, began)
 	for from, more := first, true; more; {
 		items, err := f.items(ctx, l.Operator, from, newest)
 		if err != nil {
@@ -309,13 +313,8 @@ func (f *follower) read(ctx context.Context, d setup.Data, l applog.Following) (
 	if waits {
 		return true, nil
 	}
-	r.whole = began
+	r.whole, r.late = began, ""
 	maps.DeleteFunc(r.seen, func(id string, _ bool) bool { return id < first })
-	f.mu.Lock()
-	if f.late[l.Operator] == late {
-		delete(f.late, l.Operator)
-	}
-	f.mu.Unlock()
 	return false, nil
 }
 
@@ -685,13 +684,17 @@ func callLine(channel string, it entry) (func(*applog.Tx) (bool, error), error) 
 	}, nil
 }
 
-// fileOf is the record of a file that an item names; nil without the app's
-// files.
+// fileOf is the record of a file that an item names; nil when the app can't have
+// one.
 func (g *Gateway) fileOf(ctx context.Context, operator string, f front.File) (*applog.File, error) {
 	if g.cfg.Files == nil {
 		return nil, nil
 	}
 	rec, err := g.cfg.Files.Shown(ctx, operator, attachment.Attachment{ID: f.ID, Operator: operator, Kind: f.Kind, Name: f.Name, MIME: f.MIME, Size: f.Size})
+	if appfiles.Unmarked(err) {
+		g.log.Warn("iosapp: a file isn't shown in the app", "operator", operator, "file", f.ID, "err", err)
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

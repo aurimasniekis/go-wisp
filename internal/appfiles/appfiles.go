@@ -70,6 +70,9 @@ var (
 	ErrDamaged = errors.New("appfiles: the file is damaged")
 	// ErrMissing says that the whole file store is missing.
 	ErrMissing = errors.New("appfiles: the file store is missing")
+	// errUnmarked says that the store has no marker and can't get one: no file
+	// record may be stored, or the store would count as missing from then on.
+	errUnmarked = errors.New("appfiles: the file store can't be marked")
 	// ErrDiskFull says that the disk is nearly full.
 	ErrDiskFull = errors.New("appfiles: the disk is nearly full")
 	// ErrTooMany says that too much waits to be sent.
@@ -88,9 +91,11 @@ var (
 type Files struct {
 	log   *applog.Log
 	store *attachment.Store
-	l     *slog.Logger
-	now   func() time.Time
-	free  func(dir string) (uint64, error)
+	// lookup is store.Lookup, but for a test.
+	lookup func(operator, id string) (*os.File, error)
+	l      *slog.Logger
+	now    func() time.Time
+	free   func(dir string) (uint64, error)
 
 	mu      sync.Mutex      // admission and the marker
 	running map[string]hold // the uploads under way, per operator
@@ -128,7 +133,7 @@ func New(log *applog.Log, store *attachment.Store, o Options) *Files {
 			return u.Avail, err
 		}
 	}
-	return &Files{log: log, store: store, l: o.Log, now: o.Now, free: o.Free,
+	return &Files{log: log, store: store, lookup: store.Lookup, l: o.Log, now: o.Now, free: o.Free,
 		running: map[string]hold{}, inspect: make(chan struct{}, 2)}
 }
 
@@ -159,7 +164,7 @@ func (f *Files) present(ctx context.Context) error {
 		return ErrMissing
 	}
 	if err := f.mark(); err != nil {
-		return fmt.Errorf("appfiles: %w", err)
+		return fmt.Errorf("%w: %w", errUnmarked, err)
 	}
 	return nil
 }
@@ -379,12 +384,16 @@ func (f *Files) Open(ctx context.Context, operator, id string) (applog.File, *os
 	if err := f.Present(ctx); err != nil {
 		return rec, nil, err
 	}
-	file, err := f.store.Lookup(operator, id)
+	file, err := f.lookup(operator, id)
 	if errors.Is(err, fs.ErrNotExist) {
-		// The store may have gone since it was looked for.
+		// The store may have gone since it was looked for,
 		if err := f.Present(ctx); err != nil {
 			return rec, nil, err
 		}
+		// and may be back since the file was.
+		file, err = f.lookup(operator, id)
+	}
+	if errors.Is(err, fs.ErrNotExist) {
 		thumbs, err := f.log.LoseFile(ctx, operator, id)
 		if err != nil {
 			return rec, nil, err

@@ -137,6 +137,14 @@ func (m *Manager) hasHomes(ctx context.Context, operator string) (bool, error) {
 // over says that a question ran out or was closed: it isn't asked again, and
 // the job's next note says what came of it.
 func (m *Manager) over(ctx context.Context, operator string, n front.Note) bool {
+	// Nor is a reminder of a question that ended.
+	if n.Reminds != "" {
+		q, err := m.FindNote(ctx, operator, n.Reminds)
+		if err != nil {
+			m.cfg.Log.Warn("live: look up a reminder's question", "operator", operator, "note", n.ID, "err", err)
+		}
+		return q.ID != "" && m.over(ctx, operator, q)
+	}
 	if n.Kind != front.NoteAsk {
 		return false
 	}

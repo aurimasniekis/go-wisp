@@ -27,3 +27,7 @@ func SetAppStreamRechecked(d *Deps, f func()) { d.appStreams.rechecked = f }
 func SetAppStreamHooks(d *Deps, checking, afterRead func()) {
 	d.appStreams.checking, d.appStreams.afterRead = checking, afterRead
 }
+
+// SetAppStreamRefused runs f in a check of an open stream that refuses, before
+// it looks at the credential again.
+func SetAppStreamRefused(d *Deps, f func()) { d.appStreams.refused = f }

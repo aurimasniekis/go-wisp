@@ -51,6 +51,12 @@ func TestResume(t *testing.T) {
 	put(55*time.Second, "brain.note", "", front.Note{ID: "note-0", Kind: front.NoteTell, Text: "I couldn't do it."})
 	put(54*time.Second, "brain.advice", "", map[string]any{"problem": "search failed", "withdrawn": []string{"note-0"}})
 	put(50*time.Second, "brain.note", "", front.Note{ID: "note-1", Kind: front.NoteTell, Text: "The backup finished."})
+	// Nor is a reminder of a question that ran out or was answered.
+	put(45*time.Second, "brain.note", "", front.Note{ID: "ask-1", Kind: front.NoteAsk, Text: "Which shop?", Expires: now.Add(time.Hour)})
+	put(44*time.Second, "brain.ask_end", "", map[string]any{"note": "ask-1", "outcome": "answered"})
+	put(43*time.Second, "brain.note", "", front.Note{ID: "rem-1", Kind: front.NoteTell, Reminds: "ask-1", Text: "Still open: which shop?"})
+	put(42*time.Second, "brain.note", "", front.Note{ID: "ask-2", Kind: front.NoteAsk, Text: "Which day?", Expires: now.Add(-time.Second)})
+	put(41*time.Second, "brain.note", "", front.Note{ID: "rem-2", Kind: front.NoteTell, Reminds: "ask-2", Text: "Still open: which day?"})
 
 	sess := &script{answers: []string{
 		`<reply to="telegram_chat" re="m1">Sorry, it slipped: the reviewer works on PR 12.</reply>`,
