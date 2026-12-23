@@ -224,6 +224,9 @@ type options struct {
 	now func() time.Time
 	// held doesn't start the gateway.
 	held bool
+	// down, when set and true, says that Docker is unavailable: the assistant
+	// starts without its brain.
+	down *atomic.Bool
 	// brain is the brain's engine; idleBrain when nil.
 	brain   brain.Engine
 	workers brain.Workers
@@ -280,15 +283,29 @@ func run(t *testing.T, db *store.DB, m *model, o options) *wisp {
 		Poll: 10 * time.Millisecond, GroupIdle: o.idle, GroupMax: o.most,
 		Voice: o.speech, HearLimit: o.hear, SpeakLimit: o.speak,
 		LaterLimit: o.later, ConversationWait: o.convWait, SlowFollow: o.slow})
-	w.lm = live.New(live.Config{DB: db, Items: w.gw.Items(writes{w.items, o.at, &w.refuse}), Flush: w.items.Flush, Unwritten: w.items.Unwritten,
+	docker := func() error {
+		if o.down != nil && o.down.Load() {
+			return fmt.Errorf("%w: Cannot connect to the Docker daemon", assistant.ErrDockerUnavailable)
+		}
+		return nil
+	}
+	cfg := live.Config{DB: db, Items: w.gw.Items(writes{w.items, o.at, &w.refuse}), Flush: w.items.Flush, Unwritten: w.items.Unwritten,
 		Homes: homes{w.gw, o.homes}, Workers: o.workers,
+		Probe: func(context.Context) error { return docker() },
 		Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {
 			o.FrontStart = func(ctx context.Context, _, _ string) (front.Session, error) { return m, ctx.Err() }
 			o.StartBrain = func(context.Context, setup.Data, assistant.Lookup) (brain.Engine, func() error, error) {
+				if err := docker(); err != nil {
+					return nil, nil, err
+				}
 				return engine, func() error { return nil }, nil
 			}
 			return assistant.Start(ctx, d, o)
-		}})
+		}}
+	if o.down != nil {
+		cfg.After = func(time.Duration) <-chan time.Time { return time.After(20 * time.Millisecond) }
+	}
+	w.lm = live.New(cfg)
 	w.lm.AddGateway(w.tg)
 	w.lm.AddGateway(watched{w.gw, o.at})
 	ctx, cancel := context.WithCancel(context.Background())

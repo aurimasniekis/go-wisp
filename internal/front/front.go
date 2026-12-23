@@ -273,6 +273,9 @@ type Config struct {
 	// asked elsewhere (docs/ios-app.md, "Answers stay in the app"). It must not
 	// ask the live assistants. Nil: no job has a home.
 	Home func(ctx context.Context, job string) (string, error)
+	// NoWork says there is no brain to take tasks now: they are refused, and
+	// the operator is told.
+	NoWork bool
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 	Log *slog.Logger
@@ -829,6 +832,11 @@ func (f *Front) finish(t *turn, blocks []Block, out *Output) {
 // gets its fallback, so the operator isn't left in silence.
 func (f *Front) failed(ctx context.Context, t *turn, blocks []Block, err error) (Output, error) {
 	out := Output{Turn: t.span}
+	if ctx.Err() != nil && !errors.Is(err, ctx.Err()) {
+		// A stop that ends the session with another error is still a stop: the
+		// message is answered after the restart.
+		err = errors.Join(err, ctx.Err())
+	}
 	if ctx.Err() == nil {
 		blocks = f.withFallback(t, blocks, err)
 		for _, b := range blocks {
@@ -1103,6 +1111,9 @@ func (f *Front) blockProblem(t *turn, b Block) string {
 	case b.Kind == KindNone:
 		return ""
 	case b.Kind == KindTask:
+		if f.cfg.NoWork {
+			return tag + ": no work can be started now; write no task, and say plainly that you can't do it now"
+		}
 		if b.Thread != "" {
 			if _, ok := f.threadJob[b.Thread]; !ok {
 				return fmt.Sprintf("%s: there is no thread %q", tag, b.Thread)

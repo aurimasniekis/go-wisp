@@ -40,4 +40,12 @@ describe('telegram page', () => {
     expect(await screen.findByText('TDLib is not installed on the server.')).toBeInTheDocument()
     expect(screen.getByText('wisp telegram libs install')).toBeInTheDocument()
   })
+
+  it('says that the account did not start', async () => {
+    mockApi({ 'GET /telegram': { enabled: true, state: 'not_started', calls: false, hint: 'Wisp is trying again.' } })
+    renderAt('/telegram')
+    expect(await screen.findByText('The Telegram account did not start.')).toBeInTheDocument()
+    expect(screen.getByText('Wisp is trying again.')).toBeInTheDocument()
+    expect(screen.getByText('not started')).toBeInTheDocument()
+  })
 })

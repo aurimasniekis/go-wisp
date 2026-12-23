@@ -2,14 +2,34 @@ package telegram
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/telegram/td"
 )
+
+// A start that failed is not "off", nor what the last one that worked found;
+// the hint says nothing of the setup.
+func TestStatusNotStarted(t *testing.T) {
+	s := NewService(ServiceConfig{Settings: func(context.Context) (Settings, error) { return Settings{}, nil }})
+	defer s.Close()
+	if err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.SetStartError(errors.New("load the setup: secret-looking-value"))
+	if st := s.Status(); st.State != StateNotStarted || st.Hint == "" || strings.Contains(st.Hint, "secret-looking-value") {
+		t.Errorf("status %+v", st)
+	}
+	s.SetStartError(nil)
+	if st := s.Status(); st.State != StateOff || st.Hint != "" {
+		t.Errorf("status %+v", st)
+	}
+}
 
 func TestService(t *testing.T) {
 	data := t.TempDir()

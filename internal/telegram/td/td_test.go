@@ -329,3 +329,17 @@ func TestOneRealClient(t *testing.T) {
 	defer cancel2()
 	_ = c2.Close(ctx2)
 }
+
+// A request made after the client closed never left: the gateway may say so.
+func TestCallAfterClose(t *testing.T) {
+	c, err := Start(newFake(nil), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	_ = c.Close(ctx) // the fake never says it closed
+	if _, err := c.Call(t.Context(), map[string]any{"@type": "getMe"}); !errors.Is(err, ErrNotSent) {
+		t.Errorf("after close: %v", err)
+	}
+}

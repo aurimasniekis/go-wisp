@@ -57,7 +57,7 @@ export function describe(it: Item): { title: string; text?: string; lang?: CodeL
     case 'gateway.companion':
       return { title: `A call's text, sent to ${str(d.target)} instead`, text: str(d.text) }
     case 'gateway.redirect':
-      return { title: `Shown in the web chat, meant for ${str(d.target)}`, text: str(d.text) }
+      return { title: `Shown in the web chat, meant for ${str(d.target)}`, text: [str(d.text), d.error ? `The send failed: ${str(d.error)}` : ''].filter(Boolean).join('\n\n') }
     case 'telegram.problem':
     case 'gateway.problem':
       return { title: `Gateway problem${d.what ? `: ${str(d.what)}` : d.target ? ` → ${str(d.target)}` : ''}`, text: str(d.error) }

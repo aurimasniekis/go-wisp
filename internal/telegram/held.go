@@ -37,7 +37,7 @@ func (g *Gateway) gated(ctx context.Context, u td.Update) {
 	g.gate.Lock()
 	defer g.gate.Unlock()
 	switch {
-	case !g.holding:
+	case !g.holding, g.known && u.Type == "updateCall":
 	case len(g.held) >= maxHeld || g.heldBy[user] >= maxHeldSender:
 		if !g.overflowed {
 			g.overflowed = true
@@ -53,7 +53,7 @@ func (g *Gateway) gated(ctx context.Context, u td.Update) {
 			g.expiry = time.AfterFunc(holdFor, func() {
 				g.gate.Lock()
 				defer g.gate.Unlock()
-				if g.holding {
+				if g.holding && !g.known {
 					g.cfg.Log.Warn("telegram: the operators' accounts were not found in time", "held", len(g.held))
 					g.unhold(context.Background(), true)
 				}
@@ -95,27 +95,57 @@ func (g *Gateway) unhold(ctx context.Context, calls bool) {
 	}
 }
 
+// unholdCalls takes the held calls, which can't wait, and keeps the messages.
+// The caller holds gate.
+func (g *Gateway) unholdCalls(ctx context.Context) {
+	held := g.held
+	g.held = nil
+	for _, u := range held {
+		if u.Type == "updateCall" {
+			g.dispatch(ctx, u)
+		} else {
+			g.held = append(g.held, u)
+		}
+	}
+}
+
+// itemMissed is the item of a message the operator was told was let go.
+const itemMissed = "telegram.missed"
+
 // tellMissed tells the operators whose messages were let go, now that their
-// accounts are known. What can't be sent is tried at the next Resolve.
+// accounts are known: those of this run, and those a run that stopped recorded
+// (telegram.ignored). What can't be sent is tried at the next Resolve.
 func (g *Gateway) tellMissed(ctx context.Context) {
 	g.mu.Lock()
-	missed := map[int64]persona.Operator{}
+	users, missed := map[int64]persona.Operator{}, map[int64]bool{}
 	for user, o := range g.byUser {
-		if g.cfg.claims.missedBy(user) {
-			missed[user] = o
-		}
+		users[user], missed[user] = o, g.cfg.claims.missedBy(user)
 	}
 	if g.found {
 		// The rest are strangers'.
 		g.cfg.claims.forget()
 	}
 	g.mu.Unlock()
-	for user, op := range missed {
+	for user, op := range users {
+		now := missed[user]
 		if !g.inbox(op.ID, func() {
-			if !g.tell(ctx, op, missedLine) {
-				g.cfg.claims.miss(user)
+			ids, err := g.cfg.Assistants.Missed(ctx, user)
+			if err != nil {
+				g.cfg.Log.Warn("telegram: read what was let go", "operator", op.ID, "err", err)
 			}
-		}) {
+			if !now && len(ids) == 0 {
+				return
+			}
+			if !g.tell(ctx, op, missedLine) {
+				if now {
+					g.cfg.claims.miss(user)
+				}
+				return
+			}
+			for _, id := range ids {
+				g.emit(op.ID, "", SourceChat, itemMissed, map[string]any{"user": user, "message": id})
+			}
+		}) && now {
 			g.cfg.claims.miss(user)
 		}
 	}

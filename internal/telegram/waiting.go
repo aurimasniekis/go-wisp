@@ -49,6 +49,8 @@ type claims struct {
 	// missed are the senders of messages let go before their account was
 	// found.
 	missed map[int64]bool
+	// calls is each operator's newest live call, of whichever gateway.
+	calls map[string]*call
 	// by is the gateway in use, and look reads what is waiting for it.
 	by   *Gateway
 	look func()
@@ -133,6 +135,29 @@ func (c *claims) forget() {
 	c.missed = nil
 }
 
+// callOn remembers x as the operator's newest live call.
+func (c *claims) callOn(operator string, x *call) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.calls == nil {
+		c.calls = map[string]*call{}
+	}
+	c.calls[operator] = x
+}
+
+// callOff says whether x's end is the end of the operator's call: not when a
+// newer call has gone live meanwhile, as at a gateway that replaced x's, whose
+// inbox is behind.
+func (c *claims) callOff(operator string, x *call) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if latest := c.calls[operator]; latest != nil && latest != x {
+		return false
+	}
+	delete(c.calls, operator)
+	return true
+}
+
 // watch makes g the gateway in use.
 func (c *claims) watch(g *Gateway, look func()) {
 	c.mu.Lock()
@@ -200,14 +225,16 @@ func (g *Gateway) kept(op persona.Operator, again *front.Waiting) (attachment.At
 	return a, a.Line(), true
 }
 
-// recoverAll reads every operator's waiting messages again, on its own, as it
-// asks TDLib.
+// recoverAll reads every operator's waiting messages again, the operators
+// beside each other, and returns once each is in its inbox.
 func (g *Gateway) recoverAll(ctx context.Context) {
+	var wg sync.WaitGroup
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	for user, o := range g.byUser {
-		go g.recover(ctx, o, user)
+		wg.Go(func() { g.recover(ctx, o, user) })
 	}
+	g.mu.Unlock()
+	wg.Wait()
 }
 
 // recover reads the operator's waiting messages again and takes them in. One
@@ -223,7 +250,15 @@ func (g *Gateway) recover(ctx context.Context, op persona.Operator, user int64) 
 		g.cfg.Log.Warn("telegram: read what is waiting", "operator", op.ID, "err", err)
 		return
 	}
+	// lost are claimed to be asked for again. However this look ends without
+	// queueing that, they are another's to ask for.
 	var lost []claim
+	queued := false
+	defer func() {
+		if !queued && len(lost) > 0 {
+			g.cfg.claims.release(g, lost...)
+		}
+	}()
 	drop := func(k claim, why string) {
 		if g.cfg.claims.take(k) {
 			g.cfg.Log.Warn("telegram: a waiting message is dropped", "operator", op.ID, "message", k.message, "why", why)
@@ -272,7 +307,7 @@ func (g *Gateway) recover(ctx context.Context, op persona.Operator, user int64) 
 	if len(lost) == 0 {
 		return
 	}
-	queued := g.inbox(op.ID, func() {
+	queued = g.inbox(op.ID, func() {
 		err := g.send(ctx, op, SourceChat, "", "", "I restarted before I could take in some of what you sent. Please send it again.", fate{})
 		if err != nil {
 			g.problem(op.ID, SourceChat, "send", err) // asked at the next start
@@ -285,9 +320,6 @@ func (g *Gateway) recover(ctx context.Context, op persona.Operator, user int64) 
 			g.done(k)
 		}
 	})
-	if !queued {
-		g.cfg.claims.release(g, lost...)
-	}
 }
 
 // read reads a message again, as the update that brought it held it.

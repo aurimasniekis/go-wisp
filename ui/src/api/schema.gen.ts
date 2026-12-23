@@ -3265,7 +3265,7 @@ export interface components {
             operators?: string[];
             problems?: string[];
             /** @enum {string} */
-            state: "off" | "no_libraries" | "not_configured" | "failed" | "starting" | "phone" | "code" | "password" | "unsupported" | "ready" | "logging_out" | "closed";
+            state: "off" | "no_libraries" | "not_configured" | "failed" | "not_started" | "starting" | "phone" | "code" | "password" | "unsupported" | "ready" | "logging_out" | "closed";
             tdlib?: string;
         };
         Thread: {

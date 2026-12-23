@@ -875,3 +875,37 @@ func TestWarmAndRecycle(t *testing.T) {
 		t.Error("a fresh session was recycled at once")
 	}
 }
+
+// While no work can be started a task is refused, and the operator is told so
+// rather than left with "On it.".
+func TestNoWork(t *testing.T) {
+	t.Parallel()
+	d := setup.Default()
+	d.Operators = []persona.Operator{{ID: "me", Name: "Sam Rivera", CallAs: "Sam"}}
+	d.Catalog.Settings.Routing = front.Implied
+	cat, p, o, err := d.For("me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	promise := `<reply re="m1">On it.</reply><task re="m1">water the plants</task>`
+	for name, c := range map[string]struct{ second, want string }{
+		"says so":  {`<reply re="m1">I can't do that now.</reply>`, "I can't do that now."},
+		"keeps on": {promise, "I can't get that done right now. Ask me again later."},
+	} {
+		s := &script{answers: []string{promise, c.second}}
+		f, err := front.New(front.Config{Catalog: cat, Persona: p, Operator: o, Start: s.start, Sink: &trace.Mem{}, NoWork: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("c1", "telegram_chat", "water the plants")}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(out.Tasks) != 0 || len(out.Deliveries) != 1 || out.Deliveries[0].Text != c.want {
+			t.Errorf("%s: tasks %+v, deliveries %+v", name, out.Tasks, out.Deliveries)
+		}
+		if !strings.Contains(s.last(), "no work can be started") {
+			t.Errorf("%s: the retry says %q", name, s.last())
+		}
+	}
+}

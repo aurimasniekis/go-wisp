@@ -1440,6 +1440,11 @@ only 15 minutes, and an app's message may be older.)
    then waits and tries again.
 7. `done`.
 
+**While the assistant has no brain** ([brain.md](brain.md), "When the brain can't start"), messages go on being
+answered. The tasks of earlier turns that the brain may not have, and the reports that a question has arrived in the
+app, are kept and given once it is there; after another restart the tasks are found in the items again, as far back
+as below.
+
 **At the start,** after the items are flushed and before the app gets anything new, the dispatcher closes the gaps of
 the last 24 hours (less, if `conversations.keep` is shorter: an older row was removed on purpose; a message that is
 still there and had its turn gets no second one all the same, and the tasks of that turn are given however short

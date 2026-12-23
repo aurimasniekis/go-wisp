@@ -346,8 +346,9 @@ func TestChatKey(t *testing.T) {
 	// A stop cuts the turn: the Front keeps the message for after the
 	// restart, so the key is kept too.
 	lm.Drain()
-	_, cut, _ := send(map[string]any{"text": "book a table", "key": "k3", "wait": true})
-	_, retried, _ := send(map[string]any{"text": "book a table", "key": "k3", "wait": true})
+	_, cut, _ := send(map[string]any{"text": "book a table", "key": "k3"})
+	time.Sleep(200 * time.Millisecond) // its turn
+	_, retried, _ := send(map[string]any{"text": "book a table", "key": "k3"})
 	if cut == "" || retried != cut {
 		t.Errorf("a message a stop cut, sent again: %q, then %q", cut, retried)
 	}
@@ -512,12 +513,43 @@ func TestChatFailedTurn(t *testing.T) {
 	if ids[0] == ids[1] {
 		t.Errorf("a failed message sent again was not taken: %v", ids)
 	}
-	// A turn ended before it began has no answer of the Front's.
+	// A turn a stop ended before it began is the Front's all the same: it is
+	// answered after the restart, so it is not to be sent again.
 	lm.Drain()
 	for _, source := range []string{webchat.Source, webchat.APISource} {
-		ask(source, "system", "That did not reach the assistant.")
+		code, _, out := c.do(http.MethodPost, "/chat/me/messages", map[string]any{"text": "book a table", "source": source, "wait": true})
+		if code != http.StatusServiceUnavailable {
+			t.Errorf("%s: %d %v", source, code, out)
+		}
 	}
-	// The iOS app shows it as not taken, by its item.
+}
+
+// TestChatNotTaken: a message no turn took says so, and the iOS app shows it as
+// not taken, by its item.
+func TestChatNotTaken(t *testing.T) {
+	var lm *live.Manager
+	items := &trace.Mem{}
+	c := newServerWith(t, func(d *api.Deps) {
+		lm = live.New(live.Config{DB: d.DB, Items: items, Start: func(ctx context.Context, sd setup.Data, o assistant.Options) (*assistant.Assistant, error) {
+			o.FrontStart = func(context.Context, string, string) (front.Session, error) { return echo{}, nil }
+			o.State, o.Volume, o.Brain = nil, "", false
+			// The Front refuses a message on a source it doesn't have.
+			sd.Catalog.Sources = slices.DeleteFunc(slices.Clone(sd.Catalog.Sources), func(s front.Source) bool { return s.ID == webchat.APISource })
+			return assistant.Start(ctx, sd, o)
+		}})
+		d.Live = lm
+		d.Chats = map[string]*webchat.Gateway{webchat.APISource: webchat.New("api")}
+		lm.AddGateway(d.Chats[webchat.APISource])
+	})
+	t.Cleanup(func() { _ = lm.Close() })
+	code, _, out := c.do(http.MethodPost, "/chat/me/messages", map[string]any{"text": "book a table", "source": "api", "wait": true})
+	replies, _ := out["replies"].([]any)
+	if code != http.StatusOK || len(replies) != 1 {
+		t.Fatalf("%d %v", code, out)
+	}
+	if r := replies[0].(map[string]any); r["from"] != "system" || r["text"] != "That did not reach the assistant." {
+		t.Errorf("%v", r)
+	}
 	var untaken []string
 	for _, it := range items.Items() {
 		if it.Type == front.ItemUntaken {
@@ -525,11 +557,8 @@ func TestChatFailedTurn(t *testing.T) {
 			untaken = append(untaken, it.Source+": "+d["text"].(string)+": "+d["line"].(string))
 		}
 	}
-	if !slices.Equal(untaken, []string{"web_chat: book a table: That did not reach the assistant.", "api: book a table: That did not reach the assistant."}) {
+	if !slices.Equal(untaken, []string{"api: book a table: That did not reach the assistant."}) {
 		t.Errorf("not taken: %q", untaken)
-	}
-	if !strings.Contains(logged.String(), "RAW-ACCOUNT-TEXT") {
-		t.Errorf("the error is not in the log: %s", logged.String())
 	}
 }
 
