@@ -6,24 +6,74 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-23
+
+A release of fixes: messages, jobs and permission answers survive restarts, outages and setup changes better.
+
 ### Changed
 
+- A "yes" to a worker's permission request counts only while the brain session that got it keeps running; if that session does not act on it, it is asked again.
+- The brain names the permission requests its question is about, and the answer allows only those.
+- While a call delays a changed Telegram account from taking effect, what would be written on Telegram is shown in the web chat.
 - The web UI is built on Mantine 9 and current dependencies; it looks and works as before.
-- The brain's image is on Alpine 3.25. Building the web UI needs Node 26.
+- The account page's session list names the SSO provider by its label.
+- At most 6 uploads of one account (16 in all) run at once; the console sends files three at a time.
 - An API error with status 413 has the problem code `too_large`; it was `request_entity_too_large`.
+- The brain's image is on Alpine 3.25. Building the web UI needs Node 26.
 
 ### Fixed
 
-- A sign-in request that is cancelled or times out is no longer reported as an internal error, and a late request with a
-  replaced session cookie no longer signs the browser out.
-- With Telegram off or not logged in, the result of a reminder or job meant for it was lost. It now shows in the web
-  chat, marked, and stays there after a restart.
-- A message to a brain session while Wisp shut down could empty what the session had waiting, so the work was
-  lost over the restart.
+- A restart while the assistant was answering no longer loses the message; it is answered once Wisp is back.
+- A setup change made while the assistant was answering no longer loses the reply.
+- A hanging Claude process no longer blocks later messages: it is ended after about 90 seconds of silence (3 minutes while the model thinks), 6 minutes in all, and you are told why.
+- A brain job whose turn fails just as Wisp stopped is no longer lost without a word: it is tried again after the restart.
+- A job that had finished and reported is no longer run again because Wisp stopped during its last words, nor done again when its turn fails while another message waits.
+- A timer or event that was waiting when a brain job finished no longer starts another turn; a message sent then reopens the job properly.
+- A brain turn that had finished could run again after a restart, if its process was slow to close.
+- A message to a brain session while Wisp shut down could empty what the session had waiting, so the work was lost over the restart.
+- A message answered before a later part of the same turn failed now starts its job, as the answer said.
+- A brain session that fails to start keeps its cause in the log; a job that never ran says it was not done.
+- `wisp chat` shows the job a failed turn still started.
+- When Claude can't answer, Wisp now says that the request was not done and why: the usage limit (with the time it resets), the sign-in, or Claude's service being overloaded or unreachable, instead of asking you to say it again.
+- A message sent while a setup change was replacing the assistant was refused and never answered; it now waits for the new assistant.
+- A setup change late in answering what a restart had cut no longer loses the messages still waiting.
+- After a restart, only the messages of the interrupted turn are treated as seen before, not those that were still waiting.
+- News and questions from the brain are no longer lost when Wisp stops, restarts or applies a setup change while the assistant is about to tell them.
+- A stop during a setup change no longer waits without a limit for a send that hangs.
 - A start of the assistants and Telegram that can't load the setup is tried again, and `/readyz` shows it as degraded.
+- A worker's permission request no longer runs out while its session waits for an answer to another question; it is asked about next.
+- A "yes" to another question, a late answer to a question already given up or closed before the operator saw it, or words written before the question no longer allow a worker's permission request.
+- A "no" sent to a permission question is no longer lost when a turn fails or the conversation is lost or compacted, and an earlier "yes" no longer allows the request.
+- When Wisp denies a permission request itself, the brain is woken with the reason, so a worker left at its dialog can be stopped.
+- Input that arrives as the Telegram gateway closes no longer panics with "send on closed channel".
+- Messages that arrive before the operators' accounts are found are no longer ignored.
+- When the assistant can't take a Telegram message, you are told to send it again instead of getting no answer.
+- A Telegram voice note or file, and what was sent after it, that was still being fetched when Wisp stopped or restarted its Telegram connection is answered afterwards, or Wisp asks for it to be sent again.
+- A Telegram message keeps the time it was sent, also when Wisp gets to it later.
+- With Telegram off or not logged in, the result of a reminder or job meant for it was lost. It now shows in the web chat, marked, and stays there after a restart.
+- After a restart, news given again waits for Telegram to connect instead of appearing only in the web chat.
+- Telegram no longer sends a second message when Claude Code is missing.
 - A call that starts as a setup change is applied is no longer cut off from its assistant.
-- A failed removal of containers left by an earlier run is tried again later, without slowing container starts.
+- The web chat shows new messages on a page that stayed open over a restart; a result meant for another channel counts as new until the chat has shown it, and the unread count clears after many such lines and when the browser's storage is full.
+- The web chat reconnects after a restart of Wisp behind a reverse proxy, instead of staying disconnected until a reload.
+- The web chat and the API channel no longer show the error's text for a failed message.
+- An administrator unlinking an SSO identity now ends the account's sessions.
+- An action confirmed while offline is not sent later by itself; it fails at once, the form keeps what you typed, and you send it again.
+- An answer that comes after you moved on no longer changes the page you are on; failures, and tokens or recovery codes you did not see, are reported.
+- A playground message that could not be sent is no longer shown as sent, or twice after sending it again.
+- Sending a chat or playground message, or saving a secret, right after its file arrived could leave the file out; a secret can no longer be saved while its file is still being read, and a failed read is reported.
+- A saved secret's value no longer stays in the page's request cache.
+- An empty file picked for a secret is refused instead of silently keeping the old value.
+- Text typed or files added while a message is being sent are no longer cleared.
+- The playground and a live worker terminal reconnect after a restart behind a reverse proxy, without repeating output or losing new events.
+- A sign-in request that is cancelled or times out is no longer reported as an internal error, and a late request with a replaced session cookie no longer signs the browser out.
 - The "Confirm it's you" dialog opens above the dialog or drawer that asked for it, so its password field is no longer hidden.
+- Files over 1 MiB can be sent in the web chat, the playground and the API, up to 20 MiB, also over slow connections; large downloads are no longer cut off after a minute.
+- Uploading a file from the console no longer fails for a signed-in browser.
+- Clearer messages for a file that is just over the size limit or sent without a length.
+- An upload for an operator that doesn't exist is refused before the file is sent, and a failed upload no longer leaves its temporary file behind.
+- A start of the workers' core that fails is tried once more a second later.
+- A failed removal of containers left by an earlier run is tried again later, without slowing container starts.
 
 ## [0.1.0] - 2026-12-22
 
