@@ -253,6 +253,51 @@ func TestFallback(t *testing.T) {
 	}
 }
 
+// TestRefusedTaskFailure: when the session fails after a task was sent back, a
+// message with no task left hears that nothing was done, not the "On it." that
+// promised it. A message whose task was accepted keeps its answer.
+func TestRefusedTaskFailure(t *testing.T) {
+	t.Parallel()
+	const line = "I didn't do that: something went wrong. Please ask me again."
+	reply := func(re string) string { return `<reply re="` + re + `">On it.</reply>` }
+	task := func(re, thread string) string { return `<task re="` + re + `"` + thread + `>water the plants</task>` }
+	const unknown = ` thread="t9"`
+	for _, c := range []struct {
+		name, answer string
+		deliveries   []string
+		tasks        []string
+	}{
+		{"refused", reply("m1") + task("m1", unknown), []string{"c1 " + line}, nil},
+		{"one of two messages", reply("m1") + task("m1", "") + reply("m2") + task("m2", unknown),
+			[]string{"c1 On it.", "c2 " + line}, []string{"c1"}},
+		{"one of two tasks", reply("m1") + task("m1", "") + task("m1", unknown), []string{"c1 On it."}, []string{"c1"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			// The answer is sent back, and the session has nothing more to say.
+			f, _, _ := newFront(t, front.Implied, c.answer)
+			msgs := []front.Msg{msg("c1", "telegram_chat", "water the plants")}
+			if strings.Contains(c.answer, `re="m2"`) {
+				msgs = append(msgs, msg("c2", "telegram_chat", "and again"))
+			}
+			out, err := f.Handle(t.Context(), front.Input{Msgs: msgs})
+			if err == nil {
+				t.Fatal("a session that fails is an error")
+			}
+			var deliveries, tasks []string
+			for _, d := range out.Deliveries {
+				deliveries = append(deliveries, d.Re+" "+d.Text)
+			}
+			for _, k := range out.Tasks {
+				tasks = append(tasks, k.Re)
+			}
+			if !slices.Equal(deliveries, c.deliveries) || !slices.Equal(tasks, c.tasks) {
+				t.Errorf("deliveries %q, tasks %q; want %q, %q", deliveries, tasks, c.deliveries, c.tasks)
+			}
+		})
+	}
+}
+
 func TestDoNotDisturb(t *testing.T) {
 	t.Parallel()
 	f, _, mem := newFront(t, front.Declared,

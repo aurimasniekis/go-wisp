@@ -141,9 +141,10 @@ into the next one. Each turn runs these steps:
    "Sorry, I got stuck on that one. Could you say it again?" on its source.
 
    **A session that fails.** A turn whose session fails, or does not start, gets the same fallback, except that
-   a message hears why, and that nothing was done. The line is read aloud on a call. The cause comes from what
-   claude reports (its rate limit events, the kind of the error, the API status), never from the error's text,
-   which the operator is not given:
+   a message hears why, and that nothing was done. A message whose task had been sent back, with no other task
+   for it accepted, gets it too, in place of its answer: "On it." would be a promise nothing keeps. The line is
+   read aloud on a call. The cause comes from what claude reports (its rate limit events, the kind of the error,
+   the API status), never from the error's text, which the operator is not given:
 
    | Cause | When | The message hears |
    | --- | --- | --- |

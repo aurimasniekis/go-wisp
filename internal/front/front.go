@@ -317,6 +317,9 @@ type turn struct {
 	cause map[string]string // short id → item id
 	// reports are the last answer's findings of the live checks.
 	reports []map[string]any
+	// taskless are the messages the last answer meant to hand to the brain,
+	// with every task for them refused.
+	taskless map[string]bool
 	// filed are the notes whose files went out with a delivery.
 	filed map[string]bool
 }
@@ -676,13 +679,13 @@ func (f *Front) ensureSession(ctx context.Context) error {
 	return nil
 }
 
-// fail records a broken turn and drops the session: the next turn starts a
-// new one.
 // failed ends a turn whose session failed: what blocks leave unanswered
-// gets its fallback, so the operator isn't left in silence.
+// gets its fallback, so the operator isn't left in silence. So does a message
+// whose task was refused: its "On it." would promise work that never runs.
 func (f *Front) failed(ctx context.Context, t *turn, blocks []Block, err error) (Output, error) {
 	out := Output{Turn: t.span}
 	if ctx.Err() == nil {
+		blocks = slices.DeleteFunc(slices.Clone(blocks), func(b Block) bool { return t.taskless[b.Re] })
 		for _, b := range f.withFallback(t, blocks, err) {
 			f.apply(t, b, &out)
 		}
@@ -691,6 +694,8 @@ func (f *Front) failed(ctx context.Context, t *turn, blocks []Block, err error) 
 	return out, f.fail(t, err)
 }
 
+// fail records a broken turn and drops the session: the next turn starts a
+// new one.
 func (f *Front) fail(t *turn, err error) error {
 	f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.problem",
 		Data: causeData(map[string]any{"problem": "session: " + err.Error()}, err)})
@@ -759,13 +764,23 @@ func (f *Front) review(t *turn, raw string) ([]Block, []string) {
 		f.resolve(t, p.Blocks)
 	}
 	var valid []Block
+	refused := map[string]bool{} // messages with a refused task
 	for _, b := range p.Blocks {
 		if why := f.blockProblem(t, b); why != "" {
 			problems = append(problems, why)
+			if _, ok := t.msgs[b.Re]; ok && b.Kind == KindTask {
+				refused[b.Re] = true
+			}
 			continue
 		}
 		valid = append(valid, b)
 	}
+	for _, b := range valid {
+		if b.Kind == KindTask {
+			delete(refused, b.Re)
+		}
+	}
+	t.taskless = refused
 	problems = append(problems, handled(t, valid)...)
 	problems = append(problems, f.formProblems(t, valid)...)
 	return valid, append(problems, f.inspect(t, valid)...)
