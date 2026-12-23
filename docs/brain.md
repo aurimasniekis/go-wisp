@@ -93,9 +93,15 @@ A session is one headless Claude Code conversation (go-x `claude/headless`) with
 **A start that fails** (Docker refuses, the container is restarting, the process dies at once) is a failed
 turn: the session keeps what it holds. When the operator is waiting for an answer, it is rescued once, and then
 they are told the job stopped (below). The next turn gets the wakes no model saw: every message of the
-Front, unless the operator was told that the job stopped, and the last 20 of the others. So the operator's words are
-never dropped without telling them. The wakes that are left out are recorded as `brain.dropped`, so that nothing gives
-them again after a restart.
+Front, unless the operator was told that the job stopped, and 20 of the others. So the operator's words are
+never dropped without telling them. When there are more, those that came again since go first, then the oldest. One wake
+names what was left out (up to 20 names, then a number), so the session reads it, or the note below lists it. The wakes
+that are left out are recorded as `brain.dropped`, so that nothing gives them again after a restart.
+
+**A turn that fails after a good start** (an API error, a timeout) is tried again the same way, when the operator was not
+waiting for it and the turn told them nothing. The session gets its wakes again with a notice that its last turn on
+them failed, and that it is to check what it already did. When the turn sent a note, or finished the job, it is not
+repeated. When the operator was waiting, it is rescued ([Advisor](#advisor)).
 
 **Retries.** Wakes that nobody is told about (a reminder, a worker's report, an expired question, an event, a
 routine run) are tried again 1, 5 and 15 minutes after the failure before. When the third retry fails too, the
@@ -108,12 +114,16 @@ wake gets its own retries.
   start fails too, they begin again. A session that ends is not retried.
 - Any other wake during a wait also starts the session, with the wakes kept so far. If that start fails, it
   does not count, and the next retry stays when it was. A wake that joins late shares the retries that are left.
+- **Routines:** while a run waits for its retry, the next run on schedule takes its place, and the routine's next event
+  or state change joins it. Its retries go on as they were. The operator hears of the failure once per routine, and not
+  again until one of its runs works, also over a restart.
 - Retries of different sessions start at least 5 s apart, so sessions that failed together don't start all at
   once.
 - The count and the time of the next retry are saved with the session, so they go on after a restart. A saved
   time more than 15 minutes ahead (the clock was set back) is brought down to 15 minutes from the start.
 
-**Reopened.** A finished or failed session that a message reopens loses its old summary and outcome.
+**Reopened.** A finished or failed session that a message reopens loses its old summary and outcome. So does one whose
+message comes just as it ends.
 
 **A lost container.** When a start fails and the brain's container is gone (removed, or stopped and still stopped
 2 s later, so a restarting one is kept), wisp starts a new one, once per lost container, and the start runs there.
@@ -349,7 +359,8 @@ its record, and the session is woken (origin `rescue`) with the advice, once (`M
 the operator's words of the failed one again, marked `again` (as are their words of a cut turn that a restart
 gives again, not those that only waited behind it), unless the job was already finished. A process that did
 not start counts as a failed turn. A message that only waits behind the turn doesn't count: it gets its own
-turn. If it still says
+turn. When the job told the operator something before, the rescue also says that words such as "thanks" need no
+answer: if it then ends without a note, that is its decision, and nobody is told anything. Otherwise, if it still says
 nothing, the runtime notes the Front that the job stopped without a result, and why: in plain words, saying that it
 was not done when it never had a turn, else that part of it may already be done (a first turn that a restart cut
 counts as one: it may have acted), and without

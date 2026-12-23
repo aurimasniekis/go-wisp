@@ -139,9 +139,10 @@ func (t *tools) send(n front.Note) {
 	t.s.mu.Lock()
 	t.ss.notes++
 	if len(t.ss.outbox) == 0 {
-		t.ss.unsaid = [2]bool{t.ss.owed, t.ss.turnOwes}
+		t.ss.unsaid.owed, t.ss.unsaid.turnOwes, t.ss.unsaid.informed = t.ss.owed, t.ss.turnOwes, t.ss.informed
 	}
 	t.ss.owed, t.ss.turnOwes = false, false
+	t.ss.informed = t.ss.informed || n.Kind != front.NoteAsk
 	t.s.emit(t.ss, "brain.note", n)
 	t.ss.outbox = append(t.ss.outbox, n)
 	now := n.Kind == front.NoteAsk || n.Kind == front.NoteCall || n.Urgency == UrgencyHigh

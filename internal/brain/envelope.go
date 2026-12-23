@@ -79,6 +79,9 @@ func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
 	attr(&b, "started", s.stamp(ss.started))
 	attr(&b, "services", strings.Join(s.cfg.MCP, " "))
 	fmt.Fprintf(&b, ">%s</session>\n<wakes>\n", escBody.Replace(ss.purpose))
+	if failedBefore(wakes) {
+		b.WriteString("<notice>" + failedNotice + "</notice>\n")
+	}
 	for _, w := range wakes {
 		b.WriteString("<wake")
 		attr(&b, "origin", w.Origin)
@@ -113,7 +116,7 @@ func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
 		body := w.Text
 		// A Front wake's data is the Front's own id: the session does not
 		// need it. An expired question says it all in its text.
-		if len(w.Data) > 0 && w.Origin != OriginFront && w.Data["expired"] == nil {
+		if len(w.Data) > 0 && w.Origin != OriginFront && w.Data["expired"] == nil && w.Data[leftOut] == nil {
 			js, err := json.Marshal(w.Data)
 			if err == nil {
 				if body != "" {
