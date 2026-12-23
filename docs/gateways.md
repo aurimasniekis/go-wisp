@@ -61,7 +61,8 @@ The one exception is a start (below). The Front is told with its next turn where
   conversation history. It goes when its conversation is deleted (`keep`).
 - **Early news:** while Telegram is connecting after a start, what the brain has to tell an operator with a Telegram
   account waits before the Front's turn about it, until Telegram is there or 20 seconds have passed since the
-  assistants started. The operator can be answered meanwhile. A setup change or a stop ends the
+  operator's brain first started, also when that is later than the assistant, as Docker wasn't there. The operator can be
+  answered meanwhile. A setup change or a stop ends the
   wait at once, and the news is then told by the next assistant, so nothing is lost or told twice.
 - **What a restart cut** still waits for a channel that is connecting: a message with no answer for its own, the
   brain's news for any (not for Telegram when it is off or the operator has no account). All that is given again

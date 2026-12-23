@@ -12,7 +12,8 @@ import (
 // a start that fails (Docker isn't up yet, or hangs) is tried again after
 // growing delays for as long as wisp runs, until a setup change builds the
 // assistants anew. Passes and attempts take turns (build), so an operator
-// never has two assistants; gen is the context of the current setup's, ended
+// never has two brains (a second assistant is only started beside one that runs
+// without its brain); gen is the context of the current setup's, ended
 // by the next setup change and by Close.
 const (
 	retryFirst = 3 * time.Second
@@ -70,6 +71,7 @@ func (m *Manager) buildAll(d setup.Data) (failed map[string]error) {
 	}
 	m.mu.Lock()
 	m.building = false
+	m.registered = m.registered || len(m.runs) > 0
 	// A change that ended this pass brings these.
 	if gen.Err() != nil && m.underway > 1 {
 		for _, o := range d.Operators {

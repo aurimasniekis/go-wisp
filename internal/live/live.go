@@ -110,7 +110,8 @@ type Homes interface {
 // Once it has passed, a send of the brain's news is cut too.
 var turnWait = 20 * time.Second
 
-// firstWait is how long after a start news waits for Telegram (firstConnect).
+// firstWait is how long after an operator's brain first started their news waits
+// for Telegram (firstConnect).
 var firstWait = 20 * time.Second
 
 // Manager keeps every operator's live assistant.
@@ -149,9 +150,10 @@ type Manager struct {
 	// somebody waits for none to be left, is closed then.
 	turns int
 	idle  chan struct{}
-	// firstBy is until when news waits for Telegram to connect for the first
-	// time; zero while the first pass starts the assistants.
-	firstBy time.Time
+	// firstBy is until when each operator's news waits for Telegram to connect;
+	// set as their first assistant with a brain is registered, and kept by those
+	// that replace it.
+	firstBy map[string]time.Time
 	// drainBy is when a stop gives up waiting for them: set by the first
 	// Interrupt or Drain, so that a later one doesn't wait anew.
 	drainBy time.Time
@@ -179,8 +181,8 @@ type Manager struct {
 	// closed once the first start's resume has ended.
 	setupLoaded bool
 	setupRead   chan struct{} // closed once it is
-	// registered says that an assistant has been there; under mu. Until then a
-	// pass takes no operator from anybody, and Configured doesn't wait for it.
+	// registered says that a pass has ended with an assistant there; under mu.
+	// Until then a pass takes no operator from anybody, and Configured doesn't wait for it.
 	registered bool
 	// probing says awaitBrain runs; under mu.
 	probing     bool
@@ -277,7 +279,7 @@ func New(cfg Config) *Manager {
 		cfg.Now = time.Now
 	}
 	m := &Manager{cfg: cfg, runs: map[string]*run{}, gateways: map[string]Gateway{}, feeds: map[string]*pulsefeed.Feed{},
-		neverStarted: map[string]bool{}, resumed: make(chan struct{}), setupRead: make(chan struct{}),
+		neverStarted: map[string]bool{}, firstBy: map[string]time.Time{}, resumed: make(chan struct{}), setupRead: make(chan struct{}),
 		messagesLeft: map[string]bool{}, replacing: map[string]bool{}, line: map[string]chan struct{}{}}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.sending, m.giveUp = context.WithCancel(context.Background())
@@ -402,23 +404,21 @@ func (m *Manager) startFirst(ctx context.Context) (setup.Data, map[string]error,
 	m.tracker.Store(tr)
 	m.mu.Unlock()
 	go tr.Run(ctx, time.Minute)
-	failed := m.buildAll(d)
-	m.mu.Lock()
-	m.firstBy = time.Now().Add(firstWait)
-	m.mu.Unlock()
-	return d, failed, nil
+	return d, m.buildAll(d), nil
 }
 
 // firstConnect waits while Telegram connects after the start, so that early
-// news doesn't go to the web chat instead: until firstWait after the assistants
-// have started, and never later. It is before the turn about the news, which so
+// news doesn't go to the web chat instead: until firstWait after the operator's
+// brain has first started, and never later; also when that is an assistant put in
+// the place of one that ran without its brain. It is before the turn about the news, which so
 // holds up nothing else, and what ends the turn (a stop, a setup change) ends
 // the wait: the news is then told by the next assistant.
-func (m *Manager) firstConnect(turn context.Context) {
+func (m *Manager) firstConnect(turn context.Context, operator string) {
 	for turn.Err() == nil {
 		m.mu.Lock()
 		c, stands := m.gateways["telegram"].(connecting)
-		over := !m.firstBy.IsZero() && !time.Now().Before(m.firstBy)
+		by, started := m.firstBy[operator] // not yet: it is about to be registered, or closed
+		over := started && !m.cfg.Now().Before(by)
 		m.mu.Unlock()
 		if over || !stands || !c.Connecting() {
 			return
@@ -497,7 +497,7 @@ func (m *Manager) newRun(ctx context.Context, d setup.Data, operator string, alo
 		<-ready
 		turn, done := m.turnContext(ctx)
 		if d.Telegram.Enabled && r.a.Operator.Telegram != "" {
-			m.firstConnect(turn)
+			m.firstConnect(turn, operator)
 		}
 		return turn, done
 	}
@@ -552,7 +552,9 @@ func (m *Manager) register(operator string, r *run) {
 		go func() { defer close(r.feedDone); r.feed.Run(fctx) }()
 	}
 	m.runs[operator] = r
-	m.registered = true
+	if _, ok := m.firstBy[operator]; !ok && r.a.BrainDown == nil {
+		m.firstBy[operator] = m.cfg.Now().Add(firstWait)
+	}
 	if r.a.BrainDown != nil {
 		m.cfg.Log.Warn("live: the brain didn't start; the assistant answers without it", "operator", operator, "err", r.a.BrainDown)
 		if !m.probing && !m.closed {
@@ -632,6 +634,7 @@ func (m *Manager) restartBrainless() error {
 		if gen.Err() != nil {
 			break
 		}
+		before := time.Now()
 		r, err := m.newRun(gen, d, id, false)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("operator %s: %w", id, err))
@@ -642,7 +645,12 @@ func (m *Manager) restartBrainless() error {
 			m.mu.Unlock()
 			continue
 		}
-		swapped = m.swap(gen, id, r) || swapped
+		if m.swap(gen, id, r) {
+			swapped = true
+			// What the brain of one that was closed instead (swap) had written and
+			// nobody told.
+			go m.resume(m.ctx, []string{id}, before, true)
+		}
 	}
 	if swapped && m.cfg.Started != nil {
 		m.cfg.Started()
