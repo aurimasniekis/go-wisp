@@ -1608,7 +1608,9 @@ stops, or a stream is replaced, what is still to be written gets 1 second, so a 
 All offline, through the handler chain of `wisp serve` with its middleware, a fake Front and fake speech; pictures and
 audio are generated.
 
-- **The whole path:** what the [walk-through](#walk-through) does, as one test, with a restart in the middle.
+- **The whole path:** what the [walk-through](#walk-through) does, as one test (`TestAppWholePath` in `cmd/wisp`), with a
+  job's question and a restart in the middle. It runs `wisp serve` itself: the Front's model, the brain's and the speech
+  provider are fakes, and a stand-in takes the place of the Telegram gateway, which has tests of its own.
 - **Ids:** parallel sends, groups in every order of arrival, a clock that goes back.
 - **Stream:** resume after every single event gives the same rows as never having left; pruned and foreign cursors; a
   restored older database.
@@ -1727,7 +1729,8 @@ What the details of the contract also ask of the parts, each with a test:
 # Walk-through
 
 Against a local console with a setup that has a Front (`make serve`). It needs `curl`, `jq`, `ffmpeg` and a token for
-the area `app` from the console's API tokens page. **It works only once milestone 1 is built.**
+the area `app` from the console's API tokens page. It runs in `bash` and `zsh`. The
+voice step needs speech to text in the setup, and the web chat step a token with the area `chat` too.
 
 ```sh
 base=http://127.0.0.1:8740/api/v1/app
@@ -1757,21 +1760,22 @@ send='{"client_id":"'$(number)'","written_at":"'$(now)'","text":"Keep this file"
 json -d "$send" "$base/$op/messages" | tee first      # 201
 json -d "$send" "$base/$op/messages" | cmp - first    # 200, the same body
 
-# Read the answer, let the stream drop, resume where it ended
+# Read the answer, let the stream drop, resume where it ended. curl reports its time limit as an error (28): expected
 wait $stream; grep '^event:' events
 cursor=$(sed -n 's/^id: //p' events | tail -n 1)
 api -N --max-time 5 "$base/$op/events?cursor=$cursor"  # ready, and nothing repeated
 
 # Stop wisp and start it again, then page history backwards
-page=$(api "$base/$op/chats/1/messages?limit=2"); printf '%s\n' "$page" | jq .   # not echo: zsh's expands \n
+page=$(api "$base/$op/chats/1/messages?limit=1"); printf '%s\n' "$page" | jq .   # not echo: zsh's expands \n
 before=$(printf '%s\n' "$page" | jq '.messages[0].id')
-api "$base/$op/chats/1/messages?limit=2&before=$before" | jq .
+api "$base/$op/chats/1/messages?limit=1&before=$before" | jq .
 
 # Download: whole, and a range
 api "$base/$op/files/$file" | cmp - data.bin
 api -r 100-199 "$base/$op/files/$file" | wc -c         # 100
 
-# A voice message. A tone has no words, so its transcript fails as "empty"; record yourself to get text
+# A voice message. A tone has no words, so its transcript fails as "empty" (as "unavailable" without speech to text);
+# record yourself to get text
 ffmpeg -v error -f lavfi -i sine=frequency=440:duration=3 -ac 1 -ar 48000 -c:a libopus -b:a 30k voice.ogg
 wave=$(head -c 63 /dev/zero | base64 | tr -d '\n')
 voice=$(api -H 'Content-Type: audio/ogg' \
@@ -1790,7 +1794,7 @@ last=$(api "$base/$op/snapshot" | jq '.chats[0].messages[-1].id')
 json -d '{"up_to":'$last'}' "$base/$op/chats/1/read" | jq .   # unread is 0
 
 # Revoke the token in the console: an open stream ends within 15 seconds, then
-api "$base" | jq -r .code                              # unauthenticated
+api "$base" | jq -r .code                              # unauthenticated (and curl reports the 401)
 
 cd / && rm -rf "$dir"
 ```
