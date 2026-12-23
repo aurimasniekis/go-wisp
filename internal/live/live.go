@@ -951,7 +951,7 @@ type cutError struct {
 func (e *cutError) Error() string { return e.err.Error() }
 func (e *cutError) Unwrap() error { return e.err }
 
-// ErrNoBrain is GiveTask's, ShownLate's and Seen's error while the operator's
+// ErrNoBrain is GiveTask's, ShownLate's and Reported's error while the operator's
 // assistant runs without its brain (BrainDown): what they were given is to be
 // given again once it has one. Cut is true of it.
 var ErrNoBrain error = &cutError{err: errors.New("live: the assistant runs without its brain")}

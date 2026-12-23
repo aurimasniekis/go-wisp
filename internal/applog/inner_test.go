@@ -2,10 +2,13 @@ package applog
 
 import (
 	"errors"
+	"io/fs"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aurimasniekis/go-wisp/migrations"
 )
 
 // call is an inner row as the follower makes them.
@@ -234,5 +237,30 @@ func TestPruneInner(t *testing.T) {
 		if talk > tt.most || after > tt.all || last-first+1 != after {
 			t.Errorf("most %d, all %d: %d events of %d, %d of the chat, %d to %d", tt.most, tt.all, after, before, talk, first, last)
 		}
+	}
+}
+
+// The down migration leaves an older version nothing it would show in the chat.
+func TestInnerDown(t *testing.T) {
+	t.Parallel()
+	l, _ := newLog(t)
+	l.mustSend(t, "alice", 1)
+	l.mustInner(t, "alice", call("x"), Inner{Tool: &InnerTool{Name: "Bash"}})
+	down, err := fs.Glob(migrations.Main(), "*_app_inner.down.sql")
+	if err != nil || len(down) != 1 {
+		t.Fatalf("%v, %v", down, err)
+	}
+	query, err := fs.ReadFile(migrations.Main(), down[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.db.Write().ExecContext(t.Context(), string(query)); err != nil {
+		t.Fatal(err)
+	}
+	var rows, events int
+	err = l.db.Read().QueryRowContext(t.Context(), `SELECT (SELECT COUNT(*) FROM app_messages),
+		(SELECT COUNT(*) FROM app_events WHERE type = 'inner')`).Scan(&rows, &events)
+	if err != nil || rows != 1 || events != 0 {
+		t.Errorf("%d rows, %d inner events, %v", rows, events, err)
 	}
 }

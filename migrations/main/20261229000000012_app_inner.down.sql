@@ -1,3 +1,6 @@
+-- An older version would show inner rows in the chat.
+DELETE FROM app_events WHERE type = 'inner';
+DELETE FROM app_messages WHERE kind <> 'message';
 DROP TABLE app_threads;
 DROP INDEX app_events_talk;
 DROP INDEX app_messages_sessions;

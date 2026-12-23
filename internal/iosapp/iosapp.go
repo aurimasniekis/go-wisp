@@ -43,9 +43,9 @@ type Assistants interface {
 	// GiveTask gives the brain a task of an earlier turn, unless it has it.
 	GiveTask(ctx context.Context, operator string, t front.Task) error
 	// ShownLate tells the brain that these notes are on source only now, and
-	// Seen that they are there, if it doesn't know it yet.
+	// Reported that they are there, if it doesn't know it yet.
 	ShownLate(operator, source string, notes ...string) error
-	Seen(operator, source string, notes ...string) error
+	Reported(operator, source string, notes ...string) error
 	Emit(it trace.Item)
 }
 

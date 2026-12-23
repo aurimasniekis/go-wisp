@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/aurimasniekis/go-wisp/internal/brain/claude"
 )
 
 // fake is a secret's value that no scanner of the repository takes for one.
@@ -41,6 +43,65 @@ func TestMask(t *testing.T) {
 	const plain = `{ "b": 1.0, "a": "<x>" }`
 	if s := maskText(plain); s != plain {
 		t.Errorf("%s became %s", plain, s)
+	}
+}
+
+// TestMaskLoose: a text that isn't one JSON value, or only has some in it, is
+// masked by its keys too.
+func TestMaskLoose(t *testing.T) {
+	t.Parallel()
+	const secret = "s3cr3t" + "value"
+	for name, tt := range map[string]struct{ in, want string }{
+		"two values":      {`{"session_id":"%s"}` + "\n" + `{"a":1}`, `{"session_id":"[REDACTED]"}` + "\n" + `{"a":1}`},
+		"text first":      {"Result:\n" + `{"session_id": "%s"}`, "Result:\n" + `{"session_id": "[REDACTED]"}`},
+		"number":          {`{"pin":482913}` + "\n" + `{"a":1}`, `{"pin":"[REDACTED]"}` + "\n" + `{"a":1}`},
+		"object":          {`x {"credentials":{"a":"}","b":["%s"]},"n":1}`, `x {"credentials":"[REDACTED]","n":1}`},
+		"array":           {`x {"dsn":["]", "%s"],"n":1}`, `x {"dsn":"[REDACTED]","n":1}`},
+		"open array":      {`x {"dsn":["a", "%s`, `x {"dsn":"[REDACTED]"`},
+		"cut":             {`x {"session_id":"%s`, `x {"session_id":"[REDACTED]`},
+		"cut lines":       {"x {\"session_id\": \"a\n%s", `x {"session_id": "[REDACTED]`},
+		"quote in":        {`x {"session_id":"a\"b %s","n":1}`, `x {"session_id":"[REDACTED]","n":1}`},
+		"escaped":         {`x {\"session_id\":\n\"a\\\"b %s\",\"n\":1}`, `x {\"session_id\":\n\"[REDACTED]\",\"n\":1}`},
+		"escaped object":  {`x {\"dsn\":{\"a\":\"%s}\"},\"n\":1}`, `x {\"dsn\":\"[REDACTED]\",\"n\":1}`},
+		"inside a string": {`{"text":"got {\"session_id\":\"%s\"} back"}`, `{"text":"got {\"session_id\":\"[REDACTED]\"} back"}`},
+		"name":            {`{"env":[{"name":"PASSWORD","value":"%s"}]}`, `{"env":[{"name":"PASSWORD","value":"[REDACTED]"}]}`},
+		"key":             {`{"Key":"DB_PASSWORD","Value":"%s"}`, `{"Key":"DB_PASSWORD","Value":"[REDACTED]"}`},
+		"loose name":      {`x [{"name": "session_id", "value": "%s"}]`, `x [{"name": "session_id", "value": "[REDACTED]"}]`},
+		"curl":            {"curl -sS -u alice:%s https://example.com", "curl -sS -u alice:[REDACTED] https://example.com"},
+		"curl long":       {"curl --user 'alice:a b %s' x", "curl --user 'alice:[REDACTED]' x"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in := strings.ReplaceAll(tt.in, "%s", secret)
+			if got := maskText(in); got != tt.want {
+				t.Errorf("%s\nbecame %s\nwant   %s", in, got, tt.want)
+			}
+		})
+	}
+	for _, plain := range []string{
+		`x {"name":"alice","value":"a"}`, `x {"name":"PASSWORD","n":1,"value":"a"}`, `x {"token":null,"pin":true}`,
+		`x {"name":"a`, `see "session_id" and "pin"`, "docker run -u 1000:1000 x",
+	} {
+		if got := maskText(plain); got != plain {
+			t.Errorf("%s became %s", plain, got)
+		}
+	}
+}
+
+// TestMaskCutOutput: an output that the brain cut loses its last word, which
+// may be the half of a secret.
+func TestMaskCutOutput(t *testing.T) {
+	t.Parallel()
+	const half = "s3cr3t" + "val"
+	for _, before := range []string{" postgres://app:", ` {"url":"postgres://app:`} {
+		in := strings.Repeat("x ", claude.MaxToolOutput/2) + before + half + "…"
+		if got := maskOutput(in); strings.Contains(got, half) || !strings.HasSuffix(got, "…") || len(got) < claude.MaxToolOutput {
+			t.Errorf("%q", got[len(got)-40:])
+		}
+	}
+	const short = "and so on" + "…"
+	if got := maskOutput(short); got != short {
+		t.Errorf("%q", got)
 	}
 }
 

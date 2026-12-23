@@ -749,7 +749,7 @@ The brain's sessions stay headless; only workers are interactive.
     - **Whose question a plain "yes" answers.** The Front chooses the job that words go to, and can choose the wrong
       one. So words that are no reply answer a question about a request only when no other job had a question they
       may be meant for:
-      - one that was open when they were written, and was shown, or told again by a note of wisp's, **in the place where they
+      - one that was open when they were written, and was shown, or told again (by a note of wisp's, or by arriving there once more), **in the place where they
         are written** (Telegram, the web chat, the app, a call) in the hour before. After an hour, or in another
         place, it is not in the way: one unanswered question that waits a day must not cost a second "yes" all day.
         Where it isn't known in which place it arrived, the time the Front passed it on counts for every place;

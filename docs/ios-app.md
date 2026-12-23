@@ -1156,7 +1156,12 @@ data: {"position":1890420,"data":"G1sySBtbMTsxSA…"}
 Before a tool call's `input`, `error` or `output`, or a worker's `wants`, leaves for the app, the server replaces by
 `[REDACTED]`:
 
-- values under a key that names a secret, such as `password`, `api_key`, `authorization` or one that ends in `token`;
+- values under a JSON key that names a secret, such as `password`, `api_key`, `authorization` or one that ends in `token`:
+  objects and arrays whole, `null`, `true` and `false` not. So also in a text that only has JSON in it, escaped or cut
+  off; when the end of a value can't be found, everything after it goes;
+- a `value` beside a `name` or `key` that names a secret, as in `{"name": "PASSWORD", "value": "…"}`. In a text that
+  isn't one JSON value, only when the `value` follows directly;
+- the password in `curl -u name:password`;
 - in every text: what follows `Bearer`, a password in a URL, `token=…` and its like, JSON Web Tokens, private keys,
   and API keys with a well-known beginning.
 
@@ -1846,7 +1851,9 @@ never by dropping rows afterwards: `limit` and `has_more` are exact and no page 
 
 **What is masked** is masked in `internal/iosapp`, with go-x `redact`: a call's `input` and `error` and a worker's
 `wants` before they are stored, so the log never has them, and the details' `input` and `output` as they are sent.
-Masking comes before cutting, so that a cut can't hide a secret's shape. A permission's summary is the raw command or
+Masking comes before cutting, so that a cut can't hide a secret's shape. One cut comes first: the brain keeps 64 KiB
+of an output in its item, so an output that was cut there loses its last word before it is masked. A text that is one
+JSON value is decoded for its keys; any other is read once for its `"key": value` pairs. A permission's summary is the raw command or
 input, already cut at 300 characters by `worker.summarize`: one that ends in `…` loses its last word before it is
 masked, as that may be half a secret. **The items are not masked, today or by this:** the console shows
 a tool's input and output as they were, and the input whole, whatever its size.

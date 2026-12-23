@@ -252,24 +252,35 @@ func TestReplyAfterARefusedSend(t *testing.T) {
 	}
 }
 
-// TestSeenAgainIsNoReminder: a question reported once more where it was seen, as
-// after a restart, is not in the way for another hour.
-func TestSeenAgainIsNoReminder(t *testing.T) {
-	r, fw, _ := twoJobs(t, Config{
-		ByPlace: func(context.Context) (bool, error) { return true, nil },
-		AskWait: map[string]time.Duration{"high": 24 * time.Hour},
-	})
-	for _, j := range []string{"J1", "J2"} {
-		r.sup.Seen("ios", r.session(t, j).Question.Note)
-	}
-	r.clock.Advance(5 * time.Hour)
-	r.sup.Seen("ios", r.session(t, "J2").Question.Note)
-	r.clock.Advance(time.Second)
-	w := said(r, "yes")
-	w.Source = "ios"
-	r.task(t, w)
-	if len(fw.decided) != 1 {
-		t.Fatalf("decided = %v, notes = %+v", fw.decided, r.Notes())
+// TestSeenAgain: a question reported once more where it was seen, as after a
+// restart, is not in the way for another hour. One that arrives there once more
+// was told again, and is.
+func TestSeenAgain(t *testing.T) {
+	for name, tc := range map[string]struct {
+		again   func(s *Supervisor, source string, notes ...string)
+		allowed bool
+	}{
+		"reported": {(*Supervisor).Reported, true},
+		"arrived":  {(*Supervisor).Seen, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, fw, _ := twoJobs(t, Config{
+				ByPlace: func(context.Context) (bool, error) { return true, nil },
+				AskWait: map[string]time.Duration{"high": 24 * time.Hour},
+			})
+			for _, j := range []string{"J1", "J2"} {
+				r.sup.Seen("ios", r.session(t, j).Question.Note)
+			}
+			r.clock.Advance(5 * time.Hour)
+			tc.again(r.sup, "ios", r.session(t, "J2").Question.Note)
+			r.clock.Advance(time.Second)
+			w := said(r, "yes")
+			w.Source = "ios"
+			r.task(t, w)
+			if got := len(fw.decided) == 1; got != tc.allowed {
+				t.Fatalf("decided = %v, notes = %+v", fw.decided, r.Notes())
+			}
+		})
 	}
 }
 

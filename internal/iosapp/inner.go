@@ -444,7 +444,7 @@ func (f *follower) toolCall(it entry) (func(*applog.Tx) (bool, error), error) {
 		t.DurationMS = &ms
 	}
 	if c.IsError {
-		t.Error, t.ErrorCut = short(strings.TrimSpace(maskText(c.Output)), maxError)
+		t.Error, t.ErrorCut = short(strings.TrimSpace(maskOutput(c.Output)), maxError)
 	}
 	return ofJob(it, applog.KindToolCall, it.id, func(tx *applog.Tx, th *applog.Thread) error {
 		r, err := innerRow(tx, th, it, applog.KindToolCall, applog.FromBrain)
@@ -666,7 +666,7 @@ func (g *Gateway) ToolCall(ctx context.Context, operator string, id int64) (Tool
 	}
 	var out ToolDetails
 	out.Input, out.InputCut = maskedInput(c.Input, maxDetail)
-	out.Output, out.OutputCut = shortBytes(maskText(c.Output), maxDetail)
+	out.Output, out.OutputCut = shortBytes(maskOutput(c.Output), maxDetail)
 	// The item's own can be cut, and is longer than this then.
 	out.OutputCut = out.OutputCut || len(c.Output) > maxDetail
 	return out, nil

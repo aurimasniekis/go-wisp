@@ -65,7 +65,7 @@ func TestAnswersWithoutTheBrain(t *testing.T) {
 	for what, err := range map[string]error{
 		"a task":     m.GiveTask(t.Context(), "me", front.Task{Re: "app-1", Thread: "job-1", New: true, Text: "Do it."}),
 		"shown late": m.ShownLate("me", front.SourceApp, "n-1"),
-		"seen":       m.Seen("me", front.SourceApp, "n-1"),
+		"reported":   m.Reported("me", front.SourceApp, "n-1"),
 	} {
 		if !errors.Is(err, live.ErrNoBrain) || !live.Cut(err) {
 			t.Errorf("%s: %v", what, err)

@@ -559,14 +559,23 @@ func (s *Supervisor) ShownLate(source string, notes ...string) {
 }
 
 // Seen tells the brain that these notes have arrived on source: a question among
-// them can be answered from there by words written from now on. The first time
-// counts.
-func (s *Supervisor) Seen(source string, notes ...string) {
+// them can be answered from there by words written from now on. For that the
+// first time counts. A question that arrives there once more was told again.
+func (s *Supervisor) Seen(source string, notes ...string) { s.seen(source, true, notes) }
+
+// Reported is Seen for notes that may have been there before the brain heard of
+// it, as the app reports them at a start: nobody was told anew.
+func (s *Supervisor) Reported(source string, notes ...string) { s.seen(source, false, notes) }
+
+func (s *Supervisor) seen(source string, told bool, notes []string) {
 	at, now := s.place(source), s.now()
 	s.arrived(notes)
 	s.questions(notes, func(q *Question) {
 		if _, ok := q.Seen[at]; ok {
-			return // reported again, as after a restart: nobody was told anew
+			if told {
+				q.again(at, now)
+			}
+			return
 		}
 		seen := map[string]time.Time{at: now}
 		maps.Copy(seen, q.Seen)
