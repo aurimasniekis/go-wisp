@@ -109,10 +109,10 @@ type ruleJob struct {
 	// compacted its conversation or began it afresh.
 	proc    int
 	forgets bool
-	// ownTasks says it got words that weren't the operator's, which can close a
-	// question too.
-	ownTasks bool
-	compact  func() // the process's
+	// ownTask is when it last got words that weren't the operator's, which can
+	// close a question too.
+	ownTask time.Time
+	compact func() // the process's
 }
 
 // ruleTask is words on their way to a job.
@@ -263,7 +263,7 @@ func (j *ruleJob) openTo(at time.Time) *ruleQuestion {
 		return nil
 	}
 	q := j.questions[len(j.questions)-1]
-	if q.note == "" || q.shown.IsZero() || q.shown.After(at) || !j.w.clock.Now().Before(q.expires) || at.Sub(q.lastShown()) > time.Hour || q.answeredBy(nil, at) || j.ownTasks {
+	if q.note == "" || q.shown.IsZero() || q.shown.After(at) || !j.w.clock.Now().Before(q.expires) || at.Sub(q.lastShown()) > time.Hour || q.answeredBy(nil, at) || !j.ownTask.Before(q.shown) {
 		return nil
 	}
 	return q
@@ -277,6 +277,13 @@ func (w *ruleWorld) mayWait(j *ruleJob) bool {
 	})
 }
 
+// closedSince says a question of the job was shown by at and may have been
+// closed since, by later words that came first: it only excuses too.
+func (j *ruleJob) closedSince(at time.Time) bool {
+	return slices.ContainsFunc(j.questions, func(q *ruleQuestion) bool { return !q.shown.IsZero() && !q.shown.After(at) }) &&
+		(!j.ownTask.Before(at) || slices.ContainsFunc(j.written, func(o *ruleWords) bool { return !o.at.Before(at) }))
+}
+
 // unchecked says plain words written at at may come before the operator was
 // asked which question the ones before them meant: until then none count.
 func (j *ruleJob) unchecked(at time.Time) bool {
@@ -284,8 +291,14 @@ func (j *ruleJob) unchecked(at time.Time) bool {
 		return false
 	}
 	q := j.questions[len(j.questions)-1]
-	return !q.shown.IsZero() && !q.askedWhich(at, nil) && slices.ContainsFunc(j.written, func(o *ruleWords) bool {
-		return o.maybe && !o.reply && o.at.After(q.shown)
+	since := q.shown
+	for _, c := range q.checked {
+		if at.After(c) {
+			since = c
+		}
+	}
+	return !q.shown.IsZero() && slices.ContainsFunc(j.written, func(o *ruleWords) bool {
+		return o.maybe && !o.reply && o.at.After(since)
 	})
 }
 
@@ -411,9 +424,9 @@ func (w *ruleWorld) quiet() {
 func (w *ruleWorld) hand(j *ruleJob, tk ruleTask) {
 	if tk.task.Said != "" {
 		at := tk.task.At.Truncate(time.Second)
-		j.written = append(j.written, &ruleWords{text: tk.task.Said, at: at, reply: tk.reply, to: tk.to, last: tk.last, maybe: w.mayWait(j.other) || j.unchecked(at), rival: j.other.openTo(at)})
+		j.written = append(j.written, &ruleWords{text: tk.task.Said, at: at, reply: tk.reply, to: tk.to, last: tk.last, maybe: w.mayWait(j.other) || j.other.closedSince(at) || j.unchecked(at), rival: j.other.openTo(at)})
 	} else if !tk.task.New {
-		j.ownTasks = true
+		j.ownTask = j.w.clock.Now()
 	}
 	if err := w.sup.Task(tk.task); err != nil {
 		w.t.Error(err)
@@ -548,6 +561,50 @@ func (w *ruleWorld) usual(j *ruleJob) {
 	}
 }
 
+// waits lets what both jobs ask stay open for a while before the operator writes
+// to one of them. Some of the words are held up: later ones to the other job
+// come first, or the other job asks something in between.
+func (w *ruleWorld) waits(j *ruleJob) {
+	for _, x := range w.jobs {
+		if left := x.unshown(); len(left) > 0 {
+			w.show(left[len(left)-1])
+		}
+	}
+	d := []time.Duration{0, 11 * time.Minute, 50 * time.Minute, 65 * time.Minute}[w.rng.IntN(4)]
+	w.log("%s pass", d)
+	w.clock.Advance(time.Second + d)
+	w.sup.Tick()
+	w.quiet()
+	plain := func(x *ruleJob) ruleTask {
+		w.seq++
+		text := fmt.Sprintf("yes %d", w.seq)
+		return ruleTask{task: front.Task{Re: fmt.Sprintf("tg-%d", w.seq+100), Thread: x.thread, Text: text, Said: text, At: w.clock.Now()}}
+	}
+	tk := plain(j)
+	w.log("the operator writes %s to %s", tk.say(), j.thread)
+	if w.rng.IntN(3) == 0 {
+		w.clock.Advance(time.Second)
+		late := plain(j.other)
+		w.log("and %s to %s, which comes first", late.say(), j.other.thread)
+		w.hand(j.other, late)
+		w.quiet()
+	}
+	w.hand(j, tk)
+	w.quiet()
+	w.clock.Advance(time.Second)
+	if !w.showCheck(j) {
+		return
+	}
+	w.clock.Advance(time.Second)
+	if left := j.other.unshown(); len(left) > 0 {
+		w.show(left[len(left)-1])
+		w.clock.Advance(time.Second)
+	}
+	again := plain(j)
+	w.log("the operator writes %s to %s", again.say(), j.thread)
+	w.hand(j, again)
+}
+
 // fail makes some of the next turns or starts fail.
 func (w *ruleWorld) fail() {
 	w.eng.mu.Lock()
@@ -572,6 +629,11 @@ func (w *ruleWorld) step() {
 	j := w.jobs[w.rng.IntN(len(w.jobs))]
 	if w.rng.IntN(2) == 0 {
 		w.usual(j)
+		w.quiet()
+		return
+	}
+	if w.rng.IntN(8) == 0 {
+		w.waits(j)
 		w.quiet()
 		return
 	}
