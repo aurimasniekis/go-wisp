@@ -40,6 +40,9 @@ const (
 const (
 	// An unsent file younger than this makes no room for another.
 	roomAfter = time.Hour
+	// A file made further ahead of the clock than this counts as old: the
+	// clock was wrong then.
+	aheadBy = time.Minute
 	// Uploads stop when the disk has less free than this.
 	diskReserve = uint64(1) << 30
 	// What a crash leaves is swept once it is this old.
@@ -245,13 +248,14 @@ func (f *Files) room(ctx context.Context, operator string, size int64) ([]string
 		bytes += u.Size
 	}
 	var drop []string
-	old := f.now().Add(-roomAfter)
-	for _, u := range unsent { // oldest first
+	now := f.now()
+	old, ahead := now.Add(-roomAfter), now.Add(aheadBy)
+	for _, u := range unsent { // oldest first; those ahead of the clock last
 		if files <= UnsentFiles && bytes <= UnsentBytes {
 			break
 		}
-		if !u.CreatedAt.Before(old) {
-			break
+		if !outside(u.CreatedAt, old, ahead) {
+			continue
 		}
 		drop = append(drop, u.ID)
 		files, bytes = files-1, bytes-u.Size
@@ -262,12 +266,19 @@ func (f *Files) room(ctx context.Context, operator string, size int64) ([]string
 	return drop, nil
 }
 
+// outside says whether a file made at t is older than old, or from a clock
+// that was ahead.
+func outside(t, old, ahead time.Time) bool { return t.Before(old) || t.After(ahead) }
+
 // Upload is a file the app sends.
 type Upload struct {
 	Meta
 	// Declared is the request's Content-Type.
 	Declared string
 	Body     io.Reader
+	// Confirm, when set, is asked once the bytes are in, before anything is
+	// kept: its error ends the upload.
+	Confirm func(context.Context) error
 }
 
 // Save stores an upload that was admitted and returns its record. It is on disk
@@ -307,6 +318,11 @@ func (f *Files) Save(ctx context.Context, operator string, u Upload) (applog.Fil
 	}
 	if err := f.examine(ctx, p.Path(), &out); err != nil {
 		return applog.File{}, err
+	}
+	if u.Confirm != nil {
+		if err := u.Confirm(ctx); err != nil {
+			return applog.File{}, err
+		}
 	}
 	if err := p.Keep(); err != nil {
 		return applog.File{}, err
@@ -436,8 +452,9 @@ func (f *Files) Tidy(ctx context.Context) error {
 	} else if err != nil {
 		return err
 	}
-	cutoff := f.now().Add(-UnsentFor)
-	operators, err := f.log.UnsentOperators(ctx, cutoff)
+	now := f.now()
+	cutoff, ahead := now.Add(-UnsentFor), now.Add(aheadBy)
+	operators, err := f.log.UnsentOperators(ctx, cutoff, ahead)
 	if err != nil {
 		return err
 	}
@@ -448,7 +465,7 @@ func (f *Files) Tidy(ctx context.Context) error {
 		}
 		var old []string
 		for _, u := range unsent {
-			if u.CreatedAt.Before(cutoff) {
+			if outside(u.CreatedAt, cutoff, ahead) {
 				old = append(old, u.ID)
 			}
 		}
