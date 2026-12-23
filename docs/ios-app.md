@@ -1,8 +1,8 @@
 # The iOS app: source and API
 
 **Status: design. Built so far: the log in the database (`internal/applog`), the `app` permission area with
-`GET /app`, the snapshot, history, read state, the event stream, files (upload, check, download, retention), and sending
-text and getting the answers.** This document is the contract for the iOS app and the design of the server side behind it.
+`GET /app`, the snapshot, history, read state, the event stream, files (upload, check, download, retention), sending
+text and files, groups, and getting the answers with their files.** This document is the contract for the iOS app and the design of the server side behind it.
 Milestone 1 (chat with voice messages, images and files) is specified in full. For the milestones after it
 (topics and inner traffic, audio calls, a System tab) it only says what milestone 1 leaves room for.
 
@@ -611,8 +611,11 @@ sent, and what would refuse a new send (an unknown field, no `written_at`) doesn
 JSON object with that `client_id`. The `message` event of the row carries the client id, for when the answer is lost.
 
 A new message is refused for the first of these that applies: a body that isn't an object or has no valid `client_id`
-(422), another field (422), the chat (404), no source for the app (503 `not_set_up`), storing it (503 `unavailable`, or
-507 when the disk is full). So a 422 or a 404 comes before `not_set_up`, and says nothing about the server's setup.
+(422), another field or a wrong one (422), the chat (404), no source for the app (503 `not_set_up`), for a message with
+a `file` the missing store (503 `files_missing`) and then the file (404 `file_unknown`, 410 `file_gone`, 409, or 422 for
+a voice file), then its group (422 for another `size`, 409 for a used `index`), and storing it (503 `unavailable`, or 507
+when the disk is full). So a wrong field or chat comes before `not_set_up`, and says nothing about the server's setup.
+An empty `file` counts as left out.
 
 When retention has removed the message, a repeat still gets 200 with exactly these fields: `id`, `chat`, `at`,
 `client_id`, and for a message with a file `file` with `id`, `kind`, `size` and `"gone": true`. The file's `name`,
@@ -620,7 +623,7 @@ When retention has removed the message, a repeat still gets 200 with exactly the
 message: it is there also when another row still shows the file. So the app doesn't take it as a reason to delete its
 copy of the file: only a row's `file.gone` or a 410 says that a file is gone.
 
-**410 `file_gone`** means the uploaded file waited too long and was deleted, and **404 `file_unknown`** that the
+**410 `file_gone`** means the uploaded file waited too long, or the server's clock was set back, and was deleted, and **404 `file_unknown`** that the
 server doesn't know it: upload it again and send with the same client id. Nothing was stored, so the client id is
 still free.
 
@@ -652,6 +655,9 @@ requests may overlap and arrive in any order.
 - The assistant gets the group as **one turn**. When it is complete, nothing more is waited for: the turn begins as
   soon as it is the group's turn. Else the server waits for the missing rows until 30 seconds have passed without a new
   one, 2 minutes in all. Then the assistant gets what is there when the turn begins.
+- The turn's text is the captions, then one line per file in the order of the index. A `[` or `]` in a file's name is
+  given to the assistant as `(` or `)`, so that a name can't pass for a line.
+- A turn cut by a stop before it began counts as not begun: rows that came meanwhile are part of the message.
 - A row that comes after the turn began is a message of its own to the assistant: it gets a turn of its own, and the
   answer's `reply_to` is its id. It keeps its reserved id and the group's time. Only if it comes more than 10 minutes
   after the first row does it get a new id and time. It keeps its group key either way.
@@ -1395,7 +1401,12 @@ like others. The app's extra data is in `app_files`.
 - **Sizes the server reads** are for a JPEG, PNG or GIF, by the header, with a JPEG's orientation tag applied. A WebP,
   and a PNG whose tag turns or mirrors it, gets none.
 - **Images from the app are never decoded.** For pictures that don't come from the app (the assistant's, and those from
-  other channels), the size is read from the header, and a thumbnail is made only up to 50 megapixels.
+  other channels), the size is read from the header, and a thumbnail is made only up to 50 megapixels. Until go-x has
+  [the thumbnail](#asked-of-go-x), there is none.
+- **A file in an answer** that the log has no record of gets one in the transaction that stores its row. A file a worker
+  made is the assistant's, and the bound of a `photo` holds for it; any other was sent by the operator and keeps its
+  kind. While the whole store is missing, the record has what the answer said of the file, and nothing is marked
+  `gone`.
 - **Storage used up:** the unsent limits above, and uploads stop with 507 when the disk has less than 1 GiB free,
   counting what running uploads reserved as used. An
   upload reserves its `Content-Length` before its body is read, so that parallel ones can't pass a limit together. The
@@ -1567,8 +1578,8 @@ One pull request per line. Each keeps main working on its own.
 | 3 | Snapshot, history, read state. **Built** | 1, 2 | `removed_up_to`. The first snapshot sets `opened_at`. `unread` leaves out rows with `via`, and `taken_up_to` stops before a `queued` row |
 | 4 | The event stream. **Built** | 1, 2 | `sse.Guard` does the check of a credential. The guard also looks for the operator in the setup |
 | 5 | Files: upload, download, retention. **Built.** A row gets its `file` by `Row.File`, which marks the file sent. `files` isn't in `features` yet: 6b adds it | 1, 2 | The check route, metadata that never refuses, the 60 seconds (`httpmw.ReadProgress`), the orientation reader. The marker file, `code` in the outer 413, reserving `Content-Length`, several rows per file, the field `file` of a row. Uploads answer 503 without `ios_client`, which comes in 6a: the tests add it to their setup |
-| 6a | Text, answers and restarts, with the sources, their gateway and the guard. **Built.** What a job says later goes where a note goes until 7. In a setup that names an app source for news, a note's text does reach the app, and its files come as a line of text until 6b. Such news can be lost until 7: a start stores only what answers a message of the app, so a kill after the news' items and before its row, or a stop while its write is tried again, loses it | 1, 2 | States only move forward; `taken` comes from `front.turn`; `live` must let a turn cut by a stop be told from a failed one; the whole answer in one transaction, whose write reports an error, with `n` on the deliveries of every channel; `Ensure` at the start, and what [gateways.md](gateways.md) says about it. Answers over 16,000 code points are cut into messages. Until 7 no note has a home, and until 9 a spoken answer is stored as text |
-| 6b | Files and groups in sends and answers | 5, 6a | The bound of an assistant's `photo`. Late rows of a group. Until then a send with `file` or `group` is a 422; until 9 one with a `voice` file is a 422 `validation_failed` |
+| 6a | Text, answers and restarts, with the sources, their gateway and the guard. **Built.** What a job says later goes where a note goes until 7. In a setup that names an app source for news, a note does reach the app. Such news can be lost until 7: a start stores only what answers a message of the app, so a kill after the news' items and before its row, or a stop while its write is tried again, loses it | 1, 2 | States only move forward; `taken` comes from `front.turn`; `live` must let a turn cut by a stop be told from a failed one; the whole answer in one transaction, whose write reports an error, with `n` on the deliveries of every channel; `Ensure` at the start, and what [gateways.md](gateways.md) says about it. Answers over 16,000 code points are cut into messages. Until 7 no note has a home, and until 9 a spoken answer is stored as text |
+| 6b | Files and groups in sends and answers. **Built.** `files` and `groups` are in `features`. No thumbnails yet: go-x has none | 5, 6a | The bound of an assistant's `photo`. Late rows of a group. Until 9 a send with a `voice` file is a 422 `validation_failed` |
 | 7 | Homes of jobs | 6a | A new job inherits the home; the task gap; 24 hours for its notes. A start also stores the deliveries that answer **notes**, with or without a home, which 6a leaves out. Every question (`ask`): none given again once expired or ended, two deliveries with an item and `n` each, the outside one marked `copy`. `front.Msg.ReplyTo` for every reply, with the note's id from the row's `re` |
 | 8 | Progress | 4, 6b, 7 | One row of the app at a time, `holds` (`false` while `waiting`). Stored events first: `progress` is sent, like `ready`, only after a read that found nothing new. An ended id stays ended. The state `transcribing` comes only with 9 |
 | 9 | Voice messages both ways, and the rule in [voice.md](voice.md) | 6b | At most two are decoded at a time |
