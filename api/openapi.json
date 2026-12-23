@@ -5264,6 +5264,7 @@
               "no_libraries",
               "not_configured",
               "failed",
+              "not_started",
               "starting",
               "phone",
               "code",

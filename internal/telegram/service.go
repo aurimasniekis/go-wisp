@@ -25,13 +25,18 @@ const (
 	StateNoLibraries   = "no_libraries"   // TDLib is not installed
 	StateNotConfigured = "not_configured" // api_id or api_hash is missing
 	StateFailed        = "failed"         // TDLib did not start
+	StateNotStarted    = "not_started"    // the account could not be started
 )
+
+// notStarted is the hint of a failed start. The error itself may quote the
+// setup, so it stays in the log and the health check.
+const notStarted = "Wisp could not start the Telegram account and is trying again; the Health page says why."
 
 // Status is the gateway's state, as the console shows it.
 type Status struct {
 	Enabled bool `json:"enabled"`
 	// State is the account's login state, or why there is no account.
-	State string `json:"state" enum:"off,no_libraries,not_configured,failed,starting,phone,code,password,unsupported,ready,logging_out,closed"`
+	State string `json:"state" enum:"off,no_libraries,not_configured,failed,not_started,starting,phone,code,password,unsupported,ready,logging_out,closed"`
 	Me    *Me    `json:"me,omitempty"`
 	Hint  string `json:"hint,omitempty"`
 	// Calls says whether NTgCalls is loaded (calls are off without it).
@@ -246,6 +251,8 @@ func (s *Service) Status() Status {
 		ss := s.session.Status()
 		st.State, st.Me, st.Hint = ss.State, ss.Me, ss.Hint
 		st.Problems, st.Operators = s.problems, s.resolved
+	} else if s.startErr != nil {
+		st.State, st.Hint = StateNotStarted, notStarted
 	}
 	return st
 }

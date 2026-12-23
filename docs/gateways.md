@@ -160,7 +160,8 @@ stays in go-wisp.
 
 The gateway's state (`GET /telegram`, the console page, and the `telegram` health check) is the login's
 (`starting`, `phone`, `code`, `password`, `ready`, …) or why there is no account: `off` (not enabled),
-`not_configured` (no api_id or api_hash), `no_libraries` (run `wisp telegram libs install`) or `failed`. The
+`not_configured` (no api_id or api_hash), `no_libraries` (run `wisp telegram libs install`), `failed` or
+`not_started` (the last start failed before there was an account; why is on the Health page and in the log). The
 health check is degraded in every state but `off` and `ready`. A change to the telegram settings or a secret
 restarts the account; a change to the operators rebuilds the live assistants and resolves their accounts again. A
 start of the account that can't load the setup is tried again, and the check is degraded (`not_started`) meanwhile
