@@ -3,7 +3,8 @@
 **Status: design. Built so far: the log in the database (`internal/applog`), the `app` permission area with
 `GET /app`, the snapshot, history, read state, the event stream, files (upload, check, download, retention), sending
 text and files, groups, getting the answers with their files, voice messages both ways, the later answers of brain
-jobs, and progress.** This document is the contract for the iOS app and the design of the server side behind it.
+jobs, progress, and what is said on Telegram and in the web chat.** This document is the contract for the iOS app and
+the design of the server side behind it.
 Milestone 1 (chat with voice messages, images and files) is specified in full. For the milestones after it
 (topics and inner traffic, audio calls, a System tab) it only says what milestone 1 leaves room for.
 
@@ -867,6 +868,7 @@ its answers, don't appear there. Such a row has `via`:
 | A call | One `system` row when it ends, without `reply_to`: "Call on Telegram, 4 min", or "Call on Telegram, not answered". Not its words. What was then sent to the Telegram chat in writing, because nobody answered or the voice failed, is a row |
 | What the assistant decided not to pass on, or only handed to the brain | Nothing: the operator didn't get it there either |
 | wisp's own lines there, but for those about a voice note without words and a message that no assistant took | Nothing |
+| A message on Telegram that wisp never took in: too old when it was read, let go because too many waited, or lost in a stop (the line asking to send it again is one of wisp's own) | Nothing. Sent again, it is a message like any other |
 | The API channel for programs, and the playground | Nothing |
 
 How these rows differ from the app's own:
@@ -876,7 +878,8 @@ How these rows differ from the app's own:
   newest row's time if that is later: ids and times still rise together.
 - **`state`** is `done` from the start, and there is no `client_id`: the app has nothing to wait for or send again. It
   is `failed` only for a voice note without words and for a message that no assistant took. The line the channel got
-  follows as a `system` row. A voice note without words has the transcript `failed`. If a later try gets the message
+  follows as a `system` row, with `via` and a `reply_to` to that message. When several messages in a row got one line
+  between them, only the first has it. A voice note without words has the transcript `failed`. If a later try gets the message
   through, the same row changes (a higher `rev`); the `system` row stays. Offer "send again" only on rows with a
   `client_id`.
 - **`taken_up_to`** passes over them, but never over a row of the app that is still `queued`.
@@ -891,7 +894,9 @@ How these rows differ from the app's own:
 - **Editing or deleting** a message on Telegram doesn't change its row.
 
 **Answering one from the app** works as for any row, with `reply_to`. The message is the app's own, so its answer comes
-in the app, and so do the later answers of the job it is about.
+in the app, and so do the later answers of the job it is about. A job's question that the app has only as a row with
+`via` is answered by such a reply and by nothing else: it was asked elsewhere, so a "yes" without `reply_to` in the app
+doesn't count for it.
 
 **Nothing is shown twice.** An answer is one row, whichever way it took. What the operator asks in the app to have
 sent to Telegram is a row with `via` beside the reply in the app. While the app can't notify, a job's question goes to
@@ -1364,8 +1369,11 @@ writes but the accepting of sends and uploads share one database connection, whi
 
 - **Which items:** those of the live assistants, not the playground's. Only the `playground` flag of an item's
   conversation tells them apart, and the conversation is written through another queue than the item. **An item whose
-  conversation isn't stored yet is left, and the position stays before it, until it is.** An item that names no
-  conversation (a gateway's, or news that belongs to no job) counts as live. The source's channel comes from the setup:
+  conversation isn't stored yet is left, and the position stays before it, until it is.** Two things keep that short.
+  The follower sees the live assistants' items on their way and remembers their conversations, so it waits only for one
+  from before a restart or of the playground. And a conversation whose write failed never comes: after a minute its
+  items count as the playground's when a message in it has a playground id (`pg-…`), else as live. An item that names
+  no conversation (a gateway's, or news that belongs to no job) counts as live. The source's channel comes from the setup:
   `ios` and `api` are skipped, and so are a delivery or a `gateway.companion` marked `copy` and a source the setup no
   longer has. So what the
   app stores itself never comes a second time, and a delivery that went to the web chat or a companion instead is
@@ -1376,9 +1384,15 @@ writes but the accepting of sends and uploads share one database connection, whi
 - **The position** (`followed`) is the newest item that was read, saved in the transaction that stores the rows. The
   follower is woken after items were written, and looks every minute in any case. Items are numbered before they are
   queued, so one can be written just after a later one: each read begins 10 minutes before the position or before now,
-  whichever is earlier (a clock that was ahead leaves the position ahead), but never before `follow_from`. What already
+  whichever is earlier (a clock that was ahead leaves the position ahead), but never before `follow_from`. "Now" is
+  the time of the last read, counted on by a clock that nobody sets, so a clock set back hides nothing. Some items are
+  written much later, when the database refused them at first: a read then begins at the first of them, and the first
+  read after a start goes back 24 hours. With `conversations.keep` set, it goes back past the position no further than
+  `keep`, or rows that were removed would come again. What already
   has its rows is skipped: a delivery by (turn, `n`, `part`), a message by its `ref` and `written`, however old the row
-  is, the rest by the item's id. A message given again keeps both: one given to the Front again after a restart, and
+  is, the rest by the item's id. For a message, times up to a minute apart are the same one: the gateway gives
+  Telegram's time, or its own when Telegram's is ahead, which differs from one try to the next. A message given again
+  keeps both: one given to the Front again after a restart, and
   one the gateway takes in again. This holds for `telegram.unheard` and `gateway.untaken` too: they carry the message's
   id and time and are recognised by them, like `operator.message`. When a later try does find words, or an assistant
   takes the message, its items update that row.
@@ -1389,21 +1403,24 @@ writes but the accepting of sends and uploads share one database connection, whi
 **Voice notes on Telegram.** The gateway has the audio in its hands both ways, and saves it as an attachment for the
 log: the operator's after decoding it, before the assistant gets the words; the assistant's after it was sent. The
 waveform is Telegram's, if it has 63 bytes. It does so only for an operator whose log is open, and only with 1 GiB
-free. If saving fails, that is logged and the message goes on without it. This changes the rule in
+free. If saving fails or takes more than 10 seconds, that is logged and the message goes on without it. The follower
+gives the assistant's row its `file` once both are there, whichever of the two items came first. This changes the rule in
 [voice.md](voice.md) for these operators; the audio of calls is still not kept.
 
 **What can go wrong:**
 
 | Case | Then |
 |---|---|
-| The log can't be written (a full disk, a bug) | Only the follower stops, is a problem on the Health page, and tries again every minute from its position. Telegram and the web chat go on |
+| The log can't be written (a full disk, a bug) | Only the follower stops, is a problem on the Health page (`app_log.other_channels`), and tries again every minute from its position. Telegram and the web chat go on |
 | wisp is killed after the item, before the row | The next start goes on from the position |
 | Killed after Telegram handed over a message, before its item was written | The gateway takes the message in again ([gateways.md](gateways.md#over-a-restart)), and its item gives the row |
 | Killed after an answer was sent, before its item was written | The assistant answers again, as today. The app shows the second answer. If a web chat message's item was lost, the message is lost to the app too, as it is to the console |
+| An item's data can't be read | It is logged and skipped, and has no row |
 | The items were pruned before they were read | Their rows are missing. `keep` is at least an hour, so the log must have been broken for that long |
 
 **When it begins.** The first snapshot of an operator opens the log: it sets `opened_at`, and `follow_from` and
-`followed` to the newest item. For a log opened before this was built, the first start with it sets the two. So
+`followed` to the newest item, or to the time now when there is none or a clock was ahead when it was made. For a log
+opened before this was built, the first start with it sets the two to the time of that start. So
 nothing is copied, and no voice note kept, for an operator who never used the app. Without `ios_client` in the setup
 the follower stands still, and goes on from its position when the source is back.
 
@@ -1659,6 +1676,7 @@ audio are generated.
 - "Send it to my Telegram" works for the answer to that message, not for a job's later answer.
 - A message on Telegram shows up in the app when the assistant begins with it, not when it is sent. Edits and deletions
   there aren't followed.
+- Something from another channel whose item was written more than 24 hours late, just before a stop, has no row.
 - A question asked in both places and answered in the app stays on Telegram without a mark.
 - A "yes" meant for an earlier question but written after the job's next one was shown in the same place counts for the
   next one, when it isn't sent as a reply. That holds in the app and on Telegram.
@@ -1696,7 +1714,7 @@ One pull request per line. Each keeps main working on its own.
 | 8 | Progress. **Built.** `progress` is in `features`, `transcribing` included | 4, 6b, 7 | One row of the app at a time, `holds` (`false` while `waiting`). Stored events first: `progress` is sent, like `ready`, only after a read that found nothing new. An ended id stays ended |
 | 9 | Voice messages both ways, and the rule in [voice.md](voice.md). **Built.** `voice` is in `features`. `transcribing` progress came with 8 | 6b | At most two are decoded at a time |
 | 10 | The whole path as one test, and the walk-through run for real | 1 to 9 | The walk-through's web chat step needs 11 and is run with it |
-| 11 | `other_channels`: rows from Telegram and the web chat, and the rule in [voice.md](voice.md) for Telegram's voice notes | 4, 6b, 7, 9 | Nothing on the way of a Telegram or web chat message but saving a voice note. The fields `said` and `files` of `operator.message`, `attachment` and `n` of `telegram.message`, the three new items; `gateway.companion` carries `copy`, and a marked one is skipped. Late items, repeats after a restart, the playground. Its changelog entry repeats that a token for `app` now reads Telegram and the web chat. Nothing before it waits for it |
+| 11 | `other_channels`: rows from Telegram and the web chat, and the rule in [voice.md](voice.md) for Telegram's voice notes. **Built.** `other_channels` is in `features` | 4, 6b, 7, 9 | Nothing on the way of a Telegram or web chat message but saving a voice note. The fields `said` and `files` of `operator.message`, `attachment` and `n` of `telegram.message`, the three new items; `gateway.companion` carries `copy`, and a marked one is skipped. Late items, repeats after a restart, the playground. Its changelog entry repeats that a token for `app` now reads Telegram and the web chat. Nothing before it waits for it |
 
 What the details of the contract also ask of the parts, each with a test:
 

@@ -311,7 +311,10 @@ can lose it.
 `telegram.message` (in or out, the Telegram message id, kind: text, voice, file, and the length; never the
 text, which the turn's own items have), `telegram.call` (states: ringing, accepted, declined, connected,
 degraded with the side and the hang-up delay, recovered, barge_in, ended with the reason and duration),
-`telegram.file` (a file kept: its attachment id, kind, name, type and size), `telegram.note` (a sent message that
+`telegram.file` (a file kept: its attachment id, kind, name, type and size), `telegram.unheard` (a voice note that gave no words: its
+message's id and time, the reason `unavailable`, `unreadable` or `empty`, the line the operator got, and its file when
+that was kept), `gateway.untaken` (a message that no assistant took, also of the web chat: what its `operator.message`
+would have, and the line), `gateway.companion` (a call's text that goes to the chat instead), `telegram.note` (a sent message that
 carried a note of the brain: its lasting Telegram message id, wisp's own account id and the note's id),
 `telegram.ignored` (a message or call from someone who is not known to be an operator, in the `telegram` trace),
 `gateway.inbox` (see [Over a restart](#over-a-restart)) and `telegram.problem`. Items about an operator go in the operator's live conversation. Speech items are in

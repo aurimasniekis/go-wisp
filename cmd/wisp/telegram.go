@@ -307,7 +307,7 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 			}
 		}})
 	cfg := telegramConfig(conn, p.DataDir, p.LibDir, p.Lookup, p.Keyring, lm, p.Voice, log)
-	cfg.Attachments = p.Files
+	cfg.Attachments, cfg.KeepVoice = p.Files, p.App.KeepVoice
 	svc = telegram.NewService(cfg)
 	// Every gateway is there before an assistant starts, so that nothing
 	// finds its channel without one.

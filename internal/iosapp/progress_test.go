@@ -364,3 +364,51 @@ func TestProgressOverASetupChange(t *testing.T) {
 		})
 	}
 }
+
+// Rows from other channels open no progress, don't end or change the one of a
+// message of the app, and name none.
+func TestProgressAndOtherChannels(t *testing.T) {
+	t.Parallel()
+	before, held, let := gate()
+	db := seeded(t)
+	w := run(t, db, &model{before: before, say: echo}, options{})
+	w.opened(t)
+	tap := w.gw.Items(w.items)
+	at := time.Now()
+	// It has its answer, or the assistant's start would give it to the Front.
+	tap.Emit(said(at, "telegram_chat", "tg-1", "hello"))
+	tap.Emit(block(at, "telegram_chat", "t1", "tg-1", "Hi."))
+	waitFor(t, "their rows", func() bool { return len(w.rows(t)) == 2 })
+	w.quiet(t)
+
+	sent := w.send(t, 1, "mine", 0)
+	<-held
+	p := w.progress(t, iosapp.ProgressThinking)
+	ref := ""
+	for _, r := range w.rows(t) {
+		if r.ID == sent.ID {
+			ref = r.Ref
+		}
+	}
+	tap.Emit(block(at, "telegram_chat", "t2", ref, "Sent there, as you asked."))
+	tap.Emit(item(at, "gateway.untaken", "web_chat", "", object{"id": "w-1", "text": "lost", "at": at, "line": "Not now."}))
+	waitFor(t, "their rows", func() bool { return len(w.rows(t)) == 6 })
+	time.Sleep(100 * time.Millisecond)
+	if q := w.progress(t, iosapp.ProgressThinking); q != p {
+		t.Errorf("progress %+v, was %+v", q, p)
+	}
+	let()
+	if outcome := w.ended(t, p.ID); outcome != "" {
+		t.Errorf("ended %q", outcome)
+	}
+	w.quiet(t)
+	for _, r := range w.rows(t) {
+		want := ""
+		if r.From == applog.FromAssistant && r.Via == "" {
+			want = p.ID
+		}
+		if r.Progress != want {
+			t.Errorf("row %+v names %q, want %q", r, r.Progress, want)
+		}
+	}
+}

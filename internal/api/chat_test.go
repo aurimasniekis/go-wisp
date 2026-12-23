@@ -472,9 +472,10 @@ func (failing) Turn(context.Context, string) (front.Answer, error) {
 func TestChatFailedTurn(t *testing.T) {
 	var lm *live.Manager
 	var logged syncBuffer
+	items := &trace.Mem{}
 	c := newServerWith(t, func(d *api.Deps) {
 		d.Log = slog.New(slog.NewTextHandler(&logged, nil))
-		lm = live.New(live.Config{DB: d.DB, Items: &trace.Mem{}, Start: func(ctx context.Context, sd setup.Data, o assistant.Options) (*assistant.Assistant, error) {
+		lm = live.New(live.Config{DB: d.DB, Items: items, Start: func(ctx context.Context, sd setup.Data, o assistant.Options) (*assistant.Assistant, error) {
 			o.FrontStart = func(context.Context, string, string) (front.Session, error) { return failing{}, nil }
 			o.State, o.Volume = nil, ""
 			return assistant.Start(ctx, sd, o)
@@ -515,6 +516,17 @@ func TestChatFailedTurn(t *testing.T) {
 	lm.Drain()
 	for _, source := range []string{webchat.Source, webchat.APISource} {
 		ask(source, "system", "That did not reach the assistant.")
+	}
+	// The iOS app shows it as not taken, by its item.
+	var untaken []string
+	for _, it := range items.Items() {
+		if it.Type == front.ItemUntaken {
+			d := it.Data.(map[string]any)
+			untaken = append(untaken, it.Source+": "+d["text"].(string)+": "+d["line"].(string))
+		}
+	}
+	if !slices.Equal(untaken, []string{"web_chat: book a table: That did not reach the assistant.", "api: book a table: That did not reach the assistant."}) {
+		t.Errorf("not taken: %q", untaken)
 	}
 	if !strings.Contains(logged.String(), "RAW-ACCOUNT-TEXT") {
 		t.Errorf("the error is not in the log: %s", logged.String())

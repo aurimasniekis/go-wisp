@@ -110,6 +110,7 @@ type Tx struct {
 	now      time.Time
 	// before has the read state of each touched chat as it was.
 	before map[int64]ReadState
+	told   bool // it has an event
 }
 
 // Write runs fn in one transaction on the operator's log. fn may run more than
@@ -120,7 +121,18 @@ func (l *Log) Write(ctx context.Context, operator string, fn func(*Tx) error) er
 }
 
 func (l *Log) write(ctx context.Context, db *store.DB, name, operator string, fn func(*Tx) error) error {
-	err := db.Tx(ctx, name, func(tx *store.Tx) error {
+	if _, err := l.transact(ctx, db, name, operator, fn); err != nil {
+		return err
+	}
+	l.changed(operator)
+	return nil
+}
+
+// transact is write without waking who waits for a change. It says whether
+// there was one that the app is told of.
+func (l *Log) transact(ctx context.Context, db *store.DB, name, operator string, fn func(*Tx) error) (told bool, err error) {
+	err = db.Tx(ctx, name, func(tx *store.Tx) error {
+		told = false
 		t := &Tx{ctx: ctx, tx: tx, operator: operator, now: l.now(), before: map[int64]ReadState{}}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO app_operators (operator) VALUES (?) ON CONFLICT DO NOTHING`, operator); err != nil {
 			return err
@@ -132,13 +144,14 @@ func (l *Log) write(ctx context.Context, db *store.DB, name, operator string, fn
 		if err := fn(t); err != nil {
 			return err
 		}
-		return t.settle()
+		err := t.settle()
+		told = t.told
+		return err
 	})
 	if err != nil {
-		return fmt.Errorf("applog: %w", err)
+		return false, fmt.Errorf("applog: %w", err)
 	}
-	l.changed(operator)
-	return nil
+	return told, nil
 }
 
 // Insert adds rows with consecutive ids and one time, and returns them as they
@@ -253,11 +266,12 @@ func (t *Tx) touch(chat int64) error {
 // The first row of a chat that waits for a Front turn, and the newest of the
 // operator's rows before it that is after the marker. openQuery repeats the
 // condition of app_messages_open, which SQLite can't use without it, and names
-// the index: else SQLite takes the whole chat's.
+// the index: else SQLite takes the whole chat's. takenQuery does the same with
+// app_messages_taken, or it would walk back over every row of the assistant.
 const (
 	openQuery = `SELECT MIN(id) FROM app_messages INDEXED BY app_messages_open
 		WHERE operator = ? AND state IN ('queued', 'taken') AND state = 'queued' AND chat = ? AND sender = 'operator'`
-	takenQuery = `SELECT MAX(id) FROM app_messages
+	takenQuery = `SELECT MAX(id) FROM app_messages INDEXED BY app_messages_taken
 		WHERE operator = ? AND chat = ? AND id > ? AND id < ? AND sender = 'operator'`
 )
 

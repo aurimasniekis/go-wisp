@@ -24,14 +24,15 @@ import (
 
 // Sending from the iOS app (docs/ios-app.md, "Sending").
 
-// The names GET /app lists sending and answers, files, groups and voice
-// messages under.
+// The names GET /app lists sending and answers, files, groups, voice messages
+// and rows from other channels under.
 const (
 	featureMessages = "messages"
 	featureFiles    = "files"
 	featureGroups   = "groups"
 	featureVoice    = "voice"
 	featureProgress = "progress"
+	featureOthers   = "other_channels"
 )
 
 // AppSend is a message the app sends. A repeat of its client_id isn't checked

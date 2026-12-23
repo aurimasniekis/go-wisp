@@ -28,6 +28,15 @@ var ids ulid.Generator
 // NewID returns a new id for time t.
 func NewID(t time.Time) string { return ids.NewAt(t).String() }
 
+// TimeOf returns the time an id was made for; zero when id is none.
+func TimeOf(id string) time.Time {
+	u, err := ulid.Parse(id)
+	if err != nil {
+		return time.Time{}
+	}
+	return u.Time()
+}
+
 // Actor kinds.
 const (
 	ActorOperator = "operator"

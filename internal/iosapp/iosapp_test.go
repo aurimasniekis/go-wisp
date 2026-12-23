@@ -236,6 +236,8 @@ type options struct {
 	hear, speak time.Duration
 	// later is how long an unreadable voice message is tried again.
 	later time.Duration
+	// convWait is how long an item waits for its conversation.
+	convWait time.Duration
 	// retry is the gateway's Retry; 20 ms when zero.
 	retry time.Duration
 }
@@ -274,7 +276,7 @@ func run(t *testing.T, db *store.DB, m *model, o options) *wisp {
 	w.gw = iosapp.New(iosapp.Config{DB: db, App: app, Files: w.files, Flush: w.items.Flush, Retry: cmp.Or(o.retry, 20*time.Millisecond),
 		Poll: 10 * time.Millisecond, GroupIdle: o.idle, GroupMax: o.most,
 		Voice: o.speech, HearLimit: o.hear, SpeakLimit: o.speak,
-		LaterLimit: o.later})
+		LaterLimit: o.later, ConversationWait: o.convWait})
 	w.lm = live.New(live.Config{DB: db, Items: w.gw.Items(writes{w.items, o.at, &w.refuse}), Flush: w.items.Flush, Unwritten: w.items.Unwritten,
 		Homes: homes{w.gw, o.homes}, Workers: o.workers,
 		Start: func(ctx context.Context, d setup.Data, o assistant.Options) (*assistant.Assistant, error) {

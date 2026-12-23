@@ -71,6 +71,9 @@ type Config struct {
 	// GroupIdle is how long a group waits for its next row, and GroupMax how
 	// long in all; 30 seconds and 2 minutes when zero (tests set them).
 	GroupIdle, GroupMax time.Duration
+	// ConversationWait is how long an item of another channel waits for its
+	// conversation to be stored; a minute when zero (tests set it).
+	ConversationWait time.Duration
 	// HoldLimit is how long one progress can hold the next message, NoteLimit
 	// how long a job's note can stay on its way, and JobLimit how long a job
 	// of which nothing is heard is shown (longer with a long turn_timeout); 5
@@ -96,6 +99,8 @@ type Gateway struct {
 	decoding chan struct{}
 	onDecode func() // runs while a voice message is decoded (tests)
 
+	follower *follower
+
 	mu         sync.Mutex
 	assistants Assistants // nil until Start
 	operators  map[string]*dispatcher
@@ -116,6 +121,9 @@ func New(cfg Config) *Gateway {
 	}
 	if cfg.Poll == 0 {
 		cfg.Poll = 2 * time.Second
+	}
+	if cfg.ConversationWait == 0 {
+		cfg.ConversationWait = time.Minute
 	}
 	if cfg.GroupIdle == 0 {
 		cfg.GroupIdle = 30 * time.Second
@@ -143,6 +151,7 @@ func New(cfg Config) *Gateway {
 	}
 	g := &Gateway{cfg: cfg, log: cfg.Log, operators: map[string]*dispatcher{}, decoding: make(chan struct{}, hearing)}
 	g.ctx, g.stop = context.WithCancel(context.Background())
+	g.follower = newFollower(g)
 	return g
 }
 
@@ -156,6 +165,9 @@ func (g *Gateway) Start(ctx context.Context, a Assistants) error {
 	g.assistants = a
 	for _, o := range g.operators {
 		g.run(o) // it was made for a delivery or a send before this
+	}
+	if !g.closed {
+		g.done.Go(g.follower.run)
 	}
 	g.mu.Unlock()
 	// Whoever has sent something first: their messages don't wait for a setup
@@ -246,7 +258,8 @@ func (g *Gateway) Deliver(ctx context.Context, op persona.Operator, d front.Deli
 }
 
 // Items passes the live assistants' items on to next and sees in them when a
-// turn with a message of the app begins, and what progress there is.
+// turn with a message of the app begins, what progress there is, and when there
+// is something for the follower to read.
 func (g *Gateway) Items(next trace.Sink) trace.Sink { return tap{g, next} }
 
 type tap struct {
@@ -257,11 +270,12 @@ type tap struct {
 func (t tap) Emit(it trace.Item) {
 	t.g.saw(it)
 	t.next.Emit(it)
+	t.g.follower.saw(it)
 }
 
 func (t tap) EmitAll(items []trace.Item) (stored func(context.Context) error) {
-	t.g.saw(items...)
-	return trace.EmitAll(t.next, items)
+	t.g.saw(items...) // together: a note's answers in two places are one batch
+	return t.g.follower.sawAll(items, trace.EmitAll(t.next, items))
 }
 
 // saw takes items of one operator: they were emitted together.

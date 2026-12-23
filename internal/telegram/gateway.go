@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -99,6 +100,10 @@ type GatewayConfig struct {
 	// Attachments keeps the files operators send; nil passes on only their
 	// captions.
 	Attachments *attachment.Store
+	// KeepVoice, when set, keeps a voice note for the iOS app, sent or got, and
+	// says how items name it; nil when it isn't kept. It takes a few seconds at
+	// most, whatever goes wrong.
+	KeepVoice func(ctx context.Context, operator string, v VoiceNote) *front.File
 	// claims are the received messages this process has taken on; a
 	// gateway that replaces another shares them. Nil: its own.
 	claims *claims
@@ -107,6 +112,21 @@ type GatewayConfig struct {
 	Outbox string
 	Log    *slog.Logger
 	Now    func() time.Time
+}
+
+// VoiceNote is a voice note as Telegram has it.
+type VoiceNote struct {
+	OGG      []byte
+	Seconds  int
+	Waveform string // Telegram's 100 levels of 5 bits, base64; empty when it has none
+	Message  string // the id of the message it came in; empty for one sent
+}
+
+func (g *Gateway) keepVoice(ctx context.Context, operator string, v VoiceNote) *front.File {
+	if g.cfg.KeepVoice == nil {
+		return nil
+	}
+	return g.cfg.KeepVoice(ctx, operator, v)
 }
 
 // Gateway is the Telegram gateway.
@@ -439,6 +459,7 @@ type incomingContent struct {
 	Animation mediaFile `json:"animation"`
 	VoiceNote struct {
 		Duration int     `json:"duration"`
+		Waveform string  `json:"waveform"` // base64
 		Voice    td.File `json:"voice"`
 	} `json:"voice_note"`
 }
@@ -496,9 +517,11 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 			g.emit(op.ID, "", SourceVoice, "telegram.message", map[string]any{"direction": "in", "kind": "voice", "message": int64(m.ID),
 				"duration_s": m.Content.VoiceNote.Duration})
 		}
-		file := m.Content.VoiceNote.Voice
+		file, note := m.Content.VoiceNote.Voice, VoiceNote{Seconds: m.Content.VoiceNote.Duration, Waveform: m.Content.VoiceNote.Waveform, Message: id}
 		at = at.Add(-time.Duration(m.Content.VoiceNote.Duration) * time.Second) // when they began to speak
-		g.take(k, user, SourceVoice, "voice", func() bool { return g.voiceNote(ctx, op, id, reply, at, sent, file) })
+		g.take(k, user, SourceVoice, "voice", func() bool {
+			return g.voiceNote(ctx, op, front.Msg{ID: id, Source: SourceVoice, At: at, ReplyTo: reply}, sent, file, note)
+		})
 	default:
 		text := m.Content.Caption.Text
 		if again == nil {
@@ -515,13 +538,17 @@ func (g *Gateway) message(ctx context.Context, raw json.RawMessage, again *front
 			return false
 		}
 		g.take(k, user, SourceChat, "file", func() bool {
-			line, ok := g.kept(op, again)
+			a, line, ok := g.kept(op, again)
 			if !ok {
-				if line, ok = g.keep(ctx, op, k, kind, file); !ok {
+				if a, line, ok = g.keep(ctx, op, k, kind, file); !ok {
 					return false
 				}
 			}
-			return g.say(ctx, op, front.Msg{ID: id, Source: SourceChat, Text: strings.TrimSpace(text + "\n" + line), At: at, ReplyTo: reply}, sent)
+			msg := front.Msg{ID: id, Source: SourceChat, Text: strings.TrimSpace(text + "\n" + line), At: at, ReplyTo: reply}
+			if a.ID != "" {
+				msg.Said, msg.Files = strings.TrimSpace(text), []front.File{front.FileOf(a)}
+			}
+			return g.say(ctx, op, msg, sent)
 		})
 	}
 	return false
@@ -578,27 +605,27 @@ func (m mediaFile) ref(f td.File) fileRef {
 	return fileRef{id: f.ID, size: max(f.Size, f.Expected), name: m.Name, mime: m.MIME}
 }
 
-// keep downloads a file into the attachments and returns the line naming
-// it in the message, or one saying why it isn't there; false when a stop cut
-// the download.
-func (g *Gateway) keep(ctx context.Context, op persona.Operator, k claim, kind string, f fileRef) (string, bool) {
+// keep downloads a file into the attachments and returns it with the line
+// naming it in the message, or only one saying why it isn't there; false when a
+// stop cut the download.
+func (g *Gateway) keep(ctx context.Context, op persona.Operator, k claim, kind string, f fileRef) (attachment.Attachment, string, bool) {
 	if f.size > attachment.MaxSize {
 		g.problem(op.ID, SourceChat, "file not kept", fmt.Errorf("%s: %w", attachment.HumanSize(f.size), attachment.ErrTooLarge))
-		return fmt.Sprintf("[%s: %s, too large to keep]", kind, attachment.HumanSize(f.size)), true
+		return attachment.Attachment{}, fmt.Sprintf("[%s: %s, too large to keep]", kind, attachment.HumanSize(f.size)), true
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	a, err := g.download(ctx, op, k.message, kind, f)
 	if err != nil {
 		if g.stopping() {
-			return "", false
+			return attachment.Attachment{}, "", false
 		}
 		g.problem(op.ID, SourceChat, "file not kept", err)
-		return fmt.Sprintf("[%s: could not be downloaded]", kind), true
+		return attachment.Attachment{}, fmt.Sprintf("[%s: could not be downloaded]", kind), true
 	}
 	g.emit(op.ID, "", SourceChat, "telegram.file", map[string]any{"message": k.message, "account": k.account, "attachment": a.ID, "kind": kind,
 		"name": a.Name, "mime": a.MIME, "size": a.Size})
-	return a.Line(), true
+	return a, a.Line(), true
 }
 
 func (g *Gateway) download(ctx context.Context, op persona.Operator, id, kind string, f fileRef) (attachment.Attachment, error) {
@@ -647,7 +674,13 @@ func (g *Gateway) say(ctx context.Context, op persona.Operator, m front.Msg, sen
 		// after the restart.
 		return true
 	}
-	return g.excuse(ctx, op, sent)
+	line, ok := g.excuse(ctx, op, sent)
+	if ok {
+		// The iOS app shows it as not taken (docs/ios-app.md, "Rows from other
+		// channels").
+		g.emit(op.ID, "", m.Source, front.ItemUntaken, front.UntakenData(m, line))
+	}
+	return ok
 }
 
 // What the operator is told when nobody took their message. One line covers
@@ -659,22 +692,23 @@ const (
 	excuseSlack = 5 * time.Second
 )
 
-// excuse tells the operator their message, sent at sent, can't be answered;
-// false when the line could not be sent.
-func (g *Gateway) excuse(ctx context.Context, op persona.Operator, sent time.Time) bool {
+// excuse tells the operator their message, sent at sent, can't be answered, and
+// returns the line, empty when an earlier one covers it; false when the line
+// could not be sent.
+func (g *Gateway) excuse(ctx context.Context, op persona.Operator, sent time.Time) (string, bool) {
 	g.mu.Lock()
 	at, ok := g.told[op.ID]
 	g.mu.Unlock()
 	if ok && g.cfg.Now().Sub(at) < excuseEvery && !sent.After(at.Add(excuseSlack)) {
-		return true
+		return "", true
 	}
 	if !g.tell(ctx, op, excuseLine) {
-		return false
+		return "", false
 	}
 	g.mu.Lock()
 	g.told[op.ID] = g.cfg.Now()
 	g.mu.Unlock()
-	return true
+	return excuseLine, true
 }
 
 func (g *Gateway) problem(operator, source, what string, err error) {
@@ -693,12 +727,23 @@ const (
 	outboxKeep = time.Hour
 )
 
-// voiceNote hears a voice note, spoken from at on and sent at sent, and passes its transcript
-// on, on telegram_voice; reply is its front.Msg.ReplyTo. When it can't be heard the operator is
-// told in the chat.
+// voiceNote hears a voice note, sent at sent, and passes it on: m is its message
+// but for the words, note what is known of it before file is read. When it can't
+// be heard the operator is told in the chat.
 // False: a stop cut it, or the line could not be sent, so it is still to be
 // taken in.
-func (g *Gateway) voiceNote(ctx context.Context, op persona.Operator, id, reply string, at, sent time.Time, file td.File) bool {
+func (g *Gateway) voiceNote(ctx context.Context, op persona.Operator, m front.Msg, sent time.Time, file td.File, note VoiceNote) bool {
+	unheard := func(reason, line string) bool {
+		if !g.tell(ctx, op, line) {
+			return false
+		}
+		data := map[string]any{"id": m.ID, "at": m.At, "reason": reason, "line": line}
+		if len(m.Files) > 0 {
+			data["files"] = m.Files
+		}
+		g.emit(op.ID, "", SourceVoice, front.ItemUnheard, data)
+		return true
+	}
 	svc := g.cfg.Voice.Get()
 	if svc == nil || !svc.CanHear() {
 		text := "I can't listen to voice notes right now. Send me a text instead."
@@ -709,27 +754,32 @@ func (g *Gateway) voiceNote(ctx context.Context, op persona.Operator, id, reply 
 			return false
 		}
 		g.problem(op.ID, SourceVoice, "voice note not heard", errors.New("speech to text is off or down"))
-		return g.tell(ctx, op, text)
+		return unheard(front.UnheardUnavailable, text)
 	}
-	pcm, err := g.fetchVoice(ctx, file)
+	pcm, ogg, err := g.fetchVoice(ctx, file)
 	if err != nil {
 		if g.stopping() {
 			return false
 		}
 		g.problem(op.ID, SourceVoice, "voice note not heard", err)
-		return g.tell(ctx, op, "I couldn't open that voice note. Could you send it again, or type it?")
+		return unheard(front.UnheardUnreadable, "I couldn't open that voice note. Could you send it again, or type it?")
+	}
+	note.OGG = ogg
+	if f := g.keepVoice(ctx, op.ID, note); f != nil {
+		m.Files = []front.File{*f}
 	}
 	h, err := svc.Hear(ctx, voice.Target{Operator: op.ID, Source: SourceVoice, Sink: g.sink()}, pcm)
 	if err != nil {
 		if g.stopping() {
 			return false
 		}
-		return g.tell(ctx, op, svc.Settings().SystemLine(voice.LineSTTDown))
+		return unheard(front.UnheardUnavailable, svc.Settings().SystemLine(voice.LineSTTDown))
 	}
 	if strings.TrimSpace(h.Text) == "" {
-		return g.tell(ctx, op, "I couldn't make out any words in that voice note.")
+		return unheard(front.UnheardEmpty, "I couldn't make out any words in that voice note.")
 	}
-	return g.say(ctx, op, front.Msg{ID: id, Source: SourceVoice, Text: h.Text, At: at, ReplyTo: reply}, sent)
+	m.Text, m.Said = h.Text, h.Text
+	return g.say(ctx, op, m, sent)
 }
 
 // tell sends the operator a line of the gateway's own in the chat; false when
@@ -743,39 +793,39 @@ func (g *Gateway) tell(ctx context.Context, op persona.Operator, text string) bo
 	return !NotSent(err) && !g.stopping()
 }
 
-// fetchVoice downloads and decodes a voice note.
-func (g *Gateway) fetchVoice(ctx context.Context, file td.File) (audio.PCM, error) {
+// fetchVoice downloads and decodes a voice note; ogg is the file.
+func (g *Gateway) fetchVoice(ctx context.Context, file td.File) (pcm audio.PCM, ogg []byte, err error) {
 	if max(file.Size, file.Expected) > maxVoiceNoteFile {
-		return audio.PCM{}, fmt.Errorf("the voice note is over %d MiB", maxVoiceNoteFile>>20)
+		return audio.PCM{}, nil, fmt.Errorf("the voice note is over %d MiB", maxVoiceNoteFile>>20)
 	}
 	dctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	path, err := g.cfg.Client.Download(dctx, file.ID)
 	if err != nil {
-		return audio.PCM{}, fmt.Errorf("download: %w", err)
+		return audio.PCM{}, nil, fmt.Errorf("download: %w", err)
 	}
 	f, err := os.Open(path) //nolint:gosec // TDLib's own file
 	if err != nil {
-		return audio.PCM{}, err
+		return audio.PCM{}, nil, err
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, maxVoiceNoteFile+1))
 	if err != nil {
-		return audio.PCM{}, err
+		return audio.PCM{}, nil, err
 	}
 	if len(b) > maxVoiceNoteFile {
-		return audio.PCM{}, fmt.Errorf("the voice note is over %d MiB", maxVoiceNoteFile>>20)
+		return audio.PCM{}, nil, fmt.Errorf("the voice note is over %d MiB", maxVoiceNoteFile>>20)
 	}
-	pcm, err := oggopus.Decode(b, oggopus.WithRate(hearRate), oggopus.WithMaxDuration(maxVoiceNote))
+	pcm, err = oggopus.Decode(b, oggopus.WithRate(hearRate), oggopus.WithMaxDuration(maxVoiceNote))
 	if err != nil {
-		return audio.PCM{}, fmt.Errorf("decode: %w", err)
+		return audio.PCM{}, nil, fmt.Errorf("decode: %w", err)
 	}
-	return pcm, nil
+	return pcm, b, nil
 }
 
 // sendVoice speaks text and sends it as a voice note, with the text, its
 // audio tags taken out, as the caption.
-func (g *Gateway) sendVoice(ctx context.Context, op persona.Operator, turn, note, text string, arrived func()) error {
+func (g *Gateway) sendVoice(ctx context.Context, op persona.Operator, turn, note string, n int, text string, arrived func()) error {
 	svc := g.cfg.Voice.Get()
 	if svc == nil || !svc.CanSpeak() {
 		return ErrNoVoiceNotes
@@ -805,8 +855,16 @@ func (g *Gateway) sendVoice(ctx context.Context, op persona.Operator, turn, note
 	if note != "" {
 		g.queued(user, id, queued{op: op.ID, turn: turn, source: SourceVoice, kind: "voice", note: note, receipt: receiptOf(arrived, 1)})
 	}
-	g.emit(op.ID, turn, SourceVoice, "telegram.message", map[string]any{"direction": "out", "kind": "voice", "message": id,
-		"duration_s": vn.Duration, "chars": len([]rune(text)), "cached": sp.Cached})
+	data := map[string]any{"direction": "out", "kind": "voice", "message": id,
+		"duration_s": vn.Duration, "chars": len([]rune(text)), "cached": sp.Cached, "n": n}
+	// The app shows it with its audio, once that is kept.
+	if f := g.keepVoice(ctx, op.ID, VoiceNote{OGG: vn.OGG, Seconds: vn.Duration, Waveform: base64.StdEncoding.EncodeToString(vn.Waveform)}); f != nil {
+		data["attachment"], data["size"] = f.ID, f.Size
+		if f.Waveform != "" {
+			data["waveform"] = f.Waveform
+		}
+	}
+	g.emit(op.ID, turn, SourceVoice, "telegram.message", data)
 	return nil
 }
 
@@ -856,7 +914,7 @@ func (g *Gateway) Deliver(ctx context.Context, op persona.Operator, d front.Deli
 		}
 		return g.send(ctx, op, SourceChat, turn, note, d.Text, arrived)
 	case SourceVoice:
-		return g.sendVoice(ctx, op, turn, note, d.Text, arrived)
+		return g.sendVoice(ctx, op, turn, note, d.N, d.Text, arrived)
 	case SourceCall, SourceVideoCall:
 		g.mu.Lock()
 		c := g.byOp[op.ID]

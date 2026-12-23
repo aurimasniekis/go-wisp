@@ -32,9 +32,9 @@ func TestAppVoice(t *testing.T) {
 		stt  voice.STT
 		want []any
 	}{
-		{"off", voice.STT{}, []any{"messages", "files", "groups", "progress"}},
-		{"no key", voice.STT{Provider: "apitest", Key: "${NONE}"}, []any{"messages", "files", "groups", "progress"}},
-		{"on", voice.STT{Provider: "apitest", Key: "${K}"}, []any{"messages", "files", "groups", "voice", "progress"}},
+		{"off", voice.STT{}, []any{"messages", "files", "groups", "progress", "other_channels"}},
+		{"no key", voice.STT{Provider: "apitest", Key: "${NONE}"}, []any{"messages", "files", "groups", "progress", "other_channels"}},
+		{"on", voice.STT{Provider: "apitest", Key: "${K}"}, []any{"messages", "files", "groups", "voice", "progress", "other_channels"}},
 	} {
 		h := voice.NewHolder(func(context.Context) (*voice.Service, error) {
 			return voice.New(voice.Config{Settings: voice.Settings{STT: tt.stt}, Lookup: func(name string) string {
