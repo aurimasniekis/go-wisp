@@ -6,6 +6,66 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-23
+
+Wisp gets a server side for the iOS app, Telegram replies answer the question they reply to, and more fixes for
+permission questions, uploads and setup changes.
+
+### Upgrading
+
+- This version changes the database. Make a backup first ([docs/deployment.md](docs/deployment.md#backup)): 0.1.1
+  refuses to start with the upgraded database.
+- To use the iOS app, a reverse proxy in front must let uploads of 21 MiB through, must not buffer the app's event
+  stream and must not limit how long a request may take in all ([docs/ios-app.md](docs/ios-app.md)).
+- A prompt you edited, or one with a draft, is not updated: take the changes to the built-in prompts over by hand.
+- If you use `wisp import` with a setup file that has its own `sources`, add `ios_client` and `ios_client_voice` to it, or the import removes them.
+
+### Added
+
+- A source for the iOS app: an API for it under `/api/v1/app` ([docs/ios-app.md](docs/ios-app.md)). The app can send
+  text, voice messages, images and files, gets the answers and later results of its jobs, also over a restart, shows
+  what the assistant is doing, and keeps history and read state. Voice messages need speech to text.
+- The iOS app needs the source `ios_client` (and `ios_client_voice` for voice messages), which existing setups get at
+  the next start, and an API token with the area `app`. Operator accounts have the area; a token issued for one before
+  this version does not.
+- The iOS app also shows what is said on Telegram and in the web chat, so **a token with the area `app` also reads it**.
+  For operators who use the app, voice notes on Telegram, both ways, are kept as long as their messages are.
+- API: `send-chat` takes an optional `key`; a message sent again under the same key is taken once (until Wisp restarts).
+
+### Changed
+
+- A Telegram reply answers only the question it replies to, and the assistant is told which question or job you reply
+  to, also after a restart. A reply to anything else answers no question and takes back a "yes" not yet used.
+- Once you have sent a message from the iOS app, a plain answer counts only where the question was shown. Elsewhere,
+  reply to the question; Wisp tells you when an answer didn't count.
+- The assistant answers, or says why not, within about 10 minutes of starting on a message, however often it retries.
+- A file that waits to upload shows "Waiting its turn", or "The server is busy, trying again", instead of 0%.
+- Every 413 for a request body over the size limit has the code `too_large`. A request whose `Content-Length` was already over the limit got no code in 0.1.1.
+- The built-in Front and brain prompts have new rules for replies.
+- What you wrote while a permission question was open is given to the assistant again when the question is answered or expires, with a note that it doesn't answer it.
+
+### Fixed
+
+- A "no" from before a restart or a failed turn, or one that arrives out of order, no longer lets a later "yes" allow a
+  permission request.
+- After a restart, a job that had a question open or given up may ask one time more.
+- A question from the brain that expired or was closed while Wisp was down is no longer asked after the restart.
+- A job is no longer lost when Wisp is killed just as its first turn begins.
+- When a job can't start and many reports wait for it, your own messages are no longer dropped without a word.
+- When the assistant could not hand a task over, it no longer answers "On it."; it says that it got stuck, or that it did
+  not do it.
+- A setup change saved while one operator's message is being answered no longer makes the others wait for that answer.
+- A setup change whose setup can't be loaded no longer stops the assistants; it is tried again.
+- A Telegram account changed during a call is looked up once the call has ended.
+- A settings reload or setup change while operators were being looked up on Telegram could leave them shown as not
+  found.
+- A refused upload is tried again by the page for up to ten minutes, instead of failing.
+- Web chat: a message sent again after its answer was lost is no longer posted and answered twice (until Wisp
+  restarts), and a send that fails while the window is minimised or shows another chat is reported.
+- Worker terminal: after keystrokes fail to send, nothing typed behind them is sent until you choose "Type again".
+- A request under way while its account is deleted is answered `unauthenticated`, not `forbidden` or "not found".
+- An encoded slash in an operator's path no longer gets past the access check as another operator.
+
 ## [0.1.1] - 2026-12-23
 
 A release of fixes: messages, jobs and permission answers survive restarts, outages and setup changes better.
@@ -404,3 +464,8 @@ companion is not part of it yet.
   for a lost session.
 - The conversations list could freeze the browser tab, on opening it or a conversation: tables queued a page
   reset on every recomputed row model, which re-rendered them in a loop. Tables have no pages, so that's off.
+
+[Unreleased]: https://github.com/aurimasniekis/go-wisp/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/aurimasniekis/go-wisp/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/aurimasniekis/go-wisp/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/aurimasniekis/go-wisp/releases/tag/v0.1.0
