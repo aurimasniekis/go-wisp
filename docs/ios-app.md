@@ -375,7 +375,7 @@ Server-sent events, one ordered stream per operator for all chats. The cursor co
 2. A cursor that can't be resumed: 410 `cursor_expired` or `cursor_unknown`. A malformed one, or one over 64 characters,
    is `cursor_unknown`.
 
-Too many streams refuses nothing: the newest stream ends the oldest, see **Several streams**.
+Too many streams refuses nothing: the newest stream ends an older one, see **Several streams**.
 
 ```
 event: message
@@ -408,10 +408,12 @@ storing it is harmless. It can be higher than that of the last event the app rec
   `cursor_expired`, delete the local rows up to `removed_up_to`, take in what the snapshot has, and treat older local
   rows as possibly outdated until history has brought them again.
 - **Alive:** a comment line comes every 15 seconds, whatever else is sent. After 45 seconds without a byte, reconnect.
-- **Several streams** can be open, one per device, 16 for an operator. The 17th is served, and the server ends the
-  operator's oldest with `end` `replaced`; its place is free at once. So the streams of phones that vanished from the
-  network never keep the app out. The app still closes its old stream before it opens a new one, and ignores what a
-  stream it has closed still says.
+- **Several streams** can be open, one per device, 16 for an operator. The 17th is served, and the server ends an
+  older one with `end` `replaced`; its place is free at once. It ends the oldest stream of the same credential (token
+  or browser session), and only when that credential has none open, the operator's oldest. So the streams of phones that
+  vanished from the network never keep the app out, and they end another device's stream only when a credential without
+  an open stream needs a place. Devices that share a token count as one. The app still closes its old stream before it
+  opens a new one, and ignores what a stream it has closed still says.
 
 **The server ends a stream** with `end`. When the credential ends while the stream is open, it notices within 15
 seconds. The reasons:
@@ -422,7 +424,7 @@ seconds. The reasons:
 | `forbidden` | No longer the `app` area or this operator | Calls `GET /app` |
 | `error` | The check itself failed, or the server can't go on reading: the events after the stream's position can have been removed while it was open | Reconnects with its cursor. If those events are gone, that gets 410 `cursor_expired`, and it takes a new snapshot |
 | `closing` | The server is stopping | Reconnects with its cursor, after a short random wait |
-| `replaced` | 16 newer streams of this operator are open | **Doesn't reconnect by itself.** It opens a stream with its cursor when it next comes to the foreground, or when the person asks. So streams never end each other in a loop |
+| `replaced` | All 16 places were taken and a newer stream took this one's | **Doesn't reconnect by itself.** It shows that it is no longer live and offers to connect again. It opens a stream with its cursor when the person asks, or when it next comes to the foreground. So streams never end each other in a loop |
 
 A client that reads nothing may not get the `end`: the server gives a `closing` or `replaced` stream one second more to
 take what is written, and then drops the connection.
@@ -1426,7 +1428,7 @@ Requests under way finish: they were allowed when they began.
 The stream also reads the log every 5 seconds without being woken: the wake-up is lost when the answer to a commit is.
 A write is given up after 30 seconds, which frees the stream's place among the streams. They count from when the
 connection takes no more data, not from when the client stopped reading: on a quiet log the buffers still take what is
-sent, and a silent client keeps its place until the connection breaks or 16 newer streams replace it. When the server
+sent, and a silent client keeps its place until the connection breaks or a newer stream takes it. When the server
 stops, or a stream is replaced, what is still to be written gets 1 second, so a stalled client holds up neither.
 
 *Rejected:* a signal on revocation. It is faster, but expiry and a changed account need the timer anyway.
@@ -1553,7 +1555,7 @@ What the details of the contract also ask of the parts, each with a test:
 
 - **3:** `unread` counts a group once when `read_up_to` falls inside it. The markers stay when retention removes their
   rows. `up_to` `0` is accepted. `taken_up_to` means exactly what [Snapshot](#snapshot) says, and never moves back.
-- **4:** the order 422, 410. The 17th stream ends the oldest. The comment line comes every 15 seconds also between events.
+- **4:** the order 422, 410. The 17th stream ends the oldest of its credential, else the operator's oldest. The comment line comes every 15 seconds also between events.
   A malformed cursor, or one over 64 characters, is a 410 `cursor_unknown`: the route checks the form before it looks
   the number up, so that a pruned number doesn't answer `cursor_expired`, and puts no `maxLength` on the parameter,
   which Huma would answer with 422. An empty `cursor` falls through to `Last-Event-ID`.

@@ -12,6 +12,7 @@ import (
 
 	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/aurimasniekis/go-x/auth/rbac"
+	"github.com/aurimasniekis/go-x/auth/webapi"
 	"github.com/aurimasniekis/go-x/httpserver"
 	"github.com/aurimasniekis/go-x/humakit"
 	"github.com/aurimasniekis/go-x/sse"
@@ -80,9 +81,8 @@ type AppReady struct {
 // ready; the durations are the defaults unless a test sets them.
 type appStreams struct {
 	mu sync.Mutex
-	// open has each operator's streams, oldest first. A stream's channel is
-	// closed when a newer one takes its place.
-	open map[string][]chan struct{}
+	// open has each operator's streams, oldest first.
+	open map[string][]appPlace
 
 	check, ping, reread time.Duration
 	// checking runs at the start of each check, and afterRead after each read
@@ -90,26 +90,37 @@ type appStreams struct {
 	checking, afterRead func()
 }
 
-// add takes a place among the operator's streams. When all are taken, the
-// oldest stream loses its place at once and its channel is closed. replaced is
-// the new stream's channel; done gives the place back.
-func (s *appStreams) add(operator string) (replaced <-chan struct{}, done func()) {
+// appPlace is one open stream's place.
+type appPlace struct {
+	// by is the credential it was opened with.
+	by string
+	// replaced is closed when a newer stream takes the place.
+	replaced chan struct{}
+}
+
+// add takes a place among the operator's streams for one opened with the
+// credential by. When all are taken, the oldest stream of the same credential,
+// and only without one the operator's oldest, loses its place at once and its
+// channel is closed. replaced is the new stream's channel; done gives the place
+// back.
+func (s *appStreams) add(operator, by string) (replaced <-chan struct{}, done func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.open == nil {
-		s.open = map[string][]chan struct{}{}
+		s.open = map[string][]appPlace{}
 	}
 	open := s.open[operator]
 	for len(open) >= appLimits.Streams {
-		close(open[0])
-		open = open[1:]
+		i := max(0, slices.IndexFunc(open, func(p appPlace) bool { return p.by == by }))
+		close(open[i].replaced)
+		open = slices.Delete(open, i, i+1)
 	}
 	mine := make(chan struct{})
-	s.open[operator] = append(open, mine)
+	s.open[operator] = append(open, appPlace{by: by, replaced: mine})
 	return mine, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.open[operator] = slices.DeleteFunc(s.open[operator], func(c chan struct{}) bool { return c == mine })
+		s.open[operator] = slices.DeleteFunc(s.open[operator], func(p appPlace) bool { return p.replaced == mine })
 		if len(s.open[operator]) == 0 {
 			delete(s.open, operator)
 		}
@@ -149,6 +160,9 @@ func registerAppStream(a huma.API, d *Deps) {
 			return nil, appCursorError(err)
 		}
 		operator := in.Operator
+		// A token or a session: one of the two ids is empty.
+		p, _ := webapi.PrincipalFrom(ctx)
+		by := p.TokenID + p.SessionID
 		return &huma.StreamResponse{Body: func(hctx huma.Context) {
 			r, w := humago.Unwrap(hctx)
 			// The route also matches HEAD, which has no body: a stream for
@@ -157,7 +171,7 @@ func registerAppStream(a huma.API, d *Deps) {
 				w.Header().Set("Content-Type", "text/event-stream")
 				return
 			}
-			replaced, done := d.appStreams.add(operator)
+			replaced, done := d.appStreams.add(operator, by)
 			defer done()
 			d.appStream(r, w, operator, first, changed, replaced)
 		}}, nil
@@ -262,6 +276,12 @@ func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string
 			}
 			if closed(replaced) {
 				last(appEndReplaced)
+				return
+			}
+			// The write limit of a stop already runs: end while there is
+			// time for it.
+			if closed(stopping) {
+				last(appEndClosing)
 				return
 			}
 			if err := sendAppEvent(sw, e); err != nil {

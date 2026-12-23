@@ -360,27 +360,67 @@ func openAll(c *client, path string) []*stream {
 // A stream beyond the last place ends the oldest, and only that one.
 func TestAppStreamLimit(t *testing.T) {
 	t.Parallel()
-	c, l, _ := appStreamServer(t, 0, 0, 0)
+	c, l, deps := appStreamServer(t, 0, 0, 0)
 	open := openAll(c, "/app/me/events?cursor=0-0")
 	// A refused request ends none.
 	if st, _, body := c.do("GET", "/app/me/events?cursor=nonsense", nil); st != http.StatusGone {
 		t.Errorf("17th with a bad cursor: %d %v", st, body)
 	}
+	var newer []*stream
 	for _, oldest := range open[:2] {
-		c.events("/app/me/events?cursor=0-0").untilReady()
+		s := c.events("/app/me/events?cursor=0-0")
+		s.untilReady()
+		newer = append(newer, s)
 		oldest.end("replaced")
 	}
-	// A stream that is left frees its place: the next one ends nothing.
-	open[2].close()
+	// A stream that is left frees its place: the next one ends nothing. It is
+	// not the oldest, which would lose its place in any case.
+	open[9].close()
 	// The server notices a moment later.
-	time.Sleep(200 * time.Millisecond)
-	c.events("/app/me/events?cursor=0-0").untilReady()
+	for deadline := time.Now().Add(20 * time.Second); api.AppStreams(deps, "me") != 15; {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d places taken after one stream was left", api.AppStreams(deps, "me"))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	last := c.events("/app/me/events?cursor=0-0")
+	last.untilReady()
 	appAnswer(t, l, "me", "Yes.")
-	for i, s := range open[3:] {
+	for i, s := range slices.Concat(open[2:9], open[10:], newer, []*stream{last}) {
 		if f := s.next(); f.event != "message" {
-			t.Errorf("stream %d: %+v", i+3, f)
+			t.Errorf("stream %d: %+v", i, f)
 		}
 	}
+}
+
+// A stream takes the place of its own credential's oldest, and only without
+// one of the operator's oldest.
+func TestAppStreamLimitByCredential(t *testing.T) {
+	t.Parallel()
+	c, l, _ := appStreamServer(t, 0, 0, 0)
+	_, tablet := operatorAccount(t, c, "olive", "", nil)
+	_, third := operatorAccount(t, c, "remy", "", nil)
+	const path = "/app/me/events?cursor=0-0"
+	held := tablet.events(path)
+	held.untilReady()
+	var phone []*stream
+	for range 16 {
+		s := c.events(path)
+		s.untilReady()
+		phone = append(phone, s)
+	}
+	// The phone's own oldest went, not the tablet's, which is older.
+	phone[0].end("replaced")
+	appAnswer(t, l, "me", "Yes.")
+	for i, s := range append([]*stream{held}, phone[1:]...) {
+		if f := s.next(); f.event != "message" {
+			t.Errorf("stream %d: %+v", i, f)
+		}
+		s.next() // the answer's read event
+	}
+	// A credential without a stream takes the oldest of all.
+	third.events(path).untilReady()
+	held.end("replaced")
 }
 
 func TestAppStreamPings(t *testing.T) {
@@ -664,6 +704,36 @@ func TestAppStreamStopsWithAStalledClient(t *testing.T) {
 	err := <-done
 	if took := time.Since(start); took > 8*time.Second {
 		t.Errorf("the stop took %v: %v", took, err)
+	}
+}
+
+// A stop ends a stream before its next event, not after the page being sent:
+// the write limit of the stop already runs, and a slow client could miss end.
+func TestAppStreamStopsBetweenEvents(t *testing.T) {
+	t.Parallel()
+	c, l, deps := appStreamServer(t, 0, 0, 0)
+	appAnswer(t, l, "me", "Yes.")
+	addr, stop, done := serveStreams(t, deps)
+	// The server stops after the page is read and before it is sent. Its
+	// listener closes only after its streams are told to end.
+	api.SetAppStreamHooks(deps, nil, func() {
+		stop()
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			conn, err := net.Dial("tcp", addr)
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+		t.Error("the server still listens")
+	})
+	s := openStream(t, http.DefaultClient, "http://"+addr+api.Prefix+"/app/me/events?cursor=0-0",
+		"Authorization", "Bearer "+c.token)
+	if f := s.next(); f.event != "end" || f.data != `{"reason":"closing"}` {
+		t.Errorf("first: %+v, want end closing", f)
+	}
+	if err := <-done; err != nil {
+		t.Error(err)
 	}
 }
 
