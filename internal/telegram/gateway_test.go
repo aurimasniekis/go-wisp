@@ -253,12 +253,21 @@ type assistants struct {
 	down     bool          // the assistant failed to start
 	stale    bool          // what waits is too old
 	expired  bool          // or even older
+	noteErr  error         // SentNote fails with it
+	noteWait time.Duration // how long SentNote was last given
 }
 
 // SentNote is live.Manager's, over the recorded items.
-func (a *assistants) SentNote(_ context.Context, op string, account int64, message string) (string, error) {
+func (a *assistants) SentNote(ctx context.Context, op string, account int64, message string) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.noteWait = 0
+	if d, ok := ctx.Deadline(); ok {
+		a.noteWait = time.Until(d)
+	}
+	if a.noteErr != nil {
+		return "", a.noteErr
+	}
 	for _, it := range a.items {
 		if it.Trace == op && it.Type == itemNote && data(it)["account"] == account && data(it)["message"] == message {
 			note, _ := data(it)["note"].(string)

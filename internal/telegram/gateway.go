@@ -119,15 +119,21 @@ type Gateway struct {
 	byOp    map[string]*call // the operator's current call
 	// sending: messages TDLib has queued and not yet confirmed or failed,
 	// by their temporary id. early are the verdicts that came before their
-	// message was noted here.
-	sending map[sentID]queued
-	early   map[sentID]verdict
-	closed  bool
+	// message was noted here. Both are of the account verdictsOf, as the ids
+	// are that account's.
+	sending    map[sentID]queued
+	early      map[sentID]verdict
+	verdictsOf int64
+	closed     bool
 	// down are the operators whose assistant had failed to start at the last
 	// Resolve: their calls are declined.
 	down map[int64]bool
 	// found says the last Resolve found every operator's account.
 	found bool
+	// resolving is held by the Service from a Resolve until its result is
+	// stored: one that began before a change of the setup must not end after
+	// the one that began after it.
+	resolving sync.Mutex
 	// told is when an operator was last told their message can't be answered.
 	told map[string]time.Time
 
@@ -348,9 +354,14 @@ type incomingReply struct {
 	MessageID td.Int64 `json:"message_id"`
 }
 
+// sentNoteWait bounds the look into the items for a sent message's note: it is
+// made in TDLib's update loop, which calls' signalling also goes through.
+const sentNoteWait = 2 * time.Second
+
 // replyTo is front.Msg.ReplyTo of a message: the note carried by the message
-// it replies to, from memory or else from the items, or else that message's id, which answers nothing. A reply to
-// something outside this chat (another chat's message, a story) is one too.
+// it replies to, from memory or else from the items, or else that message's id,
+// which answers nothing. A reply to something outside this chat (another chat's
+// message, a story) is one too.
 func (g *Gateway) replyTo(ctx context.Context, in *incoming, k claim) string {
 	r := in.Message.ReplyTo
 	if r == nil {
@@ -364,6 +375,8 @@ func (g *Gateway) replyTo(ctx context.Context, in *incoming, k claim) string {
 		return note
 	}
 	if k.account != 0 {
+		ctx, cancel := context.WithTimeout(ctx, sentNoteWait)
+		defer cancel()
 		note, err := g.cfg.Assistants.SentNote(ctx, k.operator, k.account, k.message)
 		if err != nil {
 			g.cfg.Log.Warn("telegram: look up what a reply answers", "operator", k.operator, "message", k.message, "err", err)
@@ -877,7 +890,9 @@ func (g *Gateway) queued(chat, id int64, q queued) {
 		return
 	}
 	k := sentID{chat, id}
+	account := g.cfg.Client.Account()
 	g.mu.Lock()
+	g.ofAccount(account)
 	v, came := g.early[k]
 	if came {
 		delete(g.early, k)
@@ -891,6 +906,18 @@ func (g *Gateway) queued(chat, id int64, q queued) {
 	if came {
 		g.settle(q, v)
 	}
+}
+
+// ofAccount forgets what is waited for when wisp's account is another than it
+// was: temporary ids start again there. 0, no account known, as during a
+// log-out, changes nothing. g.mu is held.
+func (g *Gateway) ofAccount(account int64) {
+	if account == 0 || account == g.verdictsOf {
+		return
+	}
+	g.verdictsOf = account
+	clear(g.sending)
+	clear(g.early)
 }
 
 // maxSending bounds the messages waiting for TDLib's verdict, and the
@@ -926,7 +953,9 @@ func (g *Gateway) sent(u td.Update) {
 		return
 	}
 	k := sentID{int64(v.Message.ChatID), int64(v.OldID)}
+	account := g.cfg.Client.Account()
 	g.mu.Lock()
+	g.ofAccount(account)
 	q, ok := g.sending[k]
 	if ok {
 		delete(g.sending, k)

@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -68,6 +69,63 @@ func TestReplyNamesItsNote(t *testing.T) {
 				t.Errorf("ReplyTo = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestEarlyConfirmationOfAnotherAccount: a verdict left from another account
+// of wisp's is not taken for a message with the same temporary id.
+func TestEarlyConfirmationOfAnotherAccount(t *testing.T) {
+	f := newGateway(t, voiceFor(t, ttsOnly(), &speechtest.Synthesizer{}, nil))
+	op := f.a.Operators()[0]
+	f.g.Handle(t.Context(), confirm(1, 501)) // nothing is noted of it
+	f.client.mu.Lock()
+	f.client.account++
+	f.client.mu.Unlock()
+	d := front.Delivery{Kind: front.KindSend, Target: SourceChat, Re: "note-ask", Note: true, Text: "Which day?"}
+	if err := f.g.Deliver(t.Context(), op, d, "turn"); err != nil {
+		t.Fatal(err)
+	}
+	f.g.Handle(t.Context(), confirm(1, 777))
+	if got := f.repliedTo(t, f.g, 11, 501); got != "tg-501" {
+		t.Errorf("the other account's id: ReplyTo = %q, want tg-501", got)
+	}
+	if got := f.repliedTo(t, f.g, 12, 777); got != "note-ask" {
+		t.Errorf("the question: ReplyTo = %q, want note-ask", got)
+	}
+}
+
+// TestSecondConfirmation: a verdict given twice records one note.
+func TestSecondConfirmation(t *testing.T) {
+	f := newGateway(t, voiceFor(t, ttsOnly(), &speechtest.Synthesizer{}, nil))
+	op := f.a.Operators()[0]
+	d := front.Delivery{Kind: front.KindSend, Target: SourceChat, Re: "note-ask", Note: true, Text: "Which day?"}
+	if err := f.g.Deliver(t.Context(), op, d, "turn"); err != nil {
+		t.Fatal(err)
+	}
+	f.g.Handle(t.Context(), confirm(1, 501))
+	f.g.Handle(t.Context(), confirm(1, 501))
+	if n := len(f.a.itemsOf(itemNote)); n != 1 {
+		t.Errorf("%d %s items, want 1", n, itemNote)
+	}
+	if got := f.repliedTo(t, f.g, 11, 501); got != "note-ask" {
+		t.Errorf("ReplyTo = %q, want note-ask", got)
+	}
+}
+
+// TestReplyLookupFails: when the items can't be asked, the message is still a
+// reply to an unknown message; and the look has a time limit.
+func TestReplyLookupFails(t *testing.T) {
+	f := newGateway(t, voiceFor(t, ttsOnly(), &speechtest.Synthesizer{}, nil))
+	f.a.mu.Lock()
+	f.a.noteErr = errors.New("database is locked")
+	f.a.mu.Unlock()
+	if got := f.repliedTo(t, f.g, 11, 501); got != "tg-501" {
+		t.Errorf("ReplyTo = %q, want tg-501", got)
+	}
+	f.a.mu.Lock()
+	defer f.a.mu.Unlock()
+	if f.a.noteWait <= 0 || f.a.noteWait > sentNoteWait {
+		t.Errorf("the look's time limit is %v, want at most %v", f.a.noteWait, sentNoteWait)
 	}
 }
 

@@ -175,6 +175,8 @@ func (s *Service) resolve(ctx context.Context) {
 	if g == nil {
 		return
 	}
+	g.resolving.Lock()
+	defer g.resolving.Unlock()
 	err := g.Resolve(ctx)
 	var problems []string
 	if err != nil {
@@ -203,7 +205,9 @@ func (s *Service) resolve(ctx context.Context) {
 	}
 	g.mu.Unlock()
 	s.mu.Lock()
-	s.problems, s.resolved = problems, ops
+	if s.gateway == g { // else a reload replaced it meanwhile
+		s.problems, s.resolved = problems, ops
+	}
 	s.mu.Unlock()
 }
 
