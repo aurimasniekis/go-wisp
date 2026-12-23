@@ -61,8 +61,12 @@ func TestUploadsAtOnce(t *testing.T) {
 		held = append(held, conn)
 	}
 	_, res := startUpload(t, c, "me")
+	retry := res.Header.Get("Retry-After")
 	if body := detail(res); res.StatusCode != http.StatusTooManyRequests || !strings.Contains(body, "rate_limited") {
 		t.Fatalf("one too many: %d %s", res.StatusCode, body)
+	}
+	if retry != "5" {
+		t.Fatalf("Retry-After of the refusal: %q, want 5", retry)
 	}
 	_ = held[0].Close()
 	deadline := time.Now().Add(5 * time.Second)
@@ -85,5 +89,62 @@ func TestUploadUnknownOperator(t *testing.T) {
 	_, res := startUpload(t, c, "other")
 	if body := detail(res); res.StatusCode != http.StatusNotFound {
 		t.Fatalf("%d %s", res.StatusCode, body)
+	}
+}
+
+// accountClient is c with an API token of another account, made with the
+// given role and operators.
+func accountClient(t *testing.T, c *client, name, role string, operators []string) *client {
+	t.Helper()
+	ctx := t.Context()
+	acc, err := c.sign.Accounts.Create(ctx, name, name, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.sign.Accounts.SetAccess(ctx, acc.ID, role, operators); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.sign.Grants(ctx); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := c.sign.IssueToken(ctx, acc.ID, name, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := *c
+	other.token = tok
+	return &other
+}
+
+// TestUploadRefusalOrder: an operator the caller may not see is refused as an
+// unknown one is, even when every place is taken. The places are counted only
+// for a caller that may upload, so a full server answers the same to both and
+// the 429 tells nobody which operators exist.
+func TestUploadRefusalOrder(t *testing.T) {
+	c := uploadServer(t)
+	// The server's 16 places: 6 for the test account and 6 and 4 for two others.
+	holders := []*client{
+		c,
+		accountClient(t, c, "holder-a", "operator", []string{"me"}),
+		accountClient(t, c, "holder-b", "operator", []string{"me"}),
+	}
+	for i, n := range []int{6, 6, 4} {
+		for range n {
+			_, res := startUpload(t, holders[i], "me")
+			if res.StatusCode != http.StatusContinue {
+				t.Fatalf("holder %d: %d %s", i, res.StatusCode, detail(res))
+			}
+		}
+	}
+	if _, res := startUpload(t, c, "me"); res.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("the places are not all taken: %d %s", res.StatusCode, detail(res))
+	}
+
+	stranger := accountClient(t, c, "stranger", "operator", nil)
+	for _, operator := range []string{"me", "nope"} {
+		_, res := startUpload(t, stranger, operator)
+		if body := detail(res); res.StatusCode != http.StatusNotFound {
+			t.Fatalf("operator %q with every place taken: %d %s, want 404", operator, res.StatusCode, body)
+		}
 	}
 }
