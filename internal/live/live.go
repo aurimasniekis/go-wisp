@@ -199,6 +199,12 @@ type Manager struct {
 	// assistants, and retrying says that it is being tried again; under mu.
 	firstErr string
 	retrying bool
+	// setupErr is why the changed setup can't be loaded, and loadRetry the gen
+	// a retry of that load runs under; under mu.
+	setupErr  string
+	loadRetry context.Context //nolint:containedctx // compared, not used
+	// loading, when a test sets it, runs before a change's load.
+	loading func()
 }
 
 type run struct {
@@ -359,6 +365,10 @@ func (m *Manager) startFirst(ctx context.Context) (setup.Data, map[string]error,
 	return d, m.buildAll(d), nil
 }
 
+// SetupUnreadable begins the line of Problems for a changed setup that can't be
+// loaded: the assistants go on with the one before it.
+const SetupUnreadable = "the changed setup can't be loaded"
+
 // Problems are what keeps the operators' assistants from working fully: an
 // assistant that didn't start, and MCP servers its brain was started
 // without; by operator. A first start that didn't get to the operators is
@@ -369,6 +379,9 @@ func (m *Manager) Problems() map[string][]string {
 	out := map[string][]string{}
 	if m.firstErr != "" && m.tracker.Load() == nil {
 		out[""] = []string{"the assistant didn't start: " + m.firstErr}
+	}
+	if m.setupErr != "" {
+		out[""] = append(out[""], SetupUnreadable+": "+m.setupErr)
 	}
 	for id, why := range m.failed {
 		out[id] = append(out[id], "the assistant didn't start: "+why)
@@ -977,6 +990,15 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) (rebuilt bool) {
 	// The turns under way end before the change takes effect, so that until
 	// then the others are served and a resume goes on.
 	m.waitTurns()
+	// A setup that can't be loaded ends nothing: it is looked at before the
+	// pending retries, and a pass or a resume under way, are cut.
+	if _, err := setup.Load(ctx, m.cfg.DB); err != nil {
+		m.mu.Lock()
+		first := m.loadFailed(err)
+		m.mu.Unlock()
+		m.logLoadFailed(first, err)
+		return false
+	}
 	m.mu.Lock()
 	// Another change may have taken this one. A call that started meanwhile
 	// leaves it, marked still, to that call's end.
@@ -997,6 +1019,14 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) (rebuilt bool) {
 	}()
 	m.build.Lock()
 	defer m.build.Unlock()
+	// What was marked until here is in this load: a mark that another left when
+	// its own load failed doesn't rebuild again.
+	m.mu.Lock()
+	m.changed = false
+	m.mu.Unlock()
+	if m.loading != nil {
+		m.loading()
+	}
 	// Loaded while the old ones are still there: they stay if it can't be.
 	d, loadErr := setup.Load(ctx, m.cfg.DB)
 	// The runs are taken only now: whoever is starting assistants replaces
@@ -1004,16 +1034,13 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) (rebuilt bool) {
 	m.mu.Lock()
 	m.genStop() // the retries of a pass that ran meanwhile
 	if loadErr != nil {
-		m.changed = true
 		m.retryFailed()
-		if !m.closed && m.ctx.Err() == nil {
-			m.retries.Add(1)
-			go m.retryChange(m.gen)
-		}
+		first := m.loadFailed(loadErr)
 		m.mu.Unlock()
-		m.cfg.Log.Warn("live: load the setup", "err", loadErr)
+		m.logLoadFailed(first, loadErr)
 		return false
 	}
+	m.setupErr = ""
 	if m.replaceRuns() { // a call started while we waited
 		m.changed = true
 		m.retryFailed()
@@ -1046,6 +1073,29 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) (rebuilt bool) {
 	m.mu.Unlock()
 	go m.resume(m.ctx, started, before, true)
 	return true
+}
+
+// loadFailed leaves the change marked and has the load tried again; it says
+// whether the setup loaded until now. The caller holds mu.
+func (m *Manager) loadFailed(err error) (first bool) {
+	first = m.setupErr == ""
+	m.setupErr, m.changed = err.Error(), true
+	// One retry for each gen. An ended one has a change under way, which makes
+	// the next and loads for itself.
+	if !m.closed && m.gen.Err() == nil && m.loadRetry != m.gen {
+		m.loadRetry = m.gen
+		m.retries.Add(1)
+		go m.retryChange(m.gen)
+	}
+	return first
+}
+
+func (m *Manager) logLoadFailed(first bool, err error) {
+	if first {
+		m.cfg.Log.Warn("live: load the setup", "err", err)
+	} else {
+		m.cfg.Log.Debug("live: load the setup", "err", err)
+	}
 }
 
 // waitTurns waits for the turn under way of each assistant, if it has one. It

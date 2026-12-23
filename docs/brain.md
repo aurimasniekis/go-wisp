@@ -135,6 +135,10 @@ Telegram settings or to a secret brings the next try forward. The `telegram` hea
 (`not_started`) meanwhile. The same goes for the assistants' own first start (from the web chat, say), which the
 `assistants` check reports and the next use tries too.
 
+A change to a running setup that doesn't load ends nothing: the assistants go on with the setup before it, a start
+or a resume under way included, and the load is tried again with the same delays. It is logged as a warning, then
+once in 10 minutes, and the `assistants` check is degraded (`setup_unreadable`) until a setup loads.
+
 Every docker command of the start is bounded: the daemon has 30 s to answer (`docker version`), `docker run` has
 10 minutes, a first pull of the image included, and removing the container at shutdown has 30 s. A first pull that
 takes over 10 minutes is cut and tried again, so pull a large image beforehand. When a `docker run` is cut (by the

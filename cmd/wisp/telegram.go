@@ -468,10 +468,11 @@ func assistantsCheck(lm *live.Manager) health.Check {
 			return nil
 		}
 		var lines []string
-		failed := false
+		failed, unreadable := false, false
 		for _, id := range slices.Sorted(maps.Keys(all)) {
 			for _, why := range all[id] {
 				failed = failed || strings.HasPrefix(why, "the assistant didn't start")
+				unreadable = unreadable || strings.HasPrefix(why, live.SetupUnreadable)
 				if id != "" { // "" is a start that didn't get to the operators
 					why = "operator " + id + ": " + why
 				}
@@ -479,8 +480,11 @@ func assistantsCheck(lm *live.Manager) health.Check {
 			}
 		}
 		code := "mcp_missing"
-		if failed {
+		switch {
+		case failed:
 			code = "not_started"
+		case unreadable:
+			code = "setup_unreadable"
 		}
 		return health.Degrade(code, errors.New(strings.Join(lines, "; ")))
 	}}

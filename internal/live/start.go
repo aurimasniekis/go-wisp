@@ -136,6 +136,7 @@ func (m *Manager) retryFailed() {
 // because the setup couldn't be loaded; until it loads or gen ends.
 func (m *Manager) retryChange(gen context.Context) {
 	defer m.retries.Done()
+	warned := m.cfg.Now() // the first failure is logged by the caller
 	for delay := retryFirst; ; delay = min(2*delay, retryMax) {
 		select {
 		case <-gen.Done():
@@ -143,9 +144,26 @@ func (m *Manager) retryChange(gen context.Context) {
 		case <-m.cfg.After(delay):
 		}
 		if _, err := setup.Load(gen, m.cfg.DB); err != nil {
-			m.cfg.Log.Debug("live: the setup still doesn't load; trying again", "err", err)
+			if gen.Err() != nil {
+				return
+			}
+			m.mu.Lock()
+			m.setupErr = err.Error()
+			m.mu.Unlock()
+			if m.cfg.Now().Sub(warned) >= warnEvery {
+				warned = m.cfg.Now()
+				m.cfg.Log.Warn("live: the setup still doesn't load; trying again", "err", err)
+			} else {
+				m.cfg.Log.Debug("live: the setup still doesn't load; trying again", "err", err)
+			}
 			continue
 		}
+		m.mu.Lock()
+		m.setupErr = ""
+		if m.loadRetry == gen {
+			m.loadRetry = nil // a later failure starts another
+		}
+		m.mu.Unlock()
 		m.rebuildPutOff(m.ctx)
 		return
 	}
