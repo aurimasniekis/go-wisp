@@ -148,6 +148,8 @@ type Gateway struct {
 	sending map[sentID]queued
 	early   map[sentID]verdict
 	closed  bool
+	// shut says that Close has closed the inboxes too: it ends the calls first.
+	shut bool
 	// down are the operators whose assistant had failed to start at the last
 	// Resolve: their calls are declined.
 	down map[int64]bool
@@ -301,9 +303,15 @@ func (g *Gateway) Knows(operator string) bool {
 
 // inbox runs an operator's input in order, one at a time; false when f was
 // not taken, as the gateway is closed or the inbox full.
-func (g *Gateway) inbox(operator string, f func()) bool {
+func (g *Gateway) inbox(operator string, f func()) bool { return g.enqueue(operator, f, false) }
+
+// lastInput is inbox for what a call leaves as it ends: a closing gateway
+// takes it until it has ended its calls.
+func (g *Gateway) lastInput(operator string, f func()) bool { return g.enqueue(operator, f, true) }
+
+func (g *Gateway) enqueue(operator string, f func(), last bool) bool {
 	g.mu.Lock()
-	if g.closed {
+	if g.shut || g.closed && !last {
 		g.mu.Unlock()
 		return false
 	}
@@ -1156,10 +1164,6 @@ func (g *Gateway) Close() {
 	for _, c := range g.calls {
 		calls = append(calls, c)
 	}
-	for _, ch := range g.inboxes {
-		close(ch)
-	}
-	g.inboxes = map[string]chan func(){}
 	g.mu.Unlock()
 	// What is still held can't be taken any more: record that it came.
 	g.gate.Lock()
@@ -1169,7 +1173,15 @@ func (g *Gateway) Close() {
 	g.gate.Unlock()
 	for _, c := range calls {
 		c.hangup(context.Background(), "the server is stopping")
+		<-c.over // also when something else is ending it
 	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.shut = true
+	for _, ch := range g.inboxes {
+		close(ch)
+	}
+	g.inboxes = map[string]chan func(){}
 }
 
 // fold is a short form of a text for logs.

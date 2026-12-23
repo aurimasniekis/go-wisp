@@ -712,6 +712,17 @@ func TestCallConversation(t *testing.T) {
 
 // TestCallGreeting: an incoming call that stays quiet is greeted with one
 // of the persona's lines, and the Front is told what it said.
+// A gateway that closes during a call, as for a reload, tells the assistants
+// that the call has ended.
+func TestCloseDuringCall(t *testing.T) {
+	rec := speechtest.NewRecognizer("tgtest", speechtest.Session{})
+	f := newGateway(t, voiceFor(t, both(), &speechtest.Synthesizer{Rate: 16000}, rec))
+	f.connect(t)
+	eventually(t, "live", func() bool { return len(f.a.lives()) == 1 })
+	f.g.Close()
+	eventually(t, "not live", func() bool { l := f.a.lives(); return len(l) == 2 && !l[1] })
+}
+
 func TestCallGreeting(t *testing.T) {
 	rec := speechtest.NewRecognizer("tgtest", speechtest.Session{})
 	synth := &speechtest.Synthesizer{Rate: 16000}
@@ -1045,5 +1056,8 @@ func TestInboxClosing(t *testing.T) {
 		<-ready
 		g.Close()
 		wg.Wait()
+		if g.inbox("late", func() {}) || len(g.inboxes) != 0 {
+			t.Fatal("input after Close opened an inbox")
+		}
 	}
 }

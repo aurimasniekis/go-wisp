@@ -50,6 +50,7 @@ type call struct {
 	timers    []*time.Timer
 	ended     bool
 	recog     bool
+	over      chan struct{} // closed once end has cleaned up
 }
 
 // line is something said in a call: left is how many samples are still to be
@@ -62,7 +63,7 @@ type line struct {
 func (g *Gateway) newCall(id int32, user int64, op persona.Operator, outgoing bool, opening string, opened func()) *call {
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &call{g: g, id: id, user: user, op: op, outgoing: outgoing, opening: opening, opened: opened, ctx: ctx, cancel: cancel,
-		in: make(chan []int16, 500), down: map[string]bool{}, created: g.cfg.Now()}
+		in: make(chan []int16, 500), down: map[string]bool{}, created: g.cfg.Now(), over: make(chan struct{})}
 	g.mu.Lock()
 	g.calls[id] = c
 	g.byOp[op.ID] = c
@@ -710,18 +711,22 @@ func (c *call) end(reason string) {
 	if m != nil {
 		_ = m.Close()
 	}
+	c.item("ended", map[string]any{"reason": reason, "duration_s": int(dur.Seconds())})
+	if live {
+		// Also from a gateway that is closing: otherwise the assistants would
+		// think the call goes on.
+		c.g.lastInput(c.op.ID, func() {
+			if _, err := c.g.cfg.Assistants.SetLive(context.Background(), c.op.ID, SourceCall, false); err != nil {
+				c.g.problem(c.op.ID, SourceCall, "end the call's live state", err)
+			}
+		})
+	}
+	// Only now: Close finds a call that hasn't told the assistants yet.
 	c.g.mu.Lock()
 	delete(c.g.calls, c.id)
 	if c.g.byOp[c.op.ID] == c {
 		delete(c.g.byOp, c.op.ID)
 	}
 	c.g.mu.Unlock()
-	c.item("ended", map[string]any{"reason": reason, "duration_s": int(dur.Seconds())})
-	if live {
-		c.g.inbox(c.op.ID, func() {
-			if _, err := c.g.cfg.Assistants.SetLive(context.Background(), c.op.ID, SourceCall, false); err != nil {
-				c.g.problem(c.op.ID, SourceCall, "end the call's live state", err)
-			}
-		})
-	}
+	close(c.over)
 }
