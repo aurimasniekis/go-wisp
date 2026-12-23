@@ -228,8 +228,8 @@ A daemon on another machine works too: `DOCKER_HOST=tcp://…:2376` with `DOCKER
 - Memory, CPU and process limits need cgroups on that daemon ([brain.md](brain.md#sandbox)).
 
 **Without a daemon, leave `brain.image` empty** in the setup: the console and the Front then run, without the brain.
-With `brain.image` set and no daemon that wisp can reach (none answers, or it refuses access), the operator's assistant
-starts without its brain: the Front answers, and says that it can't do work now. `/readyz` shows `assistants` as
-degraded, and the log has Docker's own error. wisp asks the daemon again, at most a minute apart, for as long as it
-runs, and starts the brain once it can be reached ([brain.md](brain.md), "When the brain can't start"). Without
+With `brain.image` set and no daemon that wisp can reach (none answers, or it refuses access), or a brain container
+that doesn't start, the operator's assistant starts without its brain: the Front answers, and says that it can't do work now. `/readyz` shows `assistants` as
+degraded, and the log has Docker's own error. wisp tries again, at most a minute apart, for as long as it
+runs, and gives the assistant its brain once a container starts ([brain.md](brain.md), "When the brain can't start"). Without
 Telegram, `/readyz` shows `assistants` as degraded only after the first chat message.

@@ -104,7 +104,7 @@ func (m *Manager) startOne(gen context.Context, d setup.Data, operator string) (
 	if err := gen.Err(); err != nil {
 		return false, nil, nil //nolint:nilerr // replaced or shut down: not a failure
 	}
-	r, err := m.newRun(gen, d, operator)
+	r, err := m.newRun(gen, d, operator, true)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if gen.Err() != nil {

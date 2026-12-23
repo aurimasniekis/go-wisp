@@ -233,6 +233,9 @@ type run struct {
 	stopFeed context.CancelFunc
 	feedDone chan struct{}
 	// gone, under turn, says that a setup change replaced it: it is closed
+	// down, under mu, is why it runs without its brain; nil when it has one,
+	// or is to have none.
+	down error
 	// and takes no further turn.
 	gone bool
 }
@@ -417,7 +420,7 @@ func (m *Manager) Starting(operator string) bool {
 const SetupUnreadable = "the changed setup can't be loaded"
 
 // BrainDown begins the line of Problems for an assistant that answers without
-// its brain, as Docker is unavailable.
+// its brain, as Docker is unavailable or the brain's container doesn't start.
 const BrainDown = "its brain didn't start"
 
 // Problems are what keeps the operators' assistants from working fully: an
@@ -438,7 +441,7 @@ func (m *Manager) Problems() map[string][]string {
 		out[id] = append(out[id], "the assistant didn't start: "+why)
 	}
 	for id, r := range m.runs {
-		if err := r.a.BrainDown; err != nil {
+		if err := r.down; err != nil {
 			out[id] = append(out[id], BrainDown+": "+err.Error())
 		}
 		for _, s := range r.a.Skipped {
@@ -449,7 +452,7 @@ func (m *Manager) Problems() map[string][]string {
 }
 
 // newRun starts an operator's assistant; ctx bounds the start only.
-func (m *Manager) newRun(ctx context.Context, d setup.Data, operator string) (*run, error) {
+func (m *Manager) newRun(ctx context.Context, d setup.Data, operator string, alone bool) (*run, error) {
 	r := &run{live: map[string]bool{}}
 	// What a turn about notes says goes out on this assistant, also when a
 	// setup change has taken it from m.runs meanwhile. r.a is set by the
@@ -472,13 +475,13 @@ func (m *Manager) newRun(ctx context.Context, d setup.Data, operator string) (*r
 		assign = func(ctx context.Context, tasks ...front.Task) error { return h.Assign(ctx, operator, tasks...) }
 		usesApp = func(ctx context.Context) (bool, error) { return h.Used(ctx, operator) }
 	}
-	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: m.tracker.Load(), Brain: true, FrontAlone: true, FindNote: findNote, Home: home, Assign: assign, UsesApp: usesApp,
+	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: m.tracker.Load(), Brain: true, FrontAlone: alone, FindNote: findNote, Home: home, Assign: assign, UsesApp: usesApp,
 		Deliver: deliver, NoteTurn: m.turnContext, Lookup: m.cfg.Lookup, SecretCheck: m.cfg.SecretCheck, Workers: m.cfg.Workers,
 		Attachments: m.cfg.Attachments, State: brainstate.New(m.cfg.DB, operator), Volume: "wisp-brain-" + volumeName(operator), ServiceTools: m.cfg.ServiceTools, Memory: m.cfg.Memory, Log: m.cfg.Log})
 	if err != nil {
 		return nil, err
 	}
-	r.a = a
+	r.a, r.down = a, a.BrainDown
 	// Without the brain the feed stays away: what it reads is for the brain.
 	if p := a.Operator.Pulse; p != nil && a.BrainDown == nil {
 		lookup, log := m.cfg.Lookup, m.cfg.Log.With("operator", operator)
@@ -526,8 +529,8 @@ func (m *Manager) register(operator string, r *run) {
 }
 
 // awaitBrain waits, after growing delays, for Docker to be usable again, and
-// then rebuilds the assistants as a setup change does: when nobody is on a
-// call. It ends once every assistant has its brain.
+// then gives the assistants that run without their brain one (restartBrainless).
+// It ends once every assistant has its brain.
 func (m *Manager) awaitBrain() {
 	defer m.retries.Done()
 	warned := m.cfg.Now() // register logs the first failure
@@ -540,24 +543,115 @@ func (m *Manager) awaitBrain() {
 		m.mu.Lock()
 		missing := m.underway > 0
 		for _, r := range m.runs {
-			missing = missing || r.a.BrainDown != nil
+			missing = missing || r.down != nil
 		}
 		m.probing = missing
 		m.mu.Unlock()
 		if !missing {
 			return
 		}
-		if err := m.cfg.Probe(m.ctx); err != nil {
-			if m.cfg.Now().Sub(warned) >= warnEvery {
-				warned = m.cfg.Now()
-				m.cfg.Log.Warn("live: the brains still can't start", "err", err)
+		err := m.cfg.Probe(m.ctx)
+		if err == nil {
+			err = m.restartBrainless()
+		}
+		if err != nil && m.cfg.Now().Sub(warned) >= warnEvery {
+			warned = m.cfg.Now()
+			m.cfg.Log.Warn("live: the brains still can't start", "err", err)
+		}
+	}
+}
+
+// restartBrainless starts a new assistant for every operator whose runs without
+// its brain and isn't on a call, and puts it in the old one's place only if it
+// has one: the old one answers until then. It does nothing while a setup change
+// waits, which builds them all anew. It returns why brains are still missing.
+func (m *Manager) restartBrainless() error {
+	// No pass, change or retry starts assistants meanwhile; a change ends gen,
+	// and with it the start under way.
+	m.build.Lock()
+	defer m.build.Unlock()
+	m.mu.Lock()
+	gen := m.gen
+	var operators []string
+	if !m.changed && !m.closed {
+		for id, r := range m.runs {
+			m.liveMu.Lock()
+			if r.down != nil && len(r.live) == 0 {
+				operators = append(operators, id)
+			}
+			m.liveMu.Unlock()
+		}
+	}
+	m.mu.Unlock()
+	if len(operators) == 0 {
+		return nil
+	}
+	d, err := setup.Load(gen, m.cfg.DB)
+	if err != nil {
+		return err
+	}
+	slices.Sort(operators)
+	var errs []error
+	swapped := false
+	for _, id := range operators {
+		if gen.Err() != nil {
+			break
+		}
+		r, err := m.newRun(gen, d, id, false)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("operator %s: %w", id, err))
+			m.mu.Unlock()
+			m.mu.Lock()
+			if old := m.runs[id]; old != nil && gen.Err() == nil {
+				old.down = err // what Problems says now
 			}
 			continue
 		}
-		m.mu.Lock()
-		m.changed = true
+		swapped = m.swap(gen, id, r) || swapped
+	}
+	if swapped && m.cfg.Started != nil {
+		m.cfg.Started()
+	}
+	return errors.Join(errs...)
+}
+
+// swap puts r in the place of the operator's assistant, whose turn under way
+// ends first; what is said meanwhile waits for r. It closes r instead, and says
+// so, when a call has started, or a setup change or a stop has come. The caller
+// holds build.
+func (m *Manager) swap(gen context.Context, operator string, r *run) bool {
+	m.mu.Lock()
+	old := m.runs[operator]
+	ok := old != nil && !m.closed && gen.Err() == nil
+	if ok {
+		m.liveMu.Lock()
+		ok = len(old.live) == 0
+		old.replaced = ok
+		m.liveMu.Unlock()
+	}
+	if !ok {
 		m.mu.Unlock()
-		m.rebuildPutOff(m.ctx)
+		m.closeRun(r)
+		return false
+	}
+	m.begin()
+	m.replacing[operator] = true
+	delete(m.runs, operator)
+	m.mu.Unlock()
+	old.turn.Lock()
+	old.gone = true
+	old.turn.Unlock()
+	m.closeRun(old)
+	m.mu.Lock()
+	ok = !m.closed
+	if ok {
+		m.register(operator, r)
+	}
+	m.end()
+	return ok
+	m.mu.Unlock()
+	if !ok {
+		m.closeRun(r)
 	}
 }
 
@@ -810,6 +904,11 @@ type cutError struct {
 	kept bool // by the Front, for after the restart
 }
 
+// ErrNoBrain is GiveTask's, ShownLate's and Seen's error while the operator's
+// assistant runs without its brain (BrainDown): what they were given is to be
+// given again once it has one. Cut is true of it.
+var ErrNoBrain error = &cutError{err: errors.New("live: the assistant runs without its brain")}
+
 func (e *cutError) Error() string { return e.err.Error() }
 func (e *cutError) Unwrap() error { return e.err }
 
@@ -904,11 +1003,6 @@ func (m *Manager) send(ctx context.Context, r *run, out front.Output) {
 		} else {
 			src, ok := r.a.Catalog.Source(d.Target)
 			if !ok || src.Companion == "" || src.Companion == d.Target {
-// ErrNoBrain is GiveTask's, ShownLate's and Seen's error while the operator's
-// assistant runs without its brain (BrainDown): what they were given is to be
-// given again once it has one. Cut is true of it.
-var ErrNoBrain error = &cutError{err: errors.New("live: the assistant runs without its brain")}
-
 				continue
 			}
 			alt = r.to(alt, src.Companion)

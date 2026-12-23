@@ -32,8 +32,8 @@ setup, the Front, the brain and the hub, with deliveries routed to the gateways 
   beside it, however long a pull of the brain's image takes. Until an operator's assistant is there, what they write
   waits for it and their calls are declined.
 - An assistant that fails to start is tried again until it does
-  ([brain.md](brain.md), "When the assistant can't start"); without Docker it starts without its brain
-  ("When the brain can't start").
+  ([brain.md](brain.md), "When the assistant can't start"); without Docker, or without its brain's container,
+  it starts without its brain ("When the brain can't start").
 - Conversations are tracked as for the playground (`internal/conversation`), without the playground flag.
 
 ## When a channel has no gateway

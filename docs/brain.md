@@ -119,14 +119,17 @@ wake gets its own retries.
 2 s later, so a restarting one is kept), wisp starts a new one, once per lost container, and the start runs there.
 
 **When the brain can't start.** The brain needs its container. While there is no Docker daemon wisp can use (none
-answers, say when wisp is up before Docker after a reboot, or it refuses access), the operator's assistant starts
-without its brain: the Front answers, takes no task and says that it can't do the work now. Routines, reminders, the
-brain's news and its Pulse feed wait. The `assistants` health check is degraded (`not_started`) with Docker's own
-message, which the log has as a warning too. wisp asks the daemon again after 3 s, then after twice as long each time,
-up to 1 minute; once it answers, the assistants are rebuilt as after a setup change, so not while a call is going.
+answers, say when wisp is up before Docker after a reboot, or it refuses access), or the daemon answers and
+`docker run` fails (the image can't be pulled, say), the operator's assistant starts without its brain: the Front
+answers, takes no task and says that it can't do the work now. Routines, reminders, the brain's news and its Pulse
+feed wait. The `assistants` health check is degraded (`not_started`) with Docker's own message, which the log has as a
+warning too. wisp tries again after 3 s, then after twice as long each time, up to 1 minute: once the daemon answers, it
+starts a new assistant beside the one without a brain, which goes on answering, and replaces that one only when the new
+one has its brain. Assistants that have their brain are not restarted, and an operator's assistant is not replaced
+while they are on a call.
 
-**When the assistant can't start.** While something else it needs is missing, or `docker run` fails on a daemon that
-does answer, an operator's assistant does not start at all: there is no chat, reminder or routine for that operator.
+**When the assistant can't start.** While something else it needs is missing (a credential, say), an operator's
+assistant does not start at all: there is no chat, reminder or routine for that operator.
 wisp tries again with the same delays, for as long as it runs; a setup change drops the pending try and starts the
 assistants anew, and shutdown stops it. Other operators' assistants are not restarted. The `assistants` health check is
 degraded (`not_started`) meanwhile and recovers by itself; the Health page has the reason. The log has the first

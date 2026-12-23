@@ -13,17 +13,23 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 )
 
-// A daemon that is missing or refuses access is told apart from other
-// failures, and costs only the brain when the caller says so.
+// A daemon that is missing or refuses access, and a brain container that
+// doesn't start, are told apart from other failures, and cost only the brain
+// when the caller says so.
 func TestStartWithoutDocker(t *testing.T) {
-	for name, script := range map[string]string{
-		"missing": "",
-		"refused": "echo 'permission denied while trying to connect to the Docker daemon socket' >&2; exit 1",
+	const run = `case "$1" in version) echo 1 ;; run) echo 'pull access denied' >&2; exit 125 ;; esac`
+	for name, c := range map[string]struct {
+		script, says string
+		want         error
+	}{
+		"missing":      {"", "", assistant.ErrDockerUnavailable},
+		"refused":      {"echo 'permission denied while trying to connect to the Docker daemon socket' >&2; exit 1", "permission denied", assistant.ErrDockerUnavailable},
+		"no container": {run, "pull access denied", assistant.ErrBrainContainer},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			if script != "" {
-				if err := os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil { //nolint:gosec // a test's own program
+			if c.script != "" {
+				if err := os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\n"+c.script+"\n"), 0o700); err != nil { //nolint:gosec // a test's own program
 					t.Fatal(err)
 				}
 			}
@@ -34,10 +40,10 @@ func TestStartWithoutDocker(t *testing.T) {
 			o := assistant.Options{Operator: "me", Brain: true, Deliver: func(front.Output) {},
 				Lookup: func(string) string { return "sk-test" }}
 			_, err := assistant.Start(t.Context(), d, o)
-			if !errors.Is(err, assistant.ErrDockerUnavailable) {
+			if !errors.Is(err, c.want) {
 				t.Fatalf("err %v", err)
 			}
-			if script != "" && !strings.Contains(err.Error(), "permission denied") {
+			if !strings.Contains(err.Error(), c.says) {
 				t.Errorf("Docker's own error is missing: %v", err)
 			}
 			o.FrontAlone = true
@@ -46,7 +52,7 @@ func TestStartWithoutDocker(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer a.Close()
-			if a.Brain() != nil || !errors.Is(a.BrainDown, assistant.ErrDockerUnavailable) {
+			if a.Brain() != nil || !errors.Is(a.BrainDown, c.want) {
 				t.Errorf("brain %v, down %v", a.Brain(), a.BrainDown)
 			}
 		})

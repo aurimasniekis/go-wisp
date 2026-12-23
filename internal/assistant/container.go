@@ -114,6 +114,9 @@ func sweep(ctx context.Context, log *slog.Logger) {
 // answers, or it refuses access.
 var ErrDockerUnavailable = errors.New("docker is unavailable")
 
+// ErrBrainContainer means that the brain's container didn't start.
+var ErrBrainContainer = errors.New("brain container")
+
 // DockerAvailable asks the daemon for its version. The error carries Docker's
 // own message, and is ErrDockerUnavailable unless ctx ended.
 func DockerAvailable(ctx context.Context) error {

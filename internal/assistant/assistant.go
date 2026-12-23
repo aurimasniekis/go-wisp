@@ -52,7 +52,8 @@ type Options struct {
 	// Brain runs the brain when the setup names its image.
 	Brain bool
 	// FrontAlone starts the Front without its brain when Docker is unavailable
-	// (Assistant.BrainDown), rather than fail.
+	// or the brain's container doesn't start (Assistant.BrainDown), rather than
+	// fail.
 	FrontAlone bool
 	// Deliver receives the output of the turns the brain's notes cause.
 	Deliver func(front.Output)
@@ -201,7 +202,9 @@ func Start(ctx context.Context, d setup.Data, o Options) (*Assistant, error) {
 	eng, stop, err := start(ctx, d, o.Lookup)
 	if err != nil {
 		err = fmt.Errorf("brain: %w", err)
-		if !o.FrontAlone || !errors.Is(err, ErrDockerUnavailable) {
+		// Only for Docker's sake: a setup the brain can't start with fails.
+		docker := errors.Is(err, ErrDockerUnavailable) || errors.Is(err, ErrBrainContainer)
+		if !o.FrontAlone || !docker || ctx.Err() != nil {
 			return nil, err
 		}
 		// The operator is still answered, and told that no work can be done.
@@ -564,7 +567,7 @@ func startContainer(ctx context.Context, d setup.Data, lookup Lookup, check Secr
 		return brainclaude.New(brainclaude.Config{Host: host, WorkRoot: "/work", Auth: auth, Profile: servers, MaxTurns: st.MaxTurns, Log: log})
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("brain container: %w", err)
+		return nil, nil, fmt.Errorf("%w: %w", ErrBrainContainer, err)
 	}
 	return eng, eng.Close, nil
 }
