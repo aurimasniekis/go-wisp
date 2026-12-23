@@ -15,6 +15,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/aurimasniekis/go-wisp/internal/accounts"
+	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
@@ -23,7 +24,7 @@ import (
 
 // The iOS app's routes under /app (docs/ios-app.md). This file holds GET /app,
 // the app's operator scoping and the server's id for the app; applog.go holds
-// the routes that read the log. The rest comes with the parts listed under
+// the routes that read the log and appsend.go the one that sends. The rest comes with the parts listed under
 // "Building it".
 
 // appContract is the version of the app's contract. It rises only with an
@@ -88,7 +89,7 @@ type AppOperator struct {
 	ID        string       `json:"id"`
 	Name      string       `json:"name"`
 	Assistant AppAssistant `json:"assistant"`
-	Problems  []string     `json:"problems" doc:"not_set_up or files_missing while they last; empty until the app's sources exist"`
+	Problems  []string     `json:"problems" doc:"not_set_up or files_missing while they last; often empty"`
 }
 
 // AppAssistant is the persona the operator talks to.
@@ -131,13 +132,20 @@ func (d *Deps) appInfo(ctx context.Context) (AppInfo, error) {
 		return AppInfo{}, err
 	}
 	info := AppInfo{Contract: appContract, Features: []string{}, Operators: []AppOperator{}, Limits: appLimits}
+	if d.IOSApp != nil {
+		info.Features = append(info.Features, featureMessages)
+	}
+	problems := []string{}
+	if s, ok := sd.Catalog.Source(front.SourceApp); !ok || s.Channel != front.ChannelApp {
+		problems = append(problems, codeNotSetUp)
+	}
 	for _, o := range ops {
 		_, pe, _, err := sd.For(o.ID)
 		if err != nil {
 			d.Log.Warn("app: operator", "operator", o.ID, "err", err)
 			return AppInfo{}, apperr.New(apperr.CodeUnavailable, "the setup can't be read")
 		}
-		info.Operators = append(info.Operators, AppOperator{ID: o.ID, Name: o.Name, Assistant: AppAssistant{Name: pe.Name}, Problems: []string{}})
+		info.Operators = append(info.Operators, AppOperator{ID: o.ID, Name: o.Name, Assistant: AppAssistant{Name: pe.Name}, Problems: problems})
 	}
 	role := "operator"
 	if acc.All {

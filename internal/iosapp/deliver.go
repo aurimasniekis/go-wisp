@@ -68,9 +68,6 @@ func (o *dispatcher) storeWaiting(ctx context.Context) error {
 // has them. They are never there without the whole answer they came from: its
 // items are written first.
 func (o *dispatcher) store(ctx context.Context, d delivery) error {
-	if d.Kind == front.KindNone || d.Kind == front.KindTask || !o.toApp(d.Target) {
-		return nil
-	}
 	if d.Stored != nil {
 		if err := d.Stored(ctx); err != nil {
 			return err
@@ -103,18 +100,6 @@ func (o *dispatcher) store(ctx context.Context, d delivery) error {
 		o.drop(d)
 	}
 	return err
-}
-
-// toApp says whether a target is the app's, also once the setup has lost it.
-func (o *dispatcher) toApp(target string) bool {
-	if target == front.SourceApp || target == front.SourceAppVoice {
-		return true
-	}
-	if o.a == nil || !o.a.Has(o.operator) {
-		return false
-	}
-	s, ok := o.a.Source(o.operator, target)
-	return ok && s.Channel == front.ChannelApp
 }
 
 // rows are a delivery's rows, without their chat. What is meant to be spoken

@@ -78,6 +78,9 @@ type Msg struct {
 	// or nothing is known of it, any other text. Empty: not a reply. A reply
 	// answers no question but the one it replies to.
 	ReplyTo string
+	// Quoted is the text of what ReplyTo names when that is no note: the Front
+	// is shown how it began.
+	Quoted string
 	// Kept says that its gateway keeps it until it is answered, over restarts
 	// too: nothing comes of the answer before its items are written. When they
 	// can't be, Handle returns ErrNotStored with the output.
@@ -414,7 +417,7 @@ func (f *Front) turn(ctx, mctx context.Context, in Input) (Output, error) {
 		if src, _ := f.cfg.Catalog.Source(m.Source); src.Live && !f.live[m.Source] {
 			f.setLive(m.Source, true, t.span) // a message from a call means the call is on
 		}
-		env.msgs = append(env.msgs, envMsg{id: id, source: m.Source, text: m.Text, at: m.At, sttConf: m.STTConf, reply: f.replyTo(ctx, m.ReplyTo)})
+		env.msgs = append(env.msgs, envMsg{id: id, source: m.Source, text: m.Text, at: m.At, sttConf: m.STTConf, reply: f.replyTo(ctx, m)})
 	}
 	for _, n := range in.Notes {
 		if n.At.IsZero() {

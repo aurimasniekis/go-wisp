@@ -34,6 +34,8 @@ type Assistants interface {
 	Has(operator string) bool
 	Source(operator, source string) (front.Source, bool)
 	Message(ctx context.Context, operator string, m front.Msg) (front.Output, error)
+	// Send sends what a turn said whose Message returned front.ErrNotStored.
+	Send(ctx context.Context, operator string, out front.Output) error
 	// GiveTask gives the brain a task of an earlier turn, unless it has it.
 	GiveTask(ctx context.Context, operator string, t front.Task) error
 	Emit(it trace.Item)
@@ -89,8 +91,10 @@ func New(cfg Config) *Gateway {
 
 // Start takes up what waits in the log. Every gateway is registered with a by
 // then: for an operator who has sent something from the app it starts the
-// assistants, if the setup has the app's source.
+// assistants, if the setup has the app's source. When ctx ends, nothing more is
+// given; Close waits for what is under way.
 func (g *Gateway) Start(ctx context.Context, a Assistants) error {
+	context.AfterFunc(ctx, g.stop)
 	g.mu.Lock()
 	g.assistants = a
 	for _, o := range g.operators {

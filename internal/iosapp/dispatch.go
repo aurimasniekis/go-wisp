@@ -29,9 +29,9 @@ type dispatcher struct {
 	deliveriesClosed bool // the gaps the last stop left, see close.go
 	tasksClosed      bool
 	ensured          bool
-	// unwritten is a turn's front.Output.Stored: its items could not be
-	// written, so nothing has come of it yet.
-	unwritten func(context.Context) error
+	// unwritten is what a turn answered whose items could not be written, so
+	// that nothing has come of it yet.
+	unwritten *front.Output
 
 	begun chan struct{}
 
@@ -86,10 +86,15 @@ func (o *dispatcher) step() (time.Duration, error) {
 		o.deliveriesClosed = true
 	}
 	if o.unwritten != nil {
-		if err := o.unwritten(ctx); err != nil {
+		if err := o.unwritten.Stored(ctx); err != nil {
 			return 0, err
 		}
-		o.unwritten = nil // the row is still open: finish finds the answer
+		// What goes elsewhere too. The row is still open: finish finds the
+		// answer, stores what is missing of it and gives its tasks.
+		if err := o.a.Send(ctx, o.operator, *o.unwritten); err != nil {
+			return o.unlessCut(err)
+		}
+		o.unwritten = nil
 	}
 	if err := o.storeWaiting(ctx); err != nil {
 		return 0, err
@@ -158,10 +163,8 @@ func (o *dispatcher) finish(ctx context.Context, row applog.Row) (time.Duration,
 	}
 	switch {
 	case len(named) > 0: // it had its turn: what is missing of the answer comes now
-		for _, a := range named {
-			if err := o.store(ctx, a.delivery()); err != nil {
-				return 0, err
-			}
+		if err := o.storeAll(ctx, named); err != nil {
+			return 0, err
 		}
 		if err := o.closeTasks(ctx, row.Ref); err != nil {
 			return o.unlessCut(err)
@@ -213,9 +216,13 @@ func (o *dispatcher) give(ctx context.Context, row applog.Row) (time.Duration, e
 	case live.Cut(err):
 		return o.g.cfg.Poll, o.tries(ctx, row.ID, -1)
 	case errors.Is(err, front.ErrNotStored):
-		o.unwritten = out.Stored
+		o.unwritten = &out
 		return 0, err
-	case err != nil && len(out.Deliveries) == 0:
+	case err != nil && out.Stored == nil: // not even the Front's own line
+		if there, aerr := o.assistant(ctx); aerr == nil && !there {
+			// A setup change took the app's source, or the assistant.
+			return o.g.cfg.Poll, o.tries(ctx, row.ID, -1)
+		}
 		o.g.log.Warn("iosapp: a turn without an answer", "operator", o.operator, "err", err)
 		return now, o.fail(ctx, row)
 	}
@@ -229,25 +236,20 @@ func (o *dispatcher) give(ctx context.Context, row applog.Row) (time.Duration, e
 // message is a row as the Front gets it, the same each time.
 func (o *dispatcher) message(ctx context.Context, row applog.Row) (front.Msg, error) {
 	m := front.Msg{ID: row.Ref, Source: front.SourceApp, Text: row.Text, At: row.Written, Kept: true}
-	var err error
-	m.ReplyTo, err = o.replyTo(ctx, row)
-	return m, err
-}
-
-// replyTo is front.Msg.ReplyTo of a row: the brain's note the row it names
-// carried, else any other text.
-func (o *dispatcher) replyTo(ctx context.Context, row applog.Row) (string, error) {
 	if row.ReplyTo == 0 {
-		return "", nil
+		return m, nil
 	}
 	named, err := o.g.cfg.App.Row(ctx, o.operator, row.ReplyTo)
 	if err != nil && !errors.Is(err, applog.ErrNoRow) {
-		return "", err
+		return m, err
 	}
-	if named.Re != "" {
-		return named.Re, nil
+	// The brain's note that the named row carried, or the message it answered:
+	// an id that is no note's answers no question.
+	m.ReplyTo, m.Quoted = named.Re, named.Text
+	if m.ReplyTo == "" {
+		m.ReplyTo = "app-row-" + strconv.FormatInt(row.ReplyTo, 10)
 	}
-	return "app-row-" + strconv.FormatInt(row.ReplyTo, 10), nil
+	return m, nil
 }
 
 // tries counts a try, or takes one back.

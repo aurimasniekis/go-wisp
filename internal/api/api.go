@@ -24,6 +24,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/auditlog"
 	"github.com/aurimasniekis/go-wisp/internal/config"
 	"github.com/aurimasniekis/go-wisp/internal/feedback"
+	"github.com/aurimasniekis/go-wisp/internal/iosapp"
 	"github.com/aurimasniekis/go-wisp/internal/live"
 	"github.com/aurimasniekis/go-wisp/internal/mcpcheck"
 	"github.com/aurimasniekis/go-wisp/internal/memory"
@@ -92,6 +93,8 @@ type Deps struct {
 	Audit *auditlog.Log
 	// AppLog is the iOS app's log; nil turns the routes that use it off.
 	AppLog *applog.Log
+	// IOSApp gives the app's messages to the live assistants; nil takes none.
+	IOSApp *iosapp.Gateway
 	// Attachments are the files operators sent; nil serves none.
 	Attachments *attachment.Store
 	// MCP checks the MCP servers; nil turns its endpoints off.
@@ -167,6 +170,7 @@ func register(a huma.API, d *Deps) {
 	registerMemory(a, d)
 	registerApp(a, d)
 	registerAppLog(a, d)
+	registerAppSend(a, d)
 }
 
 // --- authentication ---

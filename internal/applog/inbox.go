@@ -113,8 +113,10 @@ func (l *Log) Row(ctx context.Context, operator string, id int64) (r Row, err er
 }
 
 // refQuery, deliveredQuery and answeredQuery repeat their indexes' conditions.
+// refQuery names its index, since the ORDER BY makes the primary key look good.
 const (
-	refQuery       = `SELECT ` + rowColumns + ` FROM app_messages WHERE operator = ? AND ref = ? AND ref <> '' ORDER BY id LIMIT 1`
+	refQuery       = `SELECT ` + rowColumns + ` FROM app_messages INDEXED BY app_messages_ref
+		WHERE operator = ? AND ref = ? AND ref <> '' ORDER BY id LIMIT 1`
 	deliveredQuery = `SELECT EXISTS (SELECT 1 FROM app_messages WHERE operator = ? AND turn = ? AND turn <> '' AND n = ?)`
 	answeredQuery  = `SELECT EXISTS (SELECT 1 FROM app_messages WHERE operator = ? AND re = ? AND re <> '' AND turn <> ?)`
 )

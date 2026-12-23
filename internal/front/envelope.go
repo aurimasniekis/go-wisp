@@ -38,8 +38,8 @@ type envMsg struct {
 	reply            *envReply // nil when not a reply
 }
 
-// envReply is the note a message was sent as a reply to; the zero value is a
-// reply to something no note is known for.
+// envReply is the note a message was sent as a reply to; without a kind it is a
+// reply to something no note is known for, with its text when that is known.
 type envReply struct {
 	thread, kind, text string
 	expired            bool // the question ran out unanswered
@@ -49,8 +49,10 @@ func (r *envReply) attrs() string {
 	switch {
 	case r == nil:
 		return ""
-	case r.kind == "":
+	case r.kind == "" && r.text == "":
 		return ` reply="unknown"`
+	case r.kind == "":
+		return fmt.Sprintf(` reply="unknown" reply_text=%q`, attr(r.text))
 	}
 	s := ""
 	if r.thread != "" {

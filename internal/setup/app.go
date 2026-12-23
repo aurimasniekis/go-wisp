@@ -64,7 +64,13 @@ func AddAppSources(ctx context.Context, st Stores) (bool, error) {
 
 // HasApp says whether the stored setup has the iOS app's source.
 func HasApp(ctx context.Context, q config.Querier) (bool, error) {
-	r, err := config.Get(ctx, q, KindSource, front.SourceApp)
+	return IsApp(ctx, q, front.SourceApp)
+}
+
+// IsApp says whether the stored setup has a source with this id on the iOS
+// app's channel.
+func IsApp(ctx context.Context, q config.Querier, source string) (bool, error) {
+	r, err := config.Get(ctx, q, KindSource, source)
 	if errors.Is(err, apperr.ErrNotFound) {
 		return false, nil
 	}

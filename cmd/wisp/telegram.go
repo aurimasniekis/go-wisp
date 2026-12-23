@@ -26,6 +26,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/iosapp"
 	"github.com/aurimasniekis/go-wisp/internal/live"
 	"github.com/aurimasniekis/go-wisp/internal/memory"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
@@ -278,6 +279,8 @@ type telegramParts struct {
 	ServiceTools func() map[string][]string
 	Bus          *pubsub.Bus[changefeed.Change]
 	Memory       *memory.Service
+	// App is the iOS app's gateway.
+	App *iosapp.Gateway
 	// Chats are the web chat's and the API channel's gateways, by source.
 	Chats map[string]*webchat.Gateway
 	Log   *slog.Logger
@@ -294,7 +297,7 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 	// An assistant that starts late has an operator whose account is still to
 	// be found.
 	late := make(chan struct{}, 1)
-	lm = live.New(live.Config{DB: conn, Items: p.Items, Flush: p.Flush, Lookup: p.Lookup, SecretCheck: p.SecretCheck, Workers: p.Workers, Attachments: p.Files, ServiceTools: p.ServiceTools, Memory: p.Memory, Log: log,
+	lm = live.New(live.Config{DB: conn, Items: p.App.Items(p.Items), Flush: p.Flush, Lookup: p.Lookup, SecretCheck: p.SecretCheck, Workers: p.Workers, Attachments: p.Files, ServiceTools: p.ServiceTools, Memory: p.Memory, Log: log,
 		Started: func() {
 			select {
 			case late <- struct{}{}:
@@ -313,6 +316,7 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 	for _, g := range fallbacks(svc, &loaded, p.Chats[webchat.Source], lm.Emit) {
 		lm.AddGateway(g)
 	}
+	lm.AddGateway(p.App)
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	// A shutdown must not wait for an assistant that is starting.
@@ -334,6 +338,10 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 		st := svc.Status()
 		log.Info("telegram", "state", st.State, "calls", st.Calls)
 		return nil
+	}
+	// Every gateway is registered: what a restart cut in the app goes on.
+	if err := p.App.Start(ctx, lm); err != nil {
+		log.Warn("iosapp: start", "err", err)
 	}
 	go func() {
 		defer close(done)
@@ -370,6 +378,7 @@ func startTelegram(ctx context.Context, access secretAccess, p telegramParts) (s
 				lm.Drain() // while the gateway still delivers
 				svc.Close()
 				_ = lm.Close()
+				p.App.Close()
 				return
 			case c := <-sub.C():
 				switch {

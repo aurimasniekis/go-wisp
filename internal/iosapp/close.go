@@ -26,6 +26,18 @@ type answer struct {
 	New          bool   `json:"new"`
 }
 
+// toApp says whether a is a delivery to the app, also once the setup has lost
+// the app's own sources.
+func (o *dispatcher) toApp(ctx context.Context, a answer) (bool, error) {
+	switch {
+	case a.Kind == front.KindNone || a.Kind == front.KindTask:
+		return false, nil
+	case a.Target == front.SourceApp || a.Target == front.SourceAppVoice:
+		return true, nil
+	}
+	return setup.IsApp(ctx, o.g.cfg.DB.Read(), a.Target)
+}
+
 func (a answer) delivery() delivery {
 	return delivery{front.Delivery{Kind: a.Kind, Target: a.Target, Re: a.Re, Text: a.Text, N: a.N}, a.turn}
 }
@@ -77,7 +89,19 @@ func (o *dispatcher) closeDeliveries(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	return o.storeAll(ctx, as)
+}
+
+// storeAll stores those of the answers that go to the app and have no rows.
+func (o *dispatcher) storeAll(ctx context.Context, as []answer) error {
 	for _, a := range as {
+		app, err := o.toApp(ctx, a)
+		if err != nil {
+			return err
+		}
+		if !app {
+			continue
+		}
 		if err := o.store(ctx, a.delivery()); err != nil {
 			return err
 		}

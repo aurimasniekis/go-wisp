@@ -755,6 +755,20 @@ func (m *Manager) send(ctx context.Context, r *run, out front.Output) {
 	}
 }
 
+// Send sends the deliveries of a turn whose Message returned
+// front.ErrNotStored, once its answer is written after all. The error is Cut
+// when the operator has no assistant now.
+func (m *Manager) Send(ctx context.Context, operator string, out front.Output) error {
+	done := m.beginTurn()
+	defer done()
+	r, err := m.get(operator)
+	if err != nil {
+		return &cutError{err}
+	}
+	m.send(context.WithoutCancel(ctx), r, out)
+	return nil
+}
+
 // CallHome delivers what a call was to say, and nobody answered, to d.Home.
 func (m *Manager) CallHome(ctx context.Context, operator string, d front.Delivery, turn string) error {
 	r, err := m.get(operator)

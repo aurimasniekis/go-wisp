@@ -21,6 +21,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/config"
 	"github.com/aurimasniekis/go-wisp/internal/conversation"
 	"github.com/aurimasniekis/go-wisp/internal/feedback"
+	"github.com/aurimasniekis/go-wisp/internal/iosapp"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/prompts"
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
@@ -99,7 +100,8 @@ func newServerSignIn(t *testing.T, cfg func(*signin.Config), mod func(*api.Deps)
 		t.Fatal(err)
 	}
 	deps := &api.Deps{DB: db, Config: config.New(db, feed, setup.Checker()), Prompts: prompts.New(db, feed),
-		Secrets: secrets.New(db, kr, feed), Feedback: feedback.NewStore(db, feed), Bus: bus, Version: "test", SignIn: sign, Kinds: setup.Kinds, AppLog: appLog}
+		Secrets: secrets.New(db, kr, feed), Feedback: feedback.NewStore(db, feed), Bus: bus, Version: "test", SignIn: sign, Kinds: setup.Kinds, AppLog: appLog,
+		IOSApp: iosapp.New(iosapp.Config{DB: db, App: appLog, Flush: func() {}})}
 	if mod != nil {
 		mod(deps)
 	}
