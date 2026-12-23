@@ -20,7 +20,8 @@ plain "yes" allows a worker's permission request only where it is clear what it 
   refuses to start with the upgraded database.
 - **Link each administrator's account to its operator** on the Accounts page (Accounts → access): until then, what it
   writes in that operator's web chat, or sends with its tokens on the API channel, allows no worker's permission
-  request. Accounts made with `wisp account` or on the Accounts page have no link at first.
+  request. Accounts made with `wisp account` or on the Accounts page have no link at first. Answers on Telegram and in
+  the iOS app are not affected.
 - A prompt you edited, or one with a draft, is not updated: take the changes to the built-in Front and brain prompts
   over by hand.
 
@@ -50,11 +51,12 @@ plain "yes" allows a worker's permission request only where it is clear what it 
   you since. Wisp says which questions are meant; answer again after that, or reply to the question.
 - "Always allow" is taken only when the question asked for it. After any other question a request is allowed once.
 - Messages forwarded on Telegram still reach the assistant, but answer no question and allow nothing.
-- An account that isn't linked to an operator can still write in that operator's web chat and on the API channel, but
-  can't allow what a worker asks for; Wisp says so when it refuses such an answer.
-- When Claude is at its usage limit, signed out, out of credit, or its service is overloaded or unreachable, the
-  assistant says so within about 20 seconds when the failure is immediate, and starts no more turns that would fail
-  the same way. Missing credit is named as the cause.
+- An administrator's account that isn't linked to an operator can still write in that operator's web chat and on the API
+  channel, but can't allow what a worker asks for; Wisp says so when it refuses such an answer.
+- When Claude's service is overloaded or can't be reached and fails at once, the assistant says so after about 20
+  seconds instead of about 6 minutes. A job you wait for says so after about 3 minutes.
+- A job you wait for is no longer tried once more before you are told, when Claude is at its usage limit, signed out,
+  out of credit, overloaded or unreachable. Missing credit is now named as the cause.
 - While Telegram is connecting after a start, or when the brain comes later because Docker wasn't there, results of
   jobs and reminders wait for Telegram for up to 20 seconds before they go to the web chat.
 - A tool call of the brain is recorded when it ends, not at the end of its turn.
@@ -66,8 +68,7 @@ plain "yes" allows a worker's permission request only where it is clear what it 
 - A changed setup that can't be loaded no longer cuts a start that is under way, and shows on the Health page.
 - With a Docker that hangs, shutdown removes all operators' brain containers at once, not one after another.
 - A locked database no longer makes a stop take longer because of trace items waiting for another try.
-- A Telegram reload during a call no longer leaves the assistant thinking the call goes on, and the end of an old call
-  no longer ends a newer one.
+- A Telegram reload during a call no longer leaves the assistant thinking the call goes on.
 - After a restart, Telegram messages are taken up in order, and one that came before the operators' accounts were found
   is asked for again.
 - A Telegram send refused during a log-out now says in the web chat that it may also have arrived on Telegram.
@@ -77,12 +78,11 @@ plain "yes" allows a worker's permission request only where it is clear what it 
 - A routine that can't run during an outage is reported once, not at each run.
 - A turn nobody was waiting for that failed before it told anybody anything is tried again.
 - "Thanks" after a result no longer leads to a note that the job stopped.
-- An answer written before its question arrived no longer goes unnoticed: Wisp asks you to say it again if it was
-  meant as the answer.
+- An answer to a worker's permission question that was written before the question arrived no longer goes unnoticed:
+  Wisp asks you to say it again if it was meant as the answer.
 - A question that couldn't be delivered, or that Telegram refuses after taking it, no longer counts as asked. It can be
   answered by a reply to it or to a note about it, or in plain words once such a note has arrived.
 - A question is no longer lost when its job asks for advice in the same turn.
-- A note written just as an assistant was being replaced is no longer lost.
 - The assistant no longer claims that a message is on Telegram when it went to the web chat.
 - iOS app: a forwarded message, or one from an account that isn't linked to the operator, no longer moves a job's
   answers out of the app.
