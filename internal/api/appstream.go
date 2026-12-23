@@ -107,7 +107,7 @@ func registerAppStream(a huma.API, d *Deps) {
 	}
 	o := op("stream-app-events", http.MethodGet, "/app/{operator}/events",
 		"The iOS app's event stream: the events after a cursor, then new ones", "App")
-	o.Responses = map[string]*huma.Response{"200": {Description: "Server-sent events; each but end has the data of an AppEvent",
+	o.Responses = map[string]*huma.Response{"200": {Description: "Server-sent events; the data of each but end is an AppEvent",
 		Content: map[string]*huma.MediaType{"text/event-stream": {
 			Schema: a.OpenAPI().Components.Schemas.Schema(reflect.TypeFor[AppEvent](), true, "AppEvent")}}}}
 	huma.Register(a, o, func(ctx context.Context, in *eventsIn) (*huma.StreamResponse, error) {

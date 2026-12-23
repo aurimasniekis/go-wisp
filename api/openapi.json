@@ -229,6 +229,42 @@
         ],
         "type": "object"
       },
+      "AppEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/AppEvent.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "at": {
+            "description": "The server's clock when the event was stored",
+            "type": "string"
+          },
+          "cursor": {
+            "description": "Where to resume after this event",
+            "type": "string"
+          },
+          "data": {
+            "description": "A row (message), a read state (read), {up_to} (removed) or {progress} (ready)"
+          },
+          "type": {
+            "description": "message, read, removed or ready; later versions add others",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cursor",
+          "type",
+          "at",
+          "data"
+        ],
+        "type": "object"
+      },
       "AppGroup": {
         "additionalProperties": false,
         "properties": {
@@ -6217,6 +6253,66 @@
           }
         },
         "summary": "Move a chat's read marker forward",
+        "tags": [
+          "App"
+        ]
+      }
+    },
+    "/app/{operator}/events": {
+      "get": {
+        "operationId": "stream-app-events",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Where to resume: the cursor of a snapshot or of an event",
+            "explode": false,
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "description": "Where to resume: the cursor of a snapshot or of an event",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The same, when the query has none",
+            "in": "header",
+            "name": "Last-Event-ID",
+            "schema": {
+              "description": "The same, when the query has none",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppEvent"
+                }
+              }
+            },
+            "description": "Server-sent events; the data of each but end is an AppEvent"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "The iOS app's event stream: the events after a cursor, then new ones",
         "tags": [
           "App"
         ]
