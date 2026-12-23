@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -102,6 +103,38 @@ func TestFlushLeavesTheRetry(t *testing.T) {
 		}
 		sink.Flush()
 	}
+}
+
+// TestFailedWriteRestartsTheRetry: a write that failed starts the wait for the
+// kept items again, so that they aren't tried between the items of a locked
+// database; a Flush doesn't.
+func TestFailedWriteRestartsTheRetry(t *testing.T) {
+	t.Parallel()
+	sink, _ := refusing(t, time.Hour)
+	defer sink.Close()
+	var waits atomic.Int32
+	trace.SetAfter(sink, func(time.Duration) <-chan time.Time {
+		waits.Add(1)
+		return make(chan time.Time) // never due
+	})
+	emit := func(typ string) {
+		sink.Emit(trace.Item{ID: trace.NewID(time.Now()), TS: time.Now(), Trace: "op", Type: typ})
+	}
+	// Each Flush returns once the loop has been past what came before it.
+	check := func(want int32) {
+		t.Helper()
+		sink.Flush()
+		if got := waits.Load(); got != want {
+			t.Fatalf("%d waits started, want %d", got, want)
+		}
+	}
+	emit("brain.wake")
+	check(1)
+	check(1) // a Flush
+	emit("brain.note")
+	check(2)
+	sink.EmitAll([]trace.Item{{ID: trace.NewID(time.Now()), TS: time.Now(), Trace: "op", Type: "brain.note"}})
+	check(3)
 }
 
 // TestKeptLimit: 256 items wait for another write; of more the oldest are lost.

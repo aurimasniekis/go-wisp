@@ -153,8 +153,9 @@ type DBSink struct {
 	// that there are any.
 	kept      []keptItem
 	unwritten atomic.Bool
-	// retry is retryEvery, but for a test.
+	// retry is retryEvery and after is time.After, but for a test.
 	retry time.Duration
+	after func(time.Duration) <-chan time.Time
 }
 
 // keptItem is an item whose write failed, as insertItem's values.
@@ -166,7 +167,8 @@ type keptItem struct {
 const (
 	// maxKept bounds the items to write again; the oldest are lost first.
 	maxKept = 256
-	// retryEvery is the longest the sink waits before it tries them again.
+	// retryEvery is how long the sink waits, from their first failure or a later
+	// failed write, before it tries them again by itself.
 	retryEvery = 5 * time.Second
 )
 
@@ -185,7 +187,7 @@ func NewDBSink(db *store.DB, log *slog.Logger) *DBSink {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	s := &DBSink{db: db, log: log, ch: make(chan queued, 4096), done: make(chan struct{}), retry: retryEvery}
+	s := &DBSink{db: db, log: log, ch: make(chan queued, 4096), done: make(chan struct{}), retry: retryEvery, after: time.After}
 	go s.run()
 	return s
 }
@@ -297,13 +299,13 @@ func (s *DBSink) Close() {
 
 func (s *DBSink) run() {
 	defer close(s.done)
-	// The next try of the kept items. Nothing that comes in puts it off.
+	// The next try of the kept items. A Flush doesn't put it off.
 	var retry <-chan time.Time
 	for {
 		if len(s.kept) == 0 {
 			retry = nil
 		} else if retry == nil {
-			retry = time.After(s.retry)
+			retry = s.after(s.retry)
 		}
 		select {
 		case q, ok := <-s.ch:
@@ -314,10 +316,13 @@ func (s *DBSink) run() {
 				}
 				return
 			}
-			// A try can last as long as the database is locked, so while there
-			// is something else to write the kept ones wait for its success.
+			// A try can last as long as the database is locked, so the kept ones
+			// are tried after a write that worked, and a write that failed starts
+			// their wait anew: they don't make the queue or a stop wait longer.
 			if s.write(q) {
 				s.writeKept()
+			} else if q.written == nil {
+				retry = nil
 			}
 		case <-retry:
 			retry = nil
