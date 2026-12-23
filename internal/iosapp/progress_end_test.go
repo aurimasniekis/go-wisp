@@ -338,7 +338,7 @@ func TestJobAnswerWithFilesByThemselves(t *testing.T) {
 	} {
 		k.open(ProgressNoteReceived)
 		d.Kind, d.Re, d.Note, d.Job = front.KindSend, "n1", true, "t1"
-		if _, err := k.o.store(t.Context(), delivery{d, "turn-1"}, false); err != nil {
+		if _, err := k.o.store(t.Context(), delivery{Delivery: d, turn: "turn-1"}, false); err != nil {
 			t.Fatal(err)
 		}
 	}
