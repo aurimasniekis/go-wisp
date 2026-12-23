@@ -14,7 +14,11 @@ setup, the Front, the brain and the hub, with deliveries routed to the gateways 
 - Each delivery goes to the gateway that owns its target source's channel (`telegram_*` → Telegram). A delivery
   that fails is recorded as a problem item and goes to the source's text companion. What a channel can't carry at
   all goes to the web chat ([When a channel has no gateway](#when-a-channel-has-no-gateway)).
-- Input from all gateways goes through the operator's assistant one turn at a time, as the Front requires.
+- Input from all gateways goes through the operator's assistant one turn at a time, as the Front requires, in
+  the order it arrived.
+- What is said while a setup change replaces the assistant waits for the new one, and a web chat message is taken
+  meanwhile. A stop ends the wait: a Telegram message is then left to be taken in
+  ([Over a restart](#over-a-restart)). An operator without an assistant gets the error at once.
 - A setup change rebuilds the live assistants when they are idle (no call in progress), like the playground's.
   A reply to a message that was being answered is still delivered, unless the change removed the operator.
 - A call puts the rebuild off. Until it is done, for an operator whose Telegram account was changed, a call that

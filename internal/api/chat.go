@@ -14,7 +14,6 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/aurimasniekis/go-wisp/internal/front"
-	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/webchat"
 )
 
@@ -53,7 +52,7 @@ func (d *Deps) chatOperator(operator string) error {
 	if err := d.Live.Ensure(); err != nil {
 		d.Log.Warn("live: start", "err", err)
 	}
-	if !slices.ContainsFunc(d.Live.Operators(), func(o persona.Operator) bool { return o.ID == operator }) {
+	if !d.Live.Has(operator) {
 		return apperr.New(apperr.CodeNotFound, "operator %q has no live assistant", operator)
 	}
 	return nil
