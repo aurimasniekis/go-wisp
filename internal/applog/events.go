@@ -64,6 +64,7 @@ type Page struct {
 // event stores an event. ref is what changed: a row, a chat, or up to which
 // row all are gone.
 func (t *Tx) event(typ string, ref int64) error {
+	t.told = true
 	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO app_events (operator, nonce, at, type, ref) VALUES (?, ?, ?, ?, ?)`,
 		t.operator, strings.ToLower(rand.Text()[:8]), t.now.UnixMilli(), typ, ref)
 	return err

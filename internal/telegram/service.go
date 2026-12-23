@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
+	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/telegram/libs"
 	"github.com/aurimasniekis/go-wisp/internal/telegram/td"
 	"github.com/aurimasniekis/go-wisp/internal/voice"
@@ -60,8 +61,10 @@ type ServiceConfig struct {
 	Voice      *voice.Holder
 	// Attachments keeps the files operators send.
 	Attachments *attachment.Store
-	Version     string
-	Log         *slog.Logger
+	// KeepVoice is GatewayConfig.KeepVoice.
+	KeepVoice func(ctx context.Context, operator string, v VoiceNote) *front.File
+	Version   string
+	Log       *slog.Logger
 	// Lib replaces loading TDLib (tests).
 	Lib func(path string) (td.Lib, error)
 }
@@ -166,7 +169,7 @@ func (s *Service) Start(ctx context.Context) error {
 		return nil
 	}
 	g := NewGateway(GatewayConfig{Settings: st, Client: sess.Client(), Calls: s.calls, Assistants: s.cfg.Assistants,
-		Voice: s.cfg.Voice, Attachments: s.cfg.Attachments, claims: &s.claims, Outbox: filepath.Join(s.cfg.DataDir, "telegram", "outbox"), Log: s.cfg.Log})
+		Voice: s.cfg.Voice, Attachments: s.cfg.Attachments, KeepVoice: s.cfg.KeepVoice, claims: &s.claims, Outbox: filepath.Join(s.cfg.DataDir, "telegram", "outbox"), Log: s.cfg.Log})
 	gp.Store(g)
 	s.session, s.gateway = sess, g
 	return nil

@@ -3,10 +3,70 @@ package front
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
+
+// File is a file of an operator's message, as items name it.
+type File struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"` // photo, document, audio, video, animation, voice
+	Name string `json:"name"`
+	MIME string `json:"mime"`
+	Size int64  `json:"size"`
+	// A voice note's: its length in seconds, and its waveform, base64.
+	Duration int    `json:"duration,omitempty"`
+	Waveform string `json:"waveform,omitempty"`
+}
+
+// FileOf is the attachment a as items name it.
+func FileOf(a attachment.Attachment) File {
+	return File{ID: a.ID, Kind: a.Kind, Name: a.Name, MIME: a.MIME, Size: a.Size}
+}
+
+// Companion is the item of a call's delivery d whose text goes to target in
+// writing instead. Unlike a call's own words it is shown in the iOS app
+// (docs/ios-app.md, "Rows from other channels").
+func Companion(operator, turn string, d Delivery, target string) trace.Item {
+	now := time.Now()
+	data := map[string]any{"kind": d.Kind, "target": target, "re": d.Re, "n": d.N, "text": d.Text}
+	if d.Copy {
+		data["copy"] = true
+	}
+	return trace.Item{ID: trace.NewID(now), TS: now, Trace: operator, Span: turn, Source: d.Target,
+		Actor: trace.Actor{Kind: trace.ActorRuntime, ID: "gateway"}, Type: ItemCompanion, Data: data}
+}
+
+// Items of the gateways that the iOS app shows (docs/ios-app.md, "Rows from
+// other channels").
+const (
+	// ItemUnheard is a voice note that gave no words, with the id and time of
+	// its message, the reason and the line the operator got.
+	ItemUnheard = "telegram.unheard"
+	// ItemUntaken is a message that no assistant took (UntakenData).
+	ItemUntaken = "gateway.untaken"
+	// ItemCompanion is a call's text that goes to the chat instead (Companion).
+	ItemCompanion = "gateway.companion"
+)
+
+// Why a voice note gave no words.
+const (
+	UnheardUnavailable = "unavailable" // speech to text is off, down or failed
+	UnheardUnreadable  = "unreadable"
+	UnheardEmpty       = "empty"
+)
+
+// UntakenData is an ItemUntaken's data: the message as its operator.message
+// would have it, and the line the operator got, when they got one for it.
+func UntakenData(m Msg, line string) map[string]any {
+	d := messageData(m, "", m.At)
+	if line != "" {
+		d["line"] = line
+	}
+	return d
+}
 
 // noteData is a note's item data.
 func noteData(n Note, short string) map[string]any {

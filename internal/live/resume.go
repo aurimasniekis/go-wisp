@@ -96,17 +96,20 @@ func (m *Manager) unanswered(ctx context.Context, operator string, now, before t
 		switch typ {
 		case "operator.message":
 			var d struct {
-				ID      string    `json:"id"`
-				Text    string    `json:"text"`
-				At      time.Time `json:"at"`
-				STTConf float64   `json:"stt_conf"`
-				ReplyTo string    `json:"reply_to"`
+				ID      string       `json:"id"`
+				Text    string       `json:"text"`
+				At      time.Time    `json:"at"`
+				STTConf float64      `json:"stt_conf"`
+				ReplyTo string       `json:"reply_to"`
+				Said    string       `json:"said"`
+				Files   []front.File `json:"files"`
 			}
 			if json.Unmarshal([]byte(data), &d) != nil || d.ID == "" || done[d.ID] {
 				continue
 			}
 			done[d.ID] = true
-			p.msg = &front.Msg{ID: d.ID, Source: source, Text: d.Text, At: d.At, STTConf: d.STTConf, ReplyTo: d.ReplyTo}
+			p.msg = &front.Msg{ID: d.ID, Source: source, Text: d.Text, At: d.At, STTConf: d.STTConf, ReplyTo: d.ReplyTo,
+				Said: d.Said, Files: d.Files}
 		default:
 			var n front.Note
 			if json.Unmarshal([]byte(data), &n) != nil || n.ID == "" || done[n.ID] {

@@ -31,6 +31,7 @@ type answer struct {
 	New          bool   `json:"new"`
 	Job          string `json:"job"` // the note's, when it has a home
 	Asked        bool   `json:"asked"`
+	Copy         bool   `json:"copy"`
 	// Files are as the item names them: the store has the rest of them.
 	Files []attachment.Attachment `json:"files"`
 	After struct {
@@ -56,12 +57,13 @@ func (a answer) delivery() delivery {
 		Job: a.Job, Asked: a.Asked, Files: a.Files}, a.turn}
 }
 
-// answersQuery takes the items first, which the id bounds. The playground's
+// answersQuery takes the items first, which the id bounds. A message of another
+// channel is none of the app's. The playground's
 // items share the operator's trace. An empty ref takes every message's and
 // note's. A guard's item is a delivery only when it has a number. The rows of a
 // group share a ref: each item still comes once.
 const answersQuery = `SELECT i.span, i.thread, i.data, m.id IS NOT NULL FROM items i
-	LEFT JOIN app_messages m ON m.operator = i.trace AND m.ref = json_extract(i.data, '$.re') AND m.ref <> ''
+	LEFT JOIN app_messages m ON m.operator = i.trace AND m.ref = json_extract(i.data, '$.re') AND m.ref <> '' AND m.via = ''
 	LEFT JOIN conversations c ON c.id = i.conversation
 	WHERE (i.type = 'front.block' OR i.type = 'runtime.guard' AND json_extract(i.data, '$.n') IS NOT NULL)
 	AND i.id >= ?1 AND +i.trace = ?2 AND (?3 = '' OR m.ref = ?3) AND COALESCE(c.playground, 0) = 0

@@ -774,6 +774,9 @@ func (m *Manager) send(ctx context.Context, r *run, out front.Output) {
 				continue
 			}
 			alt = r.to(alt, src.Companion)
+			if src.Live {
+				m.Emit(front.Companion(r.a.Operator.ID, out.Turn, d, alt.Target))
+			}
 		}
 		if err := m.deliver(ctx, r, alt, out.Turn); err != nil {
 			m.problem(r, out.Turn, alt, err)

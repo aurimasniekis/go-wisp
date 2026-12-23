@@ -193,7 +193,7 @@ func (o *dispatcher) store(ctx context.Context, d delivery, speak bool) (stored 
 			voiced, drop = o.voiceFile(ctx, made)
 		}
 	}
-	files, err := o.shown(ctx, d)
+	files, err := o.g.shown(ctx, o.operator, d)
 	if err != nil {
 		drop()
 		return false, err
@@ -201,7 +201,7 @@ func (o *dispatcher) store(ctx context.Context, d delivery, speak bool) (stored 
 	if voiced != nil {
 		files = []applog.File{*voiced}
 	}
-	rows := o.rows(d, files)
+	rows := rowsOf(d, files)
 	dropped := false
 	err = o.g.cfg.App.Write(ctx, o.operator, func(tx *applog.Tx) error {
 		stored = false
@@ -258,8 +258,8 @@ func (o *dispatcher) store(ctx context.Context, d delivery, speak bool) (stored 
 
 // shown are the records of a delivery's files. Without the app's files there
 // are none.
-func (o *dispatcher) shown(ctx context.Context, d delivery) ([]applog.File, error) {
-	if o.g.cfg.Files == nil {
+func (g *Gateway) shown(ctx context.Context, operator string, d delivery) ([]applog.File, error) {
+	if g.cfg.Files == nil {
 		return nil, nil
 	}
 	var out []applog.File
@@ -269,7 +269,7 @@ func (o *dispatcher) shown(ctx context.Context, d delivery) ([]applog.File, erro
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		f, err := o.g.cfg.Files.Shown(ctx, o.operator, a)
+		f, err := g.cfg.Files.Shown(ctx, operator, a)
 		if err != nil {
 			return nil, err
 		}
@@ -278,11 +278,11 @@ func (o *dispatcher) shown(ctx context.Context, d delivery) ([]applog.File, erro
 	return out, nil
 }
 
-// rows are a delivery's rows, without their chat. A spoken one with its voice
+// rowsOf are a delivery's rows, without their chat. A spoken one with its voice
 // message is one row, with the words; without it, it is a text. A long text is
 // several messages, and the files come with the last: a row each, the text on
 // the first and all of them one group.
-func (o *dispatcher) rows(d delivery, files []applog.File) []applog.Row {
+func rowsOf(d delivery, files []applog.File) []applog.Row {
 	text, format := d.Text, "markdown"
 	if d.Spoken {
 		text, format = speech.StripTags(text), "plain"

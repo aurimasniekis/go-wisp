@@ -15,6 +15,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/internal/webchat"
 )
 
@@ -110,10 +111,14 @@ func registerChat(a huma.API, d *Deps) {
 			}
 			msg, done := sent.Message, sent.Done
 			if !again {
+				m := front.Msg{ID: msg.ID, Source: source, Text: text, At: msg.At, Said: msg.Text}
+				for _, f := range files {
+					m.Files = append(m.Files, front.FileOf(f))
+				}
 				go func() {
 					defer close(done)
 					// The turn outlives the request; the answer arrives as a delivery.
-					turn, err := d.Live.Message(context.WithoutCancel(ctx), in.Operator, front.Msg{ID: msg.ID, Source: source, Text: text, At: msg.At})
+					turn, err := d.Live.Message(context.WithoutCancel(ctx), in.Operator, m)
 					if err == nil {
 						return
 					}
@@ -129,7 +134,11 @@ func registerChat(a huma.API, d *Deps) {
 					// to the operator.
 					d.Log.Warn("chat: the message's turn failed", "operator", in.Operator, "source", source, "err", err)
 					if !slices.ContainsFunc(turn.Deliveries, func(a front.Delivery) bool { return a.Re == msg.ID }) {
-						g.Problem(in.Operator, msg.ID, "That did not reach the assistant.")
+						const line = "That did not reach the assistant."
+						g.Problem(in.Operator, msg.ID, line)
+						now := time.Now()
+						d.Live.Emit(trace.Item{ID: trace.NewID(now), TS: now, Trace: in.Operator, Source: source,
+							Actor: trace.Actor{Kind: trace.ActorRuntime, ID: "web"}, Type: front.ItemUntaken, Data: front.UntakenData(m, line)})
 					}
 				}()
 			}

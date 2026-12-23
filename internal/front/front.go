@@ -84,6 +84,11 @@ type Msg struct {
 	// Quoted is the text of what ReplyTo names when that is no note: the Front
 	// is shown how it began.
 	Quoted string
+	// Said is Text without the lines that name files, and Files are those that
+	// are kept. They are for who shows the message elsewhere (docs/ios-app.md,
+	// "Rows from other channels"); the Front reads only Text.
+	Said  string
+	Files []File
 	// Kept says that its gateway keeps it until it is answered, over restarts
 	// too: nothing comes of the answer before its items are written. When they
 	// can't be, Handle returns ErrNotStored with the output.
@@ -623,7 +628,7 @@ func (f *Front) keep(ctx context.Context, in Input) *turn {
 
 // messageData is an operator.message item's data; short is the session's id
 // for the message, when it has one. A restart reads the message back from it,
-// so it keeps that it was a reply.
+// so it keeps that it was a reply. Without files the words are all of its text.
 func messageData(m Msg, short string, at time.Time) map[string]any {
 	d := map[string]any{"id": m.ID, "text": m.Text, "stt_conf": m.STTConf, "at": at}
 	if short != "" {
@@ -631,6 +636,9 @@ func messageData(m Msg, short string, at time.Time) map[string]any {
 	}
 	if m.ReplyTo != "" {
 		d["reply_to"] = m.ReplyTo
+	}
+	if len(m.Files) > 0 {
+		d["said"], d["files"] = m.Said, m.Files
 	}
 	return d
 }
