@@ -73,6 +73,11 @@ type Msg struct {
 	Text    string
 	At      time.Time // now when zero
 	STTConf float64   // speech-to-text confidence, for voice
+	// ReplyTo says the message was sent as a reply to an earlier one: it is
+	// the id of the brain's note that one carried, or, when it carried none
+	// or nothing is known of it, any other text. Empty: not a reply. A reply
+	// answers no question but the one it replies to.
+	ReplyTo string
 }
 
 // Note is news or a question from a brain job.
@@ -142,6 +147,8 @@ type Task struct {
 	// At is when they wrote or said it, not when the Front got to it; zero
 	// without Said.
 	At time.Time
+	// ReplyTo is that message's Msg.ReplyTo.
+	ReplyTo string
 }
 
 // Output is what a turn produced. Delivering and running tasks belong to
@@ -357,7 +364,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 		t.msgs[id], t.order = m, append(t.order, id)
 		t.cause[id] = f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorOperator, ID: f.cfg.Operator.ID},
 			Type: "operator.message", Source: m.Source,
-			Data: map[string]any{"id": m.ID, "short": id, "text": m.Text, "stt_conf": m.STTConf, "at": m.At}})
+			Data: messageData(m, id, m.At)})
 		if src, _ := f.cfg.Catalog.Source(m.Source); src.Live && !f.live[m.Source] {
 			f.setLive(m.Source, true, t.span) // a message from a call means the call is on
 		}
@@ -499,7 +506,7 @@ func (f *Front) keep(in Input) *turn {
 		}
 		t.cause[id] = f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorOperator, ID: f.cfg.Operator.ID},
 			Type: "operator.message", Source: m.Source,
-			Data: map[string]any{"id": m.ID, "text": m.Text, "stt_conf": m.STTConf, "at": m.At.In(f.loc)}})
+			Data: messageData(m, "", m.At.In(f.loc))})
 	}
 	for i, n := range in.Notes {
 		if n.At.IsZero() {
@@ -510,6 +517,20 @@ func (f *Front) keep(in Input) *turn {
 		t.cause[id] = f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorBrain}, Type: "brain.note", Thread: n.Thread, Data: noteData(n, "")})
 	}
 	return t
+}
+
+// messageData is an operator.message item's data; short is the session's id
+// for the message, when it has one. A restart reads the message back from it,
+// so it keeps that it was a reply.
+func messageData(m Msg, short string, at time.Time) map[string]any {
+	d := map[string]any{"id": m.ID, "text": m.Text, "stt_conf": m.STTConf, "at": at}
+	if short != "" {
+		d["short"] = short
+	}
+	if m.ReplyTo != "" {
+		d["reply_to"] = m.ReplyTo
+	}
+	return d
 }
 
 // check rejects input the caller got wrong.
@@ -975,7 +996,7 @@ func (f *Front) apply(t *turn, b Block, out *Output) {
 	case KindTask:
 		task := Task{Re: ext, Text: b.Text}
 		if isMsg {
-			task.Said, task.At = msg.Text, msg.At
+			task.Said, task.At, task.ReplyTo = msg.Text, msg.At, msg.ReplyTo
 		}
 		if b.Thread != "" {
 			task.Thread = f.threadJob[b.Thread]

@@ -39,6 +39,12 @@ type claim struct {
 type claims struct {
 	mu sync.Mutex
 	m  map[claim]bool
+	// notes are the brain's notes the latest sent messages carried, by the
+	// message, so that a reply to one is known for what it answers; noted
+	// keeps their order. In memory only: a reply to a message that is not
+	// here answers no question.
+	notes map[claim]string
+	noted []claim
 	// missed are the senders of messages let go before their account was
 	// found.
 	missed map[int64]bool
@@ -65,6 +71,33 @@ func (c *claims) has(k claim) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.m[k]
+}
+
+// maxNotes bounds the sent messages whose note is remembered.
+const maxNotes = 1000
+
+// carried remembers that the sent message k carried a note.
+func (c *claims) carried(k claim, note string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.notes == nil {
+		c.notes = map[claim]string{}
+	}
+	if _, ok := c.notes[k]; !ok {
+		if len(c.noted) >= maxNotes {
+			delete(c.notes, c.noted[0])
+			c.noted = c.noted[1:]
+		}
+		c.noted = append(c.noted, k)
+	}
+	c.notes[k] = note
+}
+
+// note is the note the sent message k carried; empty when none is known.
+func (c *claims) note(k claim) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.notes[k]
 }
 
 // maxMissed bounds the senders remembered.
@@ -239,7 +272,7 @@ func (g *Gateway) recover(ctx context.Context, op persona.Operator, user int64) 
 		return
 	}
 	queued := g.inbox(op.ID, func() {
-		err := g.send(ctx, op, SourceChat, "", "I restarted before I could take in some of what you sent. Please send it again.")
+		err := g.send(ctx, op, SourceChat, "", "", "I restarted before I could take in some of what you sent. Please send it again.")
 		if err != nil {
 			g.problem(op.ID, SourceChat, "send", err) // asked at the next start
 			if g.stopping() {

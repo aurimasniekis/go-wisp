@@ -221,6 +221,11 @@ An operator whose assistant failed to start is an operator all the same: their m
 - **Voice notes** in are transcribed and passed on as `telegram_voice` messages; out they are spoken and sent
   as voice notes ([voice.md](voice.md#voice-notes)). One that can't be heard is answered in the chat, with a
   `telegram.problem` item; one that can't be spoken goes to `telegram_chat` instead.
+- **Replies.** A message the operator sends with Telegram's reply carries what it replies to
+  ([brain.md](brain.md#workers)): a reply to a question answers that question and no other. The gateway remembers
+  which of the last 1000 messages it sent carried a note of the brain (each part of a long one, a voice note, the
+  text of an unanswered call). It keeps this in memory only, so after a restart of wisp a reply to an earlier message
+  answers no question; the operator answers in a message of its own.
 - **Video calls** are taken as voice calls; `telegram_video_call` deliveries go to the call like
   `telegram_call`'s.
 

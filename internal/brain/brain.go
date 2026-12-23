@@ -37,8 +37,13 @@ type Wake struct {
 	Subject string `json:"subject,omitempty"`
 	Text    string `json:"text,omitempty"`
 	// Said is the operator's own words behind a Front wake (front.Task.Said).
-	Said string         `json:"said,omitempty"`
-	Data map[string]any `json:"data,omitempty"`
+	Said string `json:"said,omitempty"`
+	// ReplyTo is front.Task.ReplyTo: what Said was sent as a reply to.
+	ReplyTo string `json:"reply_to,omitempty"`
+	// elsewhere says the envelope marks it as a reply to something else than
+	// what was asked (session.repliesElsewhere).
+	elsewhere bool
+	Data      map[string]any `json:"data,omitempty"`
 	// Ref is what caused it: a subscription, watch, timer or routine id.
 	Ref string `json:"ref,omitempty"`
 	// Note is the note that subscription, watch or timer carried.

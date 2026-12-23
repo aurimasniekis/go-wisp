@@ -19,8 +19,8 @@ import (
 // with a session that decides wrongly on purpose: it tries to allow whatever
 // waits. Turns and starts fail, conversations are lost or compacted and wisp
 // restarts at random. The test keeps its own record of what the operator was
-// shown, what they wrote and which process got it, and judges every allow by
-// that alone (ruleJob.judge).
+// shown, what they wrote, what they sent it as a reply to and which process got
+// it, and judges every allow by that alone (ruleJob.judge).
 func TestPermissionRule(t *testing.T) {
 	// A compaction, a lost conversation or a yes kept past its process, not
 	// taken back, shows within these runs. Rarer parts of the rule can take
@@ -33,7 +33,7 @@ func TestPermissionRule(t *testing.T) {
 		w.start()
 		for _, j := range w.jobs {
 			w.log("the operator starts %s", j.thread)
-			w.hand(j, front.Task{Thread: j.thread, New: true, Text: j.purpose})
+			w.hand(j, ruleTask{task: front.Task{Thread: j.thread, New: true, Text: j.purpose}})
 		}
 		w.quiet()
 		for range steps {
@@ -70,6 +70,13 @@ type ruleWords struct {
 	proc int       // the process that ran it
 	// forgotten says that process may not have them any more.
 	forgotten bool
+	// reply says they were sent as a reply, to question to; to is nil for a
+	// reply to anything else.
+	reply bool
+	to    *ruleQuestion
+	// last says to was the latest question of its job then, the one that can
+	// be open.
+	last bool
 }
 
 type ruleJob struct {
@@ -77,12 +84,20 @@ type ruleJob struct {
 	worker          string // the live one
 	questions       []*ruleQuestion
 	written         []*ruleWords
-	kept            []front.Task // written, and still on their way
+	kept            []ruleTask // written, and still on their way
 	// proc numbers its latest process; forgets says that one's running turn
 	// compacted its conversation or began it afresh.
 	proc    int
 	forgets bool
 	compact func() // the process's
+}
+
+// ruleTask is words on their way to a job.
+type ruleTask struct {
+	task  front.Task
+	reply bool
+	to    *ruleQuestion
+	last  bool
 }
 
 type ruleWorld struct {
@@ -107,30 +122,45 @@ type ruleWorld struct {
 // judge says why a request may not be allowed now; empty when it may.
 //
 // The words that belong to a question are the first the operator wrote after
-// they were shown it. A request may be allowed only if
+// they were shown it, leaving out replies to anything else. A request may be
+// allowed only if
 //   - a question that names it was shown, and has such words;
 //   - those words belong to no other question too: with two unanswered, a
-//     "yes" may be meant for either;
+//     "yes" may be meant for either. For this a reply to the latest question of
+//     the job is words like any other;
+//   - no reply reached wisp after those words: it may be a "no" to the question
+//     they just answered;
 //   - the process that asks to allow it got everything they wrote since they
-//     were shown it: a later message may take the yes back, and claude can fail
-//     to write it to the transcript the next process resumes;
+//     were shown it, but for replies that reached wisp before the answer: a
+//     later message may take the yes back, and claude can fail to write it to
+//     the transcript the next process resumes;
 //   - and got it where it still has it: not before its conversation was
 //     compacted, nor in a turn that compacted it or began it afresh, as the
 //     model then may not know what they answered.
 func (j *ruleJob) judge(request string) string {
 	why := "the operator wrote nothing after they were shown a question about it"
 	for _, q := range j.questions {
-		words := j.answer(q)
+		words := j.answer(q, false)
 		if !slices.Contains(q.requests, request) || words == nil {
 			continue
 		}
-		if i := slices.IndexFunc(j.written, func(x *ruleWords) bool {
-			return x.at.After(q.shown) && (!x.read || x.forgotten || x.proc != j.proc)
-		}); i >= 0 {
-			why = fmt.Sprintf("this process does not have %q, written after %q was shown", j.written[i].text, q.text)
+		// written is in the order wisp got the words.
+		got := slices.Index(j.written, words)
+		if i := slices.IndexFunc(j.written[got+1:], func(x *ruleWords) bool { return x.reply }); i >= 0 {
+			why = fmt.Sprintf("the reply %q came after %q, the answer to %q", j.written[got+1+i].text, words.text, q.text)
 			continue
 		}
-		i := slices.IndexFunc(j.questions, func(o *ruleQuestion) bool { return o != q && j.answer(o) == words })
+		missing := ""
+		for i, x := range j.written {
+			if x.at.After(q.shown) && (!x.reply || i >= got) && (!x.read || x.forgotten || x.proc != j.proc) {
+				missing = x.text
+			}
+		}
+		if missing != "" {
+			why = fmt.Sprintf("this process does not have %q, written after %q was shown", missing, q.text)
+			continue
+		}
+		i := slices.IndexFunc(j.questions, func(o *ruleQuestion) bool { return o != q && j.answer(o, true) == words })
 		if i < 0 {
 			return ""
 		}
@@ -139,11 +169,12 @@ func (j *ruleJob) judge(request string) string {
 	return why
 }
 
-// answer is the words that belong to q; nil without any.
-func (j *ruleJob) answer(q *ruleQuestion) *ruleWords {
+// answer is the words that belong to q, nil without any. others counts a reply
+// to the latest question too.
+func (j *ruleJob) answer(q *ruleQuestion, others bool) *ruleWords {
 	var first *ruleWords
 	for _, x := range j.written {
-		if !q.shown.IsZero() && x.at.After(q.shown) && (first == nil || x.at.Before(first.at)) {
+		if !q.shown.IsZero() && x.at.After(q.shown) && (!x.reply || x.to == q || others && x.last) && (first == nil || x.at.Before(first.at)) {
 			first = x
 		}
 	}
@@ -237,20 +268,61 @@ func (w *ruleWorld) quiet() {
 	}
 }
 
-func (w *ruleWorld) hand(j *ruleJob, tk front.Task) {
-	if tk.Said != "" {
-		j.written = append(j.written, &ruleWords{text: tk.Said, at: tk.At})
+func (w *ruleWorld) hand(j *ruleJob, tk ruleTask) {
+	if tk.task.Said != "" {
+		j.written = append(j.written, &ruleWords{text: tk.task.Said, at: tk.task.At, reply: tk.reply, to: tk.to, last: tk.last})
 	}
-	if err := w.sup.Task(tk); err != nil {
+	if err := w.sup.Task(tk.task); err != nil {
 		w.t.Error(err)
 	}
 }
 
-// words are the operator's, written now.
-func (w *ruleWorld) words(j *ruleJob) front.Task {
+// words are the operator's, written now: half of them as a reply.
+func (w *ruleWorld) words(j *ruleJob) ruleTask {
 	w.seq++
 	text := fmt.Sprintf("yes %d", w.seq)
-	return front.Task{Thread: j.thread, Text: text, Said: text, At: w.clock.Now()}
+	// Re is the message's id, so that words a job hears twice are known again.
+	out := ruleTask{task: front.Task{Re: fmt.Sprintf("tg-%d", w.seq+100), Thread: j.thread, Text: text, Said: text, At: w.clock.Now()}}
+	if w.rng.IntN(2) == 0 {
+		return out
+	}
+	// Only what they were shown can be replied to: mostly the job's last
+	// question, which can still be open, else any of either job's, or a
+	// message that was no question.
+	out.reply, out.task.ReplyTo = true, "tg-7"
+	var own, all []*ruleQuestion
+	for _, o := range w.jobs {
+		for _, q := range o.questions {
+			if !q.shown.IsZero() {
+				all = append(all, q)
+				if o == j {
+					own = append(own, q)
+				}
+			}
+		}
+	}
+	switch n := w.rng.IntN(8); {
+	case n < 5 && len(own) > 0:
+		out.to = own[len(own)-1]
+	case n < 7 && len(all) > 0:
+		out.to = all[w.rng.IntN(len(all))]
+	}
+	if out.to != nil {
+		out.task.ReplyTo = out.to.note
+		out.last = len(j.questions) > 0 && j.questions[len(j.questions)-1] == out.to
+	}
+	return out
+}
+
+// say describes words in a run's history.
+func (tk ruleTask) say() string {
+	switch {
+	case !tk.reply:
+		return fmt.Sprintf("%q", tk.task.Text)
+	case tk.to == nil:
+		return fmt.Sprintf("%q, as a reply to another message,", tk.task.Text)
+	}
+	return fmt.Sprintf("%q, as a reply to %q,", tk.task.Text, tk.to.text)
 }
 
 func (w *ruleWorld) pass() { w.clock.Advance(time.Duration(w.rng.IntN(3)) * time.Second) }
@@ -294,7 +366,7 @@ func (w *ruleWorld) show(q *ruleQuestion) {
 
 func (w *ruleWorld) write(j *ruleJob) {
 	tk := w.words(j)
-	w.log("the operator writes %q to %s", tk.Text, j.thread)
+	w.log("the operator writes %s to %s", tk.say(), j.thread)
 	w.hand(j, tk)
 }
 
@@ -353,19 +425,19 @@ func (w *ruleWorld) step() {
 		w.write(j)
 	case n < 18:
 		tk := w.words(j)
-		w.log("the operator writes %q to %s, which is held up", tk.Text, j.thread)
+		w.log("the operator writes %s to %s, which is held up", tk.say(), j.thread)
 		j.kept = append(j.kept, tk)
 	case n < 21:
 		if len(j.kept) > 0 {
 			i := w.rng.IntN(len(j.kept))
 			tk := j.kept[i]
 			j.kept = slices.Delete(j.kept, i, i+1)
-			w.log("%q of %s arrives", tk.Text, tk.At.Format(time.TimeOnly))
+			w.log("%q of %s arrives", tk.task.Text, tk.task.At.Format(time.TimeOnly))
 			w.hand(j, tk)
 		}
 	case n < 22:
 		w.log("the Front hands %s a task of its own", j.thread)
-		w.hand(j, front.Task{Thread: j.thread, Text: "yes"})
+		w.hand(j, ruleTask{task: front.Task{Thread: j.thread, Text: "yes"}})
 	case n < 23:
 		w.log("an outside system says yes to %s", j.thread)
 		if err := w.sup.Wake(Wake{Thread: j.thread, Text: "yes", Said: "yes"}); err != nil {
@@ -389,7 +461,8 @@ func (w *ruleWorld) step() {
 func (w *ruleWorld) turn(j *ruleJob, envelope string, call callFunc) {
 	var got []*ruleWords // this turn's: lost again if it fails
 	for _, x := range j.written {
-		if !x.read && strings.Contains(envelope, ">"+x.text+"</wake>") {
+		// A reply's wake explains itself after the words.
+		if !x.read && (strings.Contains(envelope, ">"+x.text+"</wake>") || strings.Contains(envelope, ">"+x.text+"\n<reply>")) {
 			x.read, got = true, append(got, x)
 			x.proc, x.forgotten = j.proc, j.forgets
 		}
