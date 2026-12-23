@@ -92,6 +92,9 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	if _, err := setup.Info(ctx, conn); err != nil {
 		return err
 	}
+	if err := api.EnsureAppServerID(ctx, conn); err != nil {
+		return err
+	}
 
 	bus := pubsub.New[changefeed.Change]()
 	feed := changefeed.NewRecorder(bus)

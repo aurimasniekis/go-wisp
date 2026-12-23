@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/aurimasniekis/go-x/apperr"
@@ -60,34 +62,51 @@ func (d *Deps) seeConversation(ctx context.Context, id string) (conversation.Con
 // for operators the caller may not see. It runs after Authenticate.
 func (d *Deps) scoped(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		operator, what, id, ok := d.operatorOf(r.URL.Path)
+		operator, what, id, ok := d.operatorOf(r.URL.EscapedPath())
 		if ok {
 			a, err := d.access(r.Context())
 			if err != nil {
 				writeProblem(w, r, err)
 				return
 			}
-			if !a.Sees(operator) {
+			// No operator's id has a slash, so nobody has one that does,
+			// an administrator included.
+			if !a.Sees(operator) || strings.Contains(operator, "/") {
 				writeProblem(w, r, errNotYours(what, id))
 				return
+			}
+			if strings.HasPrefix(r.URL.Path, Prefix+"/app/") {
+				if err := d.appOperatorListed(r.Context(), a, operator); err != nil {
+					writeProblem(w, r, err)
+					return
+				}
 			}
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-// operatorOf finds the operator a path is about, if any.
-func (d *Deps) operatorOf(path string) (operator, what, id string, ok bool) {
-	rest, found := strings.CutPrefix(path, Prefix+"/")
-	if !found {
+// operatorOf finds the operator a path is about, if any. It takes the path as
+// it was sent and reads it as the router does: split at "/" first, each
+// segment unescaped after that. So an encoded slash stays part of its segment,
+// and an encoded letter doesn't get a path past the check.
+func (d *Deps) operatorOf(escaped string) (operator, what, id string, ok bool) {
+	segs := strings.Split(escaped, "/")
+	for i, s := range segs {
+		if u, err := url.PathUnescape(s); err == nil {
+			segs[i] = u
+		}
+	}
+	prefix := strings.Split(Prefix, "/")
+	if len(segs) <= len(prefix) || !slices.Equal(segs[:len(prefix)], prefix) {
 		return "", "", "", false
 	}
-	parts := strings.SplitN(rest, "/", 3)
+	parts := segs[len(prefix):]
 	if len(parts) < 2 || parts[1] == "" {
 		return "", "", "", false
 	}
 	switch parts[0] {
-	case "playground", "chat", "attachments":
+	case "playground", "chat", "attachments", "app":
 		return parts[1], "operator", parts[1], true
 	case "workers":
 		if d.Workers == nil {
