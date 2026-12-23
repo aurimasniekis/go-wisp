@@ -3,6 +3,7 @@ package iosapp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -181,7 +182,8 @@ func (o *dispatcher) giveKept(ctx context.Context, ref, from string) error {
 			o.kept, o.keptFor = append([]answer{}, slices.DeleteFunc(as, func(a answer) bool { return !a.task() })...), ref
 		}
 		for len(o.kept) > 0 {
-			if err := o.giveTask(ctx, o.kept[0]); err != nil {
+			// A task whose message was pruned has nothing to give: it is dropped, so the ones after it go on.
+			if err := o.giveTask(ctx, o.kept[0]); err != nil && !errors.Is(err, applog.ErrNoRow) {
 				return err
 			}
 			o.kept = o.kept[1:]
