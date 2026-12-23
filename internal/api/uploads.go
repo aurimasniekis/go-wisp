@@ -7,6 +7,7 @@ import (
 	"path"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/aurimasniekis/go-x/auth/webapi"
@@ -23,7 +24,9 @@ const (
 	uploadsInTotal    = 16
 )
 
-var errManyUploads = apperr.New(apperr.CodeRateLimited, "too many uploads are running: try again when one has finished")
+// errManyUploads says when to try again: an upload that ends gives its place back, and the page retries after this.
+var errManyUploads = &apperr.Error{Code: apperr.CodeRateLimited,
+	Message: "too many uploads are running: try again when one has finished", RetryAfter: 5 * time.Second}
 
 // uploads counts the uploads that are running.
 type uploads struct {

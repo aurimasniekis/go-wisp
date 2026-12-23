@@ -26,4 +26,16 @@ describe('useAttachments', () => {
     unmount()
     expect(send).toHaveBeenCalledTimes(MAX_SENDING)
   })
+
+  it('says a file waits when the page has no place for it, and the rest are uploading', () => {
+    vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(() => {})
+    vi.spyOn(XMLHttpRequest.prototype, 'abort').mockImplementation(function (this: XMLHttpRequest) {
+      this.onabort?.(new ProgressEvent('abort'))
+    })
+    const { result, unmount } = renderHook(() => useAttachments('me', 'web_chat'))
+    act(() => result.current.add(Array.from({ length: MAX_SENDING + 2 }, (_, i) => new File(['x'], `${i}.txt`))))
+    expect(result.current.items.map((p) => !!p.waiting)).toEqual([false, false, false, true, true])
+    expect(result.current.uploading).toBe(true)
+    unmount()
+  })
 })

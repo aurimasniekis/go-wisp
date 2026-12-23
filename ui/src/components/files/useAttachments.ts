@@ -9,13 +9,15 @@ export interface Pending {
   /** A local preview of an image, until the page forgets it. */
   preview?: string
   progress: number
+  /** Queued behind the uploads on their way, or waiting to try again: no bytes are sent yet. */
+  waiting?: boolean
   att?: Attachment
   error?: string
 }
 
 /**
- * The files picked for the next message (paperclip, drop or paste): each uploads at once and shows as a chip; the
- * message is sent with the uploaded ids. Removing a chip cancels its upload.
+ * The files picked for the next message (paperclip, drop or paste): each shows as a chip and uploads as soon as the
+ * page has a place for it; the message is sent with the uploaded ids. Removing a chip cancels its upload.
  */
 export function useAttachments(operator: string | null, source: string) {
   const [items, setItems] = useState<Pending[]>([])
@@ -45,11 +47,21 @@ export function useAttachments(operator: string | null, source: string) {
         next.push({ ...p, error: `${size === most ? `just over ${most}` : size}: the most is ${most}` })
         continue
       }
-      const up = uploadFile(operator, f, source, (progress) => update(key, (q) => ({ ...q, progress })))
+      const up = uploadFile(
+        operator,
+        f,
+        source,
+        (progress) => update(key, (q) => ({ ...q, progress })),
+        (waiting) => {
+          // Said before the chip is in the list when the upload waits from the start, so it is set on the chip itself.
+          p.waiting = waiting
+          update(key, (q) => ({ ...q, waiting }))
+        },
+      )
       aborts.current.set(key, up.abort)
       up.done.then(
-        (att) => update(key, (q) => ({ ...q, att, progress: 1 })),
-        (err: Error) => update(key, (q) => ({ ...q, error: err.message })),
+        (att) => update(key, (q) => ({ ...q, att, progress: 1, waiting: false })),
+        (err: Error) => update(key, (q) => ({ ...q, error: err.message, waiting: false })),
       ).finally(() => aborts.current.delete(key))
       next.push(p)
     }
