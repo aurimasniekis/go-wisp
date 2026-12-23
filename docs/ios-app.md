@@ -1,9 +1,6 @@
 # The iOS app: source and API
 
-**Status: design. Built so far: the log in the database (`internal/applog`), the `app` permission area with
-`GET /app`, the snapshot, history, read state, the event stream, files (upload, check, download, retention), sending
-text and files, groups, getting the answers with their files, voice messages both ways, the later answers of brain
-jobs, progress, and what is said on Telegram and in the web chat.** This document is the contract for the iOS app and
+**Status: milestone 1 is built.** This document is the contract for the iOS app and
 the design of the server side behind it.
 Milestone 1 (chat with voice messages, images and files) is specified in full. For the milestones after it
 (topics and inner traffic, audio calls, a System tab) it only says what milestone 1 leaves room for.
@@ -1715,7 +1712,7 @@ One pull request per line. Each keeps main working on its own.
 | 7 | Homes of jobs. **Built.** Jobs from before it have no home: what they say goes where news goes, until the operator writes to them from the app | 6a | A new job inherits the home; the task gap; 24 hours for its notes. A start also stores the deliveries that answer **notes**, with or without a home. Every question (`ask`): none given again once expired or ended, two deliveries with an item and `n` each, the outside one marked `copy`. `front.Msg.ReplyTo` for every reply, with the note's id from the row's `re` |
 | 8 | Progress. **Built.** `progress` is in `features`, `transcribing` included | 4, 6b, 7 | One row of the app at a time, `holds` (`false` while `waiting`). Stored events first: `progress` is sent, like `ready`, only after a read that found nothing new. An ended id stays ended |
 | 9 | Voice messages both ways, and the rule in [voice.md](voice.md). **Built.** `voice` is in `features`. `transcribing` progress came with 8 | 6b | At most two are decoded at a time |
-| 10 | The whole path as one test, and the walk-through run for real | 1 to 9 | The walk-through's web chat step needs 11 and is run with it |
+| 10 | The whole path as one test, and the walk-through run for real. **Built** | 1 to 9 | The walk-through's web chat step needs 11 and is run with it |
 | 11 | `other_channels`: rows from Telegram and the web chat, and the rule in [voice.md](voice.md) for Telegram's voice notes. **Built.** `other_channels` is in `features` | 4, 6b, 7, 9 | Nothing on the way of a Telegram or web chat message but saving a voice note. The fields `said` and `files` of `operator.message`, `attachment` and `n` of `telegram.message`, the three new items; `gateway.companion` carries `copy`, and a marked one is skipped. Late items, repeats after a restart, the playground. Its changelog entry repeats that a token for `app` now reads Telegram and the web chat. Nothing before it waits for it |
 
 What the details of the contract also ask of the parts, each with a test:

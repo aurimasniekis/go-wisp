@@ -71,6 +71,7 @@ const (
 	pathDone     = "The old logs are gone."
 	pathHeard    = "Water the roses."
 	pathSpoken   = "I will remind you about the roses."
+	pathWeb      = "Hello from the web chat"
 )
 
 // pathFront is the Front's model.
@@ -578,7 +579,7 @@ func TestAppWholePath(t *testing.T) {
 
 	// A token as the console's API tokens page issues it.
 	ask := p.console("sam", password)
-	code, b := ask(http.MethodPost, "/tokens", `{"name":"phone","permissions":[{"object":"app","action":"read"},{"object":"app","action":"write"}]}`)
+	code, b := ask(http.MethodPost, "/tokens", `{"name":"phone","permissions":[{"object":"app","action":"read"},{"object":"app","action":"write"},{"object":"chat","action":"read"},{"object":"chat","action":"write"}]}`)
 	var issued struct{ Token, ID string }
 	if err := json.Unmarshal(b, &issued); code/100 != 2 || err != nil || issued.Token == "" {
 		t.Fatalf("token: %d %v %s", code, err, b)
@@ -595,7 +596,7 @@ func TestAppWholePath(t *testing.T) {
 		p.get(http.StatusOK, &who, http.MethodGet, "/app", nil)
 		return slices.Contains(who.Features, "voice")
 	})
-	for _, f := range []string{"messages", "files", "groups", "voice", "progress"} {
+	for _, f := range []string{"messages", "files", "groups", "voice", "progress", "other_channels"} {
 		if !slices.Contains(who.Features, f) {
 			t.Errorf("features %v lack %s", who.Features, f)
 		}
@@ -696,14 +697,20 @@ func TestAppWholePath(t *testing.T) {
 		t.Errorf("Telegram got %q", got)
 	}
 
-	// Read state.
+	// What is said in the web chat shows up too.
+	p.get(http.StatusOK, nil, http.MethodPost, "/chat/me/messages", fmt.Appendf(nil, `{"text":%q}`, pathWeb))
+	web := p.rows("the web chat's message and its answer",
+		func(r pathRow) bool { return r.From == "operator" && r.Via == "web" && r.Text == pathWeb },
+		func(r pathRow) bool { return r.From == "assistant" && r.Via == "web" && r.Text == "Hello." })
+
+	// Read state. Rows of another channel are never unread.
 	var read pathRead
-	p.get(http.StatusOK, &read, http.MethodPost, "/app/me/chats/1/read", fmt.Appendf(nil, `{"up_to":%d}`, told.ID))
-	if read.ReadUpTo != told.ID || read.TakenUpTo != yes || read.Unread != 0 {
-		t.Errorf("read state %+v, want read %d and taken %d", read, told.ID, yes)
+	p.get(http.StatusOK, &read, http.MethodPost, "/app/me/chats/1/read", fmt.Appendf(nil, `{"up_to":%d}`, web[1].ID))
+	if read.ReadUpTo != web[1].ID || read.TakenUpTo != web[0].ID || read.Unread != 0 {
+		t.Errorf("read state %+v, want read %d and taken %d", read, web[1].ID, web[0].ID)
 	}
 	p.until("the read event", func(e pathEvent) bool {
-		return e.name == "read" && decodeAs[pathRead](t, e).ReadUpTo == told.ID
+		return e.name == "read" && decodeAs[pathRead](t, e).ReadUpTo == web[1].ID
 	})
 
 	// History, two rows at a time, to the beginning.
@@ -724,7 +731,7 @@ func TestAppWholePath(t *testing.T) {
 	for _, r := range all {
 		texts = append(texts, r.Text)
 	}
-	want := []string{pathFile, "Kept.", pathJob, "On it.", pathQuestion, pathHeard, pathSpoken, pathYes, pathDone}
+	want := []string{pathFile, "Kept.", pathJob, "On it.", pathQuestion, pathHeard, pathSpoken, pathYes, pathDone, pathWeb, "Hello."}
 	if !slices.Equal(texts, want) {
 		t.Errorf("history %q, want %q", texts, want)
 	}
