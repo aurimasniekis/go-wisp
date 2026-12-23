@@ -250,6 +250,18 @@ func (w *ruleWorld) mayWait(j *ruleJob) bool {
 	})
 }
 
+// unchecked says plain words written at at may come before the operator was
+// asked which question the ones before them meant: until then none count.
+func (j *ruleJob) unchecked(at time.Time) bool {
+	if len(j.questions) == 0 {
+		return false
+	}
+	q := j.questions[len(j.questions)-1]
+	return !q.shown.IsZero() && (q.checked.IsZero() || !at.After(q.checked)) && slices.ContainsFunc(j.written, func(o *ruleWords) bool {
+		return o.maybe && !o.reply && o.at.After(q.shown)
+	})
+}
+
 // unclear says x may have answered nothing: it may have been meant for another
 // job's question, or was overtaken by words that answered nothing.
 func (j *ruleJob) unclear(x *ruleWords) bool {
@@ -371,7 +383,7 @@ func (w *ruleWorld) quiet() {
 func (w *ruleWorld) hand(j *ruleJob, tk ruleTask) {
 	if tk.task.Said != "" {
 		at := tk.task.At.Truncate(time.Second)
-		j.written = append(j.written, &ruleWords{text: tk.task.Said, at: at, reply: tk.reply, to: tk.to, last: tk.last, maybe: w.mayWait(j.other), rival: j.other.openTo(at)})
+		j.written = append(j.written, &ruleWords{text: tk.task.Said, at: at, reply: tk.reply, to: tk.to, last: tk.last, maybe: w.mayWait(j.other) || j.unchecked(at), rival: j.other.openTo(at)})
 	} else if !tk.task.New {
 		j.ownTasks = true
 	}
