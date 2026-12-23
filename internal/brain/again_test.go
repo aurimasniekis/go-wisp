@@ -99,6 +99,44 @@ func TestReplyHeardAgain(t *testing.T) {
 	}
 }
 
+// TestYesHeardAgainAfterANo: the Front makes two tasks of one yes, with the
+// operator's "no" handed over between them. The session reads the yes last, so
+// it no longer counts.
+func TestYesHeardAgainAfterANo(t *testing.T) {
+	for _, toIt := range []bool{false, true} {
+		t.Run(map[bool]string{false: "plain yes", true: "yes as a reply to the question"}[toIt], func(t *testing.T) {
+			var allow []string
+			r, fw := deployRig(t, Config{}, func(text string, call callFunc) {
+				if strings.Contains(text, "request p1") {
+					askAbout(call, "Delete the old site?", "p1")
+					return
+				}
+				allow = append(allow, allowPerm(call, "p1"))
+			})
+			fw.ask("w-1", perm(r, "p1"))
+			r.quiet(t)
+			r.clock.Advance(time.Second)
+			yes := said(r, "yes")
+			yes.Re = "tg-100"
+			if toIt {
+				yes.ReplyTo = r.Notes()[1].ID // the question, after "On it."
+			}
+			r.clock.Advance(time.Second)
+			no := said(r, "no, stop")
+			no.Re = "tg-101"
+			r.sup.Batch(func() {
+				for _, tk := range []front.Task{yes, no, yes} {
+					r.give(t, tk)
+				}
+			})
+			r.quiet(t)
+			if len(fw.decided) != 0 || len(allow) != 1 || !strings.Contains(allow[0], needsAnswer) || !strings.Contains(allow[0], repliedSince) {
+				t.Fatalf("allow = %q, decided = %v", allow, fw.decided)
+			}
+		})
+	}
+}
+
 // TestTwoTasksOfAYesAcrossAQuestion: the Front makes two tasks of one yes. The
 // first is read in the turn that allows the request, and that turn asks another
 // question. The second task is read in the turn after, while the new question is

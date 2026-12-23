@@ -27,9 +27,10 @@ type permission struct {
 	// lost says late is because words of theirs may be lost to the session:
 	// with its earlier process or conversation, or a turn that failed.
 	lost bool
-	// replied says late is because a reply of theirs, sent after their yes to
-	// something other than the open question, may take it back.
-	replied bool
+	// doubted says late is because words of theirs came after their yes that
+	// may take it back: a reply to something other than the open question, or
+	// words they wrote before others that had come already.
+	doubted bool
 }
 
 // told notes that the session knows of a request. s.mu is held.
@@ -43,16 +44,41 @@ func (ss *session) told(worker, request string) {
 	}
 }
 
-// answeredWith says w is the reply that answered the last question, heard
-// again: after a failed start, or in another task the Front made of it. Two
-// wakes carry one message when the gateway's id of it, what it replied to, its
-// words and the time it was written are all the same; another message with the
+// sameMessage says two wakes carry one message of the operator's, as when the
+// Front makes two tasks of it: the gateway's id of it, what it replied to, its
+// words and the time it was written are all the same. Another message with the
 // same words has its own id.
+func sameMessage(a, b Wake) bool {
+	id, _ := a.Data["re"].(string)
+	was, _ := b.Data["re"].(string)
+	return id != "" && id == was && a.ReplyTo == b.ReplyTo && a.Said == b.Said && a.At.Equal(b.At)
+}
+
+// answeredWith says w is the reply that answered the last question, heard
+// again while it is still the operator's latest message: after other words the
+// session would read it as their last.
 func (ss *session) answeredWith(w Wake) bool {
-	a := ss.answer
-	id, _ := w.Data["re"].(string)
-	was, _ := a.Data["re"].(string)
-	return a.ReplyTo != "" && id != "" && id == was && w.ReplyTo == a.ReplyTo && w.Said == a.Said && w.At.Equal(a.At)
+	return w.ReplyTo != "" && sameMessage(w, ss.answer) && sameMessage(w, ss.latest)
+}
+
+// later says a is after b, in whole seconds: Telegram gives the time of a
+// message in those, so within one second nobody can tell which was first.
+func later(a, b time.Time) bool { return a.Unix() > b.Unix() }
+
+// setAside keeps words that leave a question about a request open: each turn
+// gets them again until it is closed. The start or turn that had them may fail
+// and claude can fail to write its transcript, and then a later yes would be
+// all the session has. Not stored: a restart ends the requests.
+func (q *Question) setAside(w Wake) {
+	if len(q.Permissions) == 0 || w.Said == "" || q.hasAside(w) {
+		return
+	}
+	w.Heard = true
+	q.aside = append(q.aside, w)
+}
+
+func (q *Question) hasAside(w Wake) bool {
+	return q != nil && slices.ContainsFunc(q.aside, func(x Wake) bool { return x.ID == w.ID })
 }
 
 // hear takes what a wake from the Front means for the open question and the
@@ -65,13 +91,25 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 	q := ss.question
 	// Words sent as a reply answer what they reply to: no other question, and
 	// no request.
-	if w.Said != "" && w.ReplyTo != "" && (q == nil || w.ReplyTo != q.Note) {
-		// They may still say no, to the question just answered too: no yes
+	elsewhere := w.Said != "" && w.ReplyTo != "" && (q == nil || w.ReplyTo != q.Note)
+	// Words can arrive after others they wrote later.
+	overtaken := w.Said != "" && !later(w.At, ss.latest.At) && !sameMessage(w, ss.latest)
+	if w.Said != "" && later(w.At, ss.latest.At) {
+		ss.latest = w
+	}
+	if elsewhere || overtaken {
+		// A reply may say no to the question just answered too, and after
+		// overtaken words the session can't tell which were their last: no yes
 		// stands.
 		for k, p := range ss.perms {
 			if p.answered {
-				ss.perms[k] = permission{late: true, replied: true}
+				ss.perms[k] = permission{late: true, doubted: true}
 			}
+		}
+	}
+	if elsewhere {
+		if q != nil {
+			q.setAside(w)
 		}
 		return
 	}
@@ -87,9 +125,12 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 			shown = q.Asked
 		}
 	}
-	answers := w.Said != "" && (q == nil || !shown.IsZero() && w.At.After(shown))
+	answers := w.Said != "" && (q == nil || !shown.IsZero() && later(w.At, shown))
 	if q != nil {
-		if len(q.Permissions) > 0 && !answers {
+		// What overtook them while it is open was a reply to something else,
+		// which may be their "no".
+		if len(q.Permissions) > 0 && (!answers || overtaken) {
+			q.setAside(w)
 			return // it stays open
 		}
 		ss.question = nil
@@ -109,22 +150,25 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 		return
 	}
 	switch {
+	// A reply that answers here is one to the open question. It says what it
+	// answers, so it counts at once, and a question given up before still
+	// waits for its answer.
+	case q != nil && (w.ReplyTo != "" || ss.givenUp.IsZero()):
+		for k := range ss.perms {
+			named := slices.Contains(q.Permissions, k)
+			ss.perms[k] = permission{asked: named, answered: named}
+		}
 	case !ss.givenUp.IsZero():
 		// They may answer the question that was given up, whatever was asked
 		// since. Words from before it was shown don't: its answer may still
 		// come.
-		if w.At.After(ss.givenUp) {
+		if later(w.At, ss.givenUp) {
 			ss.givenUp = time.Time{}
 		} else if q == nil {
 			return
 		}
 		for k, p := range ss.perms {
 			ss.perms[k] = permission{late: p.asked}
-		}
-	case q != nil:
-		for k := range ss.perms {
-			named := slices.Contains(q.Permissions, k)
-			ss.perms[k] = permission{asked: named, answered: named}
 		}
 	}
 }
@@ -144,7 +188,7 @@ func (ss *session) repliesElsewhere(w Wake, asked *Question) bool {
 		return false
 	}
 	for _, p := range ss.perms {
-		if p.answered || p.replied {
+		if p.answered || p.doubted {
 			return true
 		}
 	}
@@ -240,7 +284,7 @@ func howToAsk(name string) string {
 	return fmt.Sprintf("ask with permissions [%q], urgency high, no default", name)
 }
 
-const repliedYes = "their yes no longer counts, as a reply that came after their yes may take it back"
+const doubtedYes = "their yes no longer counts, as words that came after it may take it back: a reply to something else, or a message they wrote before others you had already"
 
 // notAnswered says why the operator's words don't allow a request yet, and
 // what to do; empty when they may. s.mu is held.
@@ -252,11 +296,15 @@ func (ss *session) notAnswered(name string) string {
 	case p.answered:
 		return ""
 	case q != nil && slices.Contains(q.Permissions, name):
-		return "you asked, and they have not answered yet. Only their own words count, written after your question. It is still open, so don't ask again: end your turn, their answer wakes you"
-	case p.replied && q != nil:
-		return fmt.Sprintf("%s. Your open question is not about this request: end your turn, and once that question is closed, ask about this one (%s)", repliedYes, howToAsk(name))
-	case p.replied:
-		return fmt.Sprintf("%s. Ask about this request once more (%s); their next words count", repliedYes, howToAsk(name))
+		early := ""
+		if !q.Shown.IsZero() && later(ss.latest.At, q.Shown) {
+			early = " Words they wrote before their latest reply to something else don't count either: if such words just came, tell them so with note, so that they answer again, as a message of its own or as a reply to the question."
+		}
+		return "you asked, and they have not answered yet. Only their own words count, written after your question." + early + " It is still open, so don't ask again: end your turn, their answer wakes you"
+	case p.doubted && q != nil:
+		return fmt.Sprintf("%s. Your open question is not about this request: end your turn, and once that question is closed, ask about this one (%s)", doubtedYes, howToAsk(name))
+	case p.doubted:
+		return fmt.Sprintf("%s. Ask about this request once more (%s); their next words count", doubtedYes, howToAsk(name))
 	case q != nil:
 		return fmt.Sprintf("your open question is not about this request. End your turn; once that question is closed, ask about this one (%s)", howToAsk(name))
 	case p.lost:

@@ -2,6 +2,7 @@ package brain
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
@@ -37,7 +38,16 @@ func (m *memStore) Save(_ context.Context, vs []SessionView) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, v := range vs {
-		m.m[v.Thread] = v
+		// Only what the real store keeps.
+		js, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
+		var kept SessionView
+		if err := json.Unmarshal(js, &kept); err != nil {
+			return err
+		}
+		m.m[v.Thread] = kept
 	}
 	return nil
 }
