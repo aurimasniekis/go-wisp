@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -149,6 +150,34 @@ func TestAppSendFileRefuses(t *testing.T) {
 	}
 	if st, body := send("11", other, group(key, 0, 3)); st != http.StatusCreated || body["id"] != 2.0 {
 		t.Errorf("the refused file goes on: %d %v", st, body)
+	}
+}
+
+// Damaged bytes answer 410, so that the app uploads the file again; bytes that
+// can't be read now answer 503, so that it repeats.
+func TestAppSendFileDamaged(t *testing.T) {
+	t.Parallel()
+	c, l, files := appFilesServer(t, false)
+	id := uploaded(c, "hello")
+	_, path, err := files.Path("me", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := filepath.Join(filepath.Dir(path), "meta.json")
+	if err := errors.Join(os.Rename(meta, meta+".aside"), os.Mkdir(meta, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	if st, _, body := c.do("POST", "/app/me/messages", withFile("1", id, nil)); st != 503 || body["code"] != "unavailable" {
+		t.Errorf("a read error: %d %v", st, body)
+	}
+	if err := errors.Join(os.Remove(meta), os.Rename(meta+".aside", meta), os.WriteFile(path, []byte("hell"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if st, _, body := c.do("POST", "/app/me/messages", withFile("1", id, nil)); st != 410 || body["code"] != "file_gone" {
+		t.Errorf("damaged: %d %v", st, body)
+	}
+	if n := len(appRows(t, l)); n != 0 {
+		t.Errorf("%d rows", n)
 	}
 }
 

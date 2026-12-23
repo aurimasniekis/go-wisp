@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
@@ -84,5 +85,79 @@ func TestShownDeleted(t *testing.T) {
 	}
 	if f, err := r.Shown(t.Context(), "alice", other); err != nil || f.Gone() || f.Name != "c.txt" {
 		t.Errorf("while the store is missing: %+v %v", f, err)
+	}
+}
+
+// unreadable puts a folder where the file at path is, so that reading it fails,
+// also for root. restore undoes it.
+func unreadable(t *testing.T, path string) (restore func()) {
+	t.Helper()
+	aside := path + ".aside"
+	if err := errors.Join(os.Rename(path, aside), os.Mkdir(path, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if err := errors.Join(os.Remove(path), os.Rename(aside, path)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A file that is there and can't be read, its bytes or its description, gets a
+// record all the same: the delivery goes on, and nothing says it is gone.
+func TestShownUnreadable(t *testing.T) {
+	t.Parallel()
+	for _, what := range []string{"bytes", "description"} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			a := r.kept(t, "a.png", "worker", pngImage(t, 4, 4))
+			_, path, err := r.store.Path("alice", a.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if what == "description" {
+				path = filepath.Join(filepath.Dir(path), "meta.json")
+			}
+			restore := unreadable(t, path)
+			f, err := r.Shown(t.Context(), "alice", a)
+			if err != nil || f.Gone() || f.Name != "a.png" || f.Kind != KindDocument || f.Size != a.Size {
+				t.Fatalf("%+v %v", f, err)
+			}
+			restore()
+			if err := r.Intact("alice", f); err != nil {
+				t.Errorf("readable again: %v", err)
+			}
+		})
+	}
+}
+
+// Wrong bytes or a wrong description are damage; a failed read is not.
+func TestIntactDamaged(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	rec := r.mustSave(t, document("a"), "text/plain", []byte("hello"))
+	_, path, err := r.store.Path("alice", rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := filepath.Join(filepath.Dir(path), "meta.json")
+	restore := unreadable(t, meta)
+	if err := r.Intact("alice", rec); err == nil || errors.Is(err, ErrDamaged) || errors.Is(err, ErrGone) {
+		t.Errorf("a read error: %v", err)
+	}
+	restore()
+	if err := os.WriteFile(path, []byte("hell"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Intact("alice", rec); !errors.Is(err, ErrDamaged) {
+		t.Errorf("short bytes: %v", err)
+	}
+	if err := os.WriteFile(meta, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Intact("alice", rec); !errors.Is(err, ErrDamaged) {
+		t.Errorf("a damaged description: %v", err)
 	}
 }

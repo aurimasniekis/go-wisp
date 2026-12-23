@@ -122,6 +122,11 @@ func (o *dispatcher) shown(ctx context.Context, d delivery) ([]applog.File, erro
 	}
 	var out []applog.File
 	for _, a := range d.Files {
+		// Each is read whole, so that a cut delivery stops between them. It is
+		// tried again, and has written nothing yet.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		f, err := o.g.cfg.Files.Shown(ctx, o.operator, a)
 		if err != nil {
 			return nil, err

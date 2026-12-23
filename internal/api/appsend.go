@@ -174,6 +174,9 @@ func registerAppSend(a huma.API, d *Deps) {
 				if errors.Is(err, appfiles.ErrGone) {
 					lost = f.ID
 				}
+				if errors.Is(err, appfiles.ErrDamaged) {
+					d.Log.Warn("app: a damaged file was to be sent", "operator", in.Operator, "file", f.ID, "err", err)
+				}
 				return err
 			}
 			s.Answer = func(f applog.File) (string, error) {
@@ -287,6 +290,9 @@ func (d *Deps) appSendError(operator string, err error) error {
 	case errors.Is(err, applog.ErrFileGone), errors.Is(err, appfiles.ErrGone):
 		return (&appError{status: http.StatusGone, code: "file_gone",
 			detail: "the file waited too long, or the server's clock was set back, and was deleted"}).huma()
+	case errors.Is(err, appfiles.ErrDamaged):
+		// So that the app uploads it again.
+		return (&appError{status: http.StatusGone, code: "file_gone", detail: "the file is damaged on the server"}).huma()
 	case errors.Is(err, appfiles.ErrMissing):
 		return d.appFileError(err).huma()
 	case errors.Is(err, applog.ErrFileTaken):

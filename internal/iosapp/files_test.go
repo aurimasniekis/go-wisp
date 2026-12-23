@@ -161,12 +161,17 @@ func TestGroupStopped(t *testing.T) {
 			}}
 			o := options{idle: time.Minute, most: time.Minute}
 			if inTurn {
-				o = options{idle: 50 * time.Millisecond, most: time.Second}
+				// Both rows are there before the gateway starts, so that the
+				// group's short wait can't end between them.
+				o = options{idle: 50 * time.Millisecond, most: time.Second, held: true}
 			}
 			w := run(t, db, m, o)
 			w.sendPart(t, 1, 3)
 			w.sendPart(t, 0, 3)
 			if inTurn {
+				if err := w.gw.Start(t.Context(), w.lm); err != nil {
+					t.Fatal(err)
+				}
 				<-began
 			} else {
 				time.Sleep(100 * time.Millisecond)
@@ -295,5 +300,51 @@ func TestFilesAfterARestart(t *testing.T) {
 			t.Fatalf("rows %+v", rows)
 		}
 		w.stop(t)
+	}
+}
+
+// A reply to a file without a caption tells the Front which file it is.
+func TestReplyToAFile(t *testing.T) {
+	t.Parallel()
+	m := &model{say: answerAll}
+	w := run(t, seeded(t), m, options{})
+	w.deliver(t, "turn1", front.Delivery{Kind: front.KindSend, Target: front.SourceApp, Re: "n1", N: 1,
+		Files: []attachment.Attachment{w.made(t, "chart.png", picture(t, 30))}})
+	rows := w.rows(t)
+	if len(rows) != 1 || rows[0].Text != "" {
+		t.Fatalf("rows %+v", rows)
+	}
+	w.send(t, 7, "what is on it?", rows[0].ID)
+	w.settled(t)
+	if !strings.Contains(m.sent(), "chart.png") {
+		t.Errorf("the Front got %q", m.sent())
+	}
+}
+
+// A delivery whose time ended before its files were read is stored later, with
+// one row and one record per file.
+func TestDeliveryCut(t *testing.T) {
+	t.Parallel()
+	w := run(t, seeded(t), &model{say: answerAll}, options{})
+	d := front.Delivery{Kind: front.KindSend, Target: front.SourceApp, Re: "n1", N: 1,
+		Files: []attachment.Attachment{w.made(t, "a.txt", []byte("a")), w.made(t, "b.txt", []byte("b"))}}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for range 2 {
+		if err := w.gw.Deliver(ctx, persona.Operator{ID: "me"}, d, "turn1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// What is stored behind them is stored after them.
+	w.deliver(t, "turn2", front.Delivery{Kind: front.KindSend, Target: front.SourceApp, Re: "n2", N: 1, Text: "after"})
+	for start := time.Now(); len(w.rows(t)) < 3; time.Sleep(10 * time.Millisecond) {
+		if time.Since(start) > 10*time.Second {
+			t.Fatalf("rows %+v", w.rows(t))
+		}
+	}
+	rows := w.rows(t)
+	if len(rows) != 3 || rows[0].Attachment == nil || rows[0].Attachment.ID != d.Files[0].ID ||
+		rows[1].Attachment == nil || rows[1].Attachment.ID != d.Files[1].ID || rows[2].Text != "after" {
+		t.Errorf("rows %+v", rows)
 	}
 }

@@ -43,8 +43,9 @@ func (f *Files) Missing(ctx context.Context) error {
 }
 
 // Intact says whether the bytes of a file that isn't gone are there:
-// ErrMissing when the store is, ErrGone when they alone are. It takes no lock
-// and uses no database, so a transaction may ask it.
+// ErrMissing when the store is, ErrGone when they alone are, ErrDamaged when
+// they aren't what was stored. It takes no lock and uses no database, so a
+// transaction may ask it.
 func (f *Files) Intact(operator string, rec applog.File) error {
 	if _, err := os.Stat(f.Marker()); err != nil {
 		return fmt.Errorf("%w: %w", ErrMissing, err)
@@ -53,16 +54,19 @@ func (f *Files) Intact(operator string, rec applog.File) error {
 	if errors.Is(err, fs.ErrNotExist) {
 		return ErrGone
 	}
+	if errors.Is(err, attachment.ErrDamaged) {
+		return fmt.Errorf("%w: %w", ErrDamaged, err)
+	}
 	if err != nil {
 		return fmt.Errorf("appfiles: %w", err)
 	}
 	defer file.Close()
 	st, err := file.Stat()
-	if err == nil && st.Size() != rec.Size {
-		err = errSize
-	}
 	if err != nil {
-		return fmt.Errorf("appfiles: %s is damaged: %w", rec.ID, err)
+		return fmt.Errorf("appfiles: %w", err)
+	}
+	if st.Size() != rec.Size {
+		return fmt.Errorf("%w: %s: %w", ErrDamaged, rec.ID, errSize)
 	}
 	return nil
 }
@@ -70,7 +74,8 @@ func (f *Files) Intact(operator string, rec applog.File) error {
 // Shown returns the record of a file the assistant sends: the one the log has,
 // or one to store with the file's row. A file that was deleted meanwhile gets a
 // record that says so. While the whole store is missing nothing is marked: the
-// record says what a says of the file.
+// record says what a says of the file. It does the same for a file that is there
+// and can't be read: it must not hold up what comes after it.
 func (f *Files) Shown(ctx context.Context, operator string, a attachment.Attachment) (applog.File, error) {
 	rec, err := f.log.File(ctx, operator, a.ID)
 	if !errors.Is(err, applog.ErrNoFile) {
@@ -93,7 +98,8 @@ func (f *Files) Shown(ctx context.Context, operator string, a attachment.Attachm
 		case errors.Is(err, fs.ErrNotExist):
 			rec.GoneAt = f.now()
 		case err != nil:
-			return rec, err
+			f.l.Warn("app: a file that is sent couldn't be read", "operator", operator, "file", a.ID, "err", err)
+			b = nil
 		default:
 			a = stored
 			rec.Kind, rec.MIME, rec.Size = a.Kind, a.MIME, int64(len(b))
@@ -130,20 +136,19 @@ func assistantKind(kind, sniffed string, width, height int, size int64) string {
 	return KindDocument
 }
 
-// read returns an attachment and its bytes; fs.ErrNotExist when it is gone.
+// read returns an attachment and its bytes; fs.ErrNotExist only when the file
+// is really not there.
 func (f *Files) read(operator, id string) (attachment.Attachment, []byte, error) {
-	a, err := f.store.Get(operator, id)
-	if errors.Is(err, attachment.ErrNotFound) {
-		return a, nil, fs.ErrNotExist
-	}
-	if err != nil {
-		return a, nil, err
-	}
+	// Lookup first: Get calls every error "not found".
 	file, err := f.store.Lookup(operator, id)
 	if err != nil {
-		return a, nil, err
+		return attachment.Attachment{}, nil, err
 	}
 	defer file.Close()
+	a, err := f.store.Get(operator, id)
+	if err != nil {
+		return a, nil, err
+	}
 	b, err := io.ReadAll(io.LimitReader(file, MaxBytes))
 	return a, b, err
 }

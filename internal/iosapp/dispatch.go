@@ -283,6 +283,13 @@ func (o *dispatcher) replying(ctx context.Context, m front.Msg, replyTo int64) (
 	// The brain's note that the named row carried, or the message it answered:
 	// an id that is no note's answers no question.
 	m.ReplyTo, m.Quoted = named.Re, named.Text
+	if m.Quoted == "" && named.File != "" { // a file without a caption
+		f, err := o.g.cfg.App.File(ctx, o.operator, named.File)
+		if err != nil {
+			return m, err
+		}
+		m.Quoted = fileLine(f)
+	}
 	if m.ReplyTo == "" {
 		m.ReplyTo = "app-row-" + strconv.FormatInt(replyTo, 10)
 	}

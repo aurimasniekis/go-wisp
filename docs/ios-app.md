@@ -105,7 +105,7 @@ Errors are `application/problem+json`, as in the rest of the API:
 | 409 | `conflict` | A row already has the file, whoever sent it (once it is deleted: 410). Or the group index is taken | Doesn't repeat the request |
 | 410 | `cursor_expired` | The stream no longer has the events after this cursor | Takes a new snapshot |
 | 410 | `cursor_unknown` | The server never gave this cursor, a malformed or too long one included, or lost it (a restored backup) | Drops its copy of this operator, **except messages the server hasn't accepted yet: those stay and are sent**. Takes a new snapshot |
-| 410 | `file_gone` | The file is deleted for good | On a download: stops asking. On a send: uploads the file again |
+| 410 | `file_gone` | The file is deleted for good, or on a send its stored bytes are damaged | On a download: stops asking. On a send: uploads the file again |
 | 411 | `length_required` | An upload without `Content-Length` | Repeats with it |
 | 413 | `too_large` | A body over its limit | Doesn't repeat |
 | 415 | `unsupported_media_type` | A JSON request with another `Content-Type` | Doesn't repeat |
@@ -308,6 +308,10 @@ bytes), so the app can fetch it by itself. A larger picture, or one whose size t
 unchanged as a `document`, with `width`, `height` and `thumbnail` where they are known. **The exception** is a file
 the operator sent, from the app or on another channel: it has the kind and fields it came with, also when the assistant
 sends it again, so such a `photo` can be larger, a WebP, or have no sizes.
+
+**A `photo` whose bytes the server can't get when its row is stored** (the file store is missing, the bytes are
+deleted, or they can't be read just then) is a `document` without sizes, and stays one, also once the bytes can be
+read again. The answer isn't held up for it.
 
 **The same file can be in several rows:** the assistant may send a chart again, or a file the operator sent. The id, the
 bytes and the other fields are the same, so one local copy serves all of them; delete it with the last row that names
@@ -567,7 +571,7 @@ Events that only change a row's `state` or a marker come in between.
 | `format` | `plain` (default) or `markdown`. Without `text` it counts for nothing |
 | `file` | A file this operator uploaded and no row has yet. One the assistant sent is a 409, and so is a thumbnail: to send it back, upload the app's copy |
 | `group` | `key`: 16 to 64 of `A-Za-z0-9-`, random with at least 64 bits, **never used for another group**; `size`: 2 to 10; `index`: from 0. Needs a `file` that isn't a voice message |
-| `reply_to` | A row id. Stored as given; if the server still has the row, the Front is told what is being answered. A reply to anything but a job's open question [answers no question](#answers-stay-in-the-app) |
+| `reply_to` | A row id. Stored as given; if the server still has the row, the Front is told what is being answered: the row's text, or for a file without one the line that names the file. A reply to anything but a job's open question [answers no question](#answers-stay-in-the-app) |
 
 ### When it was written
 
@@ -623,9 +627,10 @@ When retention has removed the message, a repeat still gets 200 with exactly the
 message: it is there also when another row still shows the file. So the app doesn't take it as a reason to delete its
 copy of the file: only a row's `file.gone` or a 410 says that a file is gone.
 
-**410 `file_gone`** means the uploaded file waited too long, or the server's clock was set back, and was deleted, and **404 `file_unknown`** that the
-server doesn't know it: upload it again and send with the same client id. Nothing was stored, so the client id is
-still free.
+**410 `file_gone`** means the uploaded file waited too long, or the server's clock was set back, and was deleted, or
+that what the server stored of it is damaged (not its size, or its description on the server is broken), and **404
+`file_unknown`** that the server doesn't know it: upload it again and send with the same client id. Nothing was stored,
+so the client id is still free. A file the server only can't read now is a 503 `unavailable`: repeat.
 
 **503 `files_missing`** answers a new send with a `file` while the server's file store is missing. It stores nothing, see
 [Needs a repair](#needs-a-repair).
@@ -658,6 +663,7 @@ requests may overlap and arrive in any order.
 - The turn's text is the captions, then one line per file in the order of the index. A `[` or `]` in a file's name is
   given to the assistant as `(` or `)`, so that a name can't pass for a line.
 - A turn cut by a stop before it began counts as not begun: rows that came meanwhile are part of the message.
+- When several of its rows have a `reply_to`, the assistant is told of the one of the first row by index that has one.
 - A row that comes after the turn began is a message of its own to the assistant: it gets a turn of its own, and the
   answer's `reply_to` is its id. It keeps its reserved id and the group's time. Only if it comes more than 10 minutes
   after the first row does it get a new id and time. It keeps its group key either way.
@@ -767,12 +773,12 @@ unsent.
 - `Content-Type` is always `application/octet-stream`: take the type from the row. The answer has
   `Content-Disposition: attachment`, `nosniff` and `Cache-Control: no-store, no-transform`, so that no HTTP cache
   keeps a copy after sign-out.
-- **Everything else is as in [Errors](#errors).** 410 `file_gone` is the only answer that says a file is gone for
-  good; it is only given for a file, or a thumbnail of one, that existed and that the server deleted or can no longer
+- **Everything else is as in [Errors](#errors).** On a download, 410 `file_gone` is the only answer that says a file is
+  gone for good; it is only given for a file, or a thumbnail of one, that existed and that the server deleted or can no longer
   have. 403, 404 `not_found` and 416 mean what the table says, and 404 `file_unknown` isn't a reason to mark the file
   gone: repeat with backoff.
-- **A 503 `unavailable` can be for good:** a file that is damaged on the server (not its stored size) answers it every
-  time. Cap the retries of a download: after a few, stop, don't mark the file gone, and try again only when the operator
+- **A 503 `unavailable` can be for good:** a download of a file that is damaged on the server (not its stored size) answers it
+  every time. Cap the retries of a download: after a few, stop, don't mark the file gone, and try again only when the operator
   asks.
 
 ## Voice messages
@@ -1413,8 +1419,9 @@ like others. The app's extra data is in `app_files`.
   [the thumbnail](#asked-of-go-x), there is none.
 - **A file in an answer** that the log has no record of gets one in the transaction that stores its row. A file a worker
   made is the assistant's, and the bound of a `photo` holds for it; any other was sent by the operator and keeps its
-  kind. While the whole store is missing, the record has what the answer said of the file, and nothing is marked
-  `gone`.
+  kind. While the whole store is missing, or when the file is there and can't be read, the record has what the answer
+  said of the file (a `photo` becomes a `document`), and nothing is marked `gone`. Only a file that is really not there
+  gets a record that says `gone`.
 - **Storage used up:** the unsent limits above, and uploads stop with 507 when the disk has less than 1 GiB free,
   counting what running uploads reserved as used. An
   upload reserves its `Content-Length` before its body is read, so that parallel ones can't pass a limit together. The
@@ -1585,7 +1592,7 @@ One pull request per line. Each keeps main working on its own.
 | 2 | The `app` area and `GET /app`. **Built** | | No sources yet. `features` starts empty: 6a, 6b, 8, 9 and 11 each add their names. `problems`. The text on the API tokens page: the area also reads what is said on Telegram and in the web chat. A removed operator answers 404: look in the setup, not only at the account's links |
 | 3 | Snapshot, history, read state. **Built** | 1, 2 | `removed_up_to`. The first snapshot sets `opened_at`. `unread` leaves out rows with `via`, and `taken_up_to` stops before a `queued` row |
 | 4 | The event stream. **Built** | 1, 2 | `sse.Guard` does the check of a credential. The guard also looks for the operator in the setup |
-| 5 | Files: upload, download, retention. **Built.** A row gets its `file` by `Row.File`, which marks the file sent. `files` isn't in `features` yet: 6b adds it | 1, 2 | The check route, metadata that never refuses, the 60 seconds (`httpmw.ReadProgress`), the orientation reader. The marker file, `code` in the outer 413, reserving `Content-Length`, several rows per file, the field `file` of a row. Uploads answer 503 without `ios_client`, which comes in 6a: the tests add it to their setup |
+| 5 | Files: upload, download, retention. **Built.** A row gets its `file` by `Row.File`, which marks the file sent. `files` joined `features` with 6b | 1, 2 | The check route, metadata that never refuses, the 60 seconds (`httpmw.ReadProgress`), the orientation reader. The marker file, `code` in the outer 413, reserving `Content-Length`, several rows per file, the field `file` of a row. Uploads answer 503 without `ios_client`, which comes in 6a: the tests add it to their setup |
 | 6a | Text, answers and restarts, with the sources, their gateway and the guard. **Built.** What a job says later goes where a note goes until 7. In a setup that names an app source for news, a note does reach the app. Such news can be lost until 7: a start stores only what answers a message of the app, so a kill after the news' items and before its row, or a stop while its write is tried again, loses it | 1, 2 | States only move forward; `taken` comes from `front.turn`; `live` must let a turn cut by a stop be told from a failed one; the whole answer in one transaction, whose write reports an error, with `n` on the deliveries of every channel; `Ensure` at the start, and what [gateways.md](gateways.md) says about it. Answers over 16,000 code points are cut into messages. Until 7 no note has a home, and until 9 a spoken answer is stored as text |
 | 6b | Files and groups in sends and answers. **Built.** `files` and `groups` are in `features`. No thumbnails yet: go-x has none | 5, 6a | The bound of an assistant's `photo`. Late rows of a group. Until 9 a send with a `voice` file is a 422 `validation_failed` |
 | 7 | Homes of jobs | 6a | A new job inherits the home; the task gap; 24 hours for its notes. A start also stores the deliveries that answer **notes**, with or without a home, which 6a leaves out. Every question (`ask`): none given again once expired or ended, two deliveries with an item and `n` each, the outside one marked `copy`. `front.Msg.ReplyTo` for every reply, with the note's id from the row's `re` |
