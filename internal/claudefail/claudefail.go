@@ -20,7 +20,9 @@ const (
 	Service    Cause = "service"     // Claude's service is overloaded, limiting requests or unreachable
 	// NotInstalled: there is no Claude Code to run, or it can't run.
 	NotInstalled Cause = "not_installed"
-	Other        Cause = "other"
+	// NoAnswer: the turn was cut for taking too long, and nothing said why.
+	NoAnswer Cause = "no_answer"
+	Other    Cause = "other"
 )
 
 // Error is a failure with a known cause. It reads as the error it wraps.
@@ -113,6 +115,8 @@ func Reason(err error, now time.Time, loc *time.Location) string {
 		return "the Claude sign-in is missing or has expired"
 	case Service:
 		return "Claude's service is overloaded or can't be reached"
+	case NoAnswer:
+		return "Claude didn't answer in time"
 	case NotInstalled:
 		return "Claude Code is not installed or can't run on the server"
 	}

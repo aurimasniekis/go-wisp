@@ -22,8 +22,18 @@ type plan struct {
 
 // reply is one turn's answer, after a wait; an empty raw never answers.
 type reply struct {
+	// beats are reported before anything else, each after its wait.
+	beats []beat
 	after time.Duration
 	raw   string
+}
+
+// beat is one report that the process is alive.
+type beat struct{ wait, extra time.Duration }
+
+// every returns n beats, gap apart.
+func every(gap time.Duration, n int) []beat {
+	return slices.Repeat([]beat{{wait: gap}}, n)
 }
 
 // yes answers the envelope's last message with "Yes.".
@@ -57,6 +67,14 @@ func (s *stalled) Turn(ctx context.Context, text string) (front.Answer, error) {
 	var r reply
 	if len(s.answers) > 0 {
 		r, s.answers = s.answers[0], s.answers[1:]
+	}
+	for _, b := range r.beats {
+		select {
+		case <-time.After(b.wait):
+			front.Alive(ctx, b.extra)
+		case <-ctx.Done():
+			return front.Answer{}, ctx.Err()
+		}
 	}
 	if r.raw == "" {
 		<-ctx.Done()
@@ -95,7 +113,7 @@ func stallFront(t *testing.T, s *stall) *front.Front {
 }
 
 // cutLine is what a message gets when its turn was cut.
-const cutLine = "I didn't do that: Claude's service is overloaded or can't be reached. Please ask me again in a few minutes."
+const cutLine = "I didn't do that: Claude didn't answer in time. Please ask me again in a few minutes."
 
 func texts(out front.Output) []string {
 	var s []string
@@ -167,17 +185,53 @@ func TestHungSession(t *testing.T) {
 	}
 }
 
-// TestSlowTurn: an honest slow turn, such as one during which claude retries
-// an overloaded service, is not cut.
-func TestSlowTurn(t *testing.T) {
+// TestSilenceLimit: a process that says nothing for 90 s is cut; one that
+// goes on reporting, such as retries or a long answer as it streams, is not,
+// up to the limit of the whole turn.
+func TestSilenceLimit(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		s := &stall{plans: []plan{{answers: []reply{{after: 3*time.Minute + 30*time.Second, raw: yes}}}}}
-		out, err := stallFront(t, s).Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("a", "web_chat", "hi")}})
-		if err != nil || !slices.Equal(texts(out), []string{"Yes."}) || len(s.sessions) != 1 {
-			t.Errorf("%q, %v, %d sessions", texts(out), err, len(s.sessions))
-		}
-	})
+	const s = time.Second
+	for _, tc := range []struct {
+		name  string
+		reply reply
+		cut   time.Duration // of each of the two tries; 0: not cut
+	}{
+		{"silent", reply{}, 90 * s},
+		{"silent after a while", reply{beats: every(30*s, 2)}, 150 * s},
+		{"silent after an announced wait", reply{beats: []beat{{extra: 60 * s}}}, 150 * s},
+		{"answers after 89 s", reply{after: 89 * s, raw: yes}, 0},
+		// 328 s is the slowest report of a failing service measured, 48 s the
+		// longest gap before one.
+		{"slow retries", reply{beats: every(48*s, 6), after: 40 * s, raw: yes}, 0},
+		{"long answer that streams", reply{beats: every(5*s, 70), raw: yes}, 0},
+		{"announced wait", reply{beats: []beat{{extra: 2 * time.Minute}}, after: 3 * time.Minute, raw: yes}, 0},
+		{"busy without saying", reply{beats: []beat{{extra: front.AnyTime}}, after: 5 * time.Minute, raw: yes}, 0},
+		{"busy for ever", reply{beats: []beat{{extra: front.AnyTime}}}, 6 * time.Minute},
+		{"reporting for ever", reply{beats: every(30*s, 100)}, 6 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				p := plan{answers: []reply{tc.reply}}
+				st := &stall{plans: []plan{p, p}}
+				began := time.Now()
+				out, err := stallFront(t, st).Handle(t.Context(), front.Input{Msgs: []front.Msg{msg("a", "web_chat", "hi")}})
+				took := time.Since(began)
+				if tc.cut == 0 {
+					if err != nil || !slices.Equal(texts(out), []string{"Yes."}) || len(st.sessions) != 1 {
+						t.Errorf("%q, %v, %d sessions after %s", texts(out), err, len(st.sessions), took)
+					}
+					return
+				}
+				if err == nil || !slices.Equal(texts(out), []string{cutLine}) {
+					t.Errorf("%q, %v", texts(out), err)
+				}
+				if took != 2*tc.cut {
+					t.Errorf("took %s, want %s", took, 2*tc.cut)
+				}
+			})
+		})
+	}
 }
 
 // TestWarmHangs: a warm-up that never returns is given up, so it doesn't keep
