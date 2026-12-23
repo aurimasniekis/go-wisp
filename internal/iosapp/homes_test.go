@@ -951,6 +951,8 @@ func TestAssign(t *testing.T) {
 			map[string]applog.Job{"j": {Source: front.SourceApp, Row: sent.ID, Chat: 1, AskedOut: asked.ID}}},
 		{"new, from Telegram", nil, front.Task{Re: "tg-1", Source: "telegram_chat", Thread: "j", New: true}, nil},
 		{"from Telegram", map[string]applog.Job{"j": home}, front.Task{Re: "tg-1", Source: "telegram_chat", Thread: "j"}, nil},
+		{"someone else's words in the web chat", map[string]applog.Job{"j": home}, front.Task{Re: "web-1", Source: "web_chat", Thread: "j", ByOther: true}, map[string]applog.Job{"j": home}},
+		{"forwarded on Telegram", map[string]applog.Job{"j": home}, front.Task{Re: "tg-1", Source: "telegram_chat", Thread: "j", Forwarded: true}, map[string]applog.Job{"j": home}},
 		{"an answer on Telegram", map[string]applog.Job{"j": open}, front.Task{Re: "tg-1", Source: "telegram_chat", Thread: "j"}, map[string]applog.Job{"j": open}},
 		{"a reply to it on Telegram", map[string]applog.Job{"j": open}, front.Task{Re: "tg-1", Source: "telegram_chat", Thread: "j", ReplyTo: "note-1"},
 			map[string]applog.Job{"j": open}},

@@ -1595,7 +1595,9 @@ the app. The job's other notes (`tell`, `hold`, `call`) have no deadline and fol
   it ran out or was closed, the next words from elsewhere take the job there. A reply counts as the answer only when it
   names that question's note or the note that says that it is still open (that one's `Reminds`), words without a reply
   always. This is decided once for a message and a job, also when the
-  assistant makes several tasks of it;
+  assistant makes several tasks of it. So a job of the app that the operator writes to from Telegram moves there, with its
+  open question's "still open" note. Words that are not the operator's own, forwarded ones and those of an account that
+  isn't linked to them, move no job;
 - a task for a note leaves its job's home as it is, `asked_out` too, and a *new* job begun for that note inherits it.
 
 If the home can't be written, the task of a message of the app waits and is tried again, as an answer that can't be

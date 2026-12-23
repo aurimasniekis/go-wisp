@@ -36,6 +36,9 @@ func (g *Gateway) Assign(ctx context.Context, operator string, tasks ...front.Ta
 	for _, t := range tasks {
 		m := move{Task: t}
 		if !fromApp(t) {
+			if t.ByOther || t.Forwarded {
+				continue // not the operator's own words: they haven't moved
+			}
 			job := t.Thread
 			if t.Source == "" {
 				job = t.Job
