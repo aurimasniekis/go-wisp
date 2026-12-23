@@ -129,7 +129,7 @@ func TestToldWithoutTheBrain(t *testing.T) {
 		}
 	}})
 	w.send(t, 1, "new clean-up", 0)
-	w.heard(t, []string{"Delete it?"}, []string{"Delete it?"})
+	w.heard(t, []string{"Delete it?"}, nil) // a job of the app's asks there only
 	thread := w.sessions()[0].Thread
 	w.stop(t)
 
