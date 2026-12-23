@@ -88,6 +88,9 @@ type appStreams struct {
 	// checking runs at the start of each check, and afterRead after each read
 	// of the log, before the stream looks at what changed (tests).
 	checking, afterRead func()
+	// rechecked runs in a check after the credential held, before the account
+	// is read (tests).
+	rechecked func()
 }
 
 // appPlace is one open stream's place.
@@ -369,7 +372,9 @@ func sendAppEvent(sw *sse.Writer, e applog.Event) error {
 
 // appStreamAllowed repeats the checks of a new request for an open stream:
 // the credential, the permission and the operator, in the account's links and
-// in the setup.
+// in the setup. The checks read one after another, so an account deleted
+// between two of them can look forbidden: a refusal checks the credential once
+// more, and says unauthenticated when it is gone.
 func (d *Deps) appStreamAllowed(r *http.Request, operator string) func(context.Context) error {
 	return func(ctx context.Context) error {
 		if d.appStreams.checking != nil {
@@ -377,26 +382,36 @@ func (d *Deps) appStreamAllowed(r *http.Request, operator string) func(context.C
 		}
 		ctx, cancel := context.WithTimeout(ctx, appStreamCheckLimit)
 		defer cancel()
-		account, err := d.SignIn.Recheck(r.WithContext(ctx), rbac.Permission{Object: "app", Action: "read"})
+		perm := rbac.Permission{Object: "app", Action: "read"}
+		forbidden := func() error {
+			if _, err := d.SignIn.Recheck(r.WithContext(ctx), perm); apperr.CodeOf(err) == apperr.CodeUnauthenticated {
+				return sse.ErrUnauthenticated
+			}
+			return sse.ErrForbidden
+		}
+		account, err := d.SignIn.Recheck(r.WithContext(ctx), perm)
 		switch apperr.CodeOf(err) {
 		case "":
 		case apperr.CodeUnauthenticated:
 			return sse.ErrUnauthenticated
 		case apperr.CodeForbidden:
-			return sse.ErrForbidden
+			return forbidden()
 		default:
 			d.Log.Warn("app: stream check", "operator", operator, "err", err)
 			return err
 		}
+		if d.appStreams.rechecked != nil {
+			d.appStreams.rechecked()
+		}
 		acc, err := d.SignIn.Accounts.AccessOf(ctx, account)
 		if err == nil && !acc.Sees(operator) {
-			return sse.ErrForbidden
+			return forbidden()
 		}
 		if err == nil {
 			err = d.appOperatorListed(ctx, acc, operator)
 		}
 		if apperr.CodeOf(err) == apperr.CodeNotFound {
-			return sse.ErrForbidden
+			return forbidden()
 		}
 		return err
 	}
