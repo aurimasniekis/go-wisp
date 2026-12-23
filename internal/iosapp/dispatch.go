@@ -33,6 +33,9 @@ type dispatcher struct {
 	deliveriesClosed bool // the gaps the last stop left, see close.go
 	tasksClosed      bool
 	ensured          bool
+	// owed are the messages, done by now, whose tasks wait for the brain. A
+	// restart forgets them and finds them with the others in the items.
+	owed []string
 	// unwritten is what a turn answered whose items could not be written, so
 	// that nothing has come of it yet.
 	unwritten *front.Output
@@ -121,7 +124,7 @@ func (o *dispatcher) step() (time.Duration, error) {
 	o.mu.Lock()
 	late, seen := o.late, o.there
 	o.mu.Unlock()
-	if !open && len(late)+len(seen) == 0 && (o.tasksClosed || !o.sends.Load()) {
+	if !open && len(late)+len(seen) == 0 && (o.tasksClosed && len(o.owed) == 0 || !o.sends.Load()) {
 		return forever, nil
 	}
 	var rows []applog.Row
@@ -150,38 +153,74 @@ func (o *dispatcher) step() (time.Duration, error) {
 	if !there {
 		return o.g.cfg.Poll, nil
 	}
+	// What a brain that is away has to get is kept for later, and the messages
+	// go on.
+	away := false
 	// Before any words of the operator that could be taken for the answer.
 	if len(late)+len(seen) > 0 {
-		if err := o.a.ShownLate(o.operator, front.SourceApp, late...); err != nil {
-			return o.unlessCut(err)
+		err := o.a.ShownLate(o.operator, front.SourceApp, late...)
+		if err == nil {
+			err = o.a.Seen(o.operator, front.SourceApp, seen...)
 		}
-		if err := o.a.Seen(o.operator, front.SourceApp, seen...); err != nil {
+		switch {
+		case errors.Is(err, live.ErrNoBrain):
+			away = true
+		case err != nil:
 			return o.unlessCut(err)
+		default:
+			o.mu.Lock() // only those: the writer may have added more
+			o.late, o.there = o.late[len(late):], o.there[len(seen):]
+			o.mu.Unlock()
+			return now, nil
 		}
-		o.mu.Lock() // only those: the writer may have added more
-		o.late, o.there = o.late[len(late):], o.there[len(seen):]
-		o.mu.Unlock()
-		return now, nil
 	}
-	if !o.tasksClosed {
-		if err := o.closeTasks(ctx, ""); err != nil {
+	if !away && (!o.tasksClosed || len(o.owed) > 0) {
+		switch err := o.giveTasks(ctx); {
+		case errors.Is(err, live.ErrNoBrain):
+			away = true
+		case err != nil:
 			return o.unlessCut(err)
+		default:
+			return now, nil
 		}
-		o.tasksClosed = true
-		return now, nil
+	}
+	// wait is d, or less when the brain is looked for again.
+	wait := func(d time.Duration) (time.Duration, error) {
+		if away && (d == forever || d > o.g.cfg.Poll) {
+			d = o.g.cfg.Poll
+		}
+		return d, nil
 	}
 	if !open {
-		return forever, nil
+		return wait(forever)
 	}
 	if more > 0 {
-		return more, nil // a new row ends the wait too
+		return wait(more) // a new row ends the wait too
 	}
 	// It keeps its place: what was sent after it waits. Its transcript ends
 	// the wait, or giveUpAfter does.
 	if rows[0].Transcript == applog.TranscriptPending {
-		return giveUpAfter - age + time.Millisecond, nil
+		return wait(giveUpAfter - age + time.Millisecond)
 	}
 	return o.finish(ctx, rows)
+}
+
+// giveTasks gives the brain what it doesn't have of the last day's tasks, once,
+// and then those of the messages that are owed.
+func (o *dispatcher) giveTasks(ctx context.Context) error {
+	if !o.tasksClosed {
+		if err := o.closeTasks(ctx, ""); err != nil {
+			return err
+		}
+		o.tasksClosed = true
+	}
+	for len(o.owed) > 0 {
+		if err := o.closeTasks(ctx, o.owed[0]); err != nil {
+			return err
+		}
+		o.owed = o.owed[1:]
+	}
+	return nil
 }
 
 // unlessCut is an error as step's result: a missing assistant is waited for.
@@ -230,7 +269,10 @@ func (o *dispatcher) finish(ctx context.Context, rows []applog.Row) (time.Durati
 			return 0, err
 		}
 		if err := o.closeTasks(ctx, row.Ref); err != nil {
-			return o.unlessCut(err)
+			if !errors.Is(err, live.ErrNoBrain) {
+				return o.unlessCut(err)
+			}
+			o.owed = append(o.owed, row.Ref) // it is answered all the same
 		}
 		return now, o.state(ctx, rows, applog.StateDone)
 	case tries(rows) >= maxTries:

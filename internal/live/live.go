@@ -904,6 +904,11 @@ func (m *Manager) send(ctx context.Context, r *run, out front.Output) {
 		} else {
 			src, ok := r.a.Catalog.Source(d.Target)
 			if !ok || src.Companion == "" || src.Companion == d.Target {
+// ErrNoBrain is GiveTask's, ShownLate's and Seen's error while the operator's
+// assistant runs without its brain (BrainDown): what they were given is to be
+// given again once it has one. Cut is true of it.
+var ErrNoBrain error = &cutError{err: errors.New("live: the assistant runs without its brain")}
+
 				continue
 			}
 			alt = r.to(alt, src.Companion)

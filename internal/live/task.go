@@ -43,7 +43,7 @@ func (m *Manager) GiveTask(ctx context.Context, operator string, t front.Task) e
 	defer cancel()
 	b := r.a.Brain()
 	if b == nil {
-		return nil
+		return noBrain(r)
 	}
 	// The sessions first: a wake that leaves them has its turn's item by then.
 	for _, s := range b.Sessions() {
@@ -80,7 +80,7 @@ func (m *Manager) GiveTask(ctx context.Context, operator string, t front.Task) e
 
 // ShownLate tells the operator's brain that these notes have arrived on source
 // only now (brain.Supervisor.ShownLate). The error is Cut when there is no
-// assistant to tell.
+// assistant to tell, and ErrNoBrain while it runs without its brain.
 func (m *Manager) ShownLate(operator, source string, notes ...string) error {
 	return m.tellBrain(operator, func(b *brain.Supervisor) { b.ShownLate(source, notes...) })
 }
@@ -96,8 +96,19 @@ func (m *Manager) tellBrain(operator string, tell func(*brain.Supervisor)) error
 	if err != nil {
 		return &cutError{err: err}
 	}
-	if b := r.a.Brain(); b != nil {
-		tell(b)
+	b := r.a.Brain()
+	if b == nil {
+		return noBrain(r)
+	}
+	tell(b)
+	return nil
+}
+
+// noBrain is the error for what r has no brain to take: none when the setup
+// gives it none.
+func noBrain(r *run) error {
+	if r.a.BrainDown != nil {
+		return ErrNoBrain
 	}
 	return nil
 }
