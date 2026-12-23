@@ -5,7 +5,8 @@ voice notes, voice and video calls), a desktop companion and an API. It is being
 the Front and the brain ([`docs/front.md`](docs/front.md), [`docs/brain.md`](docs/brain.md)) joined by the hub;
 interactive Claude Code workers with terminal recordings; voice (speech to text, text to speech, the voice-line store;
 [`docs/voice.md`](docs/voice.md)); the Telegram gateway with chat, voice notes and calls
-([`docs/gateways.md`](docs/gateways.md)); and `wisp serve`, the console: its API, web UI, accounts and roles, SSO,
+([`docs/gateways.md`](docs/gateways.md)); the server side of the iOS app, the channel `ios`
+([`docs/ios-app.md`](docs/ios-app.md)); and `wisp serve`, the console: its API, web UI, accounts and roles, SSO,
 secrets, playground, health and metrics ([`docs/console.md`](docs/console.md)). Not built: the desktop companion, the
 avatar's video in calls, and OpenAI-compatible speech (waiting on go-x).
 
