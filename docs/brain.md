@@ -156,7 +156,8 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
 - Sessions come back `idle`, `waiting` or `done` as they were; the next wake resumes the conversation.
 - Timers and question expiries that fell due while wisp was down fire at once when the assistant starts; cron
   routines start from now (missed runs are skipped). With Telegram off, the assistants start at the first chat
-  message, so a due reminder waits until someone writes in the web chat.
+  message, so a due reminder waits until someone writes in the web chat. Once a message was sent from the iOS app,
+  they start with wisp.
 - Sessions with the operator's message to be given again start at once. The others with wakes to be given
   again start one at a time, 5 s apart, and a session that waits for a retry goes on waiting until its time.
 - A session whose turn was cut by the shutdown, or whose workers stopped with it, is woken (origin

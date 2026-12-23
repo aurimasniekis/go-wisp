@@ -10,12 +10,10 @@ import (
 	"time"
 
 	"github.com/aurimasniekis/go-x/apperr"
-	"github.com/aurimasniekis/go-x/humakit"
 	"github.com/aurimasniekis/go-x/sqlitedb"
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/aurimasniekis/go-wisp/internal/applog"
-	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 )
 
@@ -23,9 +21,6 @@ import (
 
 // featureMessages is the name GET /app lists sending and answers under.
 const featureMessages = "messages"
-
-// codeNotSetUp is the problem of a setup without a source for the app.
-const codeNotSetUp = "not_set_up"
 
 // AppSend is a message the app sends. A repeat of its client_id isn't checked
 // against this, only a new message is.
@@ -48,14 +43,6 @@ type AppSent struct {
 
 func appSent(a applog.Accepted) AppSent {
 	return AppSent{ID: a.ID, Chat: a.Chat, At: a.At.UTC().Format(appTime), ClientID: strconv.FormatInt(a.ClientID, 10)}
-}
-
-// appProblem is a problem with a code of the app's contract that apperr
-// doesn't know.
-func appProblem(status int, code, detail string) error {
-	p := humakit.Problem(apperr.New(apperr.CodeUnavailable, "%s", detail))
-	p.Status, p.Title, p.Code = status, http.StatusText(status), code
-	return p
 }
 
 // appInvalid is a 422 about one field of the body.
@@ -102,7 +89,7 @@ func registerAppSend(a huma.API, d *Deps) {
 			return nil, d.appStoreError(in.Operator, err)
 		}
 		if !set {
-			return nil, appProblem(http.StatusServiceUnavailable, codeNotSetUp, "the setup has no source "+front.SourceApp)
+			return nil, errAppNotSetUp.huma()
 		}
 		// Two repeats that overlap both get here: the second finds the first.
 		sent, repeat, err := d.AppLog.Accept(ctx, in.Operator, s)
@@ -180,7 +167,7 @@ func checkSend(schemas huma.Registry, schema *huma.Schema, client int64, body ma
 func (d *Deps) appStoreError(operator string, err error) error {
 	d.Log.Warn("app: store a message", "operator", operator, "err", err)
 	if sqlitedb.IsFull(err) {
-		return appProblem(http.StatusInsufficientStorage, "insufficient_storage", "the server's disk is full")
+		return (&appError{status: http.StatusInsufficientStorage, code: "insufficient_storage", detail: "the server's disk is full"}).huma()
 	}
 	return fail(apperr.New(apperr.CodeUnavailable, "the message couldn't be stored now"))
 }

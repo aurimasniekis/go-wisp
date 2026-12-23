@@ -15,6 +15,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/aurimasniekis/go-wisp/internal/accounts"
+	"github.com/aurimasniekis/go-wisp/internal/appfiles"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
@@ -40,13 +41,13 @@ const appTime = "2006-01-02T15:04:05.000Z"
 // appLimits are the app's limits (docs/ios-app.md, "Limits"). The app takes
 // them from GET /app.
 var appLimits = AppLimits{
-	FileBytes:    20 << 20,
+	FileBytes:    appfiles.MaxBytes,
 	GroupFiles:   10,
 	TextChars:    8000,
-	VoiceSeconds: 600,
-	UnsentFiles:  100,
-	UnsentBytes:  1 << 30,
-	UnsentDays:   7,
+	VoiceSeconds: appfiles.VoiceSeconds,
+	UnsentFiles:  appfiles.UnsentFiles,
+	UnsentBytes:  appfiles.UnsentBytes,
+	UnsentDays:   int(appfiles.UnsentFor / (24 * time.Hour)),
 	Streams:      16,
 }
 
@@ -137,7 +138,15 @@ func (d *Deps) appInfo(ctx context.Context) (AppInfo, error) {
 	}
 	problems := []string{}
 	if s, ok := sd.Catalog.Source(front.SourceApp); !ok || s.Channel != front.ChannelApp {
-		problems = append(problems, codeNotSetUp)
+		problems = append(problems, errAppNotSetUp.code)
+	}
+	if d.AppFiles != nil {
+		switch err := d.AppFiles.Present(ctx); {
+		case errors.Is(err, appfiles.ErrMissing):
+			problems = append(problems, "files_missing")
+		case err != nil:
+			d.Log.Warn("app: files", "err", err)
+		}
 	}
 	for _, o := range ops {
 		_, pe, _, err := sd.For(o.ID)

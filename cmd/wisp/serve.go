@@ -24,6 +24,7 @@ import (
 	"github.com/aurimasniekis/go-x/spa"
 
 	"github.com/aurimasniekis/go-wisp/internal/api"
+	"github.com/aurimasniekis/go-wisp/internal/appfiles"
 	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/assistant"
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
@@ -183,6 +184,10 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		defer d.Workers.Close()
 	}
 	d.Attachments = attachment.New(filepath.Join(dataDir, "attachments"))
+	d.AppFiles = appfiles.New(appLog, d.Attachments, appfiles.Options{Log: log})
+	if err := hl.Checker.Add(appFilesCheck(d.AppFiles)); err != nil {
+		return err
+	}
 	// The live assistants answer operators on Telegram, when it is enabled.
 	d.MCP = mcpcheck.New(mcpcheck.Config{DB: conn, Lookup: lookup, Log: log})
 	liveItems := trace.NewDBSink(conn, log)
@@ -210,7 +215,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	go d.SignIn.Purge(ctx, 10*time.Minute)
 	go d.SignIn.FollowAccounts(ctx, 2*time.Second)
 	go keepSignIn(ctx, d.SignIn, bus, log)
-	go keepConversations(ctx, conn, d.Workers, d.Attachments, d.Audit, log)
+	go keepConversations(ctx, conn, d.Workers, d.Attachments, d.AppFiles, d.Audit, log)
 	go keepMemory(ctx, conn, d.Memory, log)
 	if n, err := d.SignIn.Accounts.Count(ctx); err == nil && n == 0 {
 		log.Warn("there is no account yet: add one with wisp account add <username>")

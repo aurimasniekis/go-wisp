@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/aurimasniekis/go-x/changefeed"
@@ -18,6 +19,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 
+	"github.com/aurimasniekis/go-wisp/internal/appfiles"
 	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/audiostore"
@@ -97,6 +99,11 @@ type Deps struct {
 	IOSApp *iosapp.Gateway
 	// Attachments are the files operators sent; nil serves none.
 	Attachments *attachment.Store
+	// AppFiles are the iOS app's files; nil turns their routes off.
+	AppFiles *appfiles.Files
+	// AppUploadIdle is how long an app's upload may go without a byte; zero
+	// is a minute (tests set less).
+	AppUploadIdle time.Duration
 	// MCP checks the MCP servers; nil turns its endpoints off.
 	MCP *mcpcheck.Checker
 }
@@ -123,7 +130,7 @@ func Handler(d *Deps) (http.Handler, huma.API) {
 		d.Log = slog.New(slog.DiscardHandler)
 	}
 	mux, a := routes(d)
-	return d.Authenticate(d.scoped(d.admitUploads(routeTimes(mux)))), a
+	return d.appUploadProgress(d.Authenticate(d.scoped(d.admitUploads(routeTimes(mux))))), a
 }
 
 // routes is the API without its authentication.
@@ -136,6 +143,8 @@ func routes(d *Deps) (*http.ServeMux, huma.API) {
 	mux.HandleFunc("GET "+Prefix+"/playground/{operator}/events", d.playgroundEvents)
 	mux.HandleFunc("GET "+Prefix+"/chat/{operator}/stream", d.chatStream)
 	mux.HandleFunc("GET "+Prefix+"/attachments/{operator}/{id}", d.attachment)
+	mux.HandleFunc(appUploadPattern, d.appUpload)
+	mux.HandleFunc(appDownloadPattern, d.appDownload)
 	mux.HandleFunc("GET "+Prefix+"/audio/{id}", d.audio)
 	mux.HandleFunc("GET "+Prefix+"/workers/{id}/recording/stream", d.workerStream)
 	mux.HandleFunc("GET "+Prefix+"/workers/{id}/recording/asciicast", d.workerAsciicast)
@@ -171,6 +180,7 @@ func register(a huma.API, d *Deps) {
 	registerApp(a, d)
 	registerAppLog(a, d)
 	registerAppSend(a, d)
+	registerAppFiles(a, d)
 }
 
 // --- authentication ---

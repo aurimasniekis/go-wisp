@@ -4,7 +4,8 @@ Status: built, 2026-12-15 (video waits for the avatar).
 
 A gateway connects a channel (Telegram, the web, the desktop, the API) to the operators' assistants. It turns
 what arrives into Front input (messages, live sources) and carries the Front's deliveries back. The first
-gateways are Telegram, with text, voice notes and voice calls, and the console's web chat.
+gateways are Telegram, with text, voice notes and voice calls, and the console's web chat. The iOS app's
+(channel `ios`, `internal/iosapp`) is described in [ios-app.md](ios-app.md#from-a-send-to-an-answer).
 
 ## Live assistants
 
@@ -56,7 +57,8 @@ not sent there again when the channel does, at the price of being read in the we
   brain's news for any (not for Telegram when it is off or the operator has no account). All that is given again
   waits up to 2 minutes together.
 - **Not covered:** nothing is delivered while no assistant runs. With Telegram off, the assistants start at the
-  first chat message, so after a restart a due reminder waits until someone writes in the web chat.
+  first chat message, so after a restart a due reminder waits until someone writes in the web chat. Once a message
+  was sent from the iOS app, the assistants start with wisp.
 
 ## Web chat
 
