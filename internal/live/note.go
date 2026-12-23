@@ -21,7 +21,7 @@ const (
 	// How the question of a note ended; no row while it is open.
 	askEndQuery = `SELECT json_extract(data, '$.outcome') FROM items
 		WHERE type = 'brain.ask_end' AND +trace = ? AND json_extract(data, '$.note') = ?
-		ORDER BY 1 = 'expired' DESC LIMIT 1`
+		ORDER BY json_extract(data, '$.outcome') = 'expired' DESC LIMIT 1`
 )
 
 // FindNote is the brain's note of that id to the operator, as the brain's
