@@ -597,16 +597,18 @@ func TestTelegramVoice(t *testing.T) {
 
 // A voice note whose row never comes doesn't wait for good when its items are
 // never read: not past 30 days, and not past its day once the operator has left
-// the setup.
+// the setup. The 30 days don't count before the items were read through after a
+// start: the note's row may be about to come.
 func TestOrphanedVoiceNote(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		left       bool // the operator, the setup
+		caughtUp   bool
 		keep, gone time.Duration
 	}{
-		{"never read", false, 29 * 24 * time.Hour, 2 * 24 * time.Hour},
-		{"the operator left the setup", true, 23 * time.Hour, 2 * time.Hour},
+		{"never read", false, true, 29 * 24 * time.Hour, 2 * 24 * time.Hour},
+		{"the operator left the setup", true, false, 23 * time.Hour, 2 * time.Hour},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -615,6 +617,9 @@ func TestOrphanedVoiceNote(t *testing.T) {
 			f, err := r.KeepVoice(t.Context(), "alice", "tg-1", []byte("OggS"), 3, "")
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tc.caughtUp {
+				r.SetCaughtUp("alice")
 			}
 			for _, step := range []struct {
 				pass  time.Duration
@@ -629,6 +634,29 @@ func TestOrphanedVoiceNote(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A start long after a voice note was kept sweeps it only once the items were
+// read through.
+func TestVoiceNoteBeforeCatchingUp(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	f, err := r.KeepVoice(t.Context(), "alice", "tg-1", []byte("OggS"), 3, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.pass(31 * 24 * time.Hour)
+	for _, caughtUp := range []bool{false, true} {
+		if caughtUp {
+			r.SetCaughtUp("alice")
+		}
+		if err := r.Tidy(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.store.Get("alice", f.ID); (err == nil) == caughtUp {
+			t.Errorf("caught up %v: %v", caughtUp, err)
+		}
 	}
 }
 
