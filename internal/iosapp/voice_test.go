@@ -527,3 +527,27 @@ func TestVoiceDecodedTwoAtOnce(t *testing.T) {
 		t.Errorf("%d were decoded at once", n)
 	}
 }
+
+// Without the source for voice messages the words are a text message, and the
+// answer a text.
+func TestVoiceWithoutItsSource(t *testing.T) {
+	t.Parallel()
+	db := seeded(t)
+	d, err := setup.Load(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Catalog.Sources = slices.DeleteFunc(d.Catalog.Sources, func(s front.Source) bool { return s.ID == front.SourceAppVoice })
+	if err := setup.Save(t.Context(), setup.NewStores(db), d, "test"); err != nil {
+		t.Fatal(err)
+	}
+	h, f := speechFor(t)
+	m := &model{say: echo}
+	w := run(t, db, m, options{speech: h})
+	w.sendVoice(t, "me", 1)
+	w.settled(t)
+	out := w.answersOf(t)
+	if len(out) != 1 || out[0].Text != "Re: Water the roses." || out[0].File != "" || f.sayCalls.Load() != 0 {
+		t.Errorf("answers: %+v, spoken %d; the Front got %s", out, f.sayCalls.Load(), m.sent())
+	}
+}
