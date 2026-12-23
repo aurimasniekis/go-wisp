@@ -28,6 +28,10 @@ describe('items', () => {
     expect(r.text).toBe('Its last turn was cut short.\nWorkers stopped: w-1')
     expect(describeItem(item('brain.restored', { state: 'waiting' })).text).toBeUndefined()
   })
+  it('reads what a brain session waits for', () => {
+    expect(describeItem(item('brain.paused', { waits_for: ['answer', 'timer'] })).title).toBe('Waits for: answer, timer')
+    expect(describeItem(item('brain.paused', {})).title).toBe('Waits for a message')
+  })
   it('reads a failed brain turn', () => {
     expect(describeItem(item('brain.turn_failed', { retry: true })).title).toBe('Turn failed, tried again at once')
     expect(describeItem(item('brain.turn_failed', { retry: false })).title).toBe('Turn failed')

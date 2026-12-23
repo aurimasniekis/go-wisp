@@ -147,7 +147,7 @@ can be linked to operators, and there are two roles:
 | Role | Can |
 |---|---|
 | `admin` | Everything: configuration, secrets, accounts, every operator's conversations. |
-| `operator` | Their operators' conversations (`conversations:read`), feedback on them (`feedback:read`/`write`), their playgrounds (`playground:read`/`write`), their chats (`chat:read`/`write`) and files (`attachments:read`/`write`), their workers and recordings (`workers:read`), their brain sessions (`brain:read`), stored audio (`audio:read`), the overview (`system:read`), the iOS app (`app:read`/`write`) and live updates (`watch:read`). |
+| `operator` | Their operators' conversations (`conversations:read`), feedback on them (`feedback:read`/`write`), their playgrounds (`playground:read`/`write`), their chats (`chat:read`/`write`) and files (`attachments:read`/`write`), their workers and recordings (`workers:read`), their brain sessions (`brain:read`), stored audio (`audio:read`), the overview (`system:read`), the iOS app (`app:read`/`write`: its chat, what is said on Telegram and in the web chat, and what the brain's tools were given and answered, secrets included) and live updates (`watch:read`). |
 
 An admin sets an account's role and operators on the Accounts page, or with `PUT /api/v1/accounts/{id}/access
 {"role": "operator", "operators": ["me"]}` (a step-up, like the other account changes). The links are kept in
@@ -621,6 +621,7 @@ The UI uses go-spaceman's stack with go-orbit's colours.
 | `app_log.db` | no | the iOS app's log can use its own handle on the database (`degraded`, `failed`) |
 | `app_log.clock` | no | no row of that log is dated more than a minute ahead of the clock (`ahead`, with the operator and the time) ([ios-app.md](ios-app.md#ids-and-time)) |
 | `app_log.other_channels` | no | what is said on Telegram and in the web chat reaches that log (`behind`: it can't be written now, or writing it has taken over 30 s, and the rows come later) ([ios-app.md](ios-app.md#rows-from-other-channels)) |
+| `app_log.inner` | no | the brain's work reaches that log (`left_out`: rows of it broke the write in the last 24 hours, or since the last start, and are left out for good) ([ios-app.md](ios-app.md#inner-rows)) |
 | `voice.tts`, `voice.stt` | no | the provider's health from `speech.Resilient` (healthy, on the fallback, down), and `off` when voice is not configured |
 | `telegram` | no | the account's state: degraded unless off or logged in, and `not_started` while its start is tried again ([gateways.md](gateways.md)) |
 | `signin.sso` | no | the stored SSO configuration is in use (degraded when it can't be, with the reason) |

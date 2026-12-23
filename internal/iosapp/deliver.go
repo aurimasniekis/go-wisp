@@ -225,6 +225,9 @@ func (o *dispatcher) store(ctx context.Context, d delivery, speak bool) (stored 
 		ending = o.p.claim(re, note)
 		rows[0].Progress = ending
 	}
+	if d.Note && o.g.cfg.App.InnerBegun(o.operator) {
+		o.g.follower.caughtUp(ctx, innerWait) // what led to it comes first
+	}
 	dropped := false
 	err = o.g.cfg.App.Write(ctx, o.operator, func(tx *applog.Tx) error {
 		stored = false

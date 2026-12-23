@@ -37,7 +37,10 @@ type StartSpec struct {
 
 // Conversation is one running model session. Turns do not overlap.
 type Conversation interface {
-	Turn(ctx context.Context, text string) (TurnResult, error)
+	// Turn calls ended, unless it is nil, with each tool call as its result
+	// arrives, one at a time and before it returns. The calls without a result
+	// are only in the TurnResult, as Unfinished.
+	Turn(ctx context.Context, text string, ended func(ToolCall)) (TurnResult, error)
 	Close() error
 }
 
@@ -58,6 +61,8 @@ type ToolCall struct {
 	// result took to come back (as the stream showed them).
 	At         time.Time `json:"at,omitzero"`
 	DurationMS float64   `json:"duration_ms,omitempty"`
+	// Unfinished says the turn ended before the call did.
+	Unfinished bool `json:"unfinished,omitempty"`
 }
 
 // TurnResult is what a turn did.

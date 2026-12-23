@@ -229,6 +229,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/app/{operator}/tools/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A tool call's input and output for the iOS app */
+        get: operations["get-app-tool-call"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/attachments/{operator}": {
         parameters: {
             query?: never;
@@ -1589,21 +1606,28 @@ export interface components {
             file?: components["schemas"]["AppFile"];
             /** @description plain or markdown; there exactly when text is */
             format?: string;
-            /** @description operator, assistant or system */
+            /** @description operator, assistant or system; of an inner row front or brain */
             from: string;
             group?: components["schemas"]["AppGroup"];
             /** Format: int64 */
             id: number;
-            /** @description message; later versions add others */
+            /** @description The brain session it belongs to */
+            job?: string;
+            /** @description message; with inner=true also task, brain_reply, session_start, session_end and tool_call; later versions add others */
             kind: string;
+            note?: components["schemas"]["ApplogInnerNote"];
             progress?: string;
             /** Format: int64 */
             reply_to?: number;
             /** Format: int64 */
             rev: number;
+            session?: components["schemas"]["ApplogInnerSession"];
             /** @description On the operator's rows: queued, taken, done or failed */
             state?: string;
+            task?: components["schemas"]["ApplogInnerTask"];
             text?: string;
+            text_cut?: boolean;
+            tool?: components["schemas"]["ApplogInnerTool"];
             transcript?: components["schemas"]["AppTranscript"];
             /** @description The channel it was said on, when that isn't the app */
             via?: string;
@@ -1682,6 +1706,22 @@ export interface components {
             /** Format: int64 */
             width: number;
         };
+        AppToolCall: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/AppToolCall.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            id: number;
+            /** @description The arguments, a JSON object of at most 64 KiB */
+            input?: unknown;
+            input_cut?: boolean;
+            /** @description What the tool gave, at most 64 KiB */
+            output?: string;
+            output_cut?: boolean;
+        };
         AppTranscript: {
             reason?: string;
             /** @description pending, done or failed */
@@ -1690,6 +1730,63 @@ export interface components {
         ApperrFieldError: {
             field: string;
             message: string;
+        };
+        ApplogInnerNote: {
+            /** @description tell, hold, call or ask */
+            kind: string;
+            /** @description The brain took it back before the Front had it */
+            withdrawn?: boolean;
+        };
+        ApplogInnerSession: {
+            /**
+             * Format: int64
+             * @description The time its turns took
+             */
+            active_ms?: number;
+            /**
+             * Format: double
+             * @description The brain's own, without its workers and its advisor
+             */
+            cost_usd?: number;
+            /** @description Of a session_start: front or routine */
+            origin?: string;
+            /** @description Of a session_end: done or failed */
+            outcome?: string;
+            started_at?: string;
+            /** @description Of a session_start: queued, working, waiting or ended */
+            state?: string;
+            /**
+             * Format: int64
+             * @description Its tool calls
+             */
+            tools?: number;
+            /** Format: int64 */
+            turns?: number;
+            /** @description With waiting: worker, answer, timer, event, retry */
+            waits_for?: string[];
+        };
+        ApplogInnerTask: {
+            /** @description Whether it begins a job */
+            new: boolean;
+        };
+        ApplogInnerTool: {
+            /** Format: int64 */
+            duration_ms?: number;
+            /** @description The beginning of what a failed tool said */
+            error?: string;
+            error_cut?: boolean;
+            /** @description The arguments, a JSON object */
+            input?: unknown;
+            input_cut?: boolean;
+            is_error?: boolean;
+            name: string;
+            /** @description The server has an output for the details */
+            output?: boolean;
+            /** @description The MCP server; absent for a built-in tool */
+            server?: string;
+            started_at: string;
+            /** @description The turn ended before the call did */
+            unfinished?: boolean;
         };
         AssistantWorld: {
             computed: {
@@ -3837,6 +3934,8 @@ export interface operations {
                 /** @description Only rows with a lower id; without it, the newest */
                 before?: number;
                 limit?: number;
+                /** @description true: the inner rows too (docs/ios-app.md, Inner traffic) */
+                inner?: "true" | "false";
             };
             header?: never;
             path: {
@@ -3908,6 +4007,8 @@ export interface operations {
             query?: {
                 /** @description Where to resume: the cursor of a snapshot or of an event */
                 cursor?: string;
+                /** @description true: the inner rows too (docs/ios-app.md, Inner traffic) */
+                inner?: "true" | "false";
             };
             header?: {
                 /** @description The same, when the query has none */
@@ -4068,6 +4169,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppSnapshot"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "get-app-tool-call": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+                /** @description The id of the call's row */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppToolCall"];
                 };
             };
             /** @description Error */

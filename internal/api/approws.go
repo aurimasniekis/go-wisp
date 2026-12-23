@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"strconv"
 
 	"github.com/aurimasniekis/go-wisp/internal/applog"
@@ -14,10 +15,10 @@ import (
 type AppRow struct {
 	ID         int64          `json:"id"`
 	Rev        int64          `json:"rev"`
-	Kind       string         `json:"kind" doc:"message; later versions add others"`
+	Kind       string         `json:"kind" doc:"message; with inner=true also task, brain_reply, session_start, session_end and tool_call; later versions add others"`
 	Chat       int64          `json:"chat"`
 	At         string         `json:"at"`
-	From       string         `json:"from" doc:"operator, assistant or system"`
+	From       string         `json:"from" doc:"operator, assistant or system; of an inner row front or brain"`
 	Via        string         `json:"via,omitempty" doc:"The channel it was said on, when that isn't the app"`
 	ClientID   string         `json:"client_id,omitempty"`
 	ReplyTo    int64          `json:"reply_to,omitempty"`
@@ -28,6 +29,14 @@ type AppRow struct {
 	Transcript *AppTranscript `json:"transcript,omitempty"`
 	State      string         `json:"state,omitempty" doc:"On the operator's rows: queued, taken, done or failed"`
 	Progress   string         `json:"progress,omitempty"`
+
+	// Of an inner row (docs/ios-app.md, "Inner traffic").
+	Job     string               `json:"job,omitempty" doc:"The brain session it belongs to"`
+	TextCut bool                 `json:"text_cut,omitempty"`
+	Task    *applog.InnerTask    `json:"task,omitempty"`
+	Note    *applog.InnerNote    `json:"note,omitempty"`
+	Session *applog.InnerSession `json:"session,omitempty"`
+	Tool    *applog.InnerTool    `json:"tool,omitempty"`
 }
 
 // AppFile is a row's attachment (docs/ios-app.md, "Files").
@@ -106,6 +115,11 @@ func appRow(r applog.Row) AppRow {
 	}
 	if r.Transcript != "" {
 		out.Transcript = &AppTranscript{State: r.Transcript, Reason: r.TranscriptReason}
+	}
+	if r.Inner != "" {
+		var in applog.Inner
+		_ = json.Unmarshal([]byte(r.Inner), &in) // the log wrote it
+		out.Job, out.TextCut, out.Task, out.Note, out.Session, out.Tool = r.Job, in.TextCut, in.Task, in.Note, in.Session, in.Tool
 	}
 	return out
 }

@@ -551,14 +551,15 @@ Everything the brain does becomes an item in the same list as the Front's (see [
 | `brain.dropped` | Wakes that get no turn: their ids and why. Their session had ended; or its start failed, and the operator was told that the job stopped (their own messages) or more than 20 others waited (the oldest of those). A task it names isn't given again after a restart ([ios-app.md](ios-app.md#after-a-restart)). |
 | `brain.turn` | A turn starts: the envelope. The span of everything below. |
 | `brain.thinking` | The model's thinking. |
-| `brain.tool_call` | A tool call: name, input, output (its first 64 KB) or error, when it was asked for (`at`) and how long its result took (`duration_ms`). |
+| `brain.tool_call` | A tool call, written when its result comes: name, input, output (its first 64 KB) or error, when it was asked for (`at`) and how long its result took (`duration_ms`). A call that has no result when its turn ends is written then, as `unfinished`. |
 | `brain.turn_end` | The turn's result: duration, process start, steps, tokens, cost, and any error. |
 | `brain.turn_failed` | A turn, or its start, failed and has been seen to: `retry` says that the session is tried again at once. |
 | `brain.note` | A note handed to the Front, questions included. |
 | `brain.ask_end` | A question closed: `answered`, `expired` (with the default applied, if any) or `dropped`. |
 | `brain.hold` | A subscription, watch or timer was added, fired, cancelled or dropped. |
 | `brain.end` | The session ended: summary, outcome (`failed` when it says so), whether it ended by itself, turns, cost. |
-| `brain.restored` | A stored session came back after a restart: its state, and whether its last turn was cut or its workers stopped. |
+| `brain.paused` | The session rests, with nothing queued: `waits_for` lists what wakes it again, in this order: `worker`, `answer` (to its question), `timer`, `event` (its subscriptions and watches), `retry` (a start that failed). It is left out when only a message does. |
+| `brain.restored` | A stored session came back after a restart: its state, what it waits for (`waits_for`, as in `brain.paused`), and whether its last turn was cut or its workers stopped. |
 | `brain.problem` | Something failed: a turn error, a refused tool call, MCP servers that did not connect, words of the operator's that did not count as the answer. |
 | `brain.remember` | The session called `remember`: the fact, evidence for the next dream ([Memory](memory.md)). |
 | `brain.advice` | The session called `stuck`: the problem, the advice or why there is none, the cost, the notes withdrawn. |
@@ -748,7 +749,7 @@ The brain's sessions stay headless; only workers are interactive.
     - **Whose question a plain "yes" answers.** The Front chooses the job that words go to, and can choose the wrong
       one. So words that are no reply answer a question about a request only when no other job had a question they
       may be meant for:
-      - one that was open when they were written, and was shown, or told again by a note of wisp's, **in the place where they
+      - one that was open when they were written, and was shown, or told again (by a note of wisp's, or by arriving there once more), **in the place where they
         are written** (Telegram, the web chat, the app, a call) in the hour before. After an hour, or in another
         place, it is not in the way: one unanswered question that waits a day must not cost a second "yes" all day.
         Where it isn't known in which place it arrived, the time the Front passed it on counts for every place;
@@ -758,7 +759,8 @@ The brain's sessions stay headless; only workers are interactive.
       The same message given to two jobs answers at most one. Otherwise the question stays open, and one note
       (`Supervisor.whichQuestion`) names both questions. Words written after that note has arrived count, and so does a
       reply to the note or to the question. If yet another job's question is shown after the note, the next words are asked
-      about once more. The cost is one more "yes" while several jobs ask.
+      about once more. When questions count by place and the note arrived elsewhere than where they write, it is written
+      once more for their place. The cost is one more "yes" while several jobs ask.
     - **Words written too early.** When an answer doesn't count because of when it was written (before the question
       arrived, or before words that came first), one note for each question tells the operator
       to say it again if they meant it as the answer, and a
@@ -769,8 +771,8 @@ The brain's sessions stay headless; only workers are interactive.
       and how to link an account of their own, and such words may still start and steer work, and answer a question that is not about a request. Both take back a
       yes not yet used, as a reply to something else does.
     - **A question that could not be delivered** anywhere, or that Telegram took and then reported as not
-      sent, counts as not shown (`Supervisor.Unshown`), so only a reply
-      or words after it is told again answer it.
+      sent, counts as not shown (`Supervisor.Unshown`), so only a reply, to it or to a note of wisp's that names it,
+      or words after such a note arrived in a known place answer it.
     - **It can still take a yes back.** Their "no" may well be a reply to the question they just answered, which is
       closed by then. So every reply that doesn't answer the open question takes back each yes the session got and
       has not used: `decide_permission` says that words that came after it may take it back, and the session

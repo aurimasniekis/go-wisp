@@ -138,7 +138,7 @@ func (w *wisp) outside(t *testing.T, q string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := w.lm.Seen("me", "telegram_chat", s.Question.Note); err != nil {
+	if err := w.lm.Reported("me", "telegram_chat", s.Question.Note); err != nil {
 		t.Fatal(err)
 	}
 }

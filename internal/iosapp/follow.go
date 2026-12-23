@@ -50,20 +50,23 @@ const itemMessage, itemBlock, itemGuard = "operator.message", "front.block", "ru
 
 const itemSent, itemCall = "telegram.message", "telegram.call"
 
-// followedQuery takes the types it reads. Last it says that the operator spoke
+// followedQuery takes the types it reads, those of inner rows only after ?4: the
+// item from which on there are any. Last it says that the operator spoke
 // in the item's conversation on the playground, whose messages have such ids,
 // when the conversation itself isn't there to say so.
-const followedQuery = `SELECT i.id, i.ts, i.span, i.type, i.source, i.conversation, i.data, c.playground,
+const followedQuery = `SELECT i.id, i.ts, i.span, i.type, i.source, i.thread, i.conversation, i.data, c.playground,
 	c.id IS NULL AND EXISTS (SELECT 1 FROM items m WHERE m.conversation = i.conversation AND m.conversation <> ''
 		AND m.type = 'operator.message' AND json_extract(m.data, '$.id') LIKE 'pg-%')
 	FROM items i LEFT JOIN conversations c ON c.id = i.conversation
-	WHERE i.trace = ? AND i.id > ? AND i.id <= ? AND (i.type IN ('operator.message', 'front.block', 'telegram.unheard',
+	WHERE i.trace = ?1 AND i.id > ?2 AND i.id <= ?3 AND (i.type IN ('operator.message', 'front.block', 'telegram.unheard',
 		'gateway.untaken', 'gateway.companion')
 		OR i.type = 'runtime.guard' AND json_extract(i.data, '$.n') IS NOT NULL
 		OR i.type = 'telegram.message' AND json_extract(i.data, '$.attachment') IS NOT NULL
 			AND json_extract(i.data, '$.direction') = 'out' AND json_extract(i.data, '$.kind') = 'voice'
-		OR i.type = 'telegram.call' AND json_extract(i.data, '$.state') = 'ended')
-	ORDER BY i.id LIMIT ?`
+		OR i.type = 'telegram.call' AND json_extract(i.data, '$.state') = 'ended'
+		OR ?4 <> '' AND i.id > ?4 AND i.type IN ('brain.note', 'brain.advice', 'brain.session', 'brain.wake', 'brain.turn',
+			'brain.paused', 'brain.restored', 'brain.turn_end', 'brain.end', 'brain.tool_call'))
+	ORDER BY i.id LIMIT ?5`
 
 // followed are the types of the items the follower looks at.
 func followed(typ string) bool {
@@ -90,6 +93,17 @@ type follower struct {
 	err  error
 	// passing is when the pass that runs now began; zero between passes.
 	passing time.Time
+	// running says that there are passes, passes how many have begun and done
+	// how many have ended; ended is closed with the next that does.
+	running      bool
+	passes, done int
+	ended        chan struct{}
+	soon         bool // lookSoon has a look on its way
+	// leftOut is why inner rows were left out last, at leftAt.
+	leftOut error
+	leftAt  time.Time
+
+	start *atStart // nil: this start closes no session
 }
 
 // reading is what the follower remembers of an operator's items.
@@ -106,16 +120,18 @@ type reading struct {
 	// failed is why the last read didn't work, and next when it is tried again.
 	failed error
 	next   time.Time
+	// compared says that the sessions' rows were compared with the brain's.
+	compared bool
 }
 
 func newFollower(g *Gateway) *follower {
 	return &follower{g: g, made: trace.NewID(time.Now()), wake: make(chan struct{}, 1), logs: map[string]*reading{},
-		live: map[string]bool{}, late: map[string]string{}}
+		live: map[string]bool{}, late: map[string]string{}, ended: make(chan struct{})}
 }
 
 // saw notes an item of the live assistants. It must not block.
 func (f *follower) saw(it trace.Item) {
-	if !followed(it.Type) {
+	if !f.wants(it.Type, it.Trace) {
 		return
 	}
 	if it.Conversation != "" {
@@ -125,6 +141,10 @@ func (f *follower) saw(it trace.Item) {
 		}
 		f.live[it.Conversation] = true
 		f.mu.Unlock()
+	}
+	if innerType(it.Type) {
+		f.lookSoon()
+		return
 	}
 	f.look()
 }
@@ -142,7 +162,7 @@ func (f *follower) sawAll(items []trace.Item, stored func(context.Context) error
 	first := map[string]string{}
 	for _, it := range items {
 		f.saw(it)
-		if id, ok := first[it.Trace]; followed(it.Type) && (!ok || it.ID < id) {
+		if id, ok := first[it.Trace]; f.wants(it.Type, it.Trace) && (!ok || it.ID < id) {
 			first[it.Trace] = it.ID
 		}
 	}
@@ -181,9 +201,13 @@ func (g *Gateway) FollowProblem() error {
 
 func (f *follower) run() {
 	ctx := f.g.ctx
+	f.mu.Lock()
+	f.running = true
+	f.mu.Unlock()
 	for ctx.Err() == nil {
 		f.mu.Lock()
 		f.passing = time.Now()
+		f.passes++
 		f.mu.Unlock()
 		p, err := f.pass(ctx)
 		if ctx.Err() != nil {
@@ -191,6 +215,9 @@ func (f *follower) run() {
 		}
 		f.mu.Lock()
 		f.err, f.passing = cmp.Or(err, errors.Join(p.failed...)), time.Time{}
+		f.done = f.passes
+		close(f.ended)
+		f.ended = make(chan struct{})
 		f.mu.Unlock()
 		wake, wait := f.wake, f.g.cfg.Retry
 		switch {
@@ -314,9 +341,9 @@ func (f *follower) read(ctx context.Context, d setup.Data, l applog.Following, r
 	if err := f.g.cfg.DB.Read().QueryRowContext(ctx, `SELECT COALESCE(MAX(id), '') FROM items WHERE trace = ?`, l.Operator).Scan(&newest); err != nil {
 		return false, fmt.Errorf("iosapp: %w", err)
 	}
-	first := r.from(l, d.Conversations.Keep, began)
+	first, j := r.from(l, d.Conversations.Keep, began), f.jobs(l.Operator)
 	for from, more := first, true; more; {
-		items, err := f.items(ctx, l.Operator, from, newest)
+		items, err := f.items(ctx, l, from, newest)
 		if err != nil {
 			return false, err
 		}
@@ -330,27 +357,31 @@ func (f *follower) read(ctx context.Context, d setup.Data, l applog.Following, r
 		read := from
 		for _, it := range items {
 			if !r.seen[it.id] {
-				live, known := f.isLive(r, it)
+				var c change
+				var live, known bool
+				if it.isInner() {
+					c, known = f.inner(ctx, d, l, r, j, it)
+				} else if live, known = f.isLive(r, it); live && known {
+					if c, err = f.change(ctx, d, l.Operator, it); err != nil {
+						return false, err
+					}
+				}
 				if !known {
 					// Its rows come before those of later items.
 					waits, more, upTo = true, false, read
 					break
 				}
-				var c change
-				if live {
-					if c, err = f.change(ctx, d, l.Operator, it); err != nil {
-						return false, err
-					}
-				}
-				if c.do == nil {
+				switch {
+				case c.skip:
+				case c.do == nil:
 					done = append(done, it.id)
-				} else {
+				default:
 					changes = append(changes, c)
 				}
 			}
 			read = it.id
 		}
-		made, err := f.store(ctx, l.Operator, r, upTo, changes)
+		made, err := f.store(ctx, l.Operator, r, j, upTo, changes)
 		if err != nil {
 			return false, err
 		}
@@ -367,20 +398,29 @@ func (f *follower) read(ctx context.Context, d setup.Data, l applog.Following, r
 		f.g.cfg.Files.SetCaughtUp(l.Operator)
 	}
 	maps.DeleteFunc(r.seen, func(id string, _ bool) bool { return id < first })
+	if !r.compared && f.start != nil && l.Inner != "" {
+		// It holds up no other row.
+		if err := f.compare(ctx, l.Operator); err != nil {
+			f.g.log.Warn("iosapp: sessions that ended aren't closed in the app's log; trying again", "operator", l.Operator, "err", err)
+			return false, nil
+		}
+	}
+	r.compared = true
 	return false, nil
 }
 
 // entry is an item the follower reads.
 type entry struct {
-	id, span, typ, source, conversation string
-	ts                                  time.Time
-	data                                []byte
-	playground                          sql.NullBool // its conversation's, when that is stored
-	tried                               bool         // a message of the playground is in its conversation
+	id, span, typ, source, thread, conversation string
+
+	ts         time.Time
+	data       []byte
+	playground sql.NullBool // its conversation's, when that is stored
+	tried      bool         // a message of the playground is in its conversation
 }
 
-func (f *follower) items(ctx context.Context, operator, from, to string) ([]entry, error) {
-	rows, err := f.g.cfg.DB.Read().QueryContext(ctx, followedQuery, operator, from, to, followBatch)
+func (f *follower) items(ctx context.Context, l applog.Following, from, to string) ([]entry, error) {
+	rows, err := f.g.cfg.DB.Read().QueryContext(ctx, followedQuery, l.Operator, from, to, l.Inner, followBatch)
 	if err != nil {
 		return nil, fmt.Errorf("iosapp: %w", err)
 	}
@@ -389,7 +429,7 @@ func (f *follower) items(ctx context.Context, operator, from, to string) ([]entr
 	for rows.Next() {
 		var it entry
 		var ts int64
-		if err := rows.Scan(&it.id, &ts, &it.span, &it.typ, &it.source, &it.conversation, &it.data, &it.playground, &it.tried); err != nil {
+		if err := rows.Scan(&it.id, &ts, &it.span, &it.typ, &it.source, &it.thread, &it.conversation, &it.data, &it.playground, &it.tried); err != nil {
 			return nil, fmt.Errorf("iosapp: %w", err)
 		}
 		it.ts = time.UnixMilli(ts)
@@ -428,12 +468,16 @@ func (f *follower) isLive(r *reading, it entry) (live, known bool) {
 type change struct {
 	id string
 	do func(*applog.Tx) (bool, error)
+	// inner says that it makes or changes inner rows only, and skip that there is
+	// nothing to do yet but may be later.
+	inner, skip bool
 }
 
 // store makes the rows of some items in one transaction, which stores the
 // position too, and returns the items that are done with. Without rows to make
-// the position is stored only now and then.
-func (f *follower) store(ctx context.Context, operator string, r *reading, upTo string, changes []change) ([]string, error) {
+// the position is stored only now and then. Inner rows that break the
+// transaction are left out for good, so that the others come.
+func (f *follower) store(ctx context.Context, operator string, r *reading, j jobs, upTo string, changes []change) ([]string, error) {
 	at := max(r.at, upTo)
 	if len(changes) == 0 && (at == r.stored || time.Since(r.saved) < f.g.cfg.Retry) {
 		r.at = at
@@ -442,19 +486,34 @@ func (f *follower) store(ctx context.Context, operator string, r *reading, upTo 
 	ctx, cancel := context.WithTimeout(ctx, followLimit)
 	defer cancel()
 	var made []string
-	err := f.g.cfg.App.Follow(ctx, operator, at, func(tx *applog.Tx) error {
-		made = nil
-		for _, c := range changes {
-			ok, err := c.do(tx)
-			if err != nil {
-				return fmt.Errorf("item %s: %w", c.id, err)
+	write := func(inner bool) error {
+		return f.g.cfg.App.Follow(ctx, operator, at, func(tx *applog.Tx) error {
+			made = nil
+			for _, c := range changes {
+				if c.inner && !inner {
+					made = append(made, c.id)
+					continue
+				}
+				ok, err := c.do(tx)
+				if err != nil {
+					return fmt.Errorf("item %s: %w", c.id, err)
+				}
+				if ok {
+					made = append(made, c.id)
+				}
 			}
-			if ok {
-				made = append(made, c.id)
+			if !inner {
+				return tx.SkipInner(at) // the next start doesn't try them either
 			}
-		}
-		return nil
-	})
+			return nil
+		})
+	}
+	err := write(true)
+	if n := count(changes, func(c change) bool { return c.inner }); err != nil && n > 0 && broken(err) && write(false) == nil {
+		f.leave(operator, n, err)
+		clear(j.known)
+		err = nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -495,11 +554,25 @@ func (f *follower) change(ctx context.Context, d setup.Data, operator string, it
 		do, err = callLine(channel, it)
 	}
 	if errors.Is(err, errUnreadable) {
-		// It will never read: it must not stand in the way of the others.
-		f.g.log.Warn("iosapp: an item can't be shown in the app", "operator", operator, "item", it.id, "type", it.typ, "err", err)
+		f.unreadable(operator, it, err)
 		return change{}, nil
 	}
-	return change{it.id, do}, err
+	return change{id: it.id, do: do}, err
+}
+
+// unreadable notes an item that will never read: it must not stand in the way of
+// the others.
+func (f *follower) unreadable(operator string, it entry, err error) {
+	f.g.log.Warn("iosapp: an item can't be shown in the app", "operator", operator, "item", it.id, "type", it.typ, "err", err)
+}
+
+func count[T any](all []T, is func(T) bool) (n int) {
+	for _, x := range all {
+		if is(x) {
+			n++
+		}
+	}
+	return n
 }
 
 var errUnreadable = errors.New("its data can't be read")

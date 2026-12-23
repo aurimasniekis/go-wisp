@@ -72,6 +72,8 @@ const (
 	pathHeard    = "Water the roses."
 	pathSpoken   = "I will remind you about the roses."
 	pathWeb      = "Hello from the web chat"
+	pathClock    = "What does the clock say?"
+	pathTime     = "It is noon."
 )
 
 // pathFront is the Front's model.
@@ -92,7 +94,7 @@ func (f pathFront) Turn(ctx context.Context, env string) (front.Answer, error) {
 		case strings.HasPrefix(text, pathFile):
 			f.hold.wait(ctx)
 			fmt.Fprintf(&out, `<reply to="ios_client" re=%q>Kept.</reply>`, id)
-		case text == pathJob:
+		case text == pathJob, text == pathClock:
 			fmt.Fprintf(&out, `<reply to="ios_client" re=%[1]q>On it.</reply><task re=%[1]q>%[2]s</task>`, id, text)
 		case text == pathYes:
 			fmt.Fprintf(&out, `<none re=%[1]q why="handed over"/><task re=%[1]q thread="t1">%[2]s</task>`, id, text)
@@ -130,7 +132,7 @@ type pathJobTurns struct {
 	cs   *mcp.ClientSession
 }
 
-func (j pathJobTurns) Turn(ctx context.Context, env string) (brain.TurnResult, error) {
+func (j pathJobTurns) Turn(ctx context.Context, env string, ended func(brain.ToolCall)) (brain.TurnResult, error) {
 	if j.cs == nil {
 		<-ctx.Done()
 		return brain.TurnResult{}, ctx.Err()
@@ -142,6 +144,10 @@ func (j pathJobTurns) Turn(ctx context.Context, env string) (brain.TurnResult, e
 			return brain.TurnResult{}, errors.New("the yes did not answer the question: it is still open")
 		}
 		tool, args = "note", map[string]any{"kind": "tell", "text": pathDone}
+	}
+	if strings.Contains(env, pathClock) {
+		ended(brain.ToolCall{ID: "c1", Name: "Bash", Input: json.RawMessage(`{"command":"date"}`), Output: "12:00", At: time.Now(), DurationMS: 5})
+		tool, args = "note", map[string]any{"kind": "tell", "text": pathTime}
 	}
 	r, err := j.cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
 	if err == nil && r.IsError {
@@ -208,6 +214,7 @@ type (
 	pathRow struct {
 		ID       int64  `json:"id"`
 		Rev      int64  `json:"rev"`
+		Kind     string `json:"kind"`
 		From     string `json:"from"`
 		Via      string `json:"via"`
 		Text     string `json:"text"`
@@ -253,6 +260,7 @@ type appPath struct {
 	stop        func()
 	next        int64 // the last client id
 	cursor      string
+	inner       bool // the stream asks for inner rows
 	events      chan pathEvent
 	closeStream func()
 }
@@ -335,7 +343,11 @@ func (p *appPath) open() []pathEvent {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.base+"/api/v1/app/me/events?cursor="+p.cursor, nil)
+	query := "?cursor=" + p.cursor
+	if p.inner {
+		query += "&inner=true"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.base+"/api/v1/app/me/events"+query, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -599,7 +611,7 @@ func TestAppWholePath(t *testing.T) {
 		p.get(http.StatusOK, &who, http.MethodGet, "/app", nil)
 		return slices.Contains(who.Features, "voice")
 	})
-	for _, f := range []string{"messages", "files", "groups", "voice", "progress", "other_channels"} {
+	for _, f := range []string{"messages", "files", "groups", "voice", "progress", "other_channels", "inner"} {
 		if !slices.Contains(who.Features, f) {
 			t.Errorf("features %v lack %s", who.Features, f)
 		}
@@ -706,18 +718,54 @@ func TestAppWholePath(t *testing.T) {
 
 	// What is said in the web chat shows up too.
 	p.get(http.StatusOK, nil, http.MethodPost, "/chat/me/messages", fmt.Appendf(nil, `{"text":%q}`, pathWeb))
-	web := p.rows("the web chat's message and its answer",
+	p.rows("the web chat's message and its answer",
 		func(r pathRow) bool { return r.From == "operator" && r.Via == "web" && r.Text == pathWeb },
 		func(r pathRow) bool { return r.From == "assistant" && r.Via == "web" && r.Text == "Hello." })
 
+	// The brain's work, from the first request that asks for it on.
+	p.closeStream()
+	p.get(http.StatusOK, nil, http.MethodGet, "/app/me/chats/1/messages?limit=1&inner=true", nil)
+	p.inner = true
+	p.open()
+	clock := p.send(map[string]any{"text": pathClock})
+	var inner []string
+	var call, last int64
+	isDone := false
+	p.until("the job's rows, its answer and the message as done", func(e pathEvent) bool {
+		if e.name != "message" {
+			return false
+		}
+		r := decodeAs[pathRow](t, e)
+		switch {
+		case done(clock)(r):
+			isDone = true
+		case r.Kind == "message" && says(pathTime)(r):
+			last = r.ID
+		case r.Kind == "tool_call":
+			call = r.ID
+			fallthrough
+		// The job can be over before the Front has passed its news on.
+		case r.Kind != "message" && r.Kind != "session_end" && last == 0 && !slices.Contains(inner, r.Kind):
+			inner = append(inner, r.Kind)
+		}
+		return isDone && last != 0
+	})
+	if want := []string{"task", "session_start", "tool_call", "brain_reply"}; !slices.Equal(inner, want) {
+		t.Errorf("rows before the answer %q, want %q", inner, want)
+	}
+	var details struct{ Output string }
+	if p.get(http.StatusOK, &details, http.MethodGet, fmt.Sprintf("/app/me/tools/%d", call), nil); details.Output != "12:00" {
+		t.Errorf("the call's output %q", details.Output)
+	}
+
 	// Read state. Rows of another channel are never unread.
 	var read pathRead
-	p.get(http.StatusOK, &read, http.MethodPost, "/app/me/chats/1/read", fmt.Appendf(nil, `{"up_to":%d}`, web[1].ID))
-	if read.ReadUpTo != web[1].ID || read.TakenUpTo != web[0].ID || read.Unread != 0 {
-		t.Errorf("read state %+v, want read %d and taken %d", read, web[1].ID, web[0].ID)
+	p.get(http.StatusOK, &read, http.MethodPost, "/app/me/chats/1/read", fmt.Appendf(nil, `{"up_to":%d}`, last))
+	if read.ReadUpTo != last || read.TakenUpTo != clock || read.Unread != 0 {
+		t.Errorf("read state %+v, want read %d and taken %d", read, last, clock)
 	}
 	p.until("the read event", func(e pathEvent) bool {
-		return e.name == "read" && decodeAs[pathRead](t, e).ReadUpTo == web[1].ID
+		return e.name == "read" && decodeAs[pathRead](t, e).ReadUpTo == last
 	})
 
 	// History, two rows at a time, to the beginning.
@@ -738,7 +786,7 @@ func TestAppWholePath(t *testing.T) {
 	for _, r := range all {
 		texts = append(texts, r.Text)
 	}
-	want := []string{pathFile, "Kept.", pathJob, "On it.", pathQuestion, pathHeard, pathSpoken, pathYes, pathDone, pathWeb, "Hello."}
+	want := []string{pathFile, "Kept.", pathJob, "On it.", pathQuestion, pathHeard, pathSpoken, pathYes, pathDone, pathWeb, "Hello.", pathClock, "On it.", pathTime}
 	if !slices.Equal(texts, want) {
 		t.Errorf("history %q, want %q", texts, want)
 	}

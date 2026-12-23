@@ -164,7 +164,7 @@ func (o *dispatcher) step() (time.Duration, error) {
 	if len(late)+len(seen) > 0 {
 		err := o.a.ShownLate(o.operator, front.SourceApp, late...)
 		if err == nil {
-			err = o.a.Seen(o.operator, front.SourceApp, seen...)
+			err = o.a.Reported(o.operator, front.SourceApp, seen...)
 		}
 		switch {
 		case errors.Is(err, live.ErrNoBrain):

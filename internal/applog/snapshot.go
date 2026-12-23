@@ -55,7 +55,7 @@ func (l *Log) Snapshot(ctx context.Context, operator string, n int) (Snapshot, e
 			if c.Chat, err = loadChat(ctx, tx, operator, id); err != nil {
 				return err
 			}
-			if c.Rows, c.HasMore, err = page(ctx, tx, operator, id, 0, max(1, n)); err != nil {
+			if c.Rows, c.HasMore, err = page(ctx, tx, operator, id, 0, max(1, n), false); err != nil {
 				return err
 			}
 			s.Chats = append(s.Chats, c)
@@ -90,8 +90,18 @@ func (l *Log) opened(ctx context.Context, operator string) error {
 
 // History returns the newest rows of a chat with an id below before (0: the
 // newest of all), oldest first and at most n (at least 1), and whether there
-// are older ones. The error is ErrNoChat for a chat the operator doesn't have.
+// are older ones, inner rows left out. The error is ErrNoChat for a chat the
+// operator doesn't have.
 func (l *Log) History(ctx context.Context, operator string, chat, before int64, n int) (rows []Row, more bool, err error) {
+	return l.history(ctx, operator, chat, before, n, false)
+}
+
+// AllHistory is History with the inner rows.
+func (l *Log) AllHistory(ctx context.Context, operator string, chat, before int64, n int) (rows []Row, more bool, err error) {
+	return l.history(ctx, operator, chat, before, n, true)
+}
+
+func (l *Log) history(ctx context.Context, operator string, chat, before int64, n int, inner bool) (rows []Row, more bool, err error) {
 	err = l.db.ReadTx(ctx, "applog.history", func(tx *store.Tx) error {
 		// Every operator has the Quick Chat, also before anything was stored.
 		if chat != QuickChat {
@@ -99,7 +109,7 @@ func (l *Log) History(ctx context.Context, operator string, chat, before int64, 
 				return err
 			}
 		}
-		rows, more, err = page(ctx, tx, operator, chat, before, max(1, n))
+		rows, more, err = page(ctx, tx, operator, chat, before, max(1, n), inner)
 		return err
 	})
 	if err != nil {
@@ -181,15 +191,25 @@ func chatIDs(ctx context.Context, tx *store.Tx, operator string) ([]int64, error
 	return out, rows.Err()
 }
 
-const pageQuery = `SELECT ` + rowColumns + ` FROM app_messages WHERE operator = ? AND chat = ? AND id < ? ORDER BY id DESC LIMIT ?`
+// pageQuery repeats the condition of app_messages_talk: a page has as many
+// messages as it can, however many inner rows are between them.
+const (
+	pageQuery = `SELECT ` + rowColumns + ` FROM app_messages INDEXED BY app_messages_talk
+		WHERE operator = ? AND chat = ? AND id < ? AND kind = 'message' ORDER BY id DESC LIMIT ?`
+	allPageQuery = `SELECT ` + rowColumns + ` FROM app_messages WHERE operator = ? AND chat = ? AND id < ? ORDER BY id DESC LIMIT ?`
+)
 
 // page reads the newest n rows of a chat below before (0: no bound), oldest
-// first, and whether there are older ones.
-func page(ctx context.Context, tx *store.Tx, operator string, chat, before int64, n int) ([]Row, bool, error) {
+// first, and whether there are older ones; inner rows only with inner.
+func page(ctx context.Context, tx *store.Tx, operator string, chat, before int64, n int, inner bool) ([]Row, bool, error) {
 	if before <= 0 {
 		before = math.MaxInt64
 	}
-	rows, err := tx.QueryContext(ctx, pageQuery, operator, chat, before, n+1)
+	query := pageQuery
+	if inner {
+		query = allPageQuery
+	}
+	rows, err := tx.QueryContext(ctx, query, operator, chat, before, n+1)
 	if err != nil {
 		return nil, false, err
 	}

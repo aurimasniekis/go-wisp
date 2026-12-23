@@ -155,6 +155,11 @@ func TestRetry(t *testing.T) {
 	if !slices.Contains(mem.Types(), "front.rejected") {
 		t.Error("no front.rejected item")
 	}
+	for _, it := range mem.Items() {
+		if d, _ := it.Data.(map[string]any); it.Type == "front.block" && d["kind"] == front.KindTask && d["source"] != "web_chat" {
+			t.Errorf("the task's item doesn't say where it was said: %v", d)
+		}
+	}
 }
 
 func TestStillMalformed(t *testing.T) {

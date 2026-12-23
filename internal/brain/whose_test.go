@@ -208,6 +208,117 @@ func TestYesForAnotherJobsQuestion(t *testing.T) {
 	})
 }
 
+// TestReplyAfterARefusedSend: a question whose send was refused is answered by a
+// reply to it or to a note of wisp's that names it, and by plain words once such
+// a note has arrived in a known place.
+func TestReplyAfterARefusedSend(t *testing.T) {
+	yes := func(t *testing.T, r *rig, replyTo string) {
+		t.Helper()
+		r.clock.Advance(time.Second)
+		w := said(r, "yes")
+		w.ReplyTo = replyTo
+		r.task(t, w)
+	}
+	for _, tc := range []struct {
+		name  string
+		reply func(question, note string) string
+		mark  func(s *Supervisor, note string)
+		want  bool
+	}{
+		{"plain words", func(_, _ string) string { return "" }, nil, false},
+		{"a reply to the question", func(q, _ string) string { return q }, nil, true},
+		{"a reply to the note", func(_, n string) string { return n }, nil, true},
+		{"a reply to something else", func(_, _ string) string { return "tg-1" }, nil, false},
+		{"plain words, the note passed on", func(_, _ string) string { return "" }, func(s *Supervisor, n string) { s.Shown(n) }, false},
+		{"plain words, the note arrived", func(_, _ string) string { return "" }, func(s *Supervisor, n string) { s.Seen("telegram_chat", n) }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, fw, _ := twoJobs(t, Config{})
+			r.mu.Lock()
+			r.unshown = true
+			r.mu.Unlock()
+			yes(t, r, "")
+			n := r.Notes()
+			note, question := n[len(n)-1].ID, r.session(t, "J1").Question.Note
+			r.sup.Unshown(question)
+			if tc.mark != nil {
+				tc.mark(r.sup, note)
+			}
+			yes(t, r, tc.reply(question, note))
+			if got := len(fw.decided) == 1; got != tc.want {
+				t.Fatalf("decided = %v", fw.decided)
+			}
+		})
+	}
+}
+
+// TestSeenAgain: a question reported once more where it was seen, as after a
+// restart, is not in the way for another hour. One that arrives there once more
+// was told again, and is.
+func TestSeenAgain(t *testing.T) {
+	for name, tc := range map[string]struct {
+		again   func(s *Supervisor, source string, notes ...string)
+		allowed bool
+	}{
+		"reported": {(*Supervisor).Reported, true},
+		"arrived":  {(*Supervisor).Seen, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, fw, _ := twoJobs(t, Config{
+				ByPlace: func(context.Context) (bool, error) { return true, nil },
+				AskWait: map[string]time.Duration{"high": 24 * time.Hour},
+			})
+			for _, j := range []string{"J1", "J2"} {
+				r.sup.Seen("ios", r.session(t, j).Question.Note)
+			}
+			r.clock.Advance(5 * time.Hour)
+			tc.again(r.sup, "ios", r.session(t, "J2").Question.Note)
+			r.clock.Advance(time.Second)
+			w := said(r, "yes")
+			w.Source = "ios"
+			r.task(t, w)
+			if got := len(fw.decided) == 1; got != tc.allowed {
+				t.Fatalf("decided = %v, notes = %+v", fw.decided, r.Notes())
+			}
+		})
+	}
+}
+
+// TestWhichQuestionElsewhere: when the note that asks which question they meant
+// arrives in another place than their words, it is written once more for theirs.
+func TestWhichQuestionElsewhere(t *testing.T) {
+	r, fw, _ := twoJobs(t, Config{ByPlace: func(context.Context) (bool, error) { return true, nil }})
+	for _, j := range []string{"J1", "J2"} {
+		r.sup.Seen("web_chat", r.session(t, j).Question.Note)
+	}
+	yes := func(wantNew bool) string {
+		t.Helper()
+		before := len(r.Notes())
+		r.clock.Advance(time.Second)
+		w := said(r, "yes")
+		w.Source = "web_chat"
+		r.task(t, w)
+		n := r.Notes()
+		if len(fw.decided) != 0 || (len(n) > before) != wantNew || !strings.Contains(n[len(n)-1].Text, "another question: Pizza tonight?") {
+			t.Fatalf("decided = %v, %d new notes, last = %+v", fw.decided, len(n)-before, n[len(n)-1])
+		}
+		return n[len(n)-1].ID
+	}
+	first := yes(true)
+	yes(false) // it is on its way
+	r.sup.Seen("telegram_chat", first)
+	second := yes(true)
+	yes(false)
+	r.sup.Seen("web_chat", second)
+	r.clock.Advance(time.Second)
+	w := said(r, "yes")
+	w.Source = "web_chat"
+	r.task(t, w)
+	if len(fw.decided) != 1 {
+		t.Fatalf("decided = %v", fw.decided)
+	}
+}
+
 // TestRivalByPlace: while questions count by place, another job's question that
 // never arrived where they write is neither named there nor in the way, open or
 // run out.

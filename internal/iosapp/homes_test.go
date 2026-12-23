@@ -58,7 +58,7 @@ type job struct {
 	thread string
 }
 
-func (j job) Turn(ctx context.Context, env string) (brain.TurnResult, error) {
+func (j job) Turn(ctx context.Context, env string, _ func(brain.ToolCall)) (brain.TurnResult, error) {
 	j.b.turns.Add(1)
 	j.b.mu.Lock()
 	if j.b.n == nil {

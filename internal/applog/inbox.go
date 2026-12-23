@@ -129,7 +129,7 @@ func (l *Log) Row(ctx context.Context, operator string, id int64) (r Row, err er
 // app is the app's to give, and an answer elsewhere is none in the app.
 const (
 	refQuery = `SELECT ` + rowColumns + ` FROM app_messages INDEXED BY app_messages_ref
-		WHERE operator = ? AND ref = ? AND ref <> '' AND via = '' ORDER BY id LIMIT 1`
+		WHERE operator = ? AND ref = ? AND ref <> '' AND kind = 'message' AND via = '' ORDER BY id LIMIT 1`
 	deliveredQuery = `SELECT EXISTS (SELECT 1 FROM app_messages WHERE operator = ? AND turn = ? AND turn <> '' AND n = ?)`
 	answeredQuery  = `SELECT EXISTS (SELECT 1 FROM app_messages WHERE operator = ? AND re = ? AND re <> '' AND turn <> ? AND via = '')`
 )

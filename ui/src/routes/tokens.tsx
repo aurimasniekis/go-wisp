@@ -39,7 +39,7 @@ const AREAS: { area: string; label: string }[] = [
   { area: 'metrics', label: 'Metrics (Prometheus)' },
   { area: 'workers', label: 'Workers (their terminals and recordings)' },
   { area: 'telegram', label: 'Telegram (the account and its login)' },
-  { area: 'app', label: 'iOS app (its chat, and what is said on Telegram and in the web chat)' },
+  { area: 'app', label: "iOS app (its chat, what is said on Telegram and in the web chat, and what the brain's tools were given and answered, secrets included)" },
 ]
 
 /** Terraform's provider: the Terralink endpoints and their discovery document. */

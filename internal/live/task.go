@@ -85,10 +85,11 @@ func (m *Manager) ShownLate(operator, source string, notes ...string) error {
 	return m.tellBrain(operator, func(b *brain.Supervisor) { b.ShownLate(source, notes...) })
 }
 
-// Seen tells the operator's brain that these notes are there on source, if it
-// doesn't know it yet (brain.Supervisor.Seen). The error is as ShownLate's.
-func (m *Manager) Seen(operator, source string, notes ...string) error {
-	return m.tellBrain(operator, func(b *brain.Supervisor) { b.Seen(source, notes...) })
+// Reported tells the operator's brain that these notes are there on source, if
+// it doesn't know it yet (brain.Supervisor.Reported). The error is as
+// ShownLate's.
+func (m *Manager) Reported(operator, source string, notes ...string) error {
+	return m.tellBrain(operator, func(b *brain.Supervisor) { b.Reported(source, notes...) })
 }
 
 func (m *Manager) tellBrain(operator string, tell func(*brain.Supervisor)) error {

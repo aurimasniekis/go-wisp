@@ -19,6 +19,8 @@ const (
 	eventMessage = "message"
 	eventRead    = "read"
 	eventRemoved = "removed"
+	// eventInner is a message event of an inner row.
+	eventInner = "inner"
 )
 
 // Cursor is a position in an operator's events: the event's number and its
@@ -94,16 +96,26 @@ func newest(ctx context.Context, tx *store.Tx, operator string) (Cursor, error) 
 }
 
 // After returns the operator's events after a cursor, at most limit (at least
-// 1) of them. The error is ErrCursorExpired or ErrCursorUnknown when the cursor
-// can't be resumed.
+// 1) of them, without those of inner rows: Page.Next is past them. The error is
+// ErrCursorExpired or ErrCursorUnknown when the cursor can't be resumed.
 func (l *Log) After(ctx context.Context, operator string, c Cursor, limit int) (Page, error) {
+	return l.after(ctx, operator, c, limit, false)
+}
+
+// AllAfter is After with the events of inner rows. Of several about one inner
+// row it has only the last.
+func (l *Log) AllAfter(ctx context.Context, operator string, c Cursor, limit int) (Page, error) {
+	return l.after(ctx, operator, c, limit, true)
+}
+
+func (l *Log) after(ctx context.Context, operator string, c Cursor, limit int, inner bool) (Page, error) {
 	var p Page
 	err := l.db.ReadTx(ctx, "applog.after", func(tx *store.Tx) error {
 		seq, err := resume(ctx, tx, operator, c)
 		if err != nil {
 			return err
 		}
-		p, err = read(ctx, tx, operator, c, seq, max(1, limit))
+		p, err = read(ctx, tx, operator, c, seq, max(1, limit), inner)
 		return err
 	})
 	if err != nil {
@@ -145,13 +157,23 @@ func resume(ctx context.Context, tx *store.Tx, operator string, c Cursor) (int64
 	return seq, nil
 }
 
-func read(ctx context.Context, tx *store.Tx, operator string, from Cursor, seq int64, limit int) (Page, error) {
+// talkEventsQuery repeats the condition of app_events_talk.
+const (
+	allEventsQuery  = `SELECT seq, nonce, at, type, ref FROM app_events WHERE operator = ? AND seq > ? ORDER BY seq LIMIT ?`
+	talkEventsQuery = `SELECT seq, nonce, at, type, ref FROM app_events INDEXED BY app_events_talk
+		WHERE operator = ? AND seq > ? AND type <> 'inner' ORDER BY seq LIMIT ?`
+)
+
+func read(ctx context.Context, tx *store.Tx, operator string, from Cursor, seq int64, limit int, inner bool) (Page, error) {
 	type stored struct {
 		Event
 		ref int64
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT seq, nonce, at, type, ref FROM app_events WHERE operator = ? AND seq > ? ORDER BY seq LIMIT ?`,
-		operator, seq, limit+1)
+	query := talkEventsQuery
+	if inner {
+		query = allEventsQuery
+	}
+	rows, err := tx.QueryContext(ctx, query, operator, seq, limit+1)
 	if err != nil {
 		return Page{}, err
 	}
@@ -174,10 +196,22 @@ func read(ctx context.Context, tx *store.Tx, operator string, from Cursor, seq i
 	if len(all) > limit {
 		all, p.More = all[:limit], true
 	}
+	last := map[int64]Cursor{} // of each inner row
+	for _, e := range all {
+		if e.Type == eventInner {
+			last[e.ref] = e.Cursor
+		}
+	}
 	for _, e := range all {
 		p.Next = e.Cursor
 		switch e.Type {
-		case eventMessage:
+		case eventMessage, eventInner:
+			if e.Type == eventInner {
+				if last[e.ref] != e.Cursor {
+					continue
+				}
+				e.Type = eventMessage
+			}
 			r, err := loadRow(ctx, tx, operator, e.ref)
 			if errors.Is(err, ErrNoRow) {
 				continue // a removed event tells of it
@@ -202,12 +236,17 @@ func read(ctx context.Context, tx *store.Tx, operator string, from Cursor, seq i
 		}
 		p.Events = append(p.Events, e.Event)
 	}
-	return p, nil
+	if !inner && !p.More {
+		// Past the inner rows' events too.
+		p.Next, err = newest(ctx, tx, operator)
+	}
+	return p, err
 }
 
-// PruneEvents deletes events that are over 30 days old or beyond an operator's
-// newest 100,000, oldest first and never an operator's newest. It does so in
-// short transactions, since other writes wait for each.
+// PruneEvents deletes events that are over 30 days old, beyond an operator's
+// newest 100,000 of the chat or beyond the newest 400,000 of all, oldest first
+// and never an operator's newest. It does so in short transactions, since other
+// writes wait for each.
 func (l *Log) PruneEvents(ctx context.Context) error {
 	operators, err := l.operators(ctx)
 	if err != nil {
@@ -246,9 +285,10 @@ func (l *Log) pruneEvents(ctx context.Context, operator string) error {
 	var first sql.NullInt64
 	if err := l.db.Read().QueryRowContext(ctx, `SELECT MAX(
 			COALESCE((SELECT seq FROM app_events WHERE operator = ?1 AND at >= ?2 ORDER BY seq LIMIT 1), newest),
-			COALESCE((SELECT seq FROM app_events WHERE operator = ?1 ORDER BY seq DESC LIMIT 1 OFFSET ?3), 0))
+			COALESCE((SELECT seq FROM app_events WHERE operator = ?1 AND type <> 'inner' ORDER BY seq DESC LIMIT 1 OFFSET ?3), 0),
+			COALESCE((SELECT seq FROM app_events WHERE operator = ?1 ORDER BY seq DESC LIMIT 1 OFFSET ?4), 0))
 		FROM (SELECT MAX(seq) AS newest FROM app_events WHERE operator = ?1)`,
-		operator, l.now().Add(-l.keep).UnixMilli(), l.most-1).Scan(&first); err != nil {
+		operator, l.now().Add(-l.keep).UnixMilli(), l.most-1, l.all-1).Scan(&first); err != nil {
 		return err
 	}
 	for more := first.Valid; more; {

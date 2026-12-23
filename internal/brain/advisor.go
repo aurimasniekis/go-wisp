@@ -189,7 +189,7 @@ func (s *Supervisor) consult(ctx context.Context, thread, prompt, text string) (
 		return "", 0, err
 	}
 	defer func() { _ = conv.Close() }()
-	res, err := conv.Turn(ctx, text)
+	res, err := conv.Turn(ctx, text, nil)
 	if err != nil {
 		return "", res.CostUSD, err
 	}

@@ -50,7 +50,7 @@ type notingConv struct {
 	cs *mcp.ClientSession
 }
 
-func (c *notingConv) Turn(ctx context.Context, _ string) (brain.TurnResult, error) {
+func (c *notingConv) Turn(ctx context.Context, _ string, _ func(brain.ToolCall)) (brain.TurnResult, error) {
 	if c.cs != nil {
 		r, err := c.cs.CallTool(ctx, &mcp.CallToolParams{Name: "note", Arguments: map[string]any{"kind": "tell", "text": c.e.text}})
 		if err != nil || r.IsError {

@@ -43,9 +43,9 @@ type Assistants interface {
 	// GiveTask gives the brain a task of an earlier turn, unless it has it.
 	GiveTask(ctx context.Context, operator string, t front.Task) error
 	// ShownLate tells the brain that these notes are on source only now, and
-	// Seen that they are there, if it doesn't know it yet.
+	// Reported that they are there, if it doesn't know it yet.
 	ShownLate(operator, source string, notes ...string) error
-	Seen(operator, source string, notes ...string) error
+	Reported(operator, source string, notes ...string) error
 	Emit(it trace.Item)
 }
 
@@ -169,6 +169,12 @@ func New(cfg Config) *Gateway {
 // given; Close waits for what is under way.
 func (g *Gateway) Start(ctx context.Context, a Assistants) error {
 	context.AfterFunc(ctx, g.stop)
+	// Read before an assistant runs and changes them.
+	if stored, err := g.sessions(ctx); err != nil {
+		g.log.Warn("iosapp: the brain's sessions can't be read; none is closed in the app's log", "err", err)
+	} else {
+		g.follower.start = &atStart{applog.Stamp(time.Now(), ""), stored}
+	}
 	g.mu.Lock()
 	g.assistants = a
 	for _, o := range g.operators {

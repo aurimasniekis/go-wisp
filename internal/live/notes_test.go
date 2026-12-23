@@ -119,7 +119,7 @@ type newsJob struct {
 	cs *mcp.ClientSession
 }
 
-func (j newsJob) Turn(ctx context.Context, _ string) (brain.TurnResult, error) {
+func (j newsJob) Turn(ctx context.Context, _ string, _ func(brain.ToolCall)) (brain.TurnResult, error) {
 	tool, args := "note", map[string]any{"kind": "tell", "text": "News for " + j.b.operator + "."}
 	if j.b.asks {
 		tool, args = "ask", map[string]any{"question": "News for " + j.b.operator + "?"}

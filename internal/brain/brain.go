@@ -179,7 +179,7 @@ type Question struct {
 	// The map isn't changed: views share it.
 	Seen map[string]time.Time `json:"seen,omitempty"`
 	// RemindedAt is when it was last told again in each place, by one of
-	// Reminders or as itself; "" stands for a place that isn't known. The map isn't
+	// Reminders; "" stands for a place that isn't known. The map isn't
 	// changed either.
 	RemindedAt map[string]time.Time `json:"reminded_at,omitempty"`
 	// aside are the operator's words that came while it was open and don't
@@ -190,7 +190,8 @@ type Question struct {
 	always bool
 	// check stands for the note that asked them which question they meant
 	// (Supervisor.rival): from then on only words written after it arrived
-	// answer this question, or replies.
+	// answer this question, or replies. Its Text is the other question, its
+	// Reminders and Reminded are the notes that asked once more, and for where.
 	check *Question
 	// mistimed says they were told once that words didn't count because of when
 	// they were written.

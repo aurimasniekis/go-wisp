@@ -23,7 +23,7 @@ type turns struct {
 
 func (e *turns) Start(context.Context, brain.StartSpec) (brain.Conversation, error) { return e, nil }
 
-func (e *turns) Turn(_ context.Context, text string) (brain.TurnResult, error) {
+func (e *turns) Turn(_ context.Context, text string, _ func(brain.ToolCall)) (brain.TurnResult, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.given = append(e.given, text)

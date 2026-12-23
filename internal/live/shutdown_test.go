@@ -73,7 +73,7 @@ func (idleBrain) Start(context.Context, brain.StartSpec) (brain.Conversation, er
 	return idleBrain{}, nil
 }
 
-func (idleBrain) Turn(ctx context.Context, _ string) (brain.TurnResult, error) {
+func (idleBrain) Turn(ctx context.Context, _ string, _ func(brain.ToolCall)) (brain.TurnResult, error) {
 	<-ctx.Done()
 	return brain.TurnResult{}, ctx.Err()
 }

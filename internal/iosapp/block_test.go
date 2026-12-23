@@ -66,7 +66,7 @@ type tellingJob struct {
 	cs *mcp.ClientSession
 }
 
-func (j tellingJob) Turn(ctx context.Context, env string) (brain.TurnResult, error) {
+func (j tellingJob) Turn(ctx context.Context, env string, _ func(brain.ToolCall)) (brain.TurnResult, error) {
 	j.b.mu.Lock()
 	j.b.envs = append(j.b.envs, env)
 	j.b.mu.Unlock()

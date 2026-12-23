@@ -83,6 +83,16 @@ func followCheck(app *iosapp.Gateway) health.Check {
 	}}
 }
 
+// innerCheck says when inner rows were left out of the app's log for good.
+func innerCheck(app *iosapp.Gateway) health.Check {
+	return health.Check{Name: "app_log.inner", Func: func(context.Context) error {
+		if err := app.InnerProblem(); err != nil {
+			return health.Degrade("left_out", fmt.Errorf("some of the brain's work isn't shown in the iOS app: %w", err))
+		}
+		return nil
+	}}
+}
+
 // appLogChecks are the health checks of the iOS app's log: its own handle on
 // the database, which has its own health state, and rows ahead of the clock.
 func appLogChecks(l *applog.Log) []health.Check {
