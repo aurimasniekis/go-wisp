@@ -133,18 +133,19 @@ into the next one. Each turn runs these steps:
 
    If the answer is still malformed, the Front delivers the valid blocks and reports the rest as problems.
 
-   **Rescue.** Nothing the operator or the brain said is left in silence. When a message or a note is still
-   unanswered after the retries, the brain's advisor (`claude-opus-5-5`, every tool denied) reads the Front's
+   **Rescue.** Nothing the operator or the brain said is left in silence. A message whose tasks were all refused
+   counts as unanswered, and its blocks are dropped: "On it." would be a promise nothing keeps. A refused task that
+   names nothing of the turn counts for the turn's message when there is only one. When a message or a note is
+   still unanswered after the retries, the brain's advisor (`claude-opus-5-5`, every tool denied) reads the Front's
    prompt, the envelope, each refused answer and why it was refused, and says what to write; the session gets one
    more try with it in `<advice>` (`front.advice`). What is still unanswered then gets a fallback
-   (`front.fallback`): a note's text (and content) goes out as it is to the note's target, a message gets
-   "Sorry, I got stuck on that one. Could you say it again?" on its source.
+   (`front.fallback`): a note's text (and content) goes out as it is to the note's target, a message gets "Sorry, I
+   got stuck on that one. Could you say it again?" on its source.
 
-   **A session that fails.** A turn whose session fails, or does not start, gets the same fallback, except that
-   a message hears why, and that nothing was done. A message whose task had been sent back, with no other task
-   for it accepted, gets it too, in place of its answer: "On it." would be a promise nothing keeps. The line is
-   read aloud on a call. The cause comes from what claude reports (its rate limit events, the kind of the error,
-   the API status), never from the error's text, which the operator is not given:
+   **A session that fails.** A turn whose session fails, or does not start, gets the same fallback, except that a
+   message hears why, and that nothing was done. The line is read aloud on a call. The cause comes from what claude
+   reports (its rate limit events, the kind of the error, the API status), never from the error's text, which the
+   operator is not given:
 
    | Cause | When | The message hears |
    | --- | --- | --- |

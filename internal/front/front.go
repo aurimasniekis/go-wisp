@@ -317,9 +317,6 @@ type turn struct {
 	cause map[string]string // short id → item id
 	// reports are the last answer's findings of the live checks.
 	reports []map[string]any
-	// taskless are the messages the last answer meant to hand to the brain,
-	// with every task for them refused.
-	taskless map[string]bool
 	// filed are the notes whose files went out with a delivery.
 	filed map[string]bool
 }
@@ -680,12 +677,10 @@ func (f *Front) ensureSession(ctx context.Context) error {
 }
 
 // failed ends a turn whose session failed: what blocks leave unanswered
-// gets its fallback, so the operator isn't left in silence. So does a message
-// whose task was refused: its "On it." would promise work that never runs.
+// gets its fallback, so the operator isn't left in silence.
 func (f *Front) failed(ctx context.Context, t *turn, blocks []Block, err error) (Output, error) {
 	out := Output{Turn: t.span}
 	if ctx.Err() == nil {
-		blocks = slices.DeleteFunc(slices.Clone(blocks), func(b Block) bool { return t.taskless[b.Re] })
 		for _, b := range f.withFallback(t, blocks, err) {
 			f.apply(t, b, &out)
 		}
@@ -752,7 +747,8 @@ func (f *Front) emit(it trace.Item) string {
 }
 
 // review parses an answer, picks targets in implied routing and returns the
-// blocks that can be used and what is wrong with the answer.
+// blocks that can be used and what is wrong with the answer. A message whose
+// tasks were all refused has no usable block.
 func (f *Front) review(t *turn, raw string) ([]Block, []string) {
 	p := Parse(raw)
 	var problems []string
@@ -768,8 +764,8 @@ func (f *Front) review(t *turn, raw string) ([]Block, []string) {
 	for _, b := range p.Blocks {
 		if why := f.blockProblem(t, b); why != "" {
 			problems = append(problems, why)
-			if _, ok := t.msgs[b.Re]; ok && b.Kind == KindTask {
-				refused[b.Re] = true
+			if b.Kind == KindTask {
+				refused[t.asked(b.Re)] = true
 			}
 			continue
 		}
@@ -780,10 +776,26 @@ func (f *Front) review(t *turn, raw string) ([]Block, []string) {
 			delete(refused, b.Re)
 		}
 	}
-	t.taskless = refused
 	problems = append(problems, handled(t, valid)...)
 	problems = append(problems, f.formProblems(t, valid)...)
-	return valid, append(problems, f.inspect(t, valid)...)
+	problems = append(problems, f.inspect(t, valid)...)
+	// What is said to a message with no task left would promise work that never
+	// runs: without it the message is unanswered.
+	return slices.DeleteFunc(valid, func(b Block) bool { return refused[b.Re] }), problems
+}
+
+// asked returns the message a refused task was for: the one it names, or the
+// turn's only message when it names nothing of the turn; "" when neither.
+func (t *turn) asked(re string) string {
+	if _, ok := t.msgs[re]; ok {
+		return re
+	}
+	if _, ok := t.notes[re]; !ok && len(t.msgs) == 1 {
+		for id := range t.msgs {
+			return id
+		}
+	}
+	return ""
 }
 
 // inspect runs the live checks on what would be delivered: it returns the
