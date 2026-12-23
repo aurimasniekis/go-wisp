@@ -110,21 +110,43 @@ func sweep(ctx context.Context, log *slog.Logger) {
 	swept.done = true
 }
 
-// runContainer starts a brain container, once the daemon answers. The error
-// carries Docker's own message.
-func runContainer(ctx context.Context, image string, opts []hostexec.StartOption, log *slog.Logger) (*hostexec.Host, error) {
+// ErrDockerUnavailable means that there is no Docker daemon wisp can use: none
+// answers, or it refuses access.
+var ErrDockerUnavailable = errors.New("docker is unavailable")
+
+// ErrBrainContainer means that the brain's container didn't start.
+var ErrBrainContainer = errors.New("brain container")
+
+// DockerAvailable asks the daemon for its version. The error carries Docker's
+// own message, and is ErrDockerUnavailable unless ctx ended.
+func DockerAvailable(ctx context.Context) error {
 	pctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	probe := exec.CommandContext(pctx, "docker", "version", "--format", "{{.Server.Version}}")
 	probe.WaitDelay = time.Second
-	if _, err := probe.Output(); err != nil {
-		if errors.Is(pctx.Err(), context.DeadlineExceeded) {
-			return nil, fmt.Errorf("docker didn't answer within %s", probeTimeout)
-		}
-		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
-			return nil, withMessage(fmt.Errorf("docker version: %w", err), ee.Stderr)
-		}
-		return nil, fmt.Errorf("docker version: %w", err)
+	_, err := probe.Output()
+	if err == nil {
+		return nil
+	}
+	if errors.Is(pctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+		return fmt.Errorf("%w: docker didn't answer within %s", ErrDockerUnavailable, probeTimeout)
+	}
+	if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+		err = withMessage(fmt.Errorf("docker version: %w", err), ee.Stderr)
+	} else {
+		err = fmt.Errorf("docker version: %w", err)
+	}
+	if ctx.Err() != nil {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrDockerUnavailable, err)
+}
+
+// runContainer starts a brain container, once the daemon answers. The error
+// carries Docker's own message.
+func runContainer(ctx context.Context, image string, opts []hostexec.StartOption, log *slog.Logger) (*hostexec.Host, error) {
+	if err := DockerAvailable(ctx); err != nil {
+		return nil, err
 	}
 	sweepStale(ctx, log)
 	rctx, cancel := context.WithTimeout(ctx, runTimeout)

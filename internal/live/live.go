@@ -59,6 +59,9 @@ type Config struct {
 	// Flush, when set, waits until the items emitted so far are written to
 	// DB: what the Front has answered is read from there.
 	Flush func()
+	// Probe says whether Docker can be used again, for an assistant whose
+	// brain couldn't start; assistant.DockerAvailable when nil.
+	Probe func(ctx context.Context) error
 	// Unwritten, when set, says that items which tell what the brain already
 	// has couldn't be written yet (trace.DBSink): GiveTask waits for them.
 	Unwritten func() bool
@@ -166,6 +169,17 @@ type Manager struct {
 
 	// build is held while assistants are started or replaced.
 	build sync.Mutex
+	// setupLoaded says configured is a loaded setup's; under mu. resumed is
+	// closed once the first start's resume has ended.
+	setupLoaded bool
+	setupRead   chan struct{} // closed once it is
+	// registered says that an assistant has been there; under mu. Until then a
+	// pass takes no operator from anybody, and Configured doesn't wait for it.
+	registered bool
+	// probing says awaitBrain runs; under mu.
+	probing     bool
+	resumed     chan struct{}
+	resumedOnce sync.Once
 	// loaded, when a test sets it, runs once the first pass has its setup
 	// and before there is a tracker.
 	loaded func()
@@ -199,6 +213,12 @@ type Manager struct {
 	// assistants, and retrying says that it is being tried again; under mu.
 	firstErr string
 	retrying bool
+	// setupErr is why the changed setup can't be loaded, and loadRetry the gen
+	// a retry of that load runs under; under mu.
+	setupErr  string
+	loadRetry context.Context //nolint:containedctx // compared, not used
+	// loading, when a test sets it, runs before a change's load.
+	loading func()
 }
 
 type run struct {
@@ -213,6 +233,9 @@ type run struct {
 	feed     *pulsefeed.Feed
 	stopFeed context.CancelFunc
 	feedDone chan struct{}
+	// down, under mu, is why it runs without its brain; nil when it has one,
+	// or is to have none.
+	down error
 	// gone, under turn, says that a setup change replaced it: it is closed
 	// and takes no further turn.
 	gone bool
@@ -235,6 +258,9 @@ func New(cfg Config) *Manager {
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
+	if cfg.Probe == nil {
+		cfg.Probe = assistant.DockerAvailable
+	}
 	if cfg.Items == nil {
 		cfg.Items = trace.Discard
 	}
@@ -245,7 +271,7 @@ func New(cfg Config) *Manager {
 		cfg.Now = time.Now
 	}
 	m := &Manager{cfg: cfg, runs: map[string]*run{}, gateways: map[string]Gateway{}, feeds: map[string]*pulsefeed.Feed{},
-		neverStarted: map[string]bool{},
+		neverStarted: map[string]bool{}, resumed: make(chan struct{}), setupRead: make(chan struct{}),
 		messagesLeft: map[string]bool{}, replacing: map[string]bool{}, line: map[string]chan struct{}{}}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.sending, m.giveUp = context.WithCancel(context.Background())
@@ -326,8 +352,22 @@ func (m *Manager) Start(ctx context.Context) error {
 	}
 	// A change that came before there was a tracker waits for this.
 	m.rebuildIfChanged(ctx)
-	go m.resume(ctx, started, before, false)
+	go func() {
+		defer m.resumedOnce.Do(func() { close(m.resumed) })
+		m.resume(ctx, started, before, false)
+	}()
 	return errors.Join(errs...)
+}
+
+// FirstResume is closed once what the assistants were answering when they last
+// stopped has been given to them again.
+func (m *Manager) FirstResume() <-chan struct{} { return m.resumed }
+
+// Ready says the setup is loaded, so Configured has its operators.
+func (m *Manager) Ready() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.setupLoaded
 }
 
 // startFirst makes the conversation tracker and runs the first pass, with the
@@ -359,6 +399,25 @@ func (m *Manager) startFirst(ctx context.Context) (setup.Data, map[string]error,
 	return d, m.buildAll(d), nil
 }
 
+// SetupRead is closed once a start has read the setup: from then on Configured
+// has its operators, while their assistants may still be starting.
+func (m *Manager) SetupRead() <-chan struct{} { return m.setupRead }
+
+// Starting says the operator's assistant is at its first attempt to start.
+func (m *Manager) Starting(operator string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.failed[operator] == starting
+}
+
+// SetupUnreadable begins the line of Problems for a changed setup that can't be
+// loaded: the assistants go on with the one before it.
+const SetupUnreadable = "the changed setup can't be loaded"
+
+// BrainDown begins the line of Problems for an assistant that answers without
+// its brain, as Docker is unavailable or the brain's container doesn't start.
+const BrainDown = "its brain didn't start"
+
 // Problems are what keeps the operators' assistants from working fully: an
 // assistant that didn't start, and MCP servers its brain was started
 // without; by operator. A first start that didn't get to the operators is
@@ -370,10 +429,16 @@ func (m *Manager) Problems() map[string][]string {
 	if m.firstErr != "" && m.tracker.Load() == nil {
 		out[""] = []string{"the assistant didn't start: " + m.firstErr}
 	}
+	if m.setupErr != "" {
+		out[""] = append(out[""], SetupUnreadable+": "+m.setupErr)
+	}
 	for id, why := range m.failed {
 		out[id] = append(out[id], "the assistant didn't start: "+why)
 	}
 	for id, r := range m.runs {
+		if err := r.down; err != nil {
+			out[id] = append(out[id], BrainDown+": "+err.Error())
+		}
 		for _, s := range r.a.Skipped {
 			out[id] = append(out[id], "its brain runs without an MCP server: "+s)
 		}
@@ -382,7 +447,7 @@ func (m *Manager) Problems() map[string][]string {
 }
 
 // newRun starts an operator's assistant; ctx bounds the start only.
-func (m *Manager) newRun(ctx context.Context, d setup.Data, operator string) (*run, error) {
+func (m *Manager) newRun(ctx context.Context, d setup.Data, operator string, alone bool) (*run, error) {
 	r := &run{live: map[string]bool{}}
 	// What a turn about notes says goes out on this assistant, also when a
 	// setup change has taken it from m.runs meanwhile. r.a is set by the
@@ -405,14 +470,15 @@ func (m *Manager) newRun(ctx context.Context, d setup.Data, operator string) (*r
 		assign = func(ctx context.Context, tasks ...front.Task) error { return h.Assign(ctx, operator, tasks...) }
 		usesApp = func(ctx context.Context) (bool, error) { return h.Used(ctx, operator) }
 	}
-	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: m.tracker.Load(), Brain: true, FindNote: findNote, Home: home, Assign: assign, UsesApp: usesApp,
+	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: m.tracker.Load(), Brain: true, FrontAlone: alone, FindNote: findNote, Home: home, Assign: assign, UsesApp: usesApp,
 		Deliver: deliver, NoteTurn: m.turnContext, Lookup: m.cfg.Lookup, SecretCheck: m.cfg.SecretCheck, Workers: m.cfg.Workers,
 		Attachments: m.cfg.Attachments, State: brainstate.New(m.cfg.DB, operator), Volume: "wisp-brain-" + volumeName(operator), ServiceTools: m.cfg.ServiceTools, Memory: m.cfg.Memory, Log: m.cfg.Log})
 	if err != nil {
 		return nil, err
 	}
-	r.a = a
-	if p := a.Operator.Pulse; p != nil {
+	r.a, r.down = a, a.BrainDown
+	// Without the brain the feed stays away: what it reads is for the brain.
+	if p := a.Operator.Pulse; p != nil && a.BrainDown == nil {
 		lookup, log := m.cfg.Lookup, m.cfg.Log.With("operator", operator)
 		connect := func(ctx context.Context) (pulsefeed.Source, error) {
 			name := strings.TrimSuffix(strings.TrimPrefix(p.Creds, "${"), "}")
@@ -447,6 +513,142 @@ func (m *Manager) register(operator string, r *run) {
 		go func() { defer close(r.feedDone); r.feed.Run(fctx) }()
 	}
 	m.runs[operator] = r
+	m.registered = true
+	if r.a.BrainDown != nil {
+		m.cfg.Log.Warn("live: the brain didn't start; the assistant answers without it", "operator", operator, "err", r.a.BrainDown)
+		if !m.probing && !m.closed {
+			m.probing = true
+			m.retries.Add(1)
+			go m.awaitBrain()
+		}
+	}
+}
+
+// awaitBrain waits, after growing delays, for Docker to be usable again, and
+// then gives the assistants that run without their brain one (restartBrainless).
+// It ends once every assistant has its brain.
+func (m *Manager) awaitBrain() {
+	defer m.retries.Done()
+	warned := m.cfg.Now() // register logs the first failure
+	for delay := retryFirst; ; delay = min(2*delay, retryMax) {
+		select {
+		case <-m.ctx.Done():
+			return
+		case <-m.cfg.After(delay):
+		}
+		m.mu.Lock()
+		missing := m.underway > 0
+		for _, r := range m.runs {
+			missing = missing || r.down != nil
+		}
+		m.probing = missing
+		m.mu.Unlock()
+		if !missing {
+			return
+		}
+		err := m.cfg.Probe(m.ctx)
+		if err == nil {
+			err = m.restartBrainless()
+		}
+		if err != nil && m.cfg.Now().Sub(warned) >= warnEvery {
+			warned = m.cfg.Now()
+			m.cfg.Log.Warn("live: the brains still can't start", "err", err)
+		}
+	}
+}
+
+// restartBrainless starts a new assistant for every operator whose runs without
+// its brain and isn't on a call, and puts it in the old one's place only if it
+// has one: the old one answers until then. It does nothing while a setup change
+// waits, which builds them all anew. It returns why brains are still missing.
+func (m *Manager) restartBrainless() error {
+	// No pass, change or retry starts assistants meanwhile; a change ends gen,
+	// and with it the start under way.
+	m.build.Lock()
+	defer m.build.Unlock()
+	m.mu.Lock()
+	gen := m.gen
+	var operators []string
+	if !m.changed && !m.closed {
+		for id, r := range m.runs {
+			m.liveMu.Lock()
+			if r.down != nil && len(r.live) == 0 {
+				operators = append(operators, id)
+			}
+			m.liveMu.Unlock()
+		}
+	}
+	m.mu.Unlock()
+	if len(operators) == 0 {
+		return nil
+	}
+	d, err := setup.Load(gen, m.cfg.DB)
+	if err != nil {
+		return err
+	}
+	slices.Sort(operators)
+	var errs []error
+	swapped := false
+	for _, id := range operators {
+		if gen.Err() != nil {
+			break
+		}
+		r, err := m.newRun(gen, d, id, false)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("operator %s: %w", id, err))
+			m.mu.Lock()
+			if old := m.runs[id]; old != nil && gen.Err() == nil {
+				old.down = err // what Problems says now
+			}
+			m.mu.Unlock()
+			continue
+		}
+		swapped = m.swap(gen, id, r) || swapped
+	}
+	if swapped && m.cfg.Started != nil {
+		m.cfg.Started()
+	}
+	return errors.Join(errs...)
+}
+
+// swap puts r in the place of the operator's assistant, whose turn under way
+// ends first; what is said meanwhile waits for r. It closes r instead, and says
+// so, when a call has started, or a setup change or a stop has come. The caller
+// holds build.
+func (m *Manager) swap(gen context.Context, operator string, r *run) bool {
+	m.mu.Lock()
+	old := m.runs[operator]
+	ok := old != nil && !m.closed && gen.Err() == nil
+	if ok {
+		m.liveMu.Lock()
+		ok = len(old.live) == 0
+		old.replaced = ok
+		m.liveMu.Unlock()
+	}
+	if !ok {
+		m.mu.Unlock()
+		m.closeRun(r)
+		return false
+	}
+	m.begin()
+	m.replacing[operator] = true
+	delete(m.runs, operator)
+	m.mu.Unlock()
+	old.turn.Lock()
+	old.gone = true
+	old.turn.Unlock()
+	m.closeRun(old)
+	m.mu.Lock()
+	ok = !m.closed
+	if ok {
+		m.register(operator, r)
+	}
+	m.end()
+	m.mu.Unlock()
+	if !ok {
+		m.closeRun(r)
+	}
+	return ok
 }
 
 // Operators returns the running operators, by id.
@@ -464,11 +666,12 @@ func (m *Manager) Operators() []persona.Operator {
 
 // Configured returns the operators of the setup, by id, also those whose
 // assistant isn't running; like Operators it waits for assistants being
-// started.
+// replaced. While there has been none it doesn't wait: a start can take
+// minutes, also the one a setup change makes during the first.
 func (m *Manager) Configured() []persona.Operator {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.waitPass(func() bool { return !m.building && len(m.replacing) == 0 })
+	m.waitPass(func() bool { return !m.registered || !m.building && len(m.replacing) == 0 })
 	by := map[string]persona.Operator{}
 	for _, o := range m.configured {
 		by[o.ID] = o
@@ -668,7 +871,7 @@ func (m *Manager) handle(ctx context.Context, operator string, in front.Input) (
 	r, err := m.lockRun(operator)
 	leave()
 	if err != nil {
-		return front.Output{}, &cutError{err}
+		return front.Output{}, &cutError{err: err}
 	}
 	out, err := r.a.Handle(tctx, in)
 	r.turn.Unlock()
@@ -682,7 +885,8 @@ func (m *Manager) handle(ctx context.Context, operator string, in front.Input) (
 		if len(out.Deliveries) > 0 {
 			m.send(ctx, r, out) // the fallback of a failed turn
 		} else if tctx.Err() != nil {
-			err = &cutError{err}
+			// The Front has recorded what a stop cut, and resume gives it again.
+			err = &cutError{err: err, kept: m.ctx.Err() != nil}
 		}
 		return out, err
 	}
@@ -692,10 +896,18 @@ func (m *Manager) handle(ctx context.Context, operator string, in front.Input) (
 
 // cutError is a turn that didn't fail by itself: a stop ended it, or there was
 // no assistant to take it.
-type cutError struct{ err error }
+type cutError struct {
+	err  error
+	kept bool // by the Front, for after the restart
+}
 
 func (e *cutError) Error() string { return e.err.Error() }
 func (e *cutError) Unwrap() error { return e.err }
+
+// ErrNoBrain is GiveTask's, ShownLate's and Seen's error while the operator's
+// assistant runs without its brain (BrainDown): what they were given is to be
+// given again once it has one. Cut is true of it.
+var ErrNoBrain error = &cutError{err: errors.New("live: the assistant runs without its brain")}
 
 // Cut says that err, from Message, is of a turn that didn't fail by itself: a
 // stop ended it, or the operator's assistant isn't there. It left no answer,
@@ -703,6 +915,13 @@ func (e *cutError) Unwrap() error { return e.err }
 func Cut(err error) bool {
 	var c *cutError
 	return errors.As(err, &c)
+}
+
+// Kept says that err, from Message, is of a turn a stop cut after the Front had
+// the message: it is answered after the restart, so it must not be sent again.
+func Kept(err error) bool {
+	var c *cutError
+	return errors.As(err, &c) && c.kept
 }
 
 // turnContext counts a turn until done is called, for Drain to wait for, and
@@ -827,7 +1046,7 @@ func (m *Manager) Send(ctx context.Context, operator string, out front.Output) e
 	defer done()
 	r, err := m.get(operator)
 	if err != nil {
-		return &cutError{err}
+		return &cutError{err: err}
 	}
 	m.send(context.WithoutCancel(ctx), r, out)
 	return nil
@@ -977,6 +1196,15 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) (rebuilt bool) {
 	// The turns under way end before the change takes effect, so that until
 	// then the others are served and a resume goes on.
 	m.waitTurns()
+	// A setup that can't be loaded ends nothing: it is looked at before the
+	// pending retries, and a pass or a resume under way, are cut.
+	if _, err := setup.Load(ctx, m.cfg.DB); err != nil {
+		m.mu.Lock()
+		first := m.loadFailed(err)
+		m.mu.Unlock()
+		m.logLoadFailed(first, err)
+		return false
+	}
 	m.mu.Lock()
 	// Another change may have taken this one. A call that started meanwhile
 	// leaves it, marked still, to that call's end.
@@ -997,6 +1225,14 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) (rebuilt bool) {
 	}()
 	m.build.Lock()
 	defer m.build.Unlock()
+	// What was marked until here is in this load: a mark that another left when
+	// its own load failed doesn't rebuild again.
+	m.mu.Lock()
+	m.changed = false
+	m.mu.Unlock()
+	if m.loading != nil {
+		m.loading()
+	}
 	// Loaded while the old ones are still there: they stay if it can't be.
 	d, loadErr := setup.Load(ctx, m.cfg.DB)
 	// The runs are taken only now: whoever is starting assistants replaces
@@ -1004,16 +1240,13 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) (rebuilt bool) {
 	m.mu.Lock()
 	m.genStop() // the retries of a pass that ran meanwhile
 	if loadErr != nil {
-		m.changed = true
 		m.retryFailed()
-		if !m.closed && m.ctx.Err() == nil {
-			m.retries.Add(1)
-			go m.retryChange(m.gen)
-		}
+		first := m.loadFailed(loadErr)
 		m.mu.Unlock()
-		m.cfg.Log.Warn("live: load the setup", "err", loadErr)
+		m.logLoadFailed(first, loadErr)
 		return false
 	}
+	m.setupErr = ""
 	if m.replaceRuns() { // a call started while we waited
 		m.changed = true
 		m.retryFailed()
@@ -1024,6 +1257,7 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) (rebuilt bool) {
 	for id := range old {
 		m.replacing[id] = true
 	}
+	m.configured = d.Operators // Configured may not wait for the pass
 	m.runs, m.failed = map[string]*run{}, map[string]string{}
 	m.dropFeeds()
 	m.mu.Unlock()
@@ -1046,6 +1280,29 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) (rebuilt bool) {
 	m.mu.Unlock()
 	go m.resume(m.ctx, started, before, true)
 	return true
+}
+
+// loadFailed leaves the change marked and has the load tried again; it says
+// whether the setup loaded until now. The caller holds mu.
+func (m *Manager) loadFailed(err error) (first bool) {
+	first = m.setupErr == ""
+	m.setupErr, m.changed = err.Error(), true
+	// One retry for each gen. An ended one has a change under way, which makes
+	// the next and loads for itself.
+	if !m.closed && m.gen.Err() == nil && m.loadRetry != m.gen {
+		m.loadRetry = m.gen
+		m.retries.Add(1)
+		go m.retryChange(m.gen)
+	}
+	return first
+}
+
+func (m *Manager) logLoadFailed(first bool, err error) {
+	if first {
+		m.cfg.Log.Warn("live: load the setup", "err", err)
+	} else {
+		m.cfg.Log.Debug("live: load the setup", "err", err)
+	}
 }
 
 // waitTurns waits for the turn under way of each assistant, if it has one. It
@@ -1126,10 +1383,20 @@ func (m *Manager) Close() error {
 	m.build.Lock()
 	m.build.Unlock() //nolint:staticcheck // the wait is the point
 	m.dropFeeds()
+	// At once: with a Docker that hangs, each removal takes its whole limit, and
+	// one after another they outlast the time a stop has.
+	var wg sync.WaitGroup
+	var errMu sync.Mutex
 	var errs []error
 	for _, r := range runs {
-		errs = append(errs, r.close())
+		wg.Go(func() {
+			err := r.close()
+			errMu.Lock()
+			defer errMu.Unlock()
+			errs = append(errs, err)
+		})
 	}
+	wg.Wait()
 	if tr := m.tracker.Load(); tr != nil {
 		tr.Close()
 	}

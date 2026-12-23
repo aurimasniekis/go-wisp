@@ -56,7 +56,17 @@ type fakeClient struct {
 	held      map[int32]chan struct{} // Download of these waits, then fails
 	account   int64                   // wisp's own, as Account gives it
 	refuse    error                   // SendText fails with it
+	read      func(id int64) error    // Message fails with what it says
 	onSend    func(id int64)          // runs before SendText returns
+	failFrom  int                     // texts and files fail with failWith from this send on
+	failWith  error
+	sends     int
+}
+
+// fails says whether this send is one that fails; the caller holds mu.
+func (f *fakeClient) fails() bool {
+	f.sends++
+	return f.failFrom > 0 && f.sends >= f.failFrom
 }
 
 func (f *fakeClient) Account() int64 {
@@ -66,6 +76,14 @@ func (f *fakeClient) Account() int64 {
 }
 
 func (f *fakeClient) Message(_ context.Context, user, id int64) (json.RawMessage, error) {
+	f.mu.Lock()
+	read := f.read
+	f.mu.Unlock()
+	if read != nil {
+		if err := read(id); err != nil {
+			return nil, err
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	u, ok := f.history[id]
@@ -88,6 +106,10 @@ func (f *fakeClient) SendText(_ context.Context, user int64, text string) (int64
 	if f.refuse != nil {
 		f.mu.Unlock()
 		return 0, f.refuse
+	}
+	if f.fails() {
+		f.mu.Unlock()
+		return 0, f.failWith
 	}
 	f.sent = append(f.sent, text)
 	id, then := int64(len(f.sent)), f.onSend
@@ -114,6 +136,9 @@ func (f *fakeClient) SendFile(_ context.Context, user int64, path string, photo 
 	defer f.mu.Unlock()
 	if user != samUser {
 		return 0, errors.New("wrong user")
+	}
+	if f.fails() {
+		return 0, f.failWith
 	}
 	kind := "document"
 	if photo {
@@ -256,6 +281,38 @@ type assistants struct {
 	expired  bool          // or even older
 	noteErr  error         // SentNote fails with it
 	noteWait time.Duration // how long SentNote was last given
+	unready  bool          // the setup is not loaded
+	starting bool          // the assistant's first start is under way
+	resumed  chan struct{} // FirstResume's; nil: nothing was cut
+}
+
+func (a *assistants) Ready() bool { a.mu.Lock(); defer a.mu.Unlock(); return !a.unready }
+
+func (a *assistants) Starting(string) bool { a.mu.Lock(); defer a.mu.Unlock(); return a.starting }
+
+func (a *assistants) FirstResume() <-chan struct{} {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.resumed
+}
+
+// Missed is live.Manager's, over the recorded items.
+func (a *assistants) Missed(_ context.Context, user int64) (ids []int64, _ error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	told := map[any]bool{}
+	for _, it := range a.items {
+		if it.Type == itemMissed && data(it)["user"] == user {
+			told[data(it)["message"]] = true
+		}
+	}
+	for _, it := range a.items {
+		id, ok := data(it)["message"].(int64)
+		if it.Type == "telegram.ignored" && ok && data(it)["user"] == user && !told[id] {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
 }
 
 // SentNote is live.Manager's, over the recorded items.
@@ -314,7 +371,12 @@ func (a *assistants) Waiting(_ context.Context, op string) ([]front.Waiting, err
 	return out, nil
 }
 
-func (a *assistants) Configured() []persona.Operator { return a.Operators() }
+func (a *assistants) Configured() []persona.Operator {
+	if !a.Ready() {
+		return nil
+	}
+	return a.Operators()
+}
 
 func (a *assistants) Down(string) bool { a.mu.Lock(); defer a.mu.Unlock(); return a.down }
 
@@ -603,8 +665,9 @@ func TestVoiceNoteIn(t *testing.T) {
 func (f *fixture) connect(t *testing.T) *fakeMedia {
 	t.Helper()
 	ctx := t.Context()
+	before := len(f.client.snapshot().accepted)
 	f.g.Handle(ctx, callUpdate(testCall, samUser, false, map[string]any{"@type": "callStatePending"}))
-	if a := f.client.snapshot().accepted; len(a) != 1 {
+	if a := f.client.snapshot().accepted; len(a) != before+1 {
 		t.Fatalf("accepted %v", a)
 	}
 	f.g.Handle(ctx, callUpdate(testCall, samUser, false, ready))
@@ -696,6 +759,46 @@ func TestCallConversation(t *testing.T) {
 
 // TestCallGreeting: an incoming call that stays quiet is greeted with one
 // of the persona's lines, and the Front is told what it said.
+// A gateway that closes during a call, as for a reload, tells the assistants
+// that the call has ended.
+func TestCloseDuringCall(t *testing.T) {
+	rec := speechtest.NewRecognizer("tgtest", speechtest.Session{})
+	f := newGateway(t, voiceFor(t, both(), &speechtest.Synthesizer{Rate: 16000}, rec))
+	f.connect(t)
+	eventually(t, "live", func() bool { return len(f.a.lives()) == 1 })
+	f.g.Close()
+	eventually(t, "not live", func() bool { l := f.a.lives(); return len(l) == 2 && !l[1] })
+}
+
+// The end of a call that a replaced gateway still has queued leaves a newer
+// call's live state alone.
+func TestLateEndOfAnOlderCall(t *testing.T) {
+	rec := speechtest.NewRecognizer("tgtest", speechtest.Session{}, speechtest.Session{})
+	vs := voiceFor(t, both(), &speechtest.Synthesizer{Rate: 16000}, rec)
+	f := newGateway(t, vs)
+	f.connect(t)
+	eventually(t, "live", func() bool { return len(f.a.lives()) == 1 })
+	old, block := f.g, make(chan struct{})
+	old.inbox("me", func() { <-block })
+	old.Handle(t.Context(), callUpdate(testCall, samUser, false, map[string]any{"@type": "callStateDiscarded"}))
+
+	f.g = NewGateway(GatewayConfig{Client: f.client, Calls: f.calls, Assistants: f.a, Voice: vs, claims: old.cfg.claims})
+	t.Cleanup(f.g.Close)
+	f.a.mu.Lock()
+	f.a.g = f.g
+	f.a.mu.Unlock()
+	f.resolve(t)
+	f.connect(t)
+	eventually(t, "the new call", func() bool { return len(f.a.lives()) == 2 })
+	close(block)
+	done := make(chan struct{})
+	old.inbox("me", func() { close(done) })
+	<-done
+	if l := f.a.lives(); !slices.Equal(l, []bool{true, true}) {
+		t.Errorf("live %v: the newer call goes on", l)
+	}
+}
+
 func TestCallGreeting(t *testing.T) {
 	rec := speechtest.NewRecognizer("tgtest", speechtest.Session{})
 	synth := &speechtest.Synthesizer{Rate: 16000}
@@ -1029,5 +1132,8 @@ func TestInboxClosing(t *testing.T) {
 		<-ready
 		g.Close()
 		wg.Wait()
+		if g.inbox("late", func() {}) || len(g.inboxes) != 0 {
+			t.Fatal("input after Close opened an inbox")
+		}
 	}
 }

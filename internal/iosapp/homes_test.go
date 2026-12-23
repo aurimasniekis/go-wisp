@@ -237,7 +237,7 @@ func TestJobAnswersInTheApp(t *testing.T) {
 		change(t, db, "DELETE FROM items WHERE type = 'front.block' AND json_extract(data, '$.target') IS NOT NULL")
 		for i := range 3 {
 			change(t, db, `INSERT INTO items (id, ts, trace, span, thread, type, source, actor, data)
-				SELECT ?1 || substr(id, 3), ts, trace, 'x', thread, type, source, actor, json_object('id', json_extract(data, '$.ID'))
+				SELECT ?1 || substr(id, 3), ts, trace, 'x', thread, type, source, actor, json_object('id', json_extract(data, '$.ID'), 'short', 'n1')
 				FROM items WHERE type = 'brain.note' AND json_extract(data, '$.ID') IS NOT NULL`, fmt.Sprintf("7%d", i+1))
 		}
 		m := passing()

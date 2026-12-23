@@ -118,16 +118,24 @@ wake gets its own retries.
 **A lost container.** When a start fails and the brain's container is gone (removed, or stopped and still stopped
 2 s later, so a restarting one is kept), wisp starts a new one, once per lost container, and the start runs there.
 
-**When the assistant can't start.** A live assistant's brain needs its container, so an operator's assistant does
-not start while Docker is down or hangs (wisp up before Docker after a reboot, say), or while something else it
-needs is missing. Until it starts there is no chat, reminder or routine for that operator. wisp tries again after
-3 s, then after twice as long each time, up to 1 minute, for as long as it runs; a setup change drops the pending
-try and starts the assistants anew, and shutdown stops it. Other operators' assistants are not restarted. The
-`assistants` health check is degraded (`not_started`) meanwhile and recovers by itself; the Health page has the
-reason, with Docker's own message. The log has the first failure as a warning, then one warning in 10 minutes
-(the tries between are at debug level). Once it starts, its stored sessions come back ([Stored state](#stored-state)),
-its Telegram account is looked up, and what a restart cut is answered. A change to the setup waits while a call is
-going, also one that started while the change waited its turn.
+**When the brain can't start.** The brain needs its container. While there is no Docker daemon wisp can use (none
+answers, say when wisp is up before Docker after a reboot, or it refuses access), or the daemon answers and
+`docker run` fails (the image can't be pulled, say), the operator's assistant starts without its brain: the Front
+answers, takes no task and says that it can't do the work now. Routines, reminders, the brain's news and its Pulse
+feed wait. The `assistants` health check is degraded (`not_started`) with Docker's own message, which the log has as a
+warning too. wisp tries again after 3 s, then after twice as long each time, up to 1 minute: once the daemon answers, it
+starts a new assistant beside the one without a brain, which goes on answering, and replaces that one only when the new
+one has its brain. Assistants that have their brain are not restarted, and an operator's assistant is not replaced
+while they are on a call.
+
+**When the assistant can't start.** While something else it needs is missing (a credential, say), an operator's
+assistant does not start at all: there is no chat, reminder or routine for that operator.
+wisp tries again with the same delays, for as long as it runs; a setup change drops the pending try and starts the
+assistants anew, and shutdown stops it. Other operators' assistants are not restarted. The `assistants` health check is
+degraded (`not_started`) meanwhile and recovers by itself; the Health page has the reason. The log has the first
+failure as a warning, then one warning in 10 minutes (the tries between are at debug level). Once it starts, its stored
+sessions come back ([Stored state](#stored-state)), its Telegram account is looked up, and what a restart cut is
+answered. A change to the setup waits while a call is going, also one that started while the change waited its turn.
 
 A setup that doesn't load stops a start before it gets to the operators. When `wisp serve` starts, and when it
 restarts the Telegram account, such a start is tried again with the same delays until it works; a change to the
@@ -135,8 +143,12 @@ Telegram settings or to a secret brings the next try forward. The `telegram` hea
 (`not_started`) meanwhile. The same goes for the assistants' own first start (from the web chat, say), which the
 `assistants` check reports and the next use tries too.
 
+A change to a running setup that doesn't load ends nothing: the assistants go on with the setup before it, a start
+or a resume under way included, and the load is tried again with the same delays. It is logged as a warning, then
+once in 10 minutes, and the `assistants` check is degraded (`setup_unreadable`) until a setup loads.
+
 Every docker command of the start is bounded: the daemon has 30 s to answer (`docker version`), `docker run` has
-10 minutes, a first pull of the image included, and removing the container at shutdown has 30 s. A first pull that
+10 minutes, a first pull of the image included, and removing the container at shutdown has 30 s, the operators' containers all at once. A first pull that
 takes over 10 minutes is cut and tried again, so pull a large image beforehand. When a `docker run` is cut (by the
 limit, a setup change or shutdown), wisp removes its container, looking again 2 s later for one the daemon made
 after all. A container still left behind is removed when wisp starts again; when Docker is down at that start,
@@ -184,7 +196,8 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
   waits for its channel's gateway, a note for every one that is still connecting (not for Telegram when it is off
   or the operator has no account), up to 2 minutes for all of them together. A stop or a setup change ends that
   wait at once, and what is left goes to the next start or the new assistant. Not a call's words (the call ended with the restart), not the
-  playground's, not one the Front was given three times already, and not a note the brain withdrew before it
+  playground's, not one the Front was given three times already (a record of a turn that never began is no try; the
+  drop is logged, and for a message the operator is told once, on its source), and not a note the brain withdrew before it
   reached the Front (it asked for advice: `brain.advice`'s `withdrawn`) (`internal/live/resume.go`). A Telegram
   message the stop cut before it reached the Front is read again by the gateway
   ([gateways.md](gateways.md#over-a-restart)). A question, or the note that says it is still open, isn't given again once the question expired or was closed

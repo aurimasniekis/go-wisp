@@ -57,5 +57,15 @@ func (m *Manager) Gen() context.Context {
 // anything a change could rebuild.
 func (m *Manager) OnSetupLoaded(f func()) { m.loaded = f }
 
+// OnLoading runs f before a change loads the setup it rebuilds from.
+func (m *Manager) OnLoading(f func()) { m.loading = f }
+
+// Changes counts the passes and setup changes under way.
+func (m *Manager) Changes() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.underway
+}
+
 // OnFound runs f in handle once it has the assistant and before its turn.
 func (m *Manager) OnFound(f func()) { m.found = f }
