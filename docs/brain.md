@@ -712,8 +712,11 @@ The brain's sessions stay headless; only workers are interactive.
       or claude did not write its transcript. Turns in between don't repeat them: an order among them would be done
       again. Words that come in the same turn as the words that close the question, and that no turn had before, are
       marked too, with a shorter sentence: it does not answer the question, and a "no" in it still counts.
-    - A restart forgets the order and these words: it ends the workers and their requests with them, and a new request
-      needs a question of its own, which only words written after it answer.
+    - A restart forgets the order and which words were set aside: it ends the workers and their requests with them, and
+      a new request needs a question of its own, which only words written after it answer. The words an expiry gives
+      again are not saved. Other words that a turn still has to get are saved like any wake, those already given to
+      the turn that closes a question included: after a restart they can come without the sentence, and an order among
+      them can be done again.
     - Nothing is allowed while a newer message of the operator waits for the session: it may take the yes back. The
       session reads it first, then decides.
     - A yes counts only while the process that got it runs. Claude Code can fail to write its transcript and still

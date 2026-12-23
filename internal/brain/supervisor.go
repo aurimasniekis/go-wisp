@@ -819,7 +819,11 @@ func (s *Supervisor) expire(ss *session, q *Question) {
 	}
 	aside := q.givenAgain()
 	for i := range aside {
-		aside[i].taken = true // heard already: not to count as an answer now
+		aside[i].taken, aside[i].past = true, true // heard already: not to count as an answer now
+	}
+	// A failed turn's words may still wait for its rescue.
+	for i, w := range ss.unseen {
+		ss.unseen[i].taken = w.taken || q.hasAside(w)
 	}
 	s.enqueue(ss, Wake{Origin: OriginSchedule, Text: text, Ref: q.Note, At: q.Expires, expired: aside,
 		Data: map[string]any{"question": q.Text, "default": q.Default, "expired": true}}, "question expired")
@@ -1532,6 +1536,7 @@ func (s *Supervisor) view(ss *session) SessionView {
 	v.Retries, v.RetryAt, v.Owed, v.GivenUp = ss.tries, ss.retryAt, ss.owed, ss.givenUp
 	v.Unshown = slices.Clone(ss.unshown)
 	v.Pending = append(append(v.Pending, ss.unseen...), ss.queue...)
+	v.Pending = slices.DeleteFunc(v.Pending, func(w Wake) bool { return w.past })
 	if ss.rescue != "" {
 		// Not queued yet: a restart is to rescue it all the same.
 		v.Pending = append(v.Pending, Wake{ID: ss.rescueID, Origin: OriginRescue, Thread: ss.thread, Text: rescueText(ss.rescue) + "\n\n" + rescueAsk + ss.givenAgain()})
