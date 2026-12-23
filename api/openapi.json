@@ -6546,7 +6546,7 @@
             "description": "Error"
           }
         },
-        "summary": "Unlink an SSO identity from an account, not its only way to sign in (its sessions end); needs a recent sign-in",
+        "summary": "Unlink an SSO identity from an account, not its only way to sign in (its sessions end, its API tokens stay); needs a recent sign-in",
         "tags": [
           "Accounts"
         ]

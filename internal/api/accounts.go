@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
@@ -210,7 +211,7 @@ func registerAccounts(a huma.API, d *Deps) {
 		Subject string `query:"subject" required:"true"`
 	}
 	huma.Register(a, sensitive(op("unlink-account-identity", http.MethodDelete, "/accounts/{id}/identities",
-		"Unlink an SSO identity from an account, not its only way to sign in (its sessions end); needs a recent sign-in", tag), false),
+		"Unlink an SSO identity from an account, not its only way to sign in (its sessions end, its API tokens stay); needs a recent sign-in", tag), false),
 		func(ctx context.Context, in *unlinkIn) (*struct{}, error) {
 			acc, err := d.account(ctx, in.ID)
 			if err != nil {
@@ -221,7 +222,12 @@ func registerAccounts(a huma.API, d *Deps) {
 			}
 			// A retry finds no identity, so a client that gave up must not
 			// stop this, and the error says how else to end the sessions.
-			if err := d.endSessions(context.WithoutCancel(ctx), acc.ID); err != nil {
+			revoke, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
+			defer cancel()
+			if d.revoking != nil {
+				d.revoking(revoke)
+			}
+			if err := d.endSessions(revoke, acc.ID); err != nil {
 				if d.Log != nil {
 					d.Log.Error("api: end sessions after an unlink", "account", acc.ID, "err", err)
 				}
@@ -231,6 +237,9 @@ func registerAccounts(a huma.API, d *Deps) {
 			return nil, nil
 		})
 }
+
+// revokeTimeout bounds a session revocation that goes on without its request.
+const revokeTimeout = 10 * time.Second
 
 // endSessions ends an account's sessions, but the caller's own: an
 // administrator changing their own password keeps this session.

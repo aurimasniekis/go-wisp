@@ -25,6 +25,9 @@ func AppStreams(d *Deps, operator string) int {
 // was authenticated.
 func SetAccessHook(d *Deps, f func()) { d.accessing = f }
 
+// SetRevokeHook shows f the context an unlink ends the sessions with.
+func SetRevokeHook(d *Deps, f func(context.Context)) { d.revoking = f }
+
 // SetAppStreamRechecked runs f in each check of an open stream, after the
 // credential held and before the account is read.
 func SetAppStreamRechecked(d *Deps, f func()) { d.appStreams.rechecked = f }
