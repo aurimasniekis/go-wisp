@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -68,6 +69,27 @@ type Item struct {
 // while the operator waits.
 type Sink interface {
 	Emit(Item)
+}
+
+// BatchSink is a sink that can write items together.
+type BatchSink interface {
+	Sink
+	// EmitAll queues items to be written in one transaction, all or none. The
+	// function it returns waits until that was tried and returns its error.
+	// Called again after a failure, it tries again.
+	EmitAll(items []Item) (stored func(context.Context) error)
+}
+
+// EmitAll gives s the items together when it can take them so, else one by
+// one: stored then knows of no failure.
+func EmitAll(s Sink, items []Item) (stored func(context.Context) error) {
+	if b, ok := s.(BatchSink); ok {
+		return b.EmitAll(items)
+	}
+	for _, it := range items {
+		s.Emit(it)
+	}
+	return func(context.Context) error { return nil }
 }
 
 // Discard drops every item.
@@ -140,6 +162,62 @@ func (s *DBSink) Emit(it Item) {
 	s.ch <- queued{item: it}
 }
 
+// EmitAll queues items for one transaction, see BatchSink. After Close they
+// are written only when stored is called.
+func (s *DBSink) EmitAll(items []Item) (stored func(context.Context) error) {
+	b := &batch{db: s.db, items: items, tried: make(chan struct{})}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
+		b.err = errors.New("trace: the sink is closed")
+		close(b.tried)
+		return b.stored
+	}
+	s.ch <- queued{batch: b}
+	return b.stored
+}
+
+// batch is items to write in one transaction.
+type batch struct {
+	db    *store.DB
+	items []Item
+	tried chan struct{} // closed once the sink has tried
+
+	mu  sync.Mutex
+	err error // of the last try; read once tried is closed
+}
+
+func (b *batch) stored(ctx context.Context) error {
+	select {
+	case <-b.tried:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.err != nil {
+		b.err = insertAll(ctx, b.db, b.items)
+	}
+	return b.err
+}
+
+// insertAll writes items in one transaction. Those that are there already stay
+// as they are: the try before may have been stored though it failed.
+func insertAll(ctx context.Context, db *store.DB, items []Item) error {
+	return db.Tx(ctx, "trace.batch", func(tx *store.Tx) error {
+		for _, it := range items {
+			args, err := it.values()
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, insertItem+" ON CONFLICT (id) DO NOTHING", args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // Flush waits until the items emitted before it are written.
 func (s *DBSink) Flush() {
 	written := make(chan struct{})
@@ -154,9 +232,11 @@ func (s *DBSink) Flush() {
 	<-written
 }
 
-// queued is an item to write, or a Flush's mark, closed when it is reached.
+// queued is an item or a batch to write, or a Flush's mark, closed when it is
+// reached.
 type queued struct {
 	item    Item
+	batch   *batch
 	written chan struct{}
 }
 
@@ -176,6 +256,13 @@ func (s *DBSink) run() {
 			close(q.written)
 			continue
 		}
+		if b := q.batch; b != nil {
+			if b.err = insertAll(context.Background(), s.db, b.items); b.err != nil {
+				s.log.Error("trace.write: a batch", "items", len(b.items), "err", b.err)
+			}
+			close(b.tried)
+			continue
+		}
 		it := q.item
 		if err := Insert(context.Background(), s.db, it); err != nil {
 			s.log.Error("trace.write", "id", it.ID, "type", it.Type, "err", err)
@@ -183,27 +270,37 @@ func (s *DBSink) run() {
 	}
 }
 
+const insertItem = `INSERT INTO items (id, ts, trace, span, parent, caused_by, actor, type, source, thread, conversation, data)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
 // Insert writes one item.
 func Insert(ctx context.Context, db *store.DB, it Item) error {
-	caused, err := json.Marshal(nonNil(it.CausedBy))
+	args, err := it.values()
 	if err != nil {
 		return err
 	}
+	_, err = db.Write().ExecContext(ctx, insertItem, args...)
+	return err
+}
+
+// values are insertItem's.
+func (it Item) values() ([]any, error) {
+	caused, err := json.Marshal(nonNil(it.CausedBy))
+	if err != nil {
+		return nil, err
+	}
 	actor, err := json.Marshal(it.Actor)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	data := []byte("{}")
 	if it.Data != nil {
 		if data, err = json.Marshal(it.Data); err != nil {
-			return fmt.Errorf("trace: item %s data: %w", it.Type, err)
+			return nil, fmt.Errorf("trace: item %s data: %w", it.Type, err)
 		}
 	}
-	_, err = db.Write().ExecContext(ctx, `INSERT INTO items (id, ts, trace, span, parent, caused_by, actor, type, source, thread, conversation, data)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		it.ID, it.TS.UnixMilli(), it.Trace, it.Span, it.Parent, string(caused), string(actor), it.Type, it.Source, it.Thread,
-		it.Conversation, string(data))
-	return err
+	return []any{it.ID, it.TS.UnixMilli(), it.Trace, it.Span, it.Parent, string(caused), string(actor), it.Type, it.Source, it.Thread,
+		it.Conversation, string(data)}, nil
 }
 
 func nonNil(s []string) []string {

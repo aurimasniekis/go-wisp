@@ -32,6 +32,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/claudeauth"
 	"github.com/aurimasniekis/go-wisp/internal/config"
 	"github.com/aurimasniekis/go-wisp/internal/feedback"
+	"github.com/aurimasniekis/go-wisp/internal/iosapp"
 	"github.com/aurimasniekis/go-wisp/internal/live"
 	"github.com/aurimasniekis/go-wisp/internal/mcpcheck"
 	"github.com/aurimasniekis/go-wisp/internal/playground"
@@ -142,7 +143,8 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		Dev: *dev, SSO: ssoFrom(conn), Lookup: lookup, Log: log, Audit: d.Audit.Recorder()}); err != nil {
 		return err
 	}
-	if err := setup.FillSettings(ctx, setup.Stores{DB: conn, Config: d.Config, Prompts: d.Prompts}); err != nil {
+	stores := setup.Stores{DB: conn, Config: d.Config, Prompts: d.Prompts}
+	if err := completeSetup(ctx, stores, log); err != nil {
 		return err
 	}
 	dataDir := filepath.Dir(*dbPath)
@@ -193,8 +195,9 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err := live.Restore(ctx, conn, d.Chats[webchat.Source], log); err != nil {
 		log.Warn("web chat", "err", err)
 	}
+	d.IOSApp = iosapp.New(iosapp.Config{DB: conn, App: appLog, Flush: liveItems.Flush, Log: log})
 	tg, lm, stopTelegram := startTelegram(ctx, access, telegramParts{DB: conn, DataDir: dataDir, LibDir: *libDir,
-		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Files: d.Attachments, Items: metrics.Items(liveItems), Flush: liveItems.Flush, ServiceTools: serviceTools(d.MCP), Bus: bus, Memory: d.Memory, Chats: d.Chats, Log: log})
+		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Files: d.Attachments, Items: metrics.Items(liveItems), Flush: liveItems.Flush, ServiceTools: serviceTools(d.MCP), Bus: bus, Memory: d.Memory, Chats: d.Chats, App: d.IOSApp, Log: log})
 	defer stopTelegram()
 	d.Telegram, d.Live = tg, lm
 	if err := hl.Checker.Add(telegramCheck(tg), assistantsCheck(lm), mcpCheck(d.MCP), ssoCheck(d.SignIn)); err != nil {

@@ -180,3 +180,56 @@ func TestCutFirstTurnMayBePartDone(t *testing.T) {
 		})
 	}
 }
+
+// TestDroppedWakesAreRecorded: words of the operator that go to no turn, as
+// they were told that the job stopped or too much waited, are named by a
+// brain.dropped: after a restart nothing gives them again.
+func TestDroppedWakesAreRecorded(t *testing.T) {
+	for _, tc := range []struct {
+		name, why string
+		starts    int // how many fail
+		more      int // wakes beside the message
+	}{
+		{"told", toldNotDone, -1, 0},
+		{"too many", tooMany, 1, maxUnseen},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, Config{})
+			r.on("water the plants", tellAndFinish)
+			r.on("still waiting", tellAndFinish)
+			r.task(t, front.Task{Thread: "J1", New: true, Text: "water the plants"})
+			if n := len(r.of("brain.dropped")); n != 0 {
+				t.Fatalf("%d dropped by a job that went well", n)
+			}
+			r.failStarts(tc.starts)
+			r.sup.Batch(func() {
+				if err := r.sup.Task(front.Task{Thread: "J1", Text: "delete the old backups"}); err != nil {
+					t.Error(err)
+				}
+				for range tc.more {
+					if err := r.sup.Wake(Wake{Origin: OriginWorker, Thread: "J1", Text: "still waiting"}); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+			r.quiet(t)
+			for i := 0; i < 10 && len(r.of("brain.dropped")) == 0; i++ {
+				r.advance(t, time.Hour)
+			}
+			var id string
+			for _, it := range r.of("brain.wake") {
+				if w := it.Data.(Wake); w.Text == "delete the old backups" {
+					id = w.ID
+				}
+			}
+			dropped := r.of("brain.dropped")
+			if len(dropped) != 1 || id == "" {
+				t.Fatalf("dropped %+v, the wake %q", dropped, id)
+			}
+			d := dropped[0].Data.(map[string]any)
+			if ids := d["wakes"].([]string); len(ids) != 1 || ids[0] != id || d["why"] != tc.why || dropped[0].Thread != "J1" {
+				t.Errorf("dropped %+v, want %s: %s", dropped[0], id, tc.why)
+			}
+		})
+	}
+}

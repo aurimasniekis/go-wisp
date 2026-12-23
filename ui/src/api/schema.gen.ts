@@ -195,6 +195,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/app/{operator}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send a message from the iOS app: 201 once it is stored, 200 for a repeat of its client_id */
+        post: operations["send-app-message"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/app/{operator}/snapshot": {
         parameters: {
             query?: never;
@@ -1530,7 +1547,7 @@ export interface components {
             assistant: components["schemas"]["AppAssistant"];
             id: string;
             name: string;
-            /** @description not_set_up or files_missing while they last; empty until the app's sources exist */
+            /** @description not_set_up or files_missing while they last; often empty */
             problems: string[];
         };
         AppRead: {
@@ -1590,6 +1607,20 @@ export interface components {
             transcript?: components["schemas"]["AppTranscript"];
             /** @description The channel it was said on, when that isn't the app */
             via?: string;
+        };
+        AppSent: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/AppSent.json
+             */
+            readonly $schema?: string;
+            at: string;
+            /** Format: int64 */
+            chat: number;
+            client_id: string;
+            /** Format: int64 */
+            id: number;
         };
         AppServer: {
             id: string;
@@ -3886,6 +3917,74 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "send-app-message": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: int64
+                     * @default 1
+                     */
+                    chat?: number;
+                    /** @description A random signed 64-bit integer in decimal; a repeat of it gets the first answer again */
+                    client_id: string;
+                    /**
+                     * @default plain
+                     * @enum {string}
+                     */
+                    format?: "plain" | "markdown";
+                    /**
+                     * Format: int64
+                     * @description The row it answers
+                     */
+                    reply_to?: number;
+                    text?: string;
+                    /**
+                     * Format: date-time
+                     * @description When the operator pressed send, by the server's clock
+                     */
+                    written_at: string;
+                };
+            };
+        };
+        responses: {
+            /** @description A repeat of the client_id: the first answer again */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppSent"];
+                };
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppSent"];
+                };
             };
             /** @description Error */
             default: {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/aurimasniekis/go-wisp/internal/accounts"
 	"github.com/aurimasniekis/go-wisp/internal/appfiles"
+	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
@@ -24,7 +25,8 @@ import (
 
 // The iOS app's routes under /app (docs/ios-app.md). This file holds GET /app,
 // the app's operator scoping and the server's id for the app; applog.go holds
-// the routes that read the log and appstream.go the event stream. The rest comes with the parts listed under
+// the routes that read the log, appstream.go the event stream and appsend.go
+// the one that sends. The rest comes with the parts listed under
 // "Building it".
 
 // appContract is the version of the app's contract. It rises only with an
@@ -89,7 +91,7 @@ type AppOperator struct {
 	ID        string       `json:"id"`
 	Name      string       `json:"name"`
 	Assistant AppAssistant `json:"assistant"`
-	Problems  []string     `json:"problems" doc:"not_set_up or files_missing while they last; empty until the app's sources exist"`
+	Problems  []string     `json:"problems" doc:"not_set_up or files_missing while they last; often empty"`
 }
 
 // AppAssistant is the persona the operator talks to.
@@ -132,7 +134,13 @@ func (d *Deps) appInfo(ctx context.Context) (AppInfo, error) {
 		return AppInfo{}, err
 	}
 	info := AppInfo{Contract: appContract, Features: []string{}, Operators: []AppOperator{}, Limits: appLimits}
+	if d.IOSApp != nil {
+		info.Features = append(info.Features, featureMessages)
+	}
 	problems := []string{}
+	if s, ok := sd.Catalog.Source(front.SourceApp); !ok || s.Channel != front.ChannelApp {
+		problems = append(problems, errAppNotSetUp.code)
+	}
 	if d.AppFiles != nil {
 		switch err := d.AppFiles.Present(ctx); {
 		case errors.Is(err, appfiles.ErrMissing):

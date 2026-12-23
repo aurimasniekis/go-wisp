@@ -40,7 +40,8 @@ The persona itself is data (a persona bundle), not code.
 - `internal/`: the Go packages. The assistant: `front`, `brain`, `hub`, `live`, `worker`, `assistant`,
   `tools`, `persona`, `status`. Voice and gateways: `voice`, `audiostore`, `telegram`. The console: `api`,
   `signin`, `accounts`, `secrets`, `config`, `prompts`, `setup`, `conversation`, `feedback`, `playground`,
-  `terralink`, `obs`. Storage and items: `store`, `trace`. The iOS app's log and files: `applog`, `appfiles`.
+  `terralink`, `obs`. Storage and items: `store`, `trace`. The iOS app's log, files and gateway: `applog`, `appfiles`,
+  `iosapp`.
 - `migrations/`: SQLite schema migrations, embedded in the binary.
 - `personas/default/`: the neutral default persona bundle (the only tracked one).
 - `companion/`: Rust desktop companion (Cargo workspace, later). `rust-toolchain.toml` pins the toolchain.

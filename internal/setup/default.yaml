@@ -118,6 +118,20 @@ sources:
     out: text
     rules: {max_words: 80, links: true, codes: true, notes: "terse and factual, no persona flourishes"}
     companion: api
+  - id: ios_client
+    channel: ios
+    summary: chat in the iOS app
+    in: text
+    out: text
+    rules: {max_words: 100, markdown: true, links: true, codes: true, notes: "chat on a phone: short messages; light markdown and links fine"}
+    companion: ios_client
+  - id: ios_client_voice
+    channel: ios
+    summary: "voice messages in the iOS app (you get a transcript; your reply becomes a voice message)"
+    in: speech
+    out: speech
+    rules: {max_words: 200, notes: "spoken voice message, not a live call: no markdown, no links, no codes; what the operator asked to hear is read whole, up to a minute or so"}
+    companion: ios_client
 
 status:
   - name: place

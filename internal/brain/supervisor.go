@@ -988,7 +988,7 @@ func (s *Supervisor) launch(ss *session) {
 		return // what is queued is saved, for after the restart
 	}
 	if ss.state == StateFailed || ss.state == StateDone {
-		s.dropped(ss, ss.queue)
+		s.dropped(ss, ss.queue, sessionEnded)
 		ss.queue = nil
 		return
 	}
@@ -1351,8 +1351,16 @@ func (s *Supervisor) unfinished(ss *session) bool {
 	return true
 }
 
-// dropped records the queued wakes that get no turn. s.mu is held.
-func (s *Supervisor) dropped(ss *session, wakes []Wake) {
+// Why wakes get no turn (brain.dropped).
+const (
+	sessionEnded = "the session had ended"
+	toldNotDone  = "the operator was told that the job stopped"
+	tooMany      = "too many waited for a start"
+)
+
+// dropped records wakes that get no turn, and why. A restart goes by it: what
+// it names isn't given again (live.Manager.GiveTask). s.mu is held.
+func (s *Supervisor) dropped(ss *session, wakes []Wake, why string) {
 	if len(wakes) == 0 {
 		return
 	}
@@ -1360,7 +1368,7 @@ func (s *Supervisor) dropped(ss *session, wakes []Wake) {
 	for i, w := range wakes {
 		ids[i] = w.ID
 	}
-	s.emit(ss, "brain.dropped", map[string]any{"wakes": ids, "why": "the session had ended"})
+	s.emit(ss, "brain.dropped", map[string]any{"wakes": ids, "why": why})
 }
 
 // dropAsked drops what waits for a session that finished in this turn and that
@@ -1376,7 +1384,7 @@ func (s *Supervisor) dropAsked(ss *session) {
 		gone = append(gone, w)
 		return true
 	})
-	s.dropped(ss, gone)
+	s.dropped(ss, gone, sessionEnded)
 	if len(ss.queue) > 0 {
 		ss.reopen()
 	}
@@ -1419,6 +1427,7 @@ func (s *Supervisor) startFailed(ss *session, wakes []Wake, caused []string, err
 	}
 	if more := len(ss.unseen) - maxUnseen; more > 0 {
 		ss.lose(ss.unseen[:more])
+		s.dropped(ss, ss.unseen[:more], tooMany)
 		ss.unseen = ss.unseen[more:]
 	}
 	cause, _ := claudefail.Of(err)
@@ -1432,7 +1441,15 @@ func (s *Supervisor) startFailed(ss *session, wakes []Wake, caused []string, err
 		// The operator was told it didn't get done: a restart must not run
 		// their words behind their back. They can ask again.
 		ss.lose(ss.unseen)
-		ss.unseen = slices.DeleteFunc(ss.unseen, func(w Wake) bool { return w.Origin == OriginFront })
+		var told []Wake
+		ss.unseen = slices.DeleteFunc(ss.unseen, func(w Wake) bool {
+			if w.Origin != OriginFront {
+				return false
+			}
+			told = append(told, w)
+			return true
+		})
+		s.dropped(ss, told, toldNotDone)
 	}
 	s.retryLater(ss, err)
 }

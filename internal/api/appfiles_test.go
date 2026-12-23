@@ -10,6 +10,7 @@ import (
 	"net/http/cookiejar"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,8 +26,8 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 )
 
-// appFilesServer is a server with the app's files. The app's source, which
-// comes with its gateway, is added to its setup unless bare.
+// appFilesServer is a server with the app's files. Its setup has the app's
+// sources unless bare.
 func appFilesServer(t *testing.T, bare bool, mod ...func(*api.Deps, *appfiles.Options)) (*client, *applog.Log, *attachment.Store) {
 	t.Helper()
 	var l *applog.Log
@@ -39,13 +40,12 @@ func appFilesServer(t *testing.T, bare bool, mod ...func(*api.Deps, *appfiles.Op
 		}
 		d.Attachments, d.AppFiles = files, appfiles.New(d.AppLog, files, o)
 	})
-	if !bare {
+	if bare {
 		sd, err := setup.Load(t.Context(), c.db)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sd.Catalog.Sources = append(sd.Catalog.Sources, front.Source{ID: appfiles.Source, Channel: "ios", Summary: "the iOS app",
-			In: "text", Out: "text", Companion: appfiles.Source})
+		sd.Catalog.Sources = slices.DeleteFunc(sd.Catalog.Sources, func(s front.Source) bool { return s.Channel == front.ChannelApp })
 		if err := setup.Save(t.Context(), setup.NewStores(c.db), sd, "test"); err != nil {
 			t.Fatal(err)
 		}

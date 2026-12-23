@@ -211,6 +211,7 @@ func TestAppLogScope(t *testing.T) {
 		{"GET", "/snapshot", nil},
 		{"GET", "/chats/1/messages", nil},
 		{"POST", "/chats/1/read", map[string]any{"up_to": 1}},
+		{"POST", "/messages", map[string]any{"client_id": "7", "written_at": "2026-12-23T10:00:00Z", "text": "hi"}},
 	} {
 		t.Run(route.method+" "+route.path, func(t *testing.T) {
 			for _, op := range []string{"other", "gone", "nobody"} {
@@ -222,7 +223,7 @@ func TestAppLogScope(t *testing.T) {
 			if st, _, body := without.do(route.method, "/app/me"+route.path, route.body); st != http.StatusForbidden || body["code"] != "forbidden" {
 				t.Errorf("without the area: %d %v, want 403", st, body)
 			}
-			if st, _, body := phone.do(route.method, "/app/me"+route.path, route.body); st != http.StatusOK {
+			if st, _, body := phone.do(route.method, "/app/me"+route.path, route.body); st != http.StatusOK && st != http.StatusCreated {
 				t.Errorf("linked operator: %d %v", st, body)
 			}
 			// app:read reads and doesn't write.

@@ -98,7 +98,7 @@ func TestExampleFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Operators[0].CallAs != "Sam" || len(d.Catalog.Sources) != 8 {
+	if d.Operators[0].CallAs != "Sam" || len(d.Catalog.Sources) != 10 {
 		t.Errorf("operator %+v, %d sources", d.Operators[0], len(d.Catalog.Sources))
 	}
 	b := d.Brain

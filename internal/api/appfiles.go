@@ -110,12 +110,12 @@ func (d *Deps) appUploadGate(ctx context.Context, header string, size int64) (ap
 	if d.AppFiles == nil {
 		return appfiles.Meta{}, errAppNoFiles
 	}
-	sd, err := setup.Load(ctx, d.DB)
+	set, err := setup.HasApp(ctx, d.DB.Read())
 	if err != nil {
 		d.Log.Warn("app: setup", "err", err)
 		return appfiles.Meta{}, &appError{status: http.StatusServiceUnavailable, code: "unavailable", detail: "the setup can't be read"}
 	}
-	if _, ok := sd.Catalog.Source(appfiles.Source); !ok {
+	if !set {
 		return appfiles.Meta{}, errAppNotSetUp
 	}
 	return meta, nil

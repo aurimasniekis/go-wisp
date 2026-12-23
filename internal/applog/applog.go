@@ -149,6 +149,9 @@ type Send struct {
 	Text    string
 	Format  string
 	ReplyTo int64 // 0: none
+	// Check, when set, says in the transaction that stores the send whether it
+	// may be; its error stores nothing. A repeat isn't checked.
+	Check func(context.Context, *store.Tx) error
 }
 
 // Accepted is the answer to a send, the same for every repeat of it.
@@ -164,23 +167,21 @@ type Accepted struct {
 // nothing, whatever else the send says, and gives the first answer again.
 func (l *Log) Accept(ctx context.Context, operator string, s Send) (a Accepted, repeat bool, err error) {
 	err = l.write(ctx, l.accept, "applog.accept", operator, func(t *Tx) error {
-		var at int64
-		a, repeat = Accepted{ClientID: s.ClientID}, false
-		err := t.tx.QueryRowContext(ctx, `SELECT id, chat, at FROM app_sends WHERE operator = ? AND client_id = ?`,
-			operator, s.ClientID).Scan(&a.ID, &a.Chat, &at)
-		if err == nil {
-			a.At, repeat = fromMillis(at), true
-			return nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		var err error
+		if a, repeat, err = sent(ctx, t.tx, operator, s.ClientID); err != nil || repeat {
 			return err
 		}
+		if s.Check != nil {
+			if err := s.Check(ctx, t.tx); err != nil {
+				return err
+			}
+		}
 		rows, err := t.Insert(Row{Chat: s.Chat, From: FromOperator, ClientID: sql.NullInt64{Int64: s.ClientID, Valid: true},
-			ReplyTo: s.ReplyTo, Text: s.Text, Format: s.Format, State: StateQueued, Written: s.Written})
+			ReplyTo: s.ReplyTo, Text: s.Text, Format: s.Format, State: StateQueued, Ref: ref(s.ClientID), Written: s.Written})
 		if err != nil {
 			return err
 		}
-		a.ID, a.Chat, a.At = rows[0].ID, rows[0].Chat, rows[0].At
+		a = Accepted{ID: rows[0].ID, Chat: rows[0].Chat, At: rows[0].At, ClientID: s.ClientID}
 		_, err = t.tx.ExecContext(ctx, `INSERT INTO app_sends (operator, client_id, id, chat, at) VALUES (?, ?, ?, ?, ?)`,
 			operator, s.ClientID, a.ID, a.Chat, a.At.UnixMilli())
 		return err

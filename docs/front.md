@@ -58,7 +58,8 @@ into the next one. Each turn runs these steps:
      `brain.note` items, so this holds after a restart of wisp or a settings change.
      Otherwise the message has `reply="unknown"`: a reply to something else (the operator's own message, an answer
      that carried no note, such as a question the Front asked by itself), to another operator's note, or one whose
-     note could not be looked up within 5 seconds. Which message carried which note is the gateway's to know
+     note could not be looked up within 5 seconds. A reply in the iOS app to a row that carried no note adds that
+     row's beginning as `reply_text`. Which message carried which note is the gateway's to know
      ([gateways.md](gateways.md)).
    - Message, note and thread ids are short (`m4`, `n2`, `t1`) and local to the session. The Front maps
      them to the gateway's and the jobs' own ids, so the model never sees a long id it could garble.
@@ -177,6 +178,10 @@ into the next one. Each turn runs these steps:
      default), unless the note's urgency is `high`.
    - **Live sources:** a reply or send to a live source (a call) that is not active goes to that source's
      text companion.
+   - **The iOS app:** what answers a message of the app stays in the app, but for a call, and a send to Telegram
+     beside a reply when the operator's words name Telegram. Nothing else goes there: a send for another
+     channel's message goes to that message's text companion, and news to `quiet_to`, unless the setup itself names
+     the app for it ([ios-app.md](ios-app.md#answers-stay-in-the-app)).
 
    Each change is recorded as an item.
 7. **Output.** The Front returns:
@@ -365,7 +370,7 @@ The Front hands each item to a sink as it happens and does not wait on it. The S
 | `front.output` | The raw answer: latency (first text, first words, total), tokens, cost. |
 | `front.rejected` | A malformed answer sent back, with the problems. |
 | `runtime.guard` | A target the Front changed, with the rule and the before and after. |
-| `front.block` | Each block as delivered or handed over. |
+| `front.block` | Each block as delivered or handed over. A delivery has its number in the turn, `n`, and `spoken` when its target is heard; the blocks of one answer and its `runtime.guard` items are written in one transaction. |
 | `front.check` | A live check's findings on a block: the check, its mode, the block and the problems. |
 | `front.problem` | Something left unhandled after the retries. |
 | `front.advice` | The advisor's advice for a turn still unanswered after the retries, or why there is none, with its cost. |

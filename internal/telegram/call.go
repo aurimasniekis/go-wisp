@@ -175,9 +175,10 @@ func (g *Gateway) incoming(ctx context.Context, tc td.Call) {
 	c.item("accepted", nil)
 }
 
-// dial calls the operator; text is the first line once they answer, or a
-// chat message when they don't.
-func (g *Gateway) dial(ctx context.Context, op persona.Operator, note, text string) error {
+// dial calls the operator; d's text is the first line once they answer, or a
+// chat message, or one in the iOS app when that is d.Home, when they don't.
+func (g *Gateway) dial(ctx context.Context, op persona.Operator, note string, d front.Delivery, turn string) error {
+	text := d.Text
 	if g.cfg.Calls == nil {
 		return errors.New("telegram: calls are off (NTgCalls is not loaded)")
 	}
@@ -199,6 +200,12 @@ func (g *Gateway) dial(ctx context.Context, op persona.Operator, note, text stri
 			return
 		}
 		c.hangup(context.Background(), "no answer")
+		if d.Home != "" {
+			if err := g.cfg.Assistants.CallHome(context.Background(), op.ID, d, turn); err != nil {
+				g.problem(op.ID, d.Home, "send the unanswered call's line", err)
+			}
+			return
+		}
 		if err := g.send(context.Background(), op, SourceChat, "", note, text); err != nil {
 			g.problem(op.ID, SourceChat, "send the unanswered call's line", err)
 		}

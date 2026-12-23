@@ -24,7 +24,6 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/appfiles"
 	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
-	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
@@ -56,7 +55,6 @@ func newAppFilesRig(t *testing.T, idle time.Duration) *appFilesRig {
 	t.Cleanup(func() { _ = log.Close() })
 	sd := setup.Default()
 	sd.Operators = []persona.Operator{{ID: "me", Name: "Sam Example", CallAs: "Sam"}}
-	sd.Catalog.Sources = append(sd.Catalog.Sources, front.Source{ID: appfiles.Source, Channel: "ios", Summary: "the iOS app", In: "text", Out: "text", Companion: appfiles.Source})
 	_, err = setup.Seed(ctx, setup.NewStores(db), sd, "test")
 	must(t, err)
 	must(t, api.EnsureAppServerID(ctx, db))

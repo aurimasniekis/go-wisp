@@ -25,22 +25,24 @@ func excerpt(s string) string {
 // replyTo is what the envelope shows of a message's ReplyTo; nil when the
 // message is not a reply. A note that can't be looked up is unknown, never no
 // reply.
-func (f *Front) replyTo(ctx context.Context, id string) *envReply {
+func (f *Front) replyTo(ctx context.Context, m Msg) *envReply {
+	id := m.ReplyTo
 	if id == "" {
 		return nil
 	}
+	unknown := &envReply{text: excerpt(m.Quoted)}
 	if f.cfg.FindNote == nil {
-		return &envReply{}
+		return unknown
 	}
 	ctx, cancel := context.WithTimeout(ctx, noteWait)
 	defer cancel()
 	n, err := f.cfg.FindNote(ctx, id)
 	if err != nil {
 		f.cfg.Log.Warn("front: look up what a reply answers", "operator", f.cfg.Operator.ID, "note", id, "err", err)
-		return &envReply{}
+		return unknown
 	}
 	if n.Kind == "" {
-		return &envReply{}
+		return unknown
 	}
 	r := &envReply{kind: n.Kind, text: excerpt(n.Text), expired: n.Expired}
 	// A new session has no short id for the job yet: this makes one, which

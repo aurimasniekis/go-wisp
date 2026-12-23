@@ -1,8 +1,8 @@
 # The iOS app: source and API
 
 **Status: design. Built so far: the log in the database (`internal/applog`), the `app` permission area with
-`GET /app`, the snapshot, history, read state, the event stream and files (upload, check, download, retention). Nothing
-writes rows yet.** This document is the contract for the iOS app and the design of the server side behind it.
+`GET /app`, the snapshot, history, read state, the event stream, files (upload, check, download, retention), and sending
+text and getting the answers.** This document is the contract for the iOS app and the design of the server side behind it.
 Milestone 1 (chat with voice messages, images and files) is specified in full. For the milestones after it
 (topics and inner traffic, audio calls, a System tab) it only says what milestone 1 leaves room for.
 
@@ -20,7 +20,9 @@ It has three parts:
 - The app catches up with a snapshot, one event stream that resumes from a cursor, and history that pages backwards.
 - A send is stored before it is answered, carries the app's client id for good, and is answered by the assistant once,
   restarts included.
-- What the operator asks in the app is answered in the app, a brain job's later answer included.
+- What the operator asks in the app is answered in the app, a brain job's later answer included. **That later answer
+  comes with part 7** of [Building it](#building-it): until then only the Front's direct answer is in the app, and what
+  the job says later goes where news goes, to Telegram as a rule.
 - The app also shows what is said on Telegram and in the web chat. It only shows it: nothing is sent to the app instead
   of there, and what is said in the app isn't shown there.
 
@@ -135,7 +137,7 @@ codes for each operator: the app reads it at its start, when it opens a stream, 
 something is held back. Once the code is gone, it goes on by itself, with the same client ids and `written_at`.
 
 - `not_set_up` stops sends and uploads. Reading and downloads work, and the repeat of a send that was stored still gets
-  its 200.
+  its 200. A send with a fault of its own gets that first, a 422 or a 404: see [Sending](#sending).
 - `files_missing` stops uploads, downloads and new sends with a `file`: such a send gets 503 `files_missing` and nothing
   is stored. The repeat of a send that was stored still gets its 200. Messages without a file work.
 
@@ -179,8 +181,6 @@ something is held back. Once the code is gone, it goes on by itself, with the sa
   all of the setup's. It can be empty.
 - `assistant.name` is the persona's display name for that operator.
 - `problems` has `not_set_up` or `files_missing` while they last, see [Needs a repair](#needs-a-repair). Often empty.
-  Until the app's sources exist (part 6a under [Building it](#building-it)) it never has `not_set_up`; `files_missing`
-  needs an upload, which needs them, so until then the list is empty.
 - `credential.expires_at` is absent when the credential doesn't expire. Tokens last a year at most.
 - `credential.kind` is `token` for an API token and `session` for a browser session, which the app doesn't use. A session has no `expires_at`.
 - `features` lists only what this server has. Until a part of [Building it](#building-it) lands, its names are missing; the example above shows all of them.
@@ -267,7 +267,8 @@ event.
   row's time. Sorting by whole seconds and then by id therefore gives the order of ids.
 - Rows sent together get consecutive ids in the order of their index, see [Groups](#groups).
 - An assistant's message with several files is several rows, one id each, with consecutive ids and one group.
-- One turn can answer with several messages. The operator's row becomes `done` after the last of them.
+- One turn can answer with several messages. The operator's row becomes `done` after the last of them. **It can become
+  `done` without any message,** when the assistant has nothing to say: the app must not wait for one.
 
 ### Text
 
@@ -609,6 +610,10 @@ repeat says. The server doesn't look at the repeat's other fields, so a second u
 sent, and what would refuse a new send (an unknown field, no `written_at`) doesn't refuse a repeat. It only has to be a
 JSON object with that `client_id`. The `message` event of the row carries the client id, for when the answer is lost.
 
+A new message is refused for the first of these that applies: a body that isn't an object or has no valid `client_id`
+(422), another field (422), the chat (404), no source for the app (503 `not_set_up`), storing it (503 `unavailable`, or
+507 when the disk is full). So a 422 or a 404 comes before `not_set_up`, and says nothing about the server's setup.
+
 When retention has removed the message, a repeat still gets 200 with exactly these fields: `id`, `chat`, `at`,
 `client_id`, and for a message with a file `file` with `id`, `kind`, `size` and `"gone": true`. The file's `name`,
 `mime`, `detected_mime`, `width`, `height`, `duration` and `waveform` are left out. This `gone` is about the removed
@@ -919,7 +924,8 @@ Added to `internal/setup/default.yaml`:
 `setup.ios_sources`. The key makes it happen once: an administrator who deletes the sources doesn't get them back. A
 source that already has one of these ids is left alone. Resources that Terraform manages aren't touched: it doesn't
 know the two new ones, so it leaves them. A setup file with its own `sources:` section replaces all sources on
-`wisp import`, so it must list them. Without `ios_client` in the setup, sends and uploads answer 503 `not_set_up` and reads
+`wisp import`, so it must list them; the import writes the key too, so no later start adds them. If the sources can't be
+added, wisp starts without them, logs it and tries again at the next start. Without `ios_client` in the setup, sends and uploads answer 503 `not_set_up` and reads
 work.
 
 **The sources come in the same pull request as their gateway,** and the rule that
@@ -1019,7 +1025,8 @@ as the [source of its rows](#rows-from-other-channels)); rows from the web chat'
 
 ### A send is stored once
 
-In one transaction: look the client id up in `app_sends` and answer from it if it is there; else check the file,
+In one transaction: look the client id up in `app_sends` and answer from it if it is there; else check that the setup
+still has the operator and the app's source, check the file,
 insert the row, attach the file, store the answer and the event. Two overlapping repeats run one after the other, and
 the second finds the first.
 
@@ -1067,18 +1074,27 @@ stored (queued) → [transcribed] → taken → done
   becomes several rows in one group; a text over 16,000 code points is cut into messages before that, always at the
   same places, so that the rows can be matched after a restart; spoken words are encoded first. It succeeds whether or
   not a stream is open, so there is no "undeliverable" and no redirect. One that can't be stored (a full disk) is
-  tried again every minute, by the step that [closes gaps after a restart](#after-a-restart).
+  tried again every minute, by the step that [closes gaps after a restart](#after-a-restart). News is delivered in the
+  assistant's own loop, which a setup change waits for. So a delivery waits 5 seconds at most for the database before it
+  is left to that step, and it asks the live assistants nothing: the Front says on it whether its words are spoken.
 - **done** is written when `live.Manager.Message` returns, not with the first delivery: a turn can answer with a
   `reply` and several `send`s, and hands its tasks to the brain in between.
-- **A turn that says nothing** ends in `done` without a message.
+- **A turn that says nothing** ends in `done` without a message, also when a kill came before `done`.
 - **A turn that failed by itself** answers with the line the Front has for it, which is a delivery like any other. If
   not even that came, the row is `failed` and a system row says "That did not reach the assistant."
+- **An answer that couldn't be written** (step 4 [below](#after-a-restart)) isn't delivered anywhere and gives the brain
+  no task yet. The gateway tries the write every minute, and then sends all of it, what goes to Telegram included. The
+  operator's next turn, on any channel, waits for this one, so the turn itself waits 5 seconds at most for the write (a
+  database another process has locked, say); what isn't written by then is left to the gateway. A task given again
+  after a restart holds the turn no longer than that either.
 - **A turn cut from outside doesn't fail the row.** A turn ended by a stop, and whatever `live` returns because the
   assistant isn't there (`Unavailable` at a stop, `NotFound` when the operator has none), leave the row as it is and
   don't count as a try. It is given again, before any later row, at the next start or once the assistants are back.
   The same goes for a brain note.
 - **A setup change** replaces the assistants. `live` lets what is said meanwhile wait for the new one, so the row just
   waits in its turn, and its progress says `waiting`.
+- **A reply** to a row that carried no note reaches the Front as `reply="unknown"` with the beginning of that row's text
+  as `reply_text`; without the text when the row is gone.
 - **A voice message without `ios_client_voice`** in the setup: its transcript goes to the Front on `ios_client`, and the
   answer is a text.
 - **The assistant isn't running** (its setup is broken): messages stay queued for up to 24 hours, then fail.
@@ -1117,9 +1133,15 @@ the last 24 hours (less, if `conversations.keep` is shorter: an older row was re
   messages **and to notes**, blocks and leftover files. A spoken one is encoded again, or becomes text. For a note, the
   brain is told that it was `Shown`, or it wouldn't take the operator's answer to a question.
 - **Tasks:** each `task` block for an app message, or for a note of a job with a home, is given to the brain, unless
-  the brain has it: its stored session holds a wake for that message or note, or a `brain.turn` began for one. It
-  carries the original words and their time (`written`), never "now".
+  the brain has it: its stored session holds a wake for that message or note, or a `brain.turn` began for one. Nor is
+  one given that the brain dropped (`brain.dropped`): when a follow-up's job can't start, the operator is told that it
+  stopped, and a restart must not do behind their back what they were told was not done. It carries the original words
+  and their time (`written`), never "now".
 - **Rows** that aren't `done` or `failed`: see the table.
+
+Only what is for the app is closed: a delivery of the same turn to Telegram that the stop cut isn't made again.
+A message that had its turn is `done` and not `failed`, however old it is and also when the turn said nothing: its answer
+is looked for without the 24 hours, and what is missing of it is stored. Its tasks keep to them.
 
 A clean stop leaves the same states, and they are treated the same.
 
@@ -1130,7 +1152,8 @@ A clean stop leaves the same states, and they are treated the same.
 | 4 or 5 | No second turn: the deliveries are stored and the tasks given, as above. Then `done` |
 | 6, between two deliveries | The missing ones are stored, the others found by (turn, `n`). Then `done` |
 | 6, a file written but not its row | The same. The unused file is [swept](#retention) |
-| Any, older than 24 hours | `failed`, with a system row |
+| Before 4, older than 24 hours | `failed`, with a system row |
+| 4 to 6, older than 24 hours | The missing deliveries are stored, tasks older than that aren't given. Then `done` |
 
 **A job's answer** has no row before step 6, only items. The brain writes its `brain.note` when it says it, so a note
 that was waiting for a Front turn isn't lost either:
@@ -1170,7 +1193,8 @@ Exceptions for what has a home:
   app, not sent to the call's companion.
 - **"Send it to my Telegram":** a `send` to Telegram stays there when it comes beside a `reply` and the operator's
   message has the word "Telegram". Both the model and the operator's own words must say so, and the reply is in the app
-  in any case, so a wrong guess loses nothing. **A known limit:** it works for the answer to that message, not for a
+  in any case, so a wrong guess loses nothing. The word counts anywhere in the message, in "not on Telegram" too.
+  **A known limit:** it works for the answer to that message, not for a
   job's later answer, which comes in the app.
 - **A question that expires** is also asked outside the app, see below.
 
@@ -1543,9 +1567,9 @@ One pull request per line. Each keeps main working on its own.
 | 3 | Snapshot, history, read state. **Built** | 1, 2 | `removed_up_to`. The first snapshot sets `opened_at`. `unread` leaves out rows with `via`, and `taken_up_to` stops before a `queued` row |
 | 4 | The event stream. **Built** | 1, 2 | `sse.Guard` does the check of a credential. The guard also looks for the operator in the setup |
 | 5 | Files: upload, download, retention. **Built.** A row gets its `file` by `Row.File`, which marks the file sent. `files` isn't in `features` yet: 6b adds it | 1, 2 | The check route, metadata that never refuses, the 60 seconds (`httpmw.ReadProgress`), the orientation reader. The marker file, `code` in the outer 413, reserving `Content-Length`, several rows per file, the field `file` of a row. Uploads answer 503 without `ios_client`, which comes in 6a: the tests add it to their setup |
-| 6a | Text, answers and restarts, with the sources, their gateway and the guard | 1, 2 | States only move forward; `taken` comes from `front.turn`; `live` must let a turn cut by a stop be told from a failed one; the whole answer in one transaction, whose write reports an error, with `n` on the deliveries of every channel; `Ensure` at the start, and what [gateways.md](gateways.md) says about it. Answers over 16,000 code points are cut into messages. Until 7 no note has a home, and until 9 a spoken answer is stored as text |
+| 6a | Text, answers and restarts, with the sources, their gateway and the guard. **Built.** What a job says later goes where a note goes until 7. In a setup that names an app source for news, a note's text does reach the app, and its files come as a line of text until 6b. Such news can be lost until 7: a start stores only what answers a message of the app, so a kill after the news' items and before its row, or a stop while its write is tried again, loses it | 1, 2 | States only move forward; `taken` comes from `front.turn`; `live` must let a turn cut by a stop be told from a failed one; the whole answer in one transaction, whose write reports an error, with `n` on the deliveries of every channel; `Ensure` at the start, and what [gateways.md](gateways.md) says about it. Answers over 16,000 code points are cut into messages. Until 7 no note has a home, and until 9 a spoken answer is stored as text |
 | 6b | Files and groups in sends and answers | 5, 6a | The bound of an assistant's `photo`. Late rows of a group. Until then a send with `file` or `group` is a 422; until 9 one with a `voice` file is a 422 `validation_failed` |
-| 7 | Homes of jobs | 6a | A new job inherits the home; the task gap; 24 hours for its notes. Every question (`ask`): none given again once expired or ended, two deliveries with an item and `n` each, the outside one marked `copy`. `front.Msg.ReplyTo` for every reply, with the note's id from the row's `re` |
+| 7 | Homes of jobs | 6a | A new job inherits the home; the task gap; 24 hours for its notes. A start also stores the deliveries that answer **notes**, with or without a home, which 6a leaves out. Every question (`ask`): none given again once expired or ended, two deliveries with an item and `n` each, the outside one marked `copy`. `front.Msg.ReplyTo` for every reply, with the note's id from the row's `re` |
 | 8 | Progress | 4, 6b, 7 | One row of the app at a time, `holds` (`false` while `waiting`). Stored events first: `progress` is sent, like `ready`, only after a read that found nothing new. An ended id stays ended. The state `transcribing` comes only with 9 |
 | 9 | Voice messages both ways, and the rule in [voice.md](voice.md) | 6b | At most two are decoded at a time |
 | 10 | The whole path as one test, and the walk-through run for real | 1 to 9 | The walk-through's web chat step needs 11 and is run with it |

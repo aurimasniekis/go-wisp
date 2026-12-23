@@ -29,8 +29,8 @@ const (
 // Expired when the brain's brain.ask_end item says it ran out.
 func (m *Manager) FindNote(ctx context.Context, operator, id string) (front.Note, error) {
 	var n front.Note
-	// An ordinary Telegram message's id: it carried no note.
-	if strings.HasPrefix(id, "tg-") {
+	// An ordinary message's id, Telegram's or the app's: it carried no note.
+	if strings.HasPrefix(id, "tg-") || strings.HasPrefix(id, "app-") {
 		return n, nil
 	}
 	data, err := m.storedValue(ctx, noteQuery, operator, id)
@@ -61,15 +61,8 @@ func (m *Manager) storedValue(ctx context.Context, query, operator, id string) (
 	read := func() error { return m.cfg.DB.Read().QueryRowContext(ctx, query, operator, id).Scan(&v) }
 	err := read()
 	if errors.Is(err, sql.ErrNoRows) && m.cfg.Flush != nil {
-		written := make(chan struct{})
-		go func() {
-			m.cfg.Flush()
-			close(written)
-		}()
-		select {
-		case <-written:
-		case <-ctx.Done():
-			return "", ctx.Err()
+		if err := m.flush(ctx); err != nil {
+			return "", err
 		}
 		err = read()
 	}
@@ -77,6 +70,24 @@ func (m *Manager) storedValue(ctx context.Context, query, operator, id string) (
 		return "", nil
 	}
 	return v, err
+}
+
+// flush waits until the items emitted so far are written, or ctx ends.
+func (m *Manager) flush(ctx context.Context) error {
+	if m.cfg.Flush == nil {
+		return nil
+	}
+	written := make(chan struct{})
+	go func() {
+		m.cfg.Flush()
+		close(written)
+	}()
+	select {
+	case <-written:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // replyNote is FindNote for the Front of an assistant with the brain b. A job

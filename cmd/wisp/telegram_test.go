@@ -12,6 +12,8 @@ import (
 	"github.com/aurimasniekis/go-x/changefeed"
 	"github.com/aurimasniekis/go-x/pubsub"
 
+	"github.com/aurimasniekis/go-wisp/internal/applog"
+	"github.com/aurimasniekis/go-wisp/internal/iosapp"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
@@ -58,6 +60,11 @@ func TestStartTelegramRetries(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = db.Close() })
+			al, err := applog.Open(t.Context(), db, applog.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = al.Close() })
 			seed := setup.Default()
 			seed.Operators = []persona.Operator{{ID: "me", Name: "Sam Example"}}
 			if _, err := setup.Seed(t.Context(), setup.NewStores(db), seed, "test"); err != nil {
@@ -80,7 +87,7 @@ func TestStartTelegramRetries(t *testing.T) {
 			var starts atomic.Int32
 			bus := pubsub.New[changefeed.Change]()
 			svc, lm, stop := startTelegram(t.Context(), secretAccess{}, telegramParts{DB: db, DataDir: t.TempDir(),
-				Voice: &voice.Holder{}, Items: trace.Discard, Bus: bus,
+				Voice: &voice.Holder{}, Items: trace.Discard, Bus: bus, App: iosapp.New(iosapp.Config{DB: db, App: al, Flush: func() {}}),
 				Log: slog.New(startsCounter{Handler: slog.DiscardHandler, n: &starts})})
 			defer stop()
 			check := telegramCheck(svc)

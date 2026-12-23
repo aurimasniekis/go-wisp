@@ -165,6 +165,9 @@ func (m *Manager) resumeOne(ctx, gen, wait context.Context, p pending, telegram 
 			return true // a call ended with the restart: nothing to answer on
 		}
 		p.channel = src.Channel
+		if m.keepsInbox(p.channel) {
+			return true // its gateway gives it again
+		}
 		in.Msgs, what = []front.Msg{*p.msg}, "message "+p.msg.ID
 	} else {
 		in.Notes, what = []front.Note{*p.note}, "note "+p.note.ID
@@ -197,6 +200,14 @@ func (m *Manager) resumeOne(ctx, gen, wait context.Context, p pending, telegram 
 	// A setup change made meanwhile has closed the assistants: what is left
 	// goes to the next resume.
 	return ctx.Err() == nil && gen.Err() == nil
+}
+
+// keepsInbox says that the channel's gateway is an Inbox.
+func (m *Manager) keepsInbox(channel string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.gateways[channel].(Inbox)
+	return ok
 }
 
 // connecting is a gateway that stands in while the channel's own connects.

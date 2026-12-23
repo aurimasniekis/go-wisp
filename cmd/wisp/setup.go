@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 )
@@ -53,4 +54,18 @@ func setupCmd(ctx context.Context, args []string, out io.Writer, replace bool) e
 	}
 	_, err = fmt.Fprintf(out, "seeded %s from %s\n", *db, *path)
 	return err
+}
+
+// completeSetup gives a setup that an older wisp stored what it lacks, at each
+// start of wisp serve and before the assistants.
+func completeSetup(ctx context.Context, st setup.Stores, log *slog.Logger) error {
+	if err := setup.FillSettings(ctx, st); err != nil {
+		return err
+	}
+	if added, err := setup.AddAppSources(ctx, st); err != nil {
+		log.Warn("setup: the iOS app can't send yet; the next start tries again", "err", err)
+	} else if added {
+		log.Info("setup: the iOS app's sources were added")
+	}
+	return nil
 }
