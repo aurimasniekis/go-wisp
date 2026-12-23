@@ -77,16 +77,26 @@ func (m *Manager) GiveTask(ctx context.Context, operator string, t front.Task) e
 	return nil
 }
 
-// ShownLate tells the operator's brain that these notes have reached the
-// operator only now (brain.Supervisor.ShownLate). The error is Cut when there is
-// no assistant to tell.
-func (m *Manager) ShownLate(operator string, notes ...string) error {
+// ShownLate tells the operator's brain that these notes have arrived on source
+// only now (brain.Supervisor.ShownLate). The error is Cut when there is no
+// assistant to tell.
+func (m *Manager) ShownLate(operator, source string, notes ...string) error {
+	return m.tellBrain(operator, func(b *brain.Supervisor) { b.ShownLate(source, notes...) })
+}
+
+// Seen tells the operator's brain that these notes are there on source, if it
+// doesn't know it yet (brain.Supervisor.Seen). The error is as ShownLate's.
+func (m *Manager) Seen(operator, source string, notes ...string) error {
+	return m.tellBrain(operator, func(b *brain.Supervisor) { b.Seen(source, notes...) })
+}
+
+func (m *Manager) tellBrain(operator string, tell func(*brain.Supervisor)) error {
 	r, err := m.get(operator)
 	if err != nil {
 		return &cutError{err}
 	}
 	if b := r.a.Brain(); b != nil {
-		b.ShownLate(notes...)
+		tell(b)
 	}
 	return nil
 }

@@ -30,11 +30,11 @@ func TestShownLate(t *testing.T) {
 	early := said(r, "yes")
 	r.clock.Advance(time.Second)
 	r.sup.Shown(q.ID) // it has a time already
-	r.sup.ShownLate("another note")
+	r.sup.ShownLate("web_chat", "another note")
 	if s := r.session(t, early.Thread); s.Question == nil || !s.Question.Shown.Before(early.At) {
 		t.Fatalf("question %+v", s.Question)
 	}
-	r.sup.ShownLate(q.ID)
+	r.sup.ShownLate("web_chat", q.ID)
 	r.task(t, early)
 	if len(fw.decided) != 0 || len(got) < 2 {
 		t.Fatalf("a yes from before the question was shown: decided %q, told %q", fw.decided, got)

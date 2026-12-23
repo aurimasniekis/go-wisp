@@ -193,7 +193,8 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
   had already said is still delivered.
 - **A question given again** to the Front (after a restart or a setup change) counts as shown to the operator
   from when it is then passed on ([workers](#workers)); one that reached only the iOS app's log late, from when it did
-  (`Supervisor.ShownLate`). A plain question stored without that time can also be
+  (`Supervisor.ShownLate`). Of a question [asked in two places](#workers) the times of each place are stored with it.
+  That it was asked twice is also read from the Front's items, as a kill can come before the session is saved. A plain question stored without that time can also be
   answered by words written after it was asked, as one stored by an earlier version must be. Such a question, when
   closed that way before it was passed on, counts as one the operator had not seen: their first answer after it is
   told doesn't allow a permission request.
@@ -675,6 +676,13 @@ The brain's sessions stay headless; only workers are interactive.
       asked. A question the Front left out of its turn was not passed on. A question about a request stays open until the
       operator's own words come, written after that. Words they wrote before, and a task the Front hands over without a
       message of theirs, don't close it.
+    - **A question asked in two places** (a job of the iOS app asks there and outside it,
+      [ios-app.md](ios-app.md#answers-stay-in-the-app)) is shown in each only once its copy has arrived there, which the
+      gateway says (`front.Delivery.Seen`, `Supervisor.Seen`): not one that failed or is still on its way. Words that
+      are no reply answer it only when they were written after it was shown in the place they come from. All others, a
+      "no" too, leave it open, as the operator may mean the question they still see there. The session is told that they don't answer it.
+      A reply to the question counts wherever it was sent. The sources of a channel are one place, and every call is
+      another (`front.Catalog.Place`). In a call the times are compared exactly, as both are wisp's own.
     - After a question was closed without an answer, the operator's next words may be the late answer to it. That is one
       that was given up, dropped with its session, or, when it was not about a request, closed by words written before
       they were asked or by a task without words of theirs. So the first words written after they were asked it allow

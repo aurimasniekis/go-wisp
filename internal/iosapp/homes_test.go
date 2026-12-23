@@ -719,7 +719,7 @@ func TestQuestionSeenLate(t *testing.T) {
 	w = run(t, db, passing(), options{brain: b})
 	waitFor(t, "a question that counts as shown since the restart", func() bool {
 		s := w.sessions()
-		return len(w.told(t)) == 1 && len(s) == 1 && s[0].Question != nil && s[0].Question.Shown.After(restart)
+		return len(w.told(t)) == 1 && len(s) == 1 && s[0].Question != nil && s[0].Question.Seen["ios"].After(restart)
 	})
 	time.Sleep(1100 * time.Millisecond)
 	w.send(t, 2, "yes", w.rows(t)[1].ID)

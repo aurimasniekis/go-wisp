@@ -40,11 +40,14 @@ type Wake struct {
 	Said string `json:"said,omitempty"`
 	// ReplyTo is front.Task.ReplyTo: what Said was sent as a reply to.
 	ReplyTo string `json:"reply_to,omitempty"`
+	// Place is where they said it (Config.Place).
+	Place string `json:"place,omitempty"`
 	// elsewhere says the envelope marks it as a reply to something else than
 	// what was asked (session.repliesElsewhere).
 	elsewhere bool
 	// aside says the wake is one the closing turn of a question gets again, as
-	// it was set aside while the question was open.
+	// it was set aside while the question was open, or one from where the open
+	// question can't be seen (Question.missed).
 	aside bool
 	// expired are the words set aside from the question whose expiry this
 	// wake tells of: its turn gets them again.
@@ -145,6 +148,12 @@ type Question struct {
 	// Shown is when the Front passed it on (Supervisor.Shown); zero until
 	// then. The operator can't answer it before.
 	Shown time.Time `json:"shown,omitzero"`
+	// Twice says it is asked in two places (Supervisor.Twice). Then words that
+	// aren't a reply to it answer it only where they could see it.
+	Twice bool `json:"twice,omitempty"`
+	// Seen is when it arrived in each place, as far as known (Supervisor.Seen).
+	// The map isn't changed: views share it.
+	Seen map[string]time.Time `json:"seen,omitempty"`
 	// aside are the operator's words that came while it was open and don't
 	// answer it (setAside).
 	aside []Wake

@@ -1131,8 +1131,9 @@ still there and had its turn gets no second one all the same, but a task older t
 
 - **Deliveries:** each one in the items for channel `ios` that has no rows is stored, with its files: answers to
   messages **and to notes**, blocks and leftover files. A spoken one is encoded again, or becomes text. For a
-  question, the brain is told that it was `Shown` only now, before it gets any words from the app: a yes written before
-  that doesn't count. The same holds for a question whose row could not be written at first and waited for its next try.
+  question, the brain is told that the app has it only now, before it gets any words from the app: a yes written before
+  that doesn't count. The same holds for a question whose row could not be written at first and waited for its next try,
+  and for one that is still open and whose row is there already: a stop may have come before the brain was told.
   An operator who never sent anything from the app gets the deliveries too, without that starting the assistants,
   unless a question is among them.
 - **Tasks:** each `task` block for an app message, or for a note of a job with a home, is given to the brain, unless
@@ -1227,10 +1228,29 @@ the app. The job's other notes (`tell`, `hold`, `call`) have no deadline and fol
   if the Front chose to call. The text of a call nobody answers goes to that call's text companion, as the app has its
   own copy. If the setup names the app itself for it, there is only the one row.
 - **Answered in either place,** the question is closed for both: the brain has one open question per job, and the first
-  words written after it was shown answer it. The other copy stays as it is, since nothing edits a message on Telegram.
+  words written after it was shown *there*, where they are written, answer it. The other copy stays as it is, since nothing edits a message on Telegram.
   An answer given there afterwards reaches the job as further words of the operator. It can't answer the closed question
   again; for a permission request the brain's own rules for a later "no" hold ([brain.md](brain.md)). It can answer
-  the job's next question, if it is written after that one was shown.
+  the job's next question, if it is written after that one was shown *there*, in the same place.
+- **Shown there:** the brain keeps a time for each place that has the question. Words count from then on, if they are
+  no reply. Without a time they count for nothing: the question stays open, and the job is told that they don't answer
+  it, but that a "no" in them counts. A reply that names the question always counts, as it proves that they saw it. A
+  copy is shown
+
+  | Place | When |
+  |---|---|
+  | The app | Its row is stored |
+  | Telegram, text and voice notes | Telegram has confirmed every message the text went out in. One that is queued, or that it later reports as not sent, is not shown |
+  | A call | All of it has been played. What the operator cuts by speaking, or the end of the call cuts, is not shown |
+  | The web chat | It is in the chat, also when it was meant for Telegram and Telegram is away |
+
+  In a call that nobody answers only the text that follows it is shown, on Telegram once that is confirmed. A call is a
+  place of its own: a question asked in it isn't in the chat. The times are the server's. A phone that is offline doesn't
+  have what is stored or confirmed yet; nobody can tell that.
+- **After a stop** a time is there or missing, never too early. A missing one comes back for the app at the start. For
+  Telegram it doesn't: there the question then takes a reply, if Telegram had confirmed it before the stop
+  ([gateways.md](gateways.md)), and otherwise it is answered in the app. The same holds for a copy that Telegram
+  confirms while a setup change replaces the assistant.
 - **A message of the app whose `reply_to` names a question that isn't the open one answers no question.** The task
   carries that to the brain. So a "yes" on the unmarked copy of an old question can't allow what the next one asks.
   The rule and its check are the brain's, the same for Telegram ([brain.md](brain.md)): the gateway only sets
@@ -1245,8 +1265,10 @@ the app. The job's other notes (`tell`, `hold`, `call`) have no deadline and fol
 - a message of the app sets the job's home to its chat, also when the job was begun elsewhere;
 - a message from another source removes it: the answer goes where today's routing says. Except when it answers a
   question that was asked in both places: then the home stays. `asked_out` is the id of that question's row, set with
-  the row and cleared by the operator's next words for the job, from anywhere. A reply counts as the answer only when it
-  names that question's note, words without a reply always;
+  the row and cleared by the operator's next words for the job, from anywhere. It counts until the question ends: once it
+  ran out or was closed, words from elsewhere take the job there. A reply counts as the answer only when it
+  names that question's note, words without a reply always. This is decided once for a message and a job, also when the
+  assistant makes several tasks of it;
 - a task for a note leaves its job's home as it is, `asked_out` too, and a *new* job begun for that note inherits it.
 
 If the home can't be written, the task of a message of the app waits and is tried again, as an answer that can't be
@@ -1561,8 +1583,11 @@ audio are generated.
 - A message on Telegram shows up in the app when the assistant begins with it, not when it is sent. Edits and deletions
   there aren't followed.
 - A question asked in both places and answered in the app stays on Telegram without a mark.
-- A "yes" meant for an earlier question but written after the job's next one was shown counts for the next one, when it
-  isn't sent as a reply. That holds in the app and on Telegram.
+- A "yes" meant for an earlier question but written after the job's next one was shown in the same place counts for the
+  next one, when it isn't sent as a reply. That holds in the app and on Telegram.
+- News or a question that the assistant sends in two blocks, as text and as a voice note say, comes twice in the app.
+- A question that ran out while wisp was down, and whose items were written before the stop, still comes to the app and
+  looks like a new one. An answer to it allows nothing.
 - A database restored from a backup that is newer than the phone's cursor isn't noticed: a row the phone already has
   can come again under its id with other content, and the app may keep its own copy when that has the higher `rev`. An
   epoch in `GET /app` and in the answer to a send would fix it later. In the same way, a cursor that such a restore lost

@@ -53,7 +53,10 @@ type Config struct {
 	// what the outbox held before it). It must not block for long; it may
 	// call Task (an answer) at once.
 	OnNote func(...front.Note)
-	Sink   trace.Sink
+	// Place is where the operator reads and writes on a source of the Front's
+	// (front.Catalog.Place); when nil each source is a place of its own.
+	Place func(source string) string
+	Sink  trace.Sink
 	// KeepWarm keeps a session's process between wakes; otherwise it ends
 	// after every turn and the next wake resumes the conversation.
 	KeepWarm bool
@@ -629,7 +632,7 @@ func (s *Supervisor) emit(ss *session, typ string, data any, caused ...string) s
 // Task takes a task from the Front: a new job (New, with a thread id and an
 // session) or an answer or change for a job's thread.
 func (s *Supervisor) Task(t front.Task) error {
-	w := Wake{Origin: OriginFront, Thread: t.Thread, Text: t.Text, Said: t.Said, At: t.At, ReplyTo: t.ReplyTo}
+	w := Wake{Origin: OriginFront, Thread: t.Thread, Text: t.Text, Said: t.Said, At: t.At, ReplyTo: t.ReplyTo, Place: s.place(t.Source)}
 	if w.At.After(s.now()) {
 		w.At = time.Time{} // another machine's clock: now
 	}
@@ -1056,6 +1059,7 @@ func (s *Supervisor) run(ss *session) {
 				// Owed again: a note of the turn before may have cleared
 				// it while this message waited.
 				ss.owed = true
+				wakes[i].aside = ss.question.missed(w)
 				s.hear(ss, w)
 				wakes[i].elsewhere = ss.repliesElsewhere(w, asked)
 			}

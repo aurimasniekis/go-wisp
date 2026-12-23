@@ -1768,9 +1768,13 @@ export interface components {
             /** Format: date-time */
             expires: string;
             note: string;
+            seen?: {
+                [key: string]: string;
+            };
             /** Format: date-time */
             shown?: string;
             text: string;
+            twice?: boolean;
             urgency: string;
         };
         BrainRoutineView: {
@@ -1857,6 +1861,7 @@ export interface components {
             id: string;
             note?: string;
             origin: string;
+            place?: string;
             ref?: string;
             reply_to?: string;
             said?: string;

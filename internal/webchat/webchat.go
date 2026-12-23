@@ -104,6 +104,7 @@ func (g *Gateway) Channel() string { return g.channel }
 // Deliver adds what the persona says on a web source to the operator's log.
 func (g *Gateway) Deliver(_ context.Context, op persona.Operator, d front.Delivery, _ string) error {
 	g.add(op.ID, Message{From: FromPersona, Text: d.Text, Kind: d.Kind, Re: d.Re, Source: d.Target, Files: d.Files})
+	d.Arrived(d.Target)
 	return nil
 }
 

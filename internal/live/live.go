@@ -37,7 +37,9 @@ import (
 type Gateway interface {
 	// Channel is the sources' channel it serves ("telegram").
 	Channel() string
-	// Deliver sends one delivery to the operator; turn is the turn's span.
+	// Deliver sends one delivery to the operator; turn is the turn's span. It
+	// calls d.Arrived once the text has arrived, also when that is after it
+	// returned.
 	Deliver(ctx context.Context, op persona.Operator, d front.Delivery, turn string) error
 }
 
@@ -750,6 +752,9 @@ func (m *Manager) lockRun(operator string) (*run, error) {
 // been replaced by a setup change since it answered (see mayGet).
 func (m *Manager) send(ctx context.Context, r *run, out front.Output) {
 	for _, d := range out.Deliveries {
+		if d.Note && strings.TrimSpace(d.Text) != "" {
+			d.Seen = func(source string) { m.seen(r.a.Operator.ID, source, d.Re) }
+		}
 		err := m.deliver(ctx, r, d, out.Turn)
 		if err == nil {
 			continue
@@ -774,6 +779,21 @@ func (m *Manager) send(ctx context.Context, r *run, out front.Output) {
 		if err := m.hangup(ctx, r, source, out.Turn); err != nil {
 			m.problem(r, out.Turn, front.Delivery{Kind: "hangup", Target: source}, err)
 		}
+	}
+}
+
+// seen tells the operator's brain that a note arrived on source. A gateway calls
+// it while it delivers, so it waits for no turn and no setup change: while one
+// replaces the assistant nothing is told, and the note counts as not seen there.
+func (m *Manager) seen(operator, source, note string) {
+	m.mu.Lock()
+	r := m.runs[operator]
+	m.mu.Unlock()
+	if r == nil {
+		return
+	}
+	if b := r.a.Brain(); b != nil {
+		b.Seen(source, note)
 	}
 }
 

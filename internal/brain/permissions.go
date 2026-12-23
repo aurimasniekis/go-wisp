@@ -2,10 +2,12 @@ package brain
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/worker"
 )
 
@@ -91,6 +93,18 @@ func (q *Question) givenAgain() []Wake {
 	return out
 }
 
+// missed says that w can't answer q, which is asked in two places: it is no
+// reply, and q had not arrived where they wrote it by then. They may answer what
+// they do see there. In a call both times are the clock's own, elsewhere only
+// whole seconds count (later).
+func (q *Question) missed(w Wake) bool {
+	if q == nil || !q.Twice || w.Said == "" || w.ReplyTo != "" {
+		return false
+	}
+	at, ok := q.Seen[w.Place]
+	return !ok || !later(w.At, at) && !(w.Place == front.PlaceCall && w.At.After(at))
+}
+
 // hear takes what a wake from the Front means for the open question and the
 // requests. s.mu is held.
 func (s *Supervisor) hear(ss *session, w Wake) {
@@ -123,6 +137,10 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 		}
 		return
 	}
+	if q.missed(w) {
+		q.setAside(w)
+		return // it stays open
+	}
 	// Not the operator's words, or words from before they saw the question,
 	// don't answer it.
 	var shown time.Time
@@ -130,12 +148,14 @@ func (s *Supervisor) hear(ss *session, w Wake) {
 		shown = q.Shown
 		// Stored by an earlier version, which didn't say, or never passed on:
 		// they can't be told apart, so the words written after it was asked
-		// still answer a plain one. Shown stays zero until it is passed on.
-		if shown.IsZero() && q == ss.stored && len(q.Permissions) == 0 {
+		// still answer a plain one. Shown stays zero until it is passed on. Not
+		// from the iOS app: its gateway tells of every question the app has.
+		if shown.IsZero() && q == ss.stored && len(q.Permissions) == 0 && w.Place != front.ChannelApp {
 			shown = q.Asked
 		}
 	}
-	answers := w.Said != "" && (q == nil || !shown.IsZero() && later(w.At, shown))
+	// Of two places it is known by now that they saw it (missed).
+	answers := w.Said != "" && (q == nil || q.Twice || !shown.IsZero() && later(w.At, shown))
 	if q != nil {
 		// What overtook them while it is open was a reply to something else,
 		// which may be their "no".
@@ -273,16 +293,59 @@ func (s *Supervisor) unanswered(ss *session, q *Question) {
 // was closed meanwhile.
 func (s *Supervisor) Shown(notes ...string) { s.shown(notes, false) }
 
-// ShownLate is Shown for notes that reached the operator only now, although
-// Shown may have said so before: words written until now answer none of them.
-func (s *Supervisor) ShownLate(notes ...string) { s.shown(notes, true) }
+// ShownLate is Shown for notes that arrived on source only now, although Shown
+// may have said so before: words written there until now answer none of them.
+func (s *Supervisor) ShownLate(source string, notes ...string) {
+	s.Seen(source, notes...)
+	s.shown(notes, true)
+}
+
+// Twice tells the brain, before Shown, that a question among these notes goes to
+// two places. From then on Seen says where it can be answered.
+func (s *Supervisor) Twice(notes ...string) {
+	s.questions(notes, func(q *Question) { q.Twice = true })
+}
+
+// Seen tells the brain that these notes have arrived on source: a question among
+// them can be answered from there by words written from now on. The first time
+// counts.
+func (s *Supervisor) Seen(source string, notes ...string) {
+	at, now := s.place(source), s.now()
+	s.questions(notes, func(q *Question) {
+		if _, ok := q.Seen[at]; ok {
+			return
+		}
+		seen := map[string]time.Time{at: now}
+		maps.Copy(seen, q.Seen)
+		q.Seen = seen
+	})
+	s.shown(notes, false)
+}
+
+func (s *Supervisor) questions(notes []string, change func(*Question)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ss := range s.sessions {
+		if q := ss.question; q != nil && slices.Contains(notes, q.Note) {
+			change(q)
+			s.markDirty(ss)
+		}
+	}
+}
+
+func (s *Supervisor) place(source string) string {
+	if s.cfg.Place == nil {
+		return source
+	}
+	return s.cfg.Place(source)
+}
 
 func (s *Supervisor) shown(notes []string, late bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
 	for _, ss := range s.sessions {
-		if q := ss.question; q != nil && (late || q.Shown.IsZero()) && slices.Contains(notes, q.Note) {
+		if q := ss.question; q != nil && (late && !q.Twice || q.Shown.IsZero()) && slices.Contains(notes, q.Note) {
 			q.Shown = now
 			if ss.givenUp.After(now) { // the clock was set back
 				ss.givenUp = now
@@ -316,7 +379,9 @@ func (ss *session) notAnswered(name string) string {
 		return ""
 	case q != nil && slices.Contains(q.Permissions, name):
 		early := ""
-		if !q.Shown.IsZero() && later(ss.latest.At, q.Shown) {
+		if q.missed(ss.latest) {
+			early = " It is asked in two places, and words from where it had not arrived don't count: if such words just came, tell them so with note, so that they answer again, as a reply to the question."
+		} else if !q.Shown.IsZero() && later(ss.latest.At, q.Shown) {
 			early = " Words they wrote before their latest reply to something else don't count either: if such words just came, tell them so with note, so that they answer again, as a message of its own or as a reply to the question."
 		}
 		return "you asked, and they have not answered yet. Only their own words count, written after your question." + early + " It is still open, so don't ask again: end your turn, their answer wakes you"

@@ -31,6 +31,7 @@ type call struct {
 	op       persona.Operator
 	outgoing bool
 	opening  string // an outgoing call's first line
+	opened   func() // called once that has been played
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -43,15 +44,24 @@ type call struct {
 	live      bool
 	spoke     bool // the operator spoke
 	queue     []int16
+	lines     []line          // in queue, what is to be told of once it has been played
+	cuts      int             // how often what was playing was cut
 	down      map[string]bool // sides a system line said are down
 	timers    []*time.Timer
 	ended     bool
 	recog     bool
 }
 
-func (g *Gateway) newCall(id int32, user int64, op persona.Operator, outgoing bool, opening string) *call {
+// line is something said in a call: left is how many samples are still to be
+// played until all of it has been.
+type line struct {
+	left   int
+	played func()
+}
+
+func (g *Gateway) newCall(id int32, user int64, op persona.Operator, outgoing bool, opening string, opened func()) *call {
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &call{g: g, id: id, user: user, op: op, outgoing: outgoing, opening: opening, ctx: ctx, cancel: cancel,
+	c := &call{g: g, id: id, user: user, op: op, outgoing: outgoing, opening: opening, opened: opened, ctx: ctx, cancel: cancel,
 		in: make(chan []int16, 500), down: map[string]bool{}, created: g.cfg.Now()}
 	g.mu.Lock()
 	g.calls[id] = c
@@ -166,7 +176,7 @@ func (g *Gateway) incoming(ctx context.Context, tc td.Call) {
 		_ = g.cfg.Client.DiscardCall(ctx, tc.ID, td.Discard{})
 		return
 	}
-	c := g.newCall(tc.ID, tc.UserID, op, false, "")
+	c := g.newCall(tc.ID, tc.UserID, op, false, "", nil)
 	c.item("ringing", nil)
 	if err := g.cfg.Client.AcceptCall(ctx, tc.ID); err != nil {
 		c.end("accept failed: " + err.Error())
@@ -190,7 +200,7 @@ func (g *Gateway) dial(ctx context.Context, op persona.Operator, note string, d 
 	if err != nil {
 		return err
 	}
-	c := g.newCall(id, user, op, true, text)
+	c := g.newCall(id, user, op, true, text, func() { d.Arrived(d.Target) })
 	c.item("ringing", map[string]any{"opening": fold(text)})
 	c.after(g.cfg.Settings.Ring(), func() {
 		c.mu.Lock()
@@ -206,7 +216,7 @@ func (g *Gateway) dial(ctx context.Context, op persona.Operator, note string, d 
 			}
 			return
 		}
-		if err := g.send(context.Background(), op, SourceChat, "", note, text); err != nil {
+		if err := g.send(context.Background(), op, SourceChat, "", note, text, func() { d.Arrived(SourceChat) }); err != nil {
 			g.problem(op.ID, SourceChat, "send the unanswered call's line", err)
 		}
 	})
@@ -294,7 +304,7 @@ func (c *call) onConnected() {
 	}
 	if c.outgoing {
 		if canSpeak && c.opening != "" {
-			if err := c.say(c.ctx, "", c.opening); err != nil {
+			if err := c.say(c.ctx, "", c.opening, c.opened); err != nil {
 				c.g.cfg.Log.Warn("telegram: the call's opening line", "err", err)
 			}
 		}
@@ -527,10 +537,12 @@ func (c *call) heard(text string, at time.Time) {
 }
 
 // say speaks a reply into the call. With text to speech down it fails, so
-// the reply goes to the chat, and the call ends after the system line.
-func (c *call) say(ctx context.Context, turn, text string) error {
+// the reply goes to the chat, and the call ends after the system line. played,
+// if not nil, is called once all of it has been played, and not when the
+// operator or the end of the call cut it.
+func (c *call) say(ctx context.Context, turn, text string, played func()) error {
 	c.mu.Lock()
-	ttsDown := c.down["tts"]
+	ttsDown, cuts := c.down["tts"], c.cuts
 	c.mu.Unlock()
 	svc := c.g.cfg.Voice.Get()
 	if ttsDown || svc == nil || !svc.CanSpeak() {
@@ -546,6 +558,14 @@ func (c *call) say(ctx context.Context, turn, text string) error {
 	if err != nil {
 		c.sideDown("tts")
 		return err
+	}
+	if played != nil {
+		c.mu.Lock()
+		if c.cuts == cuts {
+			// Without a sample left the next frame tells of it.
+			c.lines = append(c.lines, line{len(c.queue), played})
+		}
+		c.mu.Unlock()
 	}
 	return nil
 }
@@ -567,6 +587,10 @@ func (c *call) bargeIn() {
 	c.mu.Lock()
 	playing := len(c.queue) > 0
 	c.queue = nil
+	if playing {
+		c.lines = nil
+		c.cuts++
+	}
 	c.mu.Unlock()
 	if playing {
 		c.item("barge_in", nil)
@@ -588,13 +612,24 @@ func (c *call) player() {
 		c.mu.Lock()
 		m := c.media
 		out := silence
+		var played []func()
+		for len(c.lines) > 0 && c.lines[0].left <= 0 {
+			played = append(played, c.lines[0].played)
+			c.lines = c.lines[1:]
+		}
 		if len(c.queue) > 0 {
 			n := copy(frame, c.queue)
 			clear(frame[n:])
 			c.queue = c.queue[n:]
 			out = frame
+			for i := range c.lines {
+				c.lines[i].left -= n
+			}
 		}
 		c.mu.Unlock()
+		for _, f := range played {
+			f()
+		}
 		if m != nil {
 			if err := m.Send(out); err != nil && c.ctx.Err() == nil {
 				c.g.cfg.Log.Debug("telegram: send a frame", "err", err)

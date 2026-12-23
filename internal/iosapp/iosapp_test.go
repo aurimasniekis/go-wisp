@@ -137,8 +137,9 @@ func (g *telegram) Channel() string { return "telegram" }
 
 func (g *telegram) Deliver(_ context.Context, _ persona.Operator, d front.Delivery, _ string) error {
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	g.got = append(g.got, d.Text)
+	g.mu.Unlock()
+	d.Arrived(d.Target)
 	return nil
 }
 

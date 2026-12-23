@@ -3,6 +3,7 @@ package iosapp
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/front"
@@ -24,8 +25,9 @@ func (g *Gateway) Home(ctx context.Context, operator, job string) (string, error
 // Assign sets the homes of the tasks' jobs. It writes nothing for an operator
 // whose jobs have nothing to do with the app.
 func (g *Gateway) Assign(ctx context.Context, operator string, tasks ...front.Task) error {
-	var change []front.Task
+	var change []move
 	for _, t := range tasks {
+		m := move{Task: t}
 		if !fromApp(t) {
 			job := t.Thread
 			if t.Source == "" {
@@ -34,13 +36,24 @@ func (g *Gateway) Assign(ctx context.Context, operator string, tasks ...front.Ta
 			if job == "" || t.New == (t.Source != "") {
 				continue // no job from before, or a note's for its own job
 			}
-			if _, err := g.cfg.App.Job(ctx, operator, job); errors.Is(err, applog.ErrNoRow) {
+			j, err := g.cfg.App.Job(ctx, operator, job)
+			if errors.Is(err, applog.ErrNoRow) {
 				continue
 			} else if err != nil {
 				return err
 			}
+			if t.Source != "" {
+				// One message, decided once: its first task may clear the question
+				// that it answers.
+				if slices.ContainsFunc(change, func(o move) bool { return o.Source != "" && o.Re == t.Re && o.Thread == t.Thread }) {
+					continue
+				}
+				if m.over, err = g.over(ctx, operator, j.AskedOut); err != nil {
+					return err
+				}
+			}
 		}
-		change = append(change, t)
+		change = append(change, m)
 	}
 	if len(change) == 0 {
 		return nil
@@ -55,12 +68,38 @@ func (g *Gateway) Assign(ctx context.Context, operator string, tasks ...front.Ta
 	})
 }
 
+// move is a task that may move its job.
+type move struct {
+	front.Task
+	over int64 // Job.AskedOut, when that question has ended
+}
+
+// over is the row asked when its question has ended, so that nothing answers it
+// any more, and 0 otherwise. Retention keeps a row longer than any question
+// waits.
+func (g *Gateway) over(ctx context.Context, operator string, asked int64) (int64, error) {
+	if asked == 0 {
+		return 0, nil
+	}
+	row, err := g.cfg.App.Row(ctx, operator, asked)
+	if errors.Is(err, applog.ErrNoRow) {
+		return asked, nil
+	} else if err != nil {
+		return 0, err
+	}
+	is, open, err := g.question(ctx, operator, row.Re)
+	if is && !open {
+		return asked, err
+	}
+	return 0, err
+}
+
 func fromApp(t front.Task) bool {
 	return t.Source == front.SourceApp || t.Source == front.SourceAppVoice
 }
 
-func assign(tx *applog.Tx, t front.Task) error {
-	if fromApp(t) {
+func assign(tx *applog.Tx, t move) error {
+	if fromApp(t.Task) {
 		row, err := tx.ByRef(t.Re)
 		if errors.Is(err, applog.ErrNoRow) { // retention took it
 			row = applog.Row{Chat: applog.QuickChat}
@@ -83,7 +122,10 @@ func assign(tx *applog.Tx, t front.Task) error {
 	if t.Source != "" {
 		// Words from elsewhere take the job there, unless they answer the
 		// question that was asked in both places.
-		answers, err := answersCopy(tx, j, t)
+		if j.AskedOut == t.over {
+			j.AskedOut = 0
+		}
+		answers, err := answersCopy(tx, j, t.Task)
 		if err != nil {
 			return err
 		}

@@ -8,7 +8,6 @@ package iosapp
 import (
 	"context"
 	"log/slog"
-	"slices"
 	"sync"
 	"time"
 
@@ -39,8 +38,10 @@ type Assistants interface {
 	Send(ctx context.Context, operator string, out front.Output) error
 	// GiveTask gives the brain a task of an earlier turn, unless it has it.
 	GiveTask(ctx context.Context, operator string, t front.Task) error
-	// ShownLate tells the brain that the operator can see these notes only now.
-	ShownLate(operator string, notes ...string) error
+	// ShownLate tells the brain that these notes are on source only now, and
+	// Seen that they are there, if it doesn't know it yet.
+	ShownLate(operator, source string, notes ...string) error
+	Seen(operator, source string, notes ...string) error
 	Emit(it trace.Item)
 }
 
@@ -104,20 +105,22 @@ func (g *Gateway) Start(ctx context.Context, a Assistants) error {
 		g.run(o) // it was made for a delivery or a send before this
 	}
 	g.mu.Unlock()
-	// The others have at most news that a stop kept from the app.
+	// Whoever has sent something first: their messages don't wait for a setup
+	// that can be read. The others have at most news that a stop kept from the
+	// app.
 	senders, err := g.cfg.App.Senders(ctx)
 	if err != nil {
 		return err
+	}
+	for _, op := range senders { // also one the setup has lost
+		g.start(op, true)
 	}
 	d, err := setup.FromResources(ctx, g.cfg.DB.Read())
 	if err != nil {
 		return err
 	}
 	for _, op := range d.Operators {
-		g.start(op.ID, slices.Contains(senders, op.ID))
-	}
-	for _, op := range senders { // also one the setup has lost
-		g.start(op, true)
+		g.start(op.ID, false)
 	}
 	return nil
 }

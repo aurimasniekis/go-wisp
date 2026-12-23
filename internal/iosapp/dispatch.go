@@ -35,8 +35,9 @@ type dispatcher struct {
 	// that nothing has come of it yet.
 	unwritten *front.Output
 	// late are questions that came into the log only after the brain was told that
-	// they were shown, or in a run before: it is to be told again.
-	late []string
+	// they were shown, and there are open ones that a run before had stored: the
+	// brain is to be told of both, as a stop may have kept it from it.
+	late, there []string
 
 	// sends says that the operator has sent something from the app.
 	sends atomic.Bool
@@ -112,7 +113,7 @@ func (o *dispatcher) step() (time.Duration, error) {
 	if err != nil && !errors.Is(err, applog.ErrNoRow) {
 		return 0, err
 	}
-	if !open && len(o.late) == 0 && (o.tasksClosed || !o.sends.Load()) {
+	if !open && len(o.late)+len(o.there) == 0 && (o.tasksClosed || !o.sends.Load()) {
 		return forever, nil
 	}
 	if open && age > giveUpAfter {
@@ -126,11 +127,14 @@ func (o *dispatcher) step() (time.Duration, error) {
 		return o.g.cfg.Poll, nil
 	}
 	// Before any words of the operator that could be taken for the answer.
-	if len(o.late) > 0 {
-		if err := o.a.ShownLate(o.operator, o.late...); err != nil {
+	if len(o.late)+len(o.there) > 0 {
+		if err := o.a.ShownLate(o.operator, front.SourceApp, o.late...); err != nil {
 			return o.unlessCut(err)
 		}
-		o.late = nil
+		if err := o.a.Seen(o.operator, front.SourceApp, o.there...); err != nil {
+			return o.unlessCut(err)
+		}
+		o.late, o.there = nil, nil
 		return now, nil
 	}
 	if !o.tasksClosed {

@@ -171,6 +171,17 @@ type Delivery struct {
 	Asked, Copy bool
 	// Stored is the turn's Output.Stored.
 	Stored func(context.Context) error
+	// Seen, when set, is for the gateway to call once the text has arrived where
+	// the operator can see or hear it, with the source it arrived on: not when it
+	// is only queued, and never when it failed. It doesn't block.
+	Seen func(source string)
+}
+
+// Arrived calls Seen, when it is set, for a delivery that arrived on source.
+func (d Delivery) Arrived(source string) {
+	if d.Seen != nil {
+		d.Seen(source)
+	}
 }
 
 // Task is work for the brain.
