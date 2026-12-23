@@ -1210,6 +1210,7 @@ func (f *Front) apply(t *turn, blocks []Block, b Block, out *Output) {
 		if isMsg {
 			task.Said, task.At, task.ReplyTo, task.Source = msg.Text, msg.At, msg.ReplyTo, msg.Source
 			task.Forwarded, task.ByOther = msg.Forwarded, msg.ByOther
+			data["source"] = msg.Source // where the task was said
 		}
 		if b.Thread != "" {
 			task.Thread = f.threadJob[b.Thread]

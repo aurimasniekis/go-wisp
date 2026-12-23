@@ -205,7 +205,7 @@ function ToolsUsed({ items }: { items: Item[] }) {
 }
 
 const STEP_TYPES = new Set(['brain.session', 'brain.wake', 'brain.route', 'brain.turn', 'brain.tool_call', 'brain.turn_end', 'brain.note', 'brain.hold',
-  'brain.ask_end', 'brain.problem', 'brain.advice', 'brain.worker', 'brain.restored', 'brain.end'])
+  'brain.ask_end', 'brain.problem', 'brain.advice', 'brain.worker', 'brain.paused', 'brain.restored', 'brain.end'])
 
 const KIND: Record<string, { label: string; color: string }> = {
   'brain.session': { label: 'start', color: 'mcp' },
@@ -220,6 +220,7 @@ const KIND: Record<string, { label: string; color: string }> = {
   'brain.problem': { label: 'problem', color: 'urgent' },
   'brain.advice': { label: 'advice', color: 'time' },
   'brain.worker': { label: 'worker', color: 'mcp' },
+  'brain.paused': { label: 'waits', color: 'gray' },
   'brain.restored': { label: 'restored', color: 'gray' },
   'brain.end': { label: 'end', color: 'gray' },
 }
@@ -239,8 +240,8 @@ function failed(i: Item): boolean {
 }
 
 /**
- * When a step happened: a tool call's item is written when its turn ends, so the call's own `at` (when the model
- * asked for it) says when it ran.
+ * When a step happened: a tool call's item is written when the call or its turn ends, so the call's own `at` (when the
+ * model asked for it) says when it ran.
  */
 function stepAt(i: Item): number {
   const at = i.type === 'brain.tool_call' ? Date.parse(str(dataOf(i).at)) : NaN

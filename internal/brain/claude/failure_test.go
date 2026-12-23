@@ -43,7 +43,7 @@ func TestTurnSaysWhyItFailed(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = conv.Close() }()
-			_, err = conv.Turn(t.Context(), "go")
+			_, err = conv.Turn(t.Context(), "go", nil)
 			if err == nil {
 				t.Fatal("no error")
 			}

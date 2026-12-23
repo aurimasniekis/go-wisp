@@ -50,6 +50,8 @@ type fakeEngine struct {
 	failStart func() bool
 	// onStart runs during the n-th start.
 	onStart func(n int)
+	// cutCall is a tool whose call every turn ends before.
+	cutCall string
 	// compact says the conversation is compacted as the next turn begins.
 	compact bool
 }
@@ -94,7 +96,7 @@ type fakeConv struct {
 	clients map[string]*mcp.ClientSession
 }
 
-func (c *fakeConv) Turn(ctx context.Context, text string) (TurnResult, error) {
+func (c *fakeConv) Turn(ctx context.Context, text string, ended func(ToolCall)) (TurnResult, error) {
 	c.f.mu.Lock()
 	c.f.turns[c.spec.Thread] = append(c.f.turns[c.spec.Thread], text)
 	n := len(c.f.turns[c.spec.Thread])
@@ -155,7 +157,9 @@ func (c *fakeConv) Turn(ctx context.Context, text string) (TurnResult, error) {
 		}
 		out := strings.Join(parts, "\n")
 		in, _ := json.Marshal(args)
-		res.Tools = append(res.Tools, ToolCall{Name: "mcp__" + server + "__" + tool, Input: in, Output: out, IsError: r.IsError})
+		tc := ToolCall{Name: "mcp__" + server + "__" + tool, Input: in, Output: out, IsError: r.IsError}
+		res.Tools = append(res.Tools, tc)
+		ended(tc)
 		if r.IsError {
 			return "ERROR: " + out
 		}
@@ -163,6 +167,9 @@ func (c *fakeConv) Turn(ctx context.Context, text string) (TurnResult, error) {
 	}
 	if sc != nil {
 		sc(c.f.t, n, text, call)
+	}
+	if c.f.cutCall != "" {
+		res.Tools = append(res.Tools, ToolCall{Name: c.f.cutCall, Unfinished: true})
 	}
 	c.f.mu.Lock()
 	block := c.f.block

@@ -233,7 +233,7 @@ type failing struct{ let chan struct{} }
 
 func (f failing) Start(context.Context, brain.StartSpec) (brain.Conversation, error) { return f, nil }
 
-func (f failing) Turn(ctx context.Context, _ string) (brain.TurnResult, error) {
+func (f failing) Turn(ctx context.Context, _ string, _ func(brain.ToolCall)) (brain.TurnResult, error) {
 	select {
 	case <-f.let:
 	case <-ctx.Done():
@@ -295,11 +295,11 @@ type heldJob struct {
 	h held
 }
 
-func (j heldJob) Turn(ctx context.Context, env string) (brain.TurnResult, error) {
+func (j heldJob) Turn(ctx context.Context, env string, ended func(brain.ToolCall)) (brain.TurnResult, error) {
 	j.h.turning <- struct{}{}
 	select {
 	case <-j.h.let:
-		return j.Conversation.Turn(ctx, env)
+		return j.Conversation.Turn(ctx, env, ended)
 	case <-ctx.Done():
 		return brain.TurnResult{}, ctx.Err()
 	}

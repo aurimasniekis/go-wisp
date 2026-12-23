@@ -401,11 +401,6 @@ func (s *Supervisor) restore() error {
 		}
 		s.sessions[ss.thread] = ss
 		s.order = append(s.order, ss.thread)
-		// A finished session is loaded only to be reopened by a later wake:
-		// saying so on every restart would only fill its record.
-		if !ss.finished || v.Interrupted || len(v.Workers) > 0 {
-			s.emit(ss, "brain.restored", map[string]any{"state": ss.state, "claude_id": ss.claudeID, "interrupted": v.Interrupted, "workers": v.Workers})
-		}
 		var why []string
 		if v.Interrupted {
 			why = append(why, "Wisp restarted while your last turn ran, so it was cut short: check what was done before you go on.")
@@ -424,6 +419,11 @@ func (s *Supervisor) restore() error {
 			}
 		} else if len(v.Pending) > 0 {
 			why = append(why, "What woke you and was not done follows again.")
+		}
+		// A finished session is loaded only to be reopened by a later wake:
+		// saying so on every restart would only fill its record.
+		if !ss.finished || v.Interrupted || len(v.Workers) > 0 {
+			s.emit(ss, "brain.restored", ss.waitsFor(map[string]any{"state": ss.state, "claude_id": ss.claudeID, "interrupted": v.Interrupted, "workers": v.Workers}))
 		}
 		if len(why) > 0 && ss.state != StateFailed {
 			s.enqueue(ss, Wake{Origin: OriginRestart, Text: strings.Join(why, " ")}, "restart")
@@ -682,7 +682,9 @@ func (s *Supervisor) emit(ss *session, typ string, data any, caused ...string) s
 	if ss != nil {
 		it.Thread, it.Span = ss.thread, ss.span
 		it.Actor.Model, it.Actor.Session = ss.model, ss.claudeID
-		s.markDirty(ss) // every change of a session emits an item
+		if typ != "brain.tool_call" { // it changes nothing that is saved, and a turn can have many
+			s.markDirty(ss) // every change of a session emits an item
+		}
 		ss.remember(typ, data)
 	}
 	s.cfg.Sink.Emit(it)
@@ -1131,6 +1133,9 @@ func (s *Supervisor) run(ss *session) {
 		if !again || ran && len(s.line) > 0 {
 			ss.running = false
 			ss.settle()
+			if !again && !s.closed && ss.state != StateDone {
+				s.emit(ss, "brain.paused", ss.waitsFor(map[string]any{}))
+			}
 			// Saved now: else a restart takes the turn for a cut one.
 			s.markDirty(ss)
 			s.active--
@@ -1208,6 +1213,30 @@ func (s *Supervisor) run(ss *session) {
 			s.rescueWake(ss, reason)
 		}
 	}
+}
+
+// waitsFor adds what wakes a resting session, besides a message, to the data of
+// an item, in a fixed order; nothing when nothing does. s.mu is held.
+func (ss *session) waitsFor(data map[string]any) map[string]any {
+	var out []string
+	for _, w := range []struct {
+		name string
+		is   bool
+	}{
+		{"worker", len(ss.workers) > 0},
+		{"answer", ss.question != nil},
+		{"timer", len(ss.timers) > 0},
+		{"event", len(ss.subs)+len(ss.watches) > 0},
+		{"retry", !ss.retryAt.IsZero()},
+	} {
+		if w.is {
+			out = append(out, w.name)
+		}
+	}
+	if len(out) > 0 {
+		data["waits_for"] = out
+	}
+	return data
 }
 
 // settle gives a session whose turn is over the state it rests in. s.mu is
@@ -1317,7 +1346,11 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	s.cfg.Sink.Emit(trace.Item{ID: turnID, TS: s.now(), Trace: s.cfg.Operator, Span: turnID, CausedBy: ids, Thread: ss.thread,
 		Actor: trace.Actor{Kind: trace.ActorBrain, Model: ss.model, Session: resume}, Type: "brain.turn",
 		Data: map[string]any{"wakes": ids, "envelope": text, "resumed": resume != "" && startDur > 0}})
-	res, err := conv.Turn(ctx, text)
+	res, err := conv.Turn(ctx, text, func(tc ToolCall) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.emit(ss, "brain.tool_call", tc)
+	})
 	res.Start = startDur
 	s.mu.Lock()
 	ss.turns++
@@ -1333,7 +1366,9 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 		s.emit(ss, "brain.thinking", map[string]any{"text": th})
 	}
 	for _, tc := range res.Tools {
-		s.emit(ss, "brain.tool_call", tc)
+		if tc.Unfinished { // the others are written
+			s.emit(ss, "brain.tool_call", tc)
+		}
 	}
 	s.emit(ss, "brain.turn_end", map[string]any{"result": res, "error": errText(err)})
 	if len(res.MCP) > 0 && startDur > 0 { // reported once per process

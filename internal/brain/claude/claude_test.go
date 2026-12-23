@@ -81,9 +81,13 @@ func TestTurns(t *testing.T) {
 	}
 	defer conv.Close()
 
-	res, err := conv.Turn(t.Context(), "<turn/>")
+	var ended []brain.ToolCall
+	res, err := conv.Turn(t.Context(), "<turn/>", func(tc brain.ToolCall) { ended = append(ended, tc) })
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(ended) != 1 || ended[0].Output != "Asked." || ended[0].Unfinished {
+		t.Errorf("ended = %+v", ended)
 	}
 	if res.SessionID != sid || res.Model != "claude-test" || res.Steps != 2 || res.CacheRead != 3000 || res.CostUSD != 0.02 {
 		t.Errorf("turn 1 = %+v", res)
@@ -97,7 +101,7 @@ func TestTurns(t *testing.T) {
 	if !slices.Equal(res.MCP, []string{"orbit: failed"}) {
 		t.Errorf("mcp = %q", res.MCP)
 	}
-	res, err = conv.Turn(t.Context(), "<turn/>")
+	res, err = conv.Turn(t.Context(), "<turn/>", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +187,7 @@ func TestCompactingIsSaid(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conv.Close()
-	if _, err := conv.Turn(t.Context(), "<turn/>"); err != nil {
+	if _, err := conv.Turn(t.Context(), "<turn/>", nil); err != nil {
 		t.Fatal(err)
 	}
 	if n := compacting.Load(); n != 1 {

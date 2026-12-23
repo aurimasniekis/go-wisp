@@ -66,7 +66,7 @@ func TestKilledTurnNamesTheMemoryLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conv.Close()
-	_, err = conv.Turn(t.Context(), "<turn/>")
+	_, err = conv.Turn(t.Context(), "<turn/>", nil)
 	if err == nil || !strings.Contains(err.Error(), "137") || !strings.Contains(err.Error(), "--brain-memory") {
 		t.Fatalf("err = %v", err)
 	}

@@ -126,6 +126,7 @@ export function buildTimeline(items: Item[], sessions: Item[] = []): Entry[] {
       else ft.details.push(it)
       continue
     }
+    if (it.type === 'brain.paused') continue // what a session waits for is on its own page
     if (it.thread && it.type.startsWith('brain.')) {
       const t = thread(it.thread, it)
       if (it.type === 'brain.session') t.session = it

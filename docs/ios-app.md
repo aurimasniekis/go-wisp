@@ -1823,10 +1823,9 @@ a worker that changes 8 times:
 - **Coalescing:** an inner item wakes the follower after half a second, an item of the chat at once, and one pass
   takes all there is, 50 items to a transaction. A row that several items of a pass change is written once. That is
   the limit of two changes a second for a worker, and it holds for sessions too.
-- **The brain's own saves** come on top. Every item of a session marks it as changed and wakes the saver. Today a turn's
-  calls are written at once and cost a save or two; spread over the turn, 30 calls can mean up to 30
-  saves of the session, each a transaction of its own. Part 12 counts them in its measurement. If they matter, a
-  `brain.tool_call` needn't mark the session: nothing that is saved changes with it.
+- **The brain's own saves** stay as many as they were. Every item of a session marks it as changed and wakes the saver,
+  but for `brain.tool_call`: nothing that is saved changes with it, and spread over the turn 30 calls meant 30 more
+  saves, each a transaction of its own.
 - **The `FULL` connection** isn't used, but isn't free of them either: a send that is accepted waits for a transaction
   that runs, and its flush also writes the pages that inner rows left in the log file, about 5 KB each at most for a
   call. Part 12 measures both, with a job writing: the time of a send must not grow by more than 20 ms at the 95th

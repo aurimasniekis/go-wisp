@@ -77,7 +77,7 @@ type conv struct {
 	thread string
 }
 
-func (c *conv) Turn(ctx context.Context, text string) (brain.TurnResult, error) {
+func (c *conv) Turn(ctx context.Context, text string, _ func(brain.ToolCall)) (brain.TurnResult, error) {
 	c.e.mu.Lock()
 	c.e.n[c.thread]++
 	n := c.e.n[c.thread]
@@ -97,8 +97,10 @@ func (c *conv) Close() error { return c.cs.Close() }
 // silent is a conversation that answers nothing.
 type silent struct{}
 
-func (silent) Turn(context.Context, string) (brain.TurnResult, error) { return brain.TurnResult{}, nil }
-func (silent) Close() error                                           { return nil }
+func (silent) Turn(context.Context, string, func(brain.ToolCall)) (brain.TurnResult, error) {
+	return brain.TurnResult{}, nil
+}
+func (silent) Close() error { return nil }
 
 type rig struct {
 	h     *hub.Hub

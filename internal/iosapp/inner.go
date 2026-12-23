@@ -439,8 +439,10 @@ func (f *follower) toolCall(it entry) (func(*applog.Tx) (bool, error), error) {
 		at = it.ts
 	}
 	t.StartedAt = stamp(at)
-	ms := int64(c.DurationMS)
-	t.DurationMS = &ms
+	if t.Unfinished = c.Unfinished; !c.Unfinished {
+		ms := int64(c.DurationMS)
+		t.DurationMS = &ms
+	}
 	if c.IsError {
 		t.Error, t.ErrorCut = short(strings.TrimSpace(maskText(c.Output)), maxError)
 	}

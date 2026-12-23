@@ -241,8 +241,9 @@ type Conv struct {
 // Afresh implements brain.Afresher.
 func (c *Conv) Afresh() bool { return c.afresh }
 
-// Turn sends text and reads up to the turn's result.
-func (c *Conv) Turn(ctx context.Context, text string) (brain.TurnResult, error) {
+// Turn implements brain.Conversation: it sends text and reads up to the turn's
+// result.
+func (c *Conv) Turn(ctx context.Context, text string, ended func(brain.ToolCall)) (brain.TurnResult, error) {
 	t0 := time.Now()
 	var res brain.TurnResult
 	if _, err := c.s.SendText(ctx, text); err != nil {
@@ -269,7 +270,7 @@ func (c *Conv) Turn(ctx context.Context, text string) (brain.TurnResult, error) 
 			for _, b := range m.Content {
 				if b, ok := b.(headless.ToolUseBlock); ok {
 					calls[b.ID] = len(res.Tools)
-					res.Tools = append(res.Tools, brain.ToolCall{ID: b.ID, Name: b.Name, Input: b.Input, At: time.Now()})
+					res.Tools = append(res.Tools, brain.ToolCall{ID: b.ID, Name: b.Name, Input: b.Input, At: time.Now(), Unfinished: true})
 				}
 			}
 			if t := m.Text(); t != "" {
@@ -279,8 +280,13 @@ func (c *Conv) Turn(ctx context.Context, text string) (brain.TurnResult, error) 
 			for _, b := range m.Content {
 				if b, ok := b.(headless.ToolResultBlock); ok {
 					if i, ok := calls[b.ToolUseID]; ok {
-						res.Tools[i].Output, res.Tools[i].IsError = resultText(b.Content), b.IsError
-						res.Tools[i].DurationMS = float64(time.Since(res.Tools[i].At)) / float64(time.Millisecond)
+						tc := &res.Tools[i]
+						tc.Output, tc.IsError, tc.Unfinished = resultText(b.Content), b.IsError, false
+						tc.DurationMS = float64(time.Since(tc.At)) / float64(time.Millisecond)
+						delete(calls, b.ToolUseID)
+						if ended != nil {
+							ended(*tc)
+						}
 					}
 				}
 			}

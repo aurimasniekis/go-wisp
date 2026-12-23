@@ -206,6 +206,21 @@ func TestInnerRowsOnce(t *testing.T) {
 	run(t, db, &model{}, options{}).tells(t, want...)
 }
 
+// TestUnfinishedCall: a call that its turn cut says so, and has no duration.
+func TestUnfinishedCall(t *testing.T) {
+	t.Parallel()
+	db := seeded(t)
+	at := time.Now()
+	innerLog(t, db, at.Add(-time.Minute))
+	insert(t, db, tasked(at, "telegram_chat", "tg-1", "Find out.", true),
+		worked(at.Add(time.Millisecond), "brain.tool_call", object{"name": "Bash", "unfinished": true}))
+	w := run(t, db, &model{}, options{})
+	w.tells(t, "task telegram: Find out.", "tool_call telegram Bash")
+	if tool := innerOf(t, w.allRows(t)[1]).Tool; !tool.Unfinished || tool.DurationMS != nil || tool.Output {
+		t.Errorf("the call: %+v", tool)
+	}
+}
+
 // TestInnerRowsReopened: a job that goes on after its end says so, and ends again
 // with the totals of all of it.
 func TestInnerRowsReopened(t *testing.T) {
