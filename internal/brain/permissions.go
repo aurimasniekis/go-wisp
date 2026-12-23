@@ -65,10 +65,10 @@ func (ss *session) answeredWith(w Wake) bool {
 // message in those, so within one second nobody can tell which was first.
 func later(a, b time.Time) bool { return a.Unix() > b.Unix() }
 
-// setAside keeps words that leave a question about a request open: each turn
-// gets them again until it is closed. The start or turn that had them may fail
-// and claude can fail to write its transcript, and then a later yes would be
-// all the session has. Not stored: a restart ends the requests.
+// setAside keeps words that leave a question about a request open: the turn
+// that closes it, or that tells of its expiry, gets them again. The start or
+// turn that had them may fail and claude can fail to write its transcript, and
+// then a later yes would be all the session has. Not stored: a restart ends the requests.
 func (q *Question) setAside(w Wake) {
 	if len(q.Permissions) == 0 || w.Said == "" || q.hasAside(w) {
 		return
@@ -79,6 +79,16 @@ func (q *Question) setAside(w Wake) {
 
 func (q *Question) hasAside(w Wake) bool {
 	return q != nil && slices.ContainsFunc(q.aside, func(x Wake) bool { return x.ID == w.ID })
+}
+
+// givenAgain returns the words set aside from q as a turn gets them again.
+func (q *Question) givenAgain() []Wake {
+	out := slices.Clone(q.aside)
+	for i := range out {
+		out[i].aside = true
+		out[i].elsewhere = out[i].ReplyTo != "" && out[i].ReplyTo != q.Note
+	}
+	return out
 }
 
 // hear takes what a wake from the Front means for the open question and the

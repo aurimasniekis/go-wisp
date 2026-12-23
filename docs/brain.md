@@ -705,11 +705,13 @@ The brain's sessions stay headless; only workers are interactive.
       they type "yes" in the web chat, or when two messages are written within one second.
     - **Times are compared in whole seconds**, as Telegram gives no finer ones. Words written in the same second as the
       question was shown, or as words that came before them, count as the earlier ones, so the operator is asked again.
-    - **Words that leave a question about a request open stay with it.** The turn that closes the question gives them
-      to the session again (`again="true"`), each with a sentence that says it came while the question was open, does not
-      answer it, may have been given already and is not to be done again, and that a "no" in it still counts. So a "no"
-      among them is next to a later "yes", also when a start or a turn failed or claude did not write its transcript.
-      Turns in between don't repeat them: an order among them would be done again.
+    - **Words that leave a question about a request open stay with it.** The turn that closes the question, or that
+      tells the session it expired, gives them to the session again (`again="true"`), each with a sentence that says it
+      came while the question was open, does not answer it, may have been given already and is not to be done again, and
+      that a "no" in it still counts. So a "no" among them is next to a later "yes", also when a start or a turn failed
+      or claude did not write its transcript. Turns in between don't repeat them: an order among them would be done
+      again. Words that come in the same turn as the words that close the question, and that no turn had before, are
+      marked too, with a shorter sentence: it does not answer the question, and a "no" in it still counts.
     - A restart forgets the order and these words: it ends the workers and their requests with them, and a new request
       needs a question of its own, which only words written after it answer.
     - Nothing is allowed while a newer message of the operator waits for the session: it may take the yes back. The

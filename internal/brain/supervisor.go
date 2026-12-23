@@ -817,7 +817,11 @@ func (s *Supervisor) expire(ss *session, q *Question) {
 	default:
 		text += " Drop what needed the answer, tell the operator what was not done, and finish."
 	}
-	s.enqueue(ss, Wake{Origin: OriginSchedule, Text: text, Ref: q.Note, At: q.Expires,
+	aside := q.givenAgain()
+	for i := range aside {
+		aside[i].taken = true // heard already: not to count as an answer now
+	}
+	s.enqueue(ss, Wake{Origin: OriginSchedule, Text: text, Ref: q.Note, At: q.Expires, expired: aside,
 		Data: map[string]any{"question": q.Text, "default": q.Default, "expired": true}}, "question expired")
 }
 
@@ -1053,20 +1057,27 @@ func (s *Supervisor) run(ss *session) {
 				ss.told(w.Ref, p)
 			}
 		}
-		// The words set aside come again with the turn that closes the question:
-		// the session needs them to decide, and no request the question names can
-		// be allowed before. With every turn, an old order among them would be
-		// done again.
-		if asked != nil && ss.question != asked {
-			aside := slices.DeleteFunc(slices.Clone(asked.aside), func(a Wake) bool {
-				return slices.ContainsFunc(wakes, func(w Wake) bool { return w.ID == a.ID })
-			})
-			for i := range aside {
-				aside[i].aside = true
-				aside[i].elsewhere = aside[i].ReplyTo != "" && aside[i].ReplyTo != asked.Note
-			}
-			wakes = append(aside, wakes...)
+		// The words set aside come again with the turn that closes the question,
+		// or that tells of its expiry: the session needs them to decide, and no
+		// request the question names can be allowed before. With every turn, an
+		// old order among them would be done again.
+		var aside []Wake
+		for _, w := range wakes {
+			aside = append(aside, w.expired...)
 		}
+		if asked != nil && ss.question != asked {
+			aside = append(aside, asked.givenAgain()...)
+		}
+		var earlier []Wake
+		for _, a := range aside {
+			same := func(w Wake) bool { return w.ID == a.ID }
+			if i := slices.IndexFunc(wakes, same); i >= 0 {
+				wakes[i].aside = true // here already, and still to be explained
+			} else if !slices.ContainsFunc(earlier, same) {
+				earlier = append(earlier, a)
+			}
+		}
+		wakes = append(earlier, wakes...)
 		ss.turnOwes = ss.owed
 		text := s.envelope(ss, wakes)
 		s.mu.Unlock()
@@ -1393,9 +1404,8 @@ func (s *Supervisor) startFailed(ss *session, wakes []Wake, caused []string, err
 	}
 	ss.starting = false
 	for _, w := range wakes {
-		// A rescue's advice is about one failure, and what an open question
-		// set aside comes with the turn that closes it.
-		if w.Origin == OriginRescue || w.Heard && ss.question.hasAside(w) {
+		// A rescue's advice is about one failure.
+		if w.Origin == OriginRescue {
 			continue
 		}
 		w.taken = true

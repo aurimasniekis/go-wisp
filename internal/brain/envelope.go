@@ -57,9 +57,13 @@ func (s *Supervisor) permissions(b *strings.Builder, ss *session, wakes []Wake) 
 // replyElsewhere explains reply="elsewhere" in the wake that carries it.
 const replyElsewhere = "They sent this as a reply to something other than an open question of yours, so it answers none and allows nothing. It may still take a yes back or change the job."
 
-// setAsideNotice explains words given again in the turn that closes the
-// question they were set aside from.
-const setAsideNotice = "This came while your question was open and does not answer it. You may have had it already: don't do again what it asks. A \"no\" in it still counts."
+// setAsideNotice explains words given again, in the turn that closes the
+// question they were set aside from or that tells of its expiry. asideNotice
+// is for those that no turn had before this one.
+const (
+	setAsideNotice = "This came while your question was open and does not answer it. You may have had it already: don't do again what it asks. A \"no\" in it still counts."
+	asideNotice    = "This does not answer your question. A \"no\" in it still counts."
+)
 
 // envelope renders one turn's input. s.mu is held.
 func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
@@ -91,7 +95,11 @@ func (s *Supervisor) envelope(ss *session, wakes []Wake) string {
 		b.WriteString(">")
 		// An edited prompt may not know it, so it is said here.
 		if w.aside {
-			b.WriteString("<earlier>" + setAsideNotice + "</earlier>")
+			notice := asideNotice
+			if w.Heard {
+				notice = setAsideNotice
+			}
+			b.WriteString("<earlier>" + notice + "</earlier>")
 		}
 		body := w.Text
 		// A Front wake's data is the Front's own id: the session does not
