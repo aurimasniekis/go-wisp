@@ -18,6 +18,7 @@ permission questions, uploads and setup changes.
 - To use the iOS app, a reverse proxy in front must let uploads of 21 MiB through, must not buffer the app's event
   stream and must not limit how long a request may take in all ([docs/ios-app.md](docs/ios-app.md)).
 - A prompt you edited, or one with a draft, is not updated: take the changes to the built-in prompts over by hand.
+- If you use `wisp import` with a setup file that has its own `sources`, add `ios_client` and `ios_client_voice` to it, or the import removes them.
 
 ### Added
 
@@ -29,7 +30,7 @@ permission questions, uploads and setup changes.
   this version does not.
 - The iOS app also shows what is said on Telegram and in the web chat, so **a token with the area `app` also reads it**.
   For operators who use the app, voice notes on Telegram, both ways, are kept as long as their messages are.
-- API: `send-chat` takes an optional `key`; a message sent again under the same key is taken once.
+- API: `send-chat` takes an optional `key`; a message sent again under the same key is taken once (until Wisp restarts).
 
 ### Changed
 
@@ -39,18 +40,18 @@ permission questions, uploads and setup changes.
   reply to the question; Wisp tells you when an answer didn't count.
 - The assistant answers, or says why not, within about 10 minutes of starting on a message, however often it retries.
 - A file that waits to upload shows "Waiting its turn", or "The server is busy, trying again", instead of 0%.
-- Every 413 for a request body over the size limit has the code `too_large`.
+- Every 413 for a request body over the size limit has the code `too_large`. A request whose `Content-Length` was already over the limit got no code in 0.1.1.
 - The built-in Front and brain prompts have new rules for replies.
+- What you wrote while a permission question was open is given to the assistant again when the question is answered or expires, with a note that it doesn't answer it.
 
 ### Fixed
 
 - A "no" from before a restart or a failed turn, or one that arrives out of order, no longer lets a later "yes" allow a
   permission request.
-- What you wrote while the assistant waited for your permission now reaches it also when the question expires.
+- After a restart, a job that had a question open or given up may ask one time more.
 - A question from the brain that expired or was closed while Wisp was down is no longer asked after the restart.
 - A job is no longer lost when Wisp is killed just as its first turn begins.
 - When a job can't start and many reports wait for it, your own messages are no longer dropped without a word.
-- A message already answered is no longer taken up again after a restart when `conversations.keep` is under 24 hours.
 - When the assistant could not hand a task over, it no longer answers "On it."; it says that it got stuck, or that it did
   not do it.
 - A setup change saved while one operator's message is being answered no longer makes the others wait for that answer.
