@@ -295,6 +295,19 @@ and gives `DOCKERHUB_TOKEN`.
 7. Edit the draft GitHub release: for a first release, replace the generated commit list with the changelog's
    introduction and a link to CHANGELOG.md at the tag. Check the archives and checksums, then publish it.
 
+## Opt-in tests
+
+Tests that need something a plain `go test` hasn't got are skipped unless asked for. `.github/workflows/optin.yml` runs
+these on pull requests that touch their packages, and weekly, with the versions of the `Dockerfile`; a skip fails it.
+
+| Tests | Need | Asked for with |
+|---|---|---|
+| `internal/worker`, `TestRealCore…` | `herdr-core` and `hc` on `PATH` | `WISP_TEST_HERDR=1` |
+| `internal/telegram/td` and `ntg` | the libraries TDLib loads, a C compiler; TDLib and NTgCalls are downloaded | `WISP_NATIVE_TEST=1` |
+| `internal/assistant`, the brain's containers | Docker and `wisp-brain:latest` (`make brain-image`) | the image being there |
+
+CI doesn't run the tests that need a credential (`WISP_TEST_CLAUDE`, `WISP_MEMORY_SMOKE`).
+
 ## Leak check
 
 `scripts/leak-check.py` fails when a tracked file's path or contents contain a name from

@@ -155,7 +155,7 @@ stays in go-wisp.
   `abi_test.go` checks every signature against a C stand-in with NTgCalls' ABI (it needs `cc`).
 - **Callbacks** copy what they receive and never call back into the instance: the work goes to a goroutine.
 - **Native tests** run against the real libraries with `WISP_NATIVE_TEST=1` (`WISP_NATIVE_DIR` reuses a library
-  folder); they never log in or connect a call.
+  folder); they never log in or connect a call. CI runs them (`.github/workflows/optin.yml`).
 
 ### Account and login
 
