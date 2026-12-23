@@ -114,6 +114,10 @@ func (t *tools) stuck(ctx context.Context, in stuckIn) (any, error) {
 	}
 	t.ss.outbox = nil
 	t.ss.notes -= len(withdrawn)
+	if len(withdrawn) > 0 {
+		// They told the operator nothing: what was owed before them is again.
+		t.ss.owed, t.ss.turnOwes = t.ss.owed || t.ss.unsaid[0], t.ss.turnOwes || t.ss.unsaid[1]
+	}
 	t.s.mu.Unlock()
 
 	advice, cost, err := t.s.advise(ctx, t.ss, in)
@@ -126,6 +130,9 @@ func (t *tools) stuck(ctx context.Context, in stuckIn) (any, error) {
 		t.s.mu.Lock()
 		t.s.emit(t.ss, "brain.advice", data)
 		t.s.mu.Unlock()
+		if len(withdrawn) > 0 {
+			return nil, fmt.Errorf("no advice (%w): decide yourself. %s", err, withdrawnNote(len(withdrawn)))
+		}
 		return nil, fmt.Errorf("no advice (%w): decide yourself", err)
 	}
 	data["advice"] = advice
@@ -134,9 +141,13 @@ func (t *tools) stuck(ctx context.Context, in stuckIn) (any, error) {
 	t.s.mu.Unlock()
 	msg := "Advice:\n" + advice
 	if len(withdrawn) > 0 {
-		msg += fmt.Sprintf("\n\nThe %d note(s) of this turn not sent yet were withdrawn: tell the operator again once you know what is true.", len(withdrawn))
+		msg += "\n\n" + withdrawnNote(len(withdrawn))
 	}
 	return msg, nil
+}
+
+func withdrawnNote(n int) string {
+	return fmt.Sprintf("The %d note(s) of this turn not sent yet were withdrawn: tell the operator again once you know what is true.", n)
 }
 
 // advise runs the advisor once for a stuck session and returns its answer

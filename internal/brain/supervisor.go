@@ -251,6 +251,9 @@ type session struct {
 	// turnOwes is owed for the running turn's own words: a message that
 	// waits behind the turn doesn't set it.
 	turnOwes bool
+	// unsaid is what owed and turnOwes were before the first note in outbox:
+	// withdrawing the notes brings it back.
+	unsaid [2]bool
 	// rescueID is the id of the wake that rescue becomes.
 	rescueID string
 	// history is the session's record for the advisor, under hmu (emit runs
@@ -870,6 +873,21 @@ func (s *Supervisor) expire(ss *session, q *Question) {
 		Data: map[string]any{"question": q.Text, "default": q.Default, "expired": true}}, "question expired")
 }
 
+// expired returns what the wakes among wakes that tell of a question's expiry
+// say.
+func expired(wakes []Wake) []string {
+	var out []string
+	for _, w := range wakes {
+		if w.tellsExpiry() {
+			out = append(out, w.Text)
+		}
+	}
+	return out
+}
+
+// tellsExpiry says w tells that a question got no answer in time.
+func (w Wake) tellsExpiry() bool { return w.Origin == OriginSchedule && w.Data["expired"] == true }
+
 // answerQueued reports whether the operator's words wait for the session's
 // next turn: its question is answered then, so it does not expire meanwhile.
 // s.mu is held.
@@ -1229,6 +1247,13 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 	} else {
 		text = s.withMemory(ss, text)
 	}
+	if len(expired(wakes)) > 0 {
+		// The operator was promised the default, or word of what is dropped. Only
+		// now: a start that fails is retried, and has its own note.
+		s.mu.Lock()
+		ss.owed, ss.turnOwes = true, true
+		s.mu.Unlock()
+	}
 	// The item says that the session has these wakes, and nothing gives them again
 	// after a restart: so the session is safe first.
 	s.saveNow(ss)
@@ -1293,7 +1318,11 @@ func (s *Supervisor) turn(ss *session, wakes []Wake, text string) {
 				s.dropAsked(ss)
 			}
 			if !s.closed {
-				s.needsRescue(ss, "failed: "+err.Error(), err)
+				why := "failed: " + err.Error()
+				if gone := expired(wakes); len(gone) > 0 {
+					why += ". It was to act on this: " + strings.Join(gone, " ")
+				}
+				s.needsRescue(ss, why, err)
 				if ss.rescue != "" && ss.finished {
 					ss.reopen() // a restart is to give the rescue
 				}
@@ -1449,7 +1478,7 @@ func (s *Supervisor) dropped(ss *session, wakes []Wake, why string) {
 func (s *Supervisor) dropAsked(ss *session) {
 	var gone []Wake
 	ss.queue = slices.DeleteFunc(ss.queue, func(w Wake) bool {
-		if isMessage(w) || w.Origin == OriginSchedule && w.Data["expired"] == true {
+		if isMessage(w) || w.tellsExpiry() {
 			return false
 		}
 		gone = append(gone, w)

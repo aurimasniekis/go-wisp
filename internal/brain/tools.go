@@ -138,6 +138,9 @@ func (t *tools) makeNote(kind, urgency, via, text string) (front.Note, error) {
 func (t *tools) send(n front.Note) {
 	t.s.mu.Lock()
 	t.ss.notes++
+	if len(t.ss.outbox) == 0 {
+		t.ss.unsaid = [2]bool{t.ss.owed, t.ss.turnOwes}
+	}
 	t.ss.owed, t.ss.turnOwes = false, false
 	t.s.emit(t.ss, "brain.note", n)
 	t.ss.outbox = append(t.ss.outbox, n)

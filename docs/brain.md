@@ -338,7 +338,8 @@ operator it couldn't, it calls `stuck(problem, tried)`:
 - Its answer is the tool's result: what the operator most likely wants, and the next steps with the exact tools,
   or, if nothing can work, what to tell the operator honestly.
 - The turn's notes not sent yet (a note waits for the turn's end) are withdrawn, so the operator doesn't hear
-  "couldn't" before the session knows.
+  "couldn't" before the session knows. They count as never said: a turn that then fails, or says nothing more, is
+  rescued (below).
 - A session may ask `MaxAdvice` (2) times. `finish` with outcome `failed` is refused until it asked once.
 - `brain.advice` records the problem, the advice (or why there is none), the cost and the withdrawn notes.
 
@@ -382,6 +383,8 @@ When a question expires:
   - **With a default:** "No answer by 10:40; go with your default: Tom Baker." The session does that and
     tells the operator what it did.
   - **Without a default:** the session drops the job or the step, says what was not done, and finishes.
+  - The operator is owed that word: when this turn fails or says nothing, the session is
+    [rescued](#advisor) like one with their message. A start that fails is retried instead ([Sessions](#sessions)).
 - An answer that arrives later still reaches the session on its thread. The session can then undo or redo
   what the default did.
 

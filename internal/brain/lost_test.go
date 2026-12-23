@@ -64,12 +64,6 @@ func newLostRigWith(t *testing.T, cfg Config, requests ...string) *lostRig {
 	return l
 }
 
-func (l *lostRig) failTurns(n int) {
-	l.eng.mu.Lock()
-	l.eng.errs = n
-	l.eng.mu.Unlock()
-}
-
 // outside wakes the job with something that is not the operator's words.
 func (l *lostRig) outside(t *testing.T) {
 	t.Helper()
