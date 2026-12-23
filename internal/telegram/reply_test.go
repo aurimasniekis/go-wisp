@@ -40,7 +40,7 @@ func TestReplyNamesItsNote(t *testing.T) {
 	send(SourceChat, front.Delivery{Re: "tg-1", Text: "Hello."})                     // no note
 	send(SourceChat, front.Delivery{Re: "note-unsent", Note: true, Text: "Still?"})  // no lasting id
 	for i := range int64(4) {
-		f.g.Handle(ctx, update("updateMessageSendSucceeded", map[string]any{"old_message_id": i + 1, "message": map[string]any{"id": 501 + i}}))
+		f.g.Handle(ctx, confirm(i+1, 501+i))
 	}
 	cases := []struct {
 		name string
@@ -68,5 +68,62 @@ func TestReplyNamesItsNote(t *testing.T) {
 				t.Errorf("ReplyTo = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// confirm is TDLib's verdict that the message queued as id was sent, with the
+// lasting id a reply will name.
+func confirm(id, lasting int64) td.Update {
+	return update("updateMessageSendSucceeded", map[string]any{"old_message_id": id,
+		"message": map[string]any{"id": lasting, "chat_id": samUser}})
+}
+
+// repliedTo gives g a reply of Sam's to the message to and returns what the
+// assistants got as ReplyTo.
+func (f *fixture) repliedTo(t *testing.T, g *Gateway, id, to int64) string {
+	t.Helper()
+	n := len(f.a.messages())
+	g.Handle(t.Context(), replyMessage(id, samUser, samUser, to, "Saturday"))
+	eventually(t, "the reply", func() bool { return len(f.a.messages()) == n+1 })
+	return f.a.messages()[n].ReplyTo
+}
+
+// TestReplyNamesItsNoteOverARestart: the question a message carried is still
+// known after a restart, when the gateway's memory is empty.
+func TestReplyNamesItsNoteOverARestart(t *testing.T) {
+	vs := voiceFor(t, ttsOnly(), &speechtest.Synthesizer{}, nil)
+	f := newGateway(t, vs)
+	op := f.a.Operators()[0]
+	d := front.Delivery{Kind: front.KindSend, Target: SourceChat, Re: "note-ask", Note: true, Text: "Which day?"}
+	if err := f.g.Deliver(t.Context(), op, d, "turn"); err != nil {
+		t.Fatal(err)
+	}
+	f.g.Handle(t.Context(), confirm(1, 501))
+	f.g.Close()
+	g := f.restart(t, vs, nil)
+	if got := f.repliedTo(t, g, 11, 501); got != "note-ask" {
+		t.Errorf("ReplyTo = %q, want note-ask", got)
+	}
+	// The same id on another account of wisp's names another message.
+	f.client.mu.Lock()
+	f.client.account++
+	f.client.mu.Unlock()
+	if got := f.repliedTo(t, g, 12, 501); got != "tg-501" {
+		t.Errorf("another account: ReplyTo = %q, want tg-501", got)
+	}
+}
+
+// TestEarlyConfirmation: TDLib's verdict can be taken before the send has
+// returned.
+func TestEarlyConfirmation(t *testing.T) {
+	f := newGateway(t, voiceFor(t, ttsOnly(), &speechtest.Synthesizer{}, nil))
+	op := f.a.Operators()[0]
+	f.client.onSend = func(id int64) { f.g.Handle(t.Context(), confirm(id, 501)) }
+	d := front.Delivery{Kind: front.KindSend, Target: SourceChat, Re: "note-ask", Note: true, Text: "Which day?"}
+	if err := f.g.Deliver(t.Context(), op, d, "turn"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.repliedTo(t, f.g, 11, 501); got != "note-ask" {
+		t.Errorf("ReplyTo = %q, want note-ask", got)
 	}
 }

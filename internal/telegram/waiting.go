@@ -41,8 +41,8 @@ type claims struct {
 	m  map[claim]bool
 	// notes are the brain's notes the latest sent messages carried, by the
 	// message, so that a reply to one is known for what it answers; noted
-	// keeps their order. In memory only: a reply to a message that is not
-	// here answers no question.
+	// keeps their order. For a message that is not here, as after a restart,
+	// the items are asked (Assistants.SentNote).
 	notes map[claim]string
 	noted []claim
 	// missed are the senders of messages let go before their account was
