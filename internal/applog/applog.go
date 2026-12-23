@@ -60,6 +60,10 @@ type Log struct {
 	most  int
 	batch int // events pruned in one transaction
 
+	// afterCursor runs in a snapshot's read, between its cursor and the rest
+	// (tests).
+	afterCursor func()
+
 	mu   sync.Mutex
 	wake map[string]chan struct{}
 }
@@ -82,6 +86,11 @@ func Open(ctx context.Context, db *store.DB, o Options) (*Log, error) {
 	return &Log{db: db, accept: accept, now: o.Now, keep: eventsFor, most: eventsMax, batch: 1000,
 		wake: map[string]chan struct{}{}}, nil
 }
+
+// Durable is the log's own handle on the database, for the little else the app
+// is told and must not lose. A transaction on it must never wait for one on the
+// database the log was opened with, nor the other way round.
+func (l *Log) Durable() *store.DB { return l.accept }
 
 // Close closes the log's own handle, not the database it was opened with.
 func (l *Log) Close() error { return l.accept.Close() }

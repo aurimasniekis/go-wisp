@@ -403,9 +403,32 @@ func TestChange(t *testing.T) {
 	if len(events) != 0 || r.Rev != 1 || r.Ref != "m1" || !r.Written.Equal(written.Add(-time.Second)) || r.Tries != 1 {
 		t.Errorf("what the app isn't shown: %d events, row %+v", len(events), r)
 	}
-	events, r = change(func(r *Row) { r.State, r.Tries = StateTaken, 2 })
-	if len(events) != 1 || r.Rev != 2 || r.State != StateTaken || r.Tries != 2 {
-		t.Errorf("the state: %d events, row %+v", len(events), r)
+	// Each field that shown() lists is told to the app by itself. The state
+	// comes last: it also moves taken_up_to, an event of its own.
+	rev := int64(1)
+	for _, tt := range []struct {
+		name   string
+		set    func(*Row)
+		events int
+	}{
+		{"text", func(r *Row) { r.Text = "another" }, 1},
+		{"format", func(r *Row) { r.Format = "markdown" }, 1},
+		{"file", func(r *Row) { r.File = "f-1" }, 1},
+		{"transcript", func(r *Row) { r.Transcript = "failed" }, 1},
+		{"transcript reason", func(r *Row) { r.TranscriptReason = "empty" }, 1},
+		{"progress", func(r *Row) { r.Progress = "p-1" }, 1},
+		{"state", func(r *Row) { r.State, r.Tries = StateTaken, 2 }, 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			want := r
+			tt.set(&want)
+			rev++
+			events, got := change(tt.set)
+			if len(events) != tt.events || got.Rev != rev || got.shown() != want.shown() || got.Tries != want.Tries {
+				t.Errorf("%d events, row %+v", len(events), got)
+			}
+			r = got
+		})
 	}
 }
 
@@ -446,6 +469,8 @@ func TestLookupsUseIndexes(t *testing.T) {
 		{"app_messages_file", rows + `file = ? AND file <> ''`},
 		{"app_messages_re", rows + `re = ? AND re <> ''`},
 		{"app_messages_open", `SELECT MIN(id) FROM app_messages WHERE operator = ? AND state IN ('queued', 'taken')`},
+		{"app_messages_open", openQuery},
+		{"app_messages_chat", pageQuery},
 		{"app_files_picture", `SELECT file FROM app_files WHERE operator = ? AND picture = ? AND picture <> ''`},
 		{"app_files_unsent", `SELECT file FROM app_files WHERE operator = ? AND sent_at IS NULL AND gone_at IS NULL AND picture = '' ORDER BY created_at`},
 	} {
@@ -508,6 +533,9 @@ func remove(tx *Tx, upTo int64) error {
 	if _, err := tx.tx.ExecContext(tx.ctx, `DELETE FROM app_messages WHERE operator = ? AND id <= ?`, tx.operator, upTo); err != nil {
 		return err
 	}
+	if _, err := tx.tx.ExecContext(tx.ctx, `UPDATE app_operators SET removed_to = ? WHERE operator = ?`, upTo, tx.operator); err != nil {
+		return err
+	}
 	return tx.event(eventRemoved, upTo)
 }
 
@@ -547,11 +575,12 @@ func TestResumeAfterEveryEvent(t *testing.T) {
 		stay()
 	}
 	if len(stayed.rows) != 2 || stayed.rows[4].Rev != 2 || stayed.rows[4].Text != "chart, corrected" ||
-		stayed.chat.Unread != 1 || stayed.chat.Rev != 3 {
+		stayed.chat.Unread != 1 || stayed.chat.Rev != 4 || stayed.chat.TakenUpTo != 1 {
 		t.Fatalf("the phone that stayed has %+v, chat %+v", stayed.rows, stayed.chat)
 	}
-	// sent, taken, three rows and unread, done, removed and unread, corrected
-	if len(left) != 1+1+1+4+1+2+1 {
+	// sent, taken and taken_up_to, three rows and unread, done, removed and
+	// unread, corrected
+	if len(left) != 1+1+2+4+1+2+1 {
 		t.Errorf("%d phones left", len(left))
 	}
 	for _, limit := range []int{1, 2, 100} {

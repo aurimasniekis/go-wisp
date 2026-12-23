@@ -1,7 +1,7 @@
 # The iOS app: source and API
 
-**Status: design. Built so far: the log in the database (`internal/applog`), which nothing uses yet, and the `app`
-permission area with `GET /app`.** This document is the contract for the iOS app and the design of the server side
+**Status: design. Built so far: the log in the database (`internal/applog`), the `app` permission area with
+`GET /app`, and the snapshot, history and read state. Nothing writes rows yet.** This document is the contract for the iOS app and the design of the server side
 behind it. Milestone 1 (chat with voice messages, images and files) is specified in full. For the milestones after it
 (topics and inner traffic, audio calls, a System tab) it only says what milestone 1 leaves room for.
 
@@ -339,10 +339,10 @@ waveform and `thumbnail` included, so the bubble keeps its shape. The file and i
 - `unread` counts the assistant's messages after `read_up_to`: a group counts once, also when only its last rows are
   after it. The operator's rows, system rows, rows with `via` and inner traffic don't count. Take the number from the
   server instead of counting.
-- `taken_up_to` is the highest id of an operator's row for which that row and all the operator's rows before it are
-  `taken`, `done` or `failed`: each has been in a Front turn, or never will be. It never moves back. It is the second
-  check mark. A photo that comes late to its group can have a lower id although no turn has had it: where the
-  two differ, the row's own `state` counts.
+- `taken_up_to` is the highest id of an operator's row for which that row and all the operator's rows before it in
+  this chat are `taken`, `done` or `failed`: each has been in a Front turn, or never will be. Rows with `via` count like
+  the others, so it can be the id of one. It never moves back. It is the second check mark. A photo that comes late to
+  its group can have a lower id although no turn has had it: where the two differ, the row's own `state` counts.
 - Both markers stay as they are when retention removes the rows they name, so they can be below `removed_up_to`.
 - The snapshot and history work while the assistant itself can't start.
 
@@ -356,6 +356,9 @@ waveform and `thumbnail` included, so the bubble keeps its shape. The file and i
 
 The newest `limit` rows with an id below `before`, oldest first. Without `before` it starts at the newest.
 `has_more: false` means the server has nothing older: that is the beginning, or the end of what retention kept.
+
+`messages` and `limit` outside 1 to 200, a `before` below 1, and a value or `{chat}` that isn't a whole number are a
+422 `validation_failed`; nothing is cut to the limit. A `{chat}` the operator doesn't have is a 404 `not_found`.
 
 ## Events
 
@@ -774,7 +777,8 @@ long after it: up to 24 hours for "That did not reach the assistant."
 ```
 
 `up_to` is a whole number from 0 to 2147483647, else 422. The marker only moves forward: a lower `up_to`, `0` included,
-changes nothing and gets the same 200, and one past the chat's newest row counts as that row.
+changes nothing and gets the same 200. One past the chat's newest row counts as the newest row the server still has; in
+a chat without rows nothing changes.
 The answer can arrive after a later `read` event: the higher `rev` is right.
 A change goes to every device as a `read` event, and so does a new `unread` or `taken_up_to`.
 
@@ -906,6 +910,7 @@ wouldn't last).
   is removed, and an administrator passes always. So the app's routes and the stream's guard also look in the setup.
 - A token holds the permissions chosen when it was issued. **One issued before this change lacks `app` and gets 403**,
   so the app needs a new token. It is best issued for the area `app` alone: a lost phone then opens nothing else.
+- The first snapshot sets `opened_at`, also with a token that has only `app:read`.
 - **Token and CSRF:** a request with an `Authorization` header goes through go-x `webapi.Bearer` instead of the
   session middleware. That reads no cookie and checks neither origin nor `X-CSRF-Token`: a browser never adds the
   header by itself, so another site can't make one send it. If a cookie comes along it is ignored. A request without
@@ -1469,6 +1474,8 @@ audio are generated.
   are over 100,000.
 - A power cut can also give an id again with other content: when the phone had stored a row that the server then lost,
   but not yet the cursor after it, its cursor is still known and nothing tells it of the loss.
+- A power cut can also lose the last moves of a read marker. The phone may then show an older or newer count until the
+  read state changes again.
 
 ## Building it
 
@@ -1476,11 +1483,11 @@ One pull request per line. Each keeps main working on its own.
 
 | # | What | Needs | Take care |
 |---|---|---|---|
-| 1 | The log: tables, ids, events, cursors, client ids, the `FULL` connection. **Built,** without a caller: the first of 3 to 6a that needs it opens it in `wisp serve`, runs `PruneEvents` every hour and shows `Ahead` on the Health page | | The columns for 11 from the start: `via`, `opened_at`, `follow_from`, `followed`. `rev` on rows and chats; `0-0`, and `pruned_to` per operator, as in [Events and cursors](#events-and-cursors) |
+| 1 | The log: tables, ids, events, cursors, client ids, the `FULL` connection. **Built.** `wisp serve` opens it (part 3), runs `PruneEvents` at its start and every hour, and shows `Ahead` and the health of the log's own connection on the Health page | | The columns for 11 from the start: `via`, `opened_at`, `follow_from`, `followed`. `rev` on rows and chats; `0-0`, and `pruned_to` per operator, as in [Events and cursors](#events-and-cursors) |
 | 2 | The `app` area and `GET /app`. **Built** | | No sources yet. `features` starts empty: 6a, 6b, 8, 9 and 11 each add their names. `problems`. The text on the API tokens page: the area also reads what is said on Telegram and in the web chat. A removed operator answers 404: look in the setup, not only at the account's links |
-| 3 | Snapshot, history, read state | 1, 2 | `removed_up_to`. The first snapshot sets `opened_at`. `unread` leaves out rows with `via`, and `taken_up_to` stops before a `queued` row |
+| 3 | Snapshot, history, read state. **Built** | 1, 2 | `removed_up_to`. The first snapshot sets `opened_at`. `unread` leaves out rows with `via`, and `taken_up_to` stops before a `queued` row |
 | 4 | The event stream | 1, 2 | `sse.Guard` does the check of a credential. The guard also looks for the operator in the setup |
-| 5 | Files: upload, download, retention | 1, 2 | The check route, metadata that never refuses, the 60 seconds (`httpmw.ReadProgress`), the orientation reader. The marker file, `code` in the outer 413, reserving `Content-Length`, several rows per file. Uploads answer 503 without `ios_client`, which comes in 6a: the tests add it to their setup |
+| 5 | Files: upload, download, retention | 1, 2 | The check route, metadata that never refuses, the 60 seconds (`httpmw.ReadProgress`), the orientation reader. The marker file, `code` in the outer 413, reserving `Content-Length`, several rows per file, the field `file` of a row. Uploads answer 503 without `ios_client`, which comes in 6a: the tests add it to their setup |
 | 6a | Text, answers and restarts, with the sources, their gateway and the guard | 1, 2 | States only move forward; `taken` comes from `front.turn`; `live` must let a turn cut by a stop be told from a failed one; the whole answer in one transaction, whose write reports an error, with `n` on the deliveries of every channel; `Ensure` at the start, and what [gateways.md](gateways.md) says about it. Answers over 16,000 code points are cut into messages. Until 7 no note has a home, and until 9 a spoken answer is stored as text |
 | 6b | Files and groups in sends and answers | 5, 6a | The bound of an assistant's `photo`. Late rows of a group. Until then a send with `file` or `group` is a 422; until 9 one with a `voice` file is a 422 `validation_failed` |
 | 7 | Homes of jobs | 6a | A new job inherits the home; the task gap; 24 hours for its notes. Every question (`ask`): none given again once expired or ended, two deliveries with an item and `n` each, the outside one marked `copy`. `front.Msg.ReplyTo` for every reply, with the note's id from the row's `re` |

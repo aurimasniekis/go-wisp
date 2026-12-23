@@ -17,6 +17,7 @@ import (
 	"github.com/aurimasniekis/go-x/pubsub"
 
 	"github.com/aurimasniekis/go-wisp/internal/api"
+	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/config"
 	"github.com/aurimasniekis/go-wisp/internal/conversation"
 	"github.com/aurimasniekis/go-wisp/internal/feedback"
@@ -57,6 +58,11 @@ func newServerSignIn(t *testing.T, cfg func(*signin.Config), mod func(*api.Deps)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	appLog, err := applog.Open(ctx, db, applog.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = appLog.Close() })
 	d := setup.Default()
 	d.Operators = []persona.Operator{{ID: "me", Name: "Sam Example", CallAs: "Sam"}}
 	if _, err := setup.Seed(ctx, setup.NewStores(db), d, "test"); err != nil {
@@ -93,7 +99,7 @@ func newServerSignIn(t *testing.T, cfg func(*signin.Config), mod func(*api.Deps)
 		t.Fatal(err)
 	}
 	deps := &api.Deps{DB: db, Config: config.New(db, feed, setup.Checker()), Prompts: prompts.New(db, feed),
-		Secrets: secrets.New(db, kr, feed), Feedback: feedback.NewStore(db, feed), Bus: bus, Version: "test", SignIn: sign, Kinds: setup.Kinds}
+		Secrets: secrets.New(db, kr, feed), Feedback: feedback.NewStore(db, feed), Bus: bus, Version: "test", SignIn: sign, Kinds: setup.Kinds, AppLog: appLog}
 	if mod != nil {
 		mod(deps)
 	}

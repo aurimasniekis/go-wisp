@@ -127,6 +127,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/app/{operator}/chats/{chat}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A page of a chat's rows for the iOS app, backwards from before */
+        get: operations["list-app-messages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/app/{operator}/chats/{chat}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move a chat's read marker forward */
+        post: operations["read-app-chat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/app/{operator}/snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The iOS app's chats with their newest rows, and the cursor to follow from */
+        get: operations["get-app-snapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/attachments/{operator}": {
         parameters: {
             query?: never;
@@ -1300,10 +1351,50 @@ export interface components {
         AppAssistant: {
             name: string;
         };
+        AppChat: {
+            /** @description Whether history has older rows */
+            has_more: boolean;
+            /** Format: int64 */
+            id: number;
+            /** @description quick; later versions add others */
+            kind: string;
+            /** @description The newest rows, oldest first */
+            messages: components["schemas"]["AppRow"][];
+            /** Format: int64 */
+            read_up_to: number;
+            /**
+             * Format: int64
+             * @description Of read_up_to, taken_up_to and unread
+             */
+            rev: number;
+            /** Format: int64 */
+            taken_up_to: number;
+            /** Format: int64 */
+            unread: number;
+        };
         AppCredential: {
             expires_at?: string;
             /** @description token for an API token, session for a browser session */
             kind: string;
+        };
+        AppGroup: {
+            /** Format: int64 */
+            index: number;
+            key: string;
+            /** Format: int64 */
+            size: number;
+        };
+        AppHistory: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/AppHistory.json
+             */
+            readonly $schema?: string;
+            /** @description Whether there are older rows */
+            has_more: boolean;
+            /** @description Oldest first */
+            messages: components["schemas"]["AppRow"][];
         };
         AppInfo: {
             /**
@@ -1351,10 +1442,88 @@ export interface components {
             /** @description not_set_up or files_missing while they last; empty until the app's sources exist */
             problems: string[];
         };
+        AppRead: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/AppRead.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description The id of the newest row that was read
+             */
+            up_to: number;
+        };
+        AppReadState: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/AppReadState.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            chat: number;
+            /** Format: int64 */
+            read_up_to: number;
+            /** Format: int64 */
+            rev: number;
+            /** Format: int64 */
+            taken_up_to: number;
+            /** Format: int64 */
+            unread: number;
+        };
+        AppRow: {
+            at: string;
+            /** Format: int64 */
+            chat: number;
+            client_id?: string;
+            /** @description plain or markdown; there exactly when text is */
+            format?: string;
+            /** @description operator, assistant or system */
+            from: string;
+            group?: components["schemas"]["AppGroup"];
+            /** Format: int64 */
+            id: number;
+            /** @description message; later versions add others */
+            kind: string;
+            progress?: string;
+            /** Format: int64 */
+            reply_to?: number;
+            /** Format: int64 */
+            rev: number;
+            /** @description On the operator's rows: queued, taken, done or failed */
+            state?: string;
+            text?: string;
+            transcript?: components["schemas"]["AppTranscript"];
+            /** @description The channel it was said on, when that isn't the app */
+            via?: string;
+        };
         AppServer: {
             id: string;
             time: string;
             version: string;
+        };
+        AppSnapshot: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/AppSnapshot.json
+             */
+            readonly $schema?: string;
+            chats: components["schemas"]["AppChat"][];
+            /** @description Where to open the event stream */
+            cursor: string;
+            /**
+             * Format: int64
+             * @description The server no longer has rows with this id or a lower one
+             */
+            removed_up_to: number;
+        };
+        AppTranscript: {
+            reason?: string;
+            /** @description pending, done or failed */
+            state: string;
         };
         ApperrFieldError: {
             field: string;
@@ -3470,6 +3639,112 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppInfo"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "list-app-messages": {
+        parameters: {
+            query?: {
+                /** @description Only rows with a lower id; without it, the newest */
+                before?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                operator: string;
+                chat: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppHistory"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "read-app-chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+                chat: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppRead"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppReadState"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "get-app-snapshot": {
+        parameters: {
+            query?: {
+                /** @description How many of each chat's newest rows */
+                messages?: number;
+            };
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppSnapshot"];
                 };
             };
             /** @description Error */

@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -20,8 +22,9 @@ import (
 )
 
 // The iOS app's routes under /app (docs/ios-app.md). This file holds GET /app,
-// the app's operator scoping and the server's id for the app. The rest comes
-// with the parts listed under "Building it".
+// the app's operator scoping and the server's id for the app; applog.go holds
+// the routes that read the log. The rest comes with the parts listed under
+// "Building it".
 
 // appContract is the version of the app's contract. It rises only with an
 // incompatible change (docs/ios-app.md, "Versions").
@@ -165,6 +168,11 @@ func (d *Deps) appInfo(ctx context.Context) (AppInfo, error) {
 // database keeps the id, so a restart, an upgrade or a restored backup keeps
 // it. Calls that race keep the first id.
 func EnsureAppServerID(ctx context.Context, db *store.DB) error {
+	// Read first: a start with the id in place takes no write lock, so another
+	// process that holds it can't stop Wisp from starting.
+	if _, err := readAppServerID(ctx, db); !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	_, err := db.Write().ExecContext(ctx, `INSERT INTO meta (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING`,
 		appServerIDKey, "s-"+strings.ToLower(trace.NewID(time.Now())), time.Now().UnixMicro())
 	if err != nil {

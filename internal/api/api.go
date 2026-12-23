@@ -18,6 +18,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 
+	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/audiostore"
 	"github.com/aurimasniekis/go-wisp/internal/auditlog"
@@ -89,6 +90,8 @@ type Deps struct {
 	Chats map[string]*webchat.Gateway
 	// Audit is the audit log; nil records nothing and turns its endpoints off.
 	Audit *auditlog.Log
+	// AppLog is the iOS app's log; nil turns the routes that use it off.
+	AppLog *applog.Log
 	// Attachments are the files operators sent; nil serves none.
 	Attachments *attachment.Store
 	// MCP checks the MCP servers; nil turns its endpoints off.
@@ -163,6 +166,7 @@ func register(a huma.API, d *Deps) {
 	registerMCP(a, d)
 	registerMemory(a, d)
 	registerApp(a, d)
+	registerAppLog(a, d)
 }
 
 // --- authentication ---

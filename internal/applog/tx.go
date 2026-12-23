@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"time"
 
@@ -220,11 +221,47 @@ func (t *Tx) touch(chat int64) error {
 	return nil
 }
 
+// The first row of a chat that waits for a Front turn, and the newest of the
+// operator's rows before it that is after the marker. openQuery repeats the
+// condition of app_messages_open, which SQLite can't use without it, and names
+// the index: else SQLite takes the whole chat's.
+const (
+	openQuery = `SELECT MIN(id) FROM app_messages INDEXED BY app_messages_open
+		WHERE operator = ? AND state IN ('queued', 'taken') AND state = 'queued' AND chat = ? AND sender = 'operator'`
+	takenQuery = `SELECT MAX(id) FROM app_messages
+		WHERE operator = ? AND chat = ? AND id > ? AND id < ? AND sender = 'operator'`
+)
+
+// take moves the chat's taken_up_to to the highest of the operator's rows
+// before which, and at which, none is queued. It never moves it back.
+func (t *Tx) take(c *Chat) error {
+	var queued, taken sql.NullInt64
+	if err := t.tx.QueryRowContext(t.ctx, openQuery, t.operator, c.ID).Scan(&queued); err != nil {
+		return err
+	}
+	if !queued.Valid {
+		queued.Int64 = math.MaxInt64
+	}
+	if err := t.tx.QueryRowContext(t.ctx, takenQuery, t.operator, c.ID, c.TakenUpTo, queued.Int64).Scan(&taken); err != nil {
+		return err
+	}
+	if !taken.Valid {
+		return nil
+	}
+	c.TakenUpTo = taken.Int64
+	_, err := t.tx.ExecContext(t.ctx, `UPDATE app_chats SET taken_up_to = ? WHERE operator = ? AND id = ?`,
+		c.TakenUpTo, t.operator, c.ID)
+	return err
+}
+
 // settle tells of every touched chat whose read state is another one now.
 func (t *Tx) settle() error {
 	for _, id := range slices.Sorted(maps.Keys(t.before)) {
 		c, err := loadChat(t.ctx, t.tx, t.operator, id)
 		if err != nil {
+			return err
+		}
+		if err := t.take(&c); err != nil {
 			return err
 		}
 		if c.ReadState == t.before[id] {

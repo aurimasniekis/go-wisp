@@ -24,6 +24,7 @@ import (
 	"github.com/aurimasniekis/go-x/spa"
 
 	"github.com/aurimasniekis/go-wisp/internal/api"
+	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/assistant"
 	"github.com/aurimasniekis/go-wisp/internal/attachment"
 	"github.com/aurimasniekis/go-wisp/internal/auditlog"
@@ -92,14 +93,22 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	if _, err := setup.Info(ctx, conn); err != nil {
 		return err
 	}
-	if err := api.EnsureAppServerID(ctx, conn); err != nil {
+	// The iOS app's log has its own handle on the database, whose commits are
+	// on disk when they return.
+	appLog, err := applog.Open(ctx, conn, applog.Options{})
+	if err != nil {
 		return err
 	}
+	defer func() { _ = appLog.Close() }()
+	if err := api.EnsureAppServerID(ctx, appLog.Durable()); err != nil {
+		return err
+	}
+	defer keepAppLog(ctx, appLog, log)()
 
 	bus := pubsub.New[changefeed.Change]()
 	feed := changefeed.NewRecorder(bus)
 	d := &api.Deps{DB: conn, Config: config.New(conn, feed, setup.Checker()), Prompts: prompts.New(conn, feed),
-		Feedback: feedback.NewStore(conn, feed), Bus: bus, Log: log, Version: version, Kinds: setup.Kinds}
+		Feedback: feedback.NewStore(conn, feed), AppLog: appLog, Bus: bus, Log: log, Version: version, Kinds: setup.Kinds}
 	if up, err := setup.UpgradeBuiltins(ctx, d.Prompts, "setup"); err != nil {
 		log.Warn("prompts: update the built-ins", "err", err)
 	} else if len(up) > 0 {
@@ -157,7 +166,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	d.Voice, d.Lines, d.Audio = vp.Holder, vp.Lines, vp.Audio
-	if err := hl.Checker.Add(healthChecks(conn, dataDir, vp.Holder)...); err != nil {
+	if err := hl.Checker.Add(append(healthChecks(conn, dataDir, vp.Holder), appLogChecks(appLog)...)...); err != nil {
 		return err
 	}
 	if d.Workers, err = openWorkers(ctx, wf, conn, dataDir, access, log); err != nil {
