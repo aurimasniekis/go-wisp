@@ -80,7 +80,8 @@ reloads. An old `/chat` link opens it.
   The same key with other text or files is refused (409). Keys belong to the operator and channel, the newest 500 are
   kept in memory. When a message's turn fails without having started a job, its key is forgotten, so sending it again
   takes it again; a job it did start is not started twice, and a turn that a stop of wisp cut keeps its key, as the
-  message is answered after the restart. A restart forgets all keys: a message sent again after one is a new message,
+  message is answered after the restart. The chat then says "Wisp is restarting; it will answer this when it is back.",
+  and a client that waits gets 503 (`unavailable`) saying not to send it again. A restart forgets all keys: a message sent again after one is a new message,
   so it can show and be answered twice. The message's line carries its key. The page sends one, keeps it while the box
   still holds the text that failed, and when the line with it arrives, clears that text and the error.
 - **Sequence numbers** rise, over restarts too: they start at the time wisp started the log, in Unix milliseconds.

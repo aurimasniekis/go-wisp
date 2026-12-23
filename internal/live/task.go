@@ -36,7 +36,7 @@ func (m *Manager) GiveTask(ctx context.Context, operator string, t front.Task) e
 	defer done()
 	r, err := m.lockRun(operator)
 	if err != nil {
-		return &cutError{err}
+		return &cutError{err: err}
 	}
 	defer r.turn.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, front.StoreWait)
@@ -71,7 +71,7 @@ func (m *Manager) GiveTask(ctx context.Context, operator string, t front.Task) e
 	}
 	if err := b.Task(t); err != nil {
 		if m.ctx.Err() != nil {
-			return &cutError{err}
+			return &cutError{err: err}
 		}
 		m.cfg.Log.Warn("live: a task from before the restart", "operator", operator, "thread", t.Thread, "err", err)
 	}
@@ -94,7 +94,7 @@ func (m *Manager) Seen(operator, source string, notes ...string) error {
 func (m *Manager) tellBrain(operator string, tell func(*brain.Supervisor)) error {
 	r, err := m.get(operator)
 	if err != nil {
-		return &cutError{err}
+		return &cutError{err: err}
 	}
 	if b := r.a.Brain(); b != nil {
 		tell(b)

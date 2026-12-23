@@ -188,7 +188,8 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
   waits for its channel's gateway, a note for every one that is still connecting (not for Telegram when it is off
   or the operator has no account), up to 2 minutes for all of them together. A stop or a setup change ends that
   wait at once, and what is left goes to the next start or the new assistant. Not a call's words (the call ended with the restart), not the
-  playground's, not one the Front was given three times already, and not a note the brain withdrew before it
+  playground's, not one the Front was given three times already (a record of a turn that never began is no try; the
+  drop is logged, and for a message the operator is told once, on its source), and not a note the brain withdrew before it
   reached the Front (it asked for advice: `brain.advice`'s `withdrawn`) (`internal/live/resume.go`). A Telegram
   message the stop cut before it reached the Front is read again by the gateway
   ([gateways.md](gateways.md#over-a-restart)). A question, or the note that says it is still open, isn't given again once the question expired or was closed

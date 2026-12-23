@@ -681,7 +681,7 @@ func (m *Manager) handle(ctx context.Context, operator string, in front.Input) (
 	r, err := m.lockRun(operator)
 	leave()
 	if err != nil {
-		return front.Output{}, &cutError{err}
+		return front.Output{}, &cutError{err: err}
 	}
 	out, err := r.a.Handle(tctx, in)
 	r.turn.Unlock()
@@ -695,7 +695,8 @@ func (m *Manager) handle(ctx context.Context, operator string, in front.Input) (
 		if len(out.Deliveries) > 0 {
 			m.send(ctx, r, out) // the fallback of a failed turn
 		} else if tctx.Err() != nil {
-			err = &cutError{err}
+			// The Front has recorded what a stop cut, and resume gives it again.
+			err = &cutError{err: err, kept: m.ctx.Err() != nil}
 		}
 		return out, err
 	}
@@ -705,7 +706,10 @@ func (m *Manager) handle(ctx context.Context, operator string, in front.Input) (
 
 // cutError is a turn that didn't fail by itself: a stop ended it, or there was
 // no assistant to take it.
-type cutError struct{ err error }
+type cutError struct {
+	err  error
+	kept bool // by the Front, for after the restart
+}
 
 func (e *cutError) Error() string { return e.err.Error() }
 func (e *cutError) Unwrap() error { return e.err }
@@ -716,6 +720,13 @@ func (e *cutError) Unwrap() error { return e.err }
 func Cut(err error) bool {
 	var c *cutError
 	return errors.As(err, &c)
+}
+
+// Kept says that err, from Message, is of a turn a stop cut after the Front had
+// the message: it is answered after the restart, so it must not be sent again.
+func Kept(err error) bool {
+	var c *cutError
+	return errors.As(err, &c) && c.kept
 }
 
 // turnContext counts a turn until done is called, for Drain to wait for, and
@@ -840,7 +851,7 @@ func (m *Manager) Send(ctx context.Context, operator string, out front.Output) e
 	defer done()
 	r, err := m.get(operator)
 	if err != nil {
-		return &cutError{err}
+		return &cutError{err: err}
 	}
 	m.send(context.WithoutCancel(ctx), r, out)
 	return nil

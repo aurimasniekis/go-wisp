@@ -805,6 +805,11 @@ func (f *Front) finish(t *turn, blocks []Block, out *Output) {
 // gets its fallback, so the operator isn't left in silence.
 func (f *Front) failed(ctx context.Context, t *turn, blocks []Block, err error) (Output, error) {
 	out := Output{Turn: t.span}
+	if ctx.Err() != nil && !errors.Is(err, ctx.Err()) {
+		// A stop that ends the session with another error is still a stop: the
+		// message is answered after the restart.
+		err = errors.Join(err, ctx.Err())
+	}
 	if ctx.Err() == nil {
 		blocks = f.withFallback(t, blocks, err)
 		for _, b := range blocks {
