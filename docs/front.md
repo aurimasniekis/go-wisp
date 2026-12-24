@@ -223,6 +223,10 @@ A note may carry `content`: what the operator asked to get (a menu, a list, a dr
 `<content>` inside the note. The Front passes it on whole, in its language when the operator speaks it, and the
 leaks check doesn't count words copied from it.
 
+A note marked `waiting="yes"` says that a job [waits for a free turn](brain.md#sessions): the model says so in one
+sentence. It never makes a call ring: a `call` for it becomes a send, by a guard. A note withdrawn because the job
+has started is left out of the turn, and a guard drops what the model was already saying about it.
+
 The spike measured both modes at the same routing accuracy; implied was about 80 ms faster to first words.
 
 ## Status from states and events

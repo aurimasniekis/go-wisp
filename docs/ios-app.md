@@ -473,6 +473,8 @@ they last were, with `holds` `false` and `outcome`.
 | `note_received` | The brain has answered, and a Front turn puts it into words |
 | `ended` | It ended without a message; `outcome` says why |
 
+- The word that a job [waits for a turn](brain.md#sessions) is a `message` row that names no progress: the job's
+  progress goes on as `handed_over`.
 - **It is sent again every 8 seconds** while open, unchanged or not. After 20 seconds without one the app may drop the
   bubble and stop holding.
 - A state can go back: a turn that was cut makes `thinking` `waiting` again.

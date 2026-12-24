@@ -62,7 +62,8 @@ func (ss *session) remember(typ string, data any) {
 			}
 		}
 	case "brain.note":
-		if n, ok := data.(front.Note); ok {
+		// That a job waited tells the operator nothing about it.
+		if n, ok := data.(front.Note); ok && !n.Waiting {
 			line = fmt.Sprintf("note %s: %s", n.Kind, n.Text)
 		}
 	case "brain.problem", "brain.worker":
