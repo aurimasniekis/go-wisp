@@ -658,7 +658,7 @@ func TestAppStreamRefusalStandsWhenTheCredentialCannotBeChecked(t *testing.T) {
 			if err := c.sign.Accounts.SetAccess(context.Background(), account, "operator", nil); err != nil {
 				t.Error(err)
 			}
-			if _, err := c.db.Write().ExecContext(context.Background(), `ALTER TABLE api_tokens RENAME TO api_tokens_gone`); err != nil {
+			if _, err := c.db.Write().ExecContext(context.Background(), `ALTER TABLE auth_api_tokens RENAME TO auth_api_tokens_gone`); err != nil {
 				t.Error(err)
 			}
 		})

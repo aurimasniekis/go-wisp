@@ -87,7 +87,7 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 		log.Warn(claudeauth.MissingHost)
 	}
 
-	conn, err := openDB(ctx, *dbPath)
+	conn, err := openDBLog(ctx, *dbPath, log)
 	if err != nil {
 		return err
 	}

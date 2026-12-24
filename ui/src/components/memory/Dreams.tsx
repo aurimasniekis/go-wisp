@@ -22,6 +22,7 @@ export const STATUS: Record<string, { label: string; color: string }> = {
   rejected: { label: 'rejected', color: 'red' },
   superseded: { label: 'superseded', color: 'gray' },
   no_change: { label: 'nothing to change', color: 'gray' },
+  refused: { label: 'refused', color: 'red' },
 }
 
 const num = { fontVariantNumeric: 'tabular-nums' } as const

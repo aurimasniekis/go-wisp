@@ -5,6 +5,8 @@ import { mockApi, renderAt } from '@/test/render'
 afterEach(() => vi.unstubAllGlobals())
 
 const resource = (kind: string, id: string, doc: object) => ({ kind, id, doc, position: 0, revision: 1, created_at: '', updated_at: '' })
+const problem = (status: number, code: string, detail: string) =>
+  Response.json({ status, title: 'x', code, detail }, { status, headers: { 'Content-Type': 'application/problem+json' } })
 const at = new Date(Date.now() - 3_600_000).toISOString()
 
 const ona = `---
@@ -84,6 +86,42 @@ describe('memory page', () => {
     fireEvent.change(screen.getByPlaceholderText(/why, or what to do differently/), { target: { value: 'fine' } })
     fireEvent.click(screen.getByRole('button', { name: 'Accept 1 change' }))
     await waitFor(() => expect(calls.find((c) => c.path === '/memory/me/dreams/d2/accept')?.body).toEqual({ text: 'fine' }))
+  })
+
+  it('keeps an edit of a note that changed meanwhile, and loads the current version when asked', async () => {
+    let current = { path: 'people/ona.md', text: ona, revision: 'r2' }
+    const calls = mockApi({
+      'GET /config/operator': { items: [resource('operator', 'me', { id: 'me' })] },
+      'GET /memory/me': view,
+      'GET /memory/me/note': () => current,
+      'POST /memory/me/note': ({ body }) => (body as { base: string }).base === current.revision
+        ? {}
+        : problem(412, 'precondition_failed', 'people/ona.md changed in the meantime'),
+    })
+    const saves = () => calls.filter((c) => c.method === 'POST' && c.path === '/memory/me/note').map((c) => c.body)
+    renderAt('/memory?note=people/ona.md')
+    await screen.findByLabelText('The note people/ona.md')
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    const mine = ona + 'Mine.\n'
+    fireEvent.change(await screen.findByLabelText('Note'), { target: { value: mine } })
+
+    current = { path: 'people/ona.md', text: ona + 'Theirs.\n', revision: 'r3' }
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Changed by someone else')).toBeInTheDocument()
+    expect(screen.getByLabelText('Note')).toHaveValue(mine)
+
+    // The note was read again after the failure: saving once more must not pass for an edit of the new version.
+    await waitFor(() => expect(calls.filter((c) => c.method === 'GET' && c.path.startsWith('/memory/me/note?')).length).toBeGreaterThan(1))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saves()).toHaveLength(2))
+    expect(saves()).toEqual([0, 1].map(() => ({ path: 'people/ona.md', text: mine, base: 'r2' })))
+    expect(await screen.findByText('Changed by someone else')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
+    await waitFor(() => expect(screen.getByLabelText('Note')).toHaveValue(current.text))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saves()).toHaveLength(3))
+    expect(saves()[2]).toEqual({ path: 'people/ona.md', text: current.text, base: 'r3' })
   })
 
   it('says when memory is off', async () => {

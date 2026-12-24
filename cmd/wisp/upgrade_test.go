@@ -133,7 +133,7 @@ func TestOpen010Database(t *testing.T) {
 
 	// New session IDs have the same form as the stored ones.
 	var id string
-	if err := db.Read().QueryRowContext(ctx, `SELECT id FROM sessions ORDER BY created_us DESC LIMIT 1`).Scan(&id); err != nil {
+	if err := db.Read().QueryRowContext(ctx, `SELECT id FROM auth_sessions ORDER BY created_at DESC LIMIT 1`).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ulid.Parse(id); err != nil {
@@ -142,14 +142,14 @@ func TestOpen010Database(t *testing.T) {
 
 	// A token issued now has the same ID form.
 	var owner string
-	if err := db.Read().QueryRowContext(ctx, `SELECT owner_id FROM api_tokens LIMIT 1`).Scan(&owner); err != nil {
+	if err := db.Read().QueryRowContext(ctx, `SELECT owner_id FROM auth_api_tokens LIMIT 1`).Scan(&owner); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.IssueToken(ctx, owner, "upgrade", nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	var tokenID string
-	if err := db.Read().QueryRowContext(ctx, `SELECT id FROM api_tokens ORDER BY created_us DESC LIMIT 1`).Scan(&tokenID); err != nil {
+	if err := db.Read().QueryRowContext(ctx, `SELECT id FROM auth_api_tokens ORDER BY created_at DESC LIMIT 1`).Scan(&tokenID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ulid.Parse(tokenID); err != nil {

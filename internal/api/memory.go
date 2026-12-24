@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/aurimasniekis/go-x/apperr"
@@ -28,7 +29,6 @@ type MemoryNote struct {
 	Tags        []string   `json:"tags,omitempty"`
 	Pinned      bool       `json:"pinned,omitempty" doc:"Written by the operator: shown whole to the models, never changed by a dream"`
 	Expires     *time.Time `json:"expires,omitempty"`
-	Conflict    string     `json:"conflict,omitempty" doc:"The note this one conflicts with: two edits of it could not be merged"`
 }
 
 // MemoryProblem is something wrong with a note.
@@ -67,7 +67,6 @@ type MemoryRevision struct {
 	Reason   string           `json:"reason,omitempty"`
 	At       time.Time        `json:"at"`
 	Changes  []MemoryFileDiff `json:"changes"`
-	Merged   bool             `json:"merged,omitempty" doc:"It was merged onto changes made meanwhile"`
 }
 
 // MemoryFileDiff is one file a revision changed, with both versions.
@@ -132,7 +131,7 @@ type MemoryFeedback struct {
 type MemoryDream struct {
 	ID       string     `json:"id"`
 	Created  time.Time  `json:"created"`
-	Status   string     `json:"status" doc:"open, merging, merged, rejected, superseded or no_change"`
+	Status   string     `json:"status" doc:"open, merging, merged, rejected, superseded, no_change or refused (the guardrails refused every change)"`
 	Summary  string     `json:"summary,omitempty"`
 	Ops      int        `json:"ops" doc:"Changes that passed the guardrails"`
 	Rejected int        `json:"rejected" doc:"Changes the guardrails refused"`
@@ -178,7 +177,7 @@ func registerMemory(a huma.API, d *Deps) {
 				}
 				v.Revision = rev
 				for _, n := range ix.Notes {
-					mn := MemoryNote{Path: n.Path, Name: n.Name, Description: n.Description, Type: n.Type, Tags: n.Tags, Pinned: n.Pinned, Conflict: n.Conflict}
+					mn := MemoryNote{Path: n.Path, Name: n.Name, Description: n.Description, Type: n.Type, Tags: n.Tags, Pinned: n.Pinned}
 					if !n.Expires.IsZero() {
 						mn.Expires = &n.Expires
 					}
@@ -237,7 +236,7 @@ func registerMemory(a huma.API, d *Deps) {
 		Body     struct {
 			Path   string `json:"path" doc:"The note's path, such as people/ona.md"`
 			Text   string `json:"text,omitempty" doc:"The whole file: frontmatter and body"`
-			Base   string `json:"base,omitempty" doc:"The revision it was read at; changes made since are merged"`
+			Base   string `json:"base,omitempty" doc:"The revision it was read at: when the note changed since, nothing is written and the answer is 412. Empty: whatever the note holds now is replaced"`
 			Delete bool   `json:"delete,omitempty" doc:"Delete the note instead"`
 		}
 	}
@@ -486,7 +485,7 @@ func (d *Deps) memoryRevision(ctx context.Context, c *xmem.Collection, rev strin
 }
 
 func memoryRevisionOf(ctx context.Context, c *xmem.Collection, r xmem.Revision) (MemoryRevision, error) {
-	mr := MemoryRevision{Revision: r.Hash, Parent: r.Parent, Author: r.Author, Reason: r.Reason, At: r.At, Merged: r.Merge != nil, Changes: []MemoryFileDiff{}}
+	mr := MemoryRevision{Revision: r.Hash, Parent: r.Parent, Author: r.Author, Reason: r.Reason, At: r.At, Changes: []MemoryFileDiff{}}
 	diffs, err := c.Diff(ctx, r.Parent, r.Hash)
 	if err != nil {
 		return mr, err
@@ -591,6 +590,19 @@ func memoryErr(err error) error {
 		return apperr.New(apperr.CodeInvalid, "the note holds what looks like a secret: memory never keeps secrets")
 	case errors.Is(err, xmem.ErrForbiddenPath), errors.Is(err, xmem.ErrTooLarge), errors.Is(err, xmem.ErrInvalidNote), errors.Is(err, xmem.ErrInvalidContent):
 		return apperr.New(apperr.CodeInvalid, "%v", err)
+	case errors.Is(err, dreamer.ErrStale): // before ErrConflict, which it wraps
+		return apperr.New(apperr.CodeConflict, "the notes changed since this dream; reject it and dream again")
+	case errors.Is(err, xmem.ErrConflict):
+		what := "the note"
+		var ce *xmem.ConflictError
+		if errors.As(err, &ce) && len(ce.Conflicts) > 0 {
+			paths := make([]string, len(ce.Conflicts))
+			for i, c := range ce.Conflicts {
+				paths[i] = c.Path
+			}
+			what = strings.Join(paths, ", ")
+		}
+		return apperr.New(apperr.CodePrecondition, "%s changed in the meantime", what)
 	case errors.Is(err, dreamer.ErrDreamOpen), errors.Is(err, dreamer.ErrDecided), errors.Is(err, dreamer.ErrBusy), errors.Is(err, memory.ErrBusy):
 		return apperr.New(apperr.CodeConflict, "%v", err)
 	}

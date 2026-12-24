@@ -2701,7 +2701,7 @@ export interface components {
             rejected: number;
             /** @description The revision its merge made */
             revision?: string;
-            /** @description open, merging, merged, rejected, superseded or no_change */
+            /** @description open, merging, merged, rejected, superseded, no_change or refused (the guardrails refused every change) */
             status: string;
             summary?: string;
         };
@@ -2742,7 +2742,7 @@ export interface components {
             rejected: number;
             /** @description The revision its merge made */
             revision?: string;
-            /** @description open, merging, merged, rejected, superseded or no_change */
+            /** @description open, merging, merged, rejected, superseded, no_change or refused (the guardrails refused every change) */
             status: string;
             summary?: string;
         };
@@ -2777,8 +2777,6 @@ export interface components {
             text: string;
         };
         MemoryNote: {
-            /** @description The note this one conflicts with: two edits of it could not be merged */
-            conflict?: string;
             description?: string;
             /** Format: date-time */
             expires?: string;
@@ -2836,8 +2834,6 @@ export interface components {
             at: string;
             author?: string;
             changes: components["schemas"]["MemoryFileDiff"][];
-            /** @description It was merged onto changes made meanwhile */
-            merged?: boolean;
             parent?: string;
             reason?: string;
             revision: string;
@@ -3286,7 +3282,7 @@ export interface components {
              * @example /api/v1/schemas/SaveInBody.json
              */
             readonly $schema?: string;
-            /** @description The revision it was read at; changes made since are merged */
+            /** @description The revision it was read at: when the note changed since, nothing is written and the answer is 412. Empty: whatever the note holds now is replaced */
             base?: string;
             /** @description Delete the note instead */
             delete?: boolean;

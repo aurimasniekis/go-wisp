@@ -584,8 +584,17 @@ Each missing file is then marked deleted when the app next asks for it.
    `compose.yaml` (the 6 GB sizes, say) over to the new one. Put the new digests in `.env` and keep the old ones.
 2. `docker compose --profile images build`. The running wisp goes on; the downloads happen here. The new images take the
    old names, so a brain that starts from now on uses the new one: go on right away.
-3. `docker compose stop wisp`, and copy the volumes as in [Backup](#backup), without starting it again.
-4. `docker compose up -d`. The new wisp brings the database up to date and starts brains from the new image.
+3. `docker compose stop wisp`, and copy the volumes as in [Backup](#backup), without starting it again. Check that the
+   copy opens and that you have the key-encryption key: the copy is the only way back.
+4. Have at least as much free disk space as `wisp.db` is large: an update may write tables anew.
+5. `docker compose up -d`. The new wisp brings the database up to date and starts brains from the new image. A large
+   database takes a while: the console answers only when it is done, and wisp logs each migration.
+
+**Stop wisp first**, also outside Docker: every `wisp` command that opens the database brings it up to date, so a new
+`wisp items` would change it under an old `wisp serve` that still runs.
+
+**When the start fails** at the database, wisp says at which migration and stops. A migration is applied whole or not at
+all, so nothing is lost: put right what it names (a full disk, say) and start it again, or go back as below.
 
 **Going back** needs the backup: wisp changes its database only forwards, so an older wisp must not open one that a newer
 wisp has used. Put the old digests and `deploy/` files back and build. Then remove the volumes, which deletes their

@@ -74,10 +74,55 @@ func (db *DB) migrate(ctx context.Context, fsys fs.FS, extra []sqlmigrate.Migrat
 	if err != nil {
 		return fmt.Errorf("store: %w", err)
 	}
+	if err := db.convertVersions(ctx, log); err != nil {
+		return fmt.Errorf("store: convert schema_migrations: %w", err)
+	}
 	if _, err := m.Up(ctx, db.Write()); err != nil {
 		return fmt.Errorf("store: migrate: %w", err)
 	}
 	return nil
+}
+
+// schemaMigrations is the table of applied migrations as of sqlmigrate 0.3.0.
+const schemaMigrations = `CREATE TABLE schema_migrations (
+    version INTEGER NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    checksum TEXT NOT NULL,
+    applied_at INTEGER NOT NULL
+) STRICT`
+
+// convertVersions moves the table of applied migrations from the form of
+// sqlmigrate 0.2.0 (BIGINT columns, microseconds), which 0.3.0 refuses, to the
+// one of 0.3.0. It is no migration itself, as the table must be right before
+// any can run. The checksums are copied, not computed again, so that a
+// migration edited after it ran is still found.
+func (db *DB) convertVersions(ctx context.Context, log *slog.Logger) error {
+	converted := false
+	err := db.Tx(ctx, "store.convert_versions", func(tx *Tx) error {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('schema_migrations') WHERE name = 'version' AND type = 'BIGINT'`).Scan(&n); err != nil {
+			return err
+		}
+		if converted = n > 0; !converted {
+			return nil
+		}
+		for _, q := range []string{
+			`ALTER TABLE schema_migrations RENAME TO schema_migrations_old`,
+			schemaMigrations,
+			`INSERT INTO schema_migrations (version, name, checksum, applied_at)
+				SELECT version, name, checksum, applied_at / 1000 FROM schema_migrations_old`,
+			`DROP TABLE schema_migrations_old`,
+		} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err == nil && converted {
+		log.InfoContext(ctx, "store: converted the table of applied migrations")
+	}
+	return err
 }
 
 // SchemaVersion returns the newest applied migration version.

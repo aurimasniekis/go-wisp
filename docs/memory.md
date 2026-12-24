@@ -35,7 +35,7 @@ Memory is off until `settings/memory` turns it on.
 **Where this comes from.** The earlier version kept one Markdown profile per person and rewrote it whole on every
 dream. That part worked: the talker never wrote memory, and a background pass did the consolidation. Here two things change:
 - the profile becomes a collection of small notes, one per subject (a person, a place, a preference, a project),
-  with history and three-way merges;
+  with history, where a write to a note that changed meanwhile is refused instead of losing the other change;
 - edits become ops checked in code. Each must cite what it rests on, the caps hold, and pinned notes are read-only.
   The model's rewrite is no longer simply trusted.
 
@@ -120,7 +120,17 @@ short, and merged rather than appended to.
 - pinned notes are left alone.
 
 A dream whose changes all passed is merged at once. One with a refused change stays open for review, and no other
-dream runs until it is decided. `review: true` keeps every dream for review.
+dream runs until it is decided. When every change was refused there is nothing to review: the dream is `refused`, and
+the next one reads the same evidence again. `review: true` keeps every dream for review.
+
+**When a note changed meanwhile.** A dream is merged whole or not at all. When a note it changes was edited after the
+dream read it, nothing is merged:
+- with `review: true`, or for a dream that waited for a review, accepting it answers 409: reject it, and dream again;
+- otherwise wisp rejects it by itself, so it doesn't keep the next one waiting. If wisp stops at that very moment, the
+  dream stays open for review.
+
+The next dream starts from the current notes, but does not read the rejected dream's evidence again: say or write down
+what is still missing.
 
 **When a dream runs.** `wisp serve` checks each operator every minute and starts a dream (one per operator at a time):
 - **Quiet spell:** new evidence arrived since the last dream, and the operator has been quiet for `idle` (20 minutes).
@@ -152,11 +162,11 @@ The API is under `/api/v1/memory/{operator}`:
 |---|---|
 | `GET /memory/{operator}` | The notes (no bodies), their problems, the revision, whether memory is on, whether a dream runs, the dream open for review, the last dream. |
 | `GET /memory/{operator}/note?path=&revision=` | One note's file. |
-| `POST /memory/{operator}/note` | Write (`path`, `text`, `base`) or delete (`delete: true`) one note. A change made since `base` is merged. A note that fails to parse or holds a secret is refused. |
+| `POST /memory/{operator}/note` | Write (`path`, `text`, `base`) or delete (`delete: true`) one note. When the note changed since `base`, nothing is written and the answer is 412; changes to other notes don't matter. Without `base` the note is replaced. A note that fails to parse or holds a secret is refused. |
 | `GET /memory/{operator}/log?path=&limit=` | The history, newest first, with both versions of each changed file. |
-| `POST /memory/{operator}/undo` | Puts a revision's files back as they were before it, as a new revision on top. |
+| `POST /memory/{operator}/undo` | Puts a revision's files back as they were before it, as a new revision on top. 412 when one of them changed again since. |
 | `GET /memory/{operator}/dreams`, `GET …/dreams/{id}` | The dreams; one in full. |
-| `POST …/dreams/{id}/accept\|reject\|comment` | Reviews an open dream (`text`; `ops` accepts only some of its changes). |
+| `POST …/dreams/{id}/accept\|reject\|comment` | Reviews an open dream (`text`; `ops` accepts only some of its changes). Accepting answers 409 when a note it changes has changed since. |
 | `POST /memory/{operator}/dream` | Starts a dream now, in the background. |
 
 Operator accounts read and edit their own operators' memory (`memory` read and write).
@@ -184,6 +194,12 @@ give it a copy:
 sqlite3 data/wisp.db ".backup /tmp/copy.db"
 WISP_MEMORY_SMOKE=/tmp/copy.db go test ./internal/memory/ -run TestSmokeDream -v
 ```
+
+## Conflict notes
+
+Wisp 0.3.0 and earlier merged two edits of the same note, and kept the second one as a note of its own when they didn't fit
+together (`people/ona~c2df21077.md` beside `people/ona.md`). Such a note stays, as an ordinary note; the problems list
+shows it as `duplicate-name`. Move what is missing into the real note and delete the other.
 
 ## Not done yet
 

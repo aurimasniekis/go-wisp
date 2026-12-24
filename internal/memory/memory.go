@@ -147,6 +147,9 @@ type Service struct {
 	dreaming map[string]bool
 }
 
+// staleReason is the feedback on a dream that was rejected by itself.
+const staleReason = "The notes it changes were changed while it ran, so nothing was merged."
+
 // ErrBusy reports a dream already running for the operator.
 var ErrBusy = errors.New("memory: a dream is already running")
 
@@ -234,7 +237,9 @@ func (b *claudeBackend) Dream(ctx context.Context, in *dreamer.Input) (*dreamer.
 
 // Dream runs one dream for the operator now. It returns ErrBusy when one is
 // already running, and dreamer.ErrDreamOpen while a proposal waits for
-// review.
+// review. Without Review, a dream whose notes changed while it ran is
+// rejected and returned: nothing of it is merged, and it doesn't keep the next
+// one waiting.
 func (s *Service) Dream(ctx context.Context, operator string, set Settings) (*dreamer.Proposal, error) {
 	sc, err := Scope(operator)
 	if err != nil {
@@ -258,6 +263,13 @@ func (s *Service) Dream(ctx context.Context, operator string, set Settings) (*dr
 	}
 	t0 := s.cfg.Now()
 	p, err := d.Run(ctx, dreamer.Plan{Scope: sc, AutoMerge: !set.Review})
+	if p != nil && !set.Review && errors.Is(err, dreamer.ErrStale) {
+		// Also when ctx ended meanwhile: left open, it would wait for a review
+		// nobody expects.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		p, err = d.Reject(rctx, sc, p.ID, dreamer.Feedback{Author: Author, Text: staleReason})
+	}
 	if err != nil {
 		s.cfg.Log.Warn("memory.dream", "operator", operator, "err", err)
 		return nil, err

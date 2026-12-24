@@ -105,5 +105,10 @@ func dbFlag(fs *flag.FlagSet) *string {
 }
 
 func openDB(ctx context.Context, path string) (*store.DB, error) {
-	return store.Open(ctx, store.Options{Path: path, Migrations: migrations.Main(), Extra: migrations.Go(), Log: slog.New(slog.DiscardHandler)})
+	return openDBLog(ctx, path, slog.New(slog.DiscardHandler))
+}
+
+// openDBLog is openDB with a log of the migrations it applies.
+func openDBLog(ctx context.Context, path string, log *slog.Logger) (*store.DB, error) {
+	return store.Open(ctx, store.Options{Path: path, Migrations: migrations.Main(), Extra: migrations.Go(), Log: log})
 }
