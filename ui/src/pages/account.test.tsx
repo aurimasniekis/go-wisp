@@ -1,10 +1,48 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ADMIN_ME, mockApi, renderAt } from '@/test/render'
 
 afterEach(() => vi.unstubAllGlobals())
 
 const me = { ...ADMIN_ME, providers: [{ id: 'corp', label: 'Corp' }, { id: 'home', label: 'Home' }] }
+
+describe('account page: two-factor secrets', () => {
+  it('keeps them on screen, and drops them from the cache after the page is left', async () => {
+    let on = false
+    mockApi({
+      'GET /auth/me': () => ({ ...ADMIN_ME, two_factor_enabled: on }),
+      'GET /auth/sessions': [],
+      'GET /auth/identities': { identities: [] },
+      'GET /feedback': { items: [] },
+      'GET /prompts': { items: [] },
+      'POST /auth/2fa/enroll': { secret: 'TOTP-SECRET', otpauth_uri: 'otpauth://totp/wisp:sam?secret=TOTP-SECRET' },
+      'POST /auth/2fa/confirm': () => {
+        on = true
+        return { recovery_codes: ['first-code'], me: { ...ADMIN_ME, two_factor_enabled: true } }
+      },
+      'POST /auth/2fa/recovery-codes': { recovery_codes: ['second-code'] },
+    })
+    const router = renderAt('/account')
+    const cache = router.options.context.queryClient.getMutationCache()
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up an authenticator app' }))
+    fireEvent.change(await screen.findByLabelText(/^Code/), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+    expect(await screen.findByText('first-code')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'New recovery codes' }))
+    expect(await screen.findByText('second-code')).toBeInTheDocument()
+    const kept = () => JSON.stringify(cache.getAll().map((m) => m.state.data))
+    expect(kept()).toContain('second-code')
+
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      await act(() => router.navigate({ to: '/prompts' }))
+      await act(() => vi.advanceTimersByTimeAsync(2_000))
+      expect(kept()).not.toMatch(/TOTP-SECRET|first-code|second-code/)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
 
 describe('account page: single sign-on', () => {
   it('lists linked identities, unlinks one and starts a link at the provider', async () => {

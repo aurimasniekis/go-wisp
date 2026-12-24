@@ -6,16 +6,20 @@ import { TerminalView } from './TerminalView'
 
 // The real terminal is WebAssembly. This one keeps what is written and, as ghostty-web does, answers a cursor position
 // query (ESC [6n) through onData.
-const fake = vi.hoisted(() => ({ text: '', typed: new Set<(d: string) => void>() }))
+const fake = vi.hoisted(() => ({ text: '', answers: '', typed: new Set<(d: string) => void>() }))
 vi.mock('./ghostty', () => {
   const type = (d: string) => fake.typed.forEach((fn) => fn(d))
   return {
     createTerminal: async () => ({
       options: {},
-      write(data: Uint8Array) {
-        const s = new TextDecoder().decode(data)
-        fake.text += s
-        if (s.includes('\x1b[6n')) type('\x1b[1;1R')
+      // As ghostty-web, at most 256 bytes of answers come out with each write.
+      write(data: Uint8Array | string) {
+        const s = typeof data === 'string' ? data : new TextDecoder().decode(data)
+        fake.text += s.replaceAll('\0', '')
+        fake.answers += '\x1b[1;1R'.repeat(s.split('\x1b[6n').length - 1)
+        const out = fake.answers.slice(0, 256)
+        fake.answers = fake.answers.slice(256)
+        if (out) type(out)
       },
       reset: () => (fake.text = ''),
       resize() {},
@@ -39,6 +43,7 @@ describe('live worker terminal when the browser gives up on the stream', () => {
   beforeEach(() => {
     FakeEventSource.instances = []
     fake.text = ''
+    fake.answers = ''
     fake.typed.clear()
     vi.stubGlobal('EventSource', FakeEventSource)
     vi.useFakeTimers({ shouldAdvanceTime: true })
@@ -106,6 +111,36 @@ describe('live worker terminal when the browser gives up on the stream', () => {
     expect(onInput).toHaveBeenCalledTimes(1)
   })
 
+  it('types none of the many answers to the queries it draws again, also not with later output', async () => {
+    const { es, onInput } = await start()
+    act(() => es.emit('tail', tail(out(1, '\x1b[6n'.repeat(100)))))
+    act(() => es.emit('record', out(2, 'live')))
+    expect(onInput).not.toHaveBeenCalled()
+    expect(fake.answers).toBe('')
+  })
+
+  it('says nothing about another worker when a late check of the one before comes back', async () => {
+    let answer: (r: Response) => void = () => {}
+    mockApi({ 'GET /workers/w1': () => new Promise<Response>((resolve) => (answer = resolve)) })
+    const onEnd = vi.fn()
+    const view = (id: string) => (
+      <MantineProvider>
+        <TerminalView id={id} live onEnd={onEnd} />
+      </MantineProvider>
+    )
+    const { rerender } = render(view('w1'))
+    await waitFor(() => expect(streams()).toHaveLength(1))
+    giveUp(streams()[0])
+    await pass(2_000) // the check is out
+    rerender(view('w2'))
+    await waitFor(() => expect(streams()).toHaveLength(2))
+    act(() => streams()[1].open())
+    await act(async () => answer(Response.json({ id: 'w1', ended: '2026-01-01T10:00:00Z' })))
+    await pass(0)
+    expect(onEnd).not.toHaveBeenCalled()
+    expect(screen.queryByText('Stream ended')).toBeNull()
+  })
+
   it('opens nothing more after the worker has ended', async () => {
     const { es, onEnd } = await start()
     giveUp(es)
@@ -124,6 +159,7 @@ describe('live worker terminal when the browser gives up on the stream', () => {
     // Its card then shows the recording: a stream that keeps failing is not asked for again.
     ['the worker has ended', () => Response.json({ id: 'w1', ended: '2026-01-01T10:00:00Z' }), 1],
     ['signed out', problem(401, 'refused'), 0],
+    ['no longer allowed', problem(403, 'forbidden'), 0],
   ])('stops trying when %s', async (_, worker, ended) => {
     const { es, onEnd } = await start(worker)
     giveUp(es)

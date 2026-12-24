@@ -175,9 +175,8 @@ func TestRealCoreCrash(t *testing.T) {
 				t.Fatalf("%d workers outlived the crash, want 2: the test shows nothing", n)
 			}
 			m := newRealRig(t, dir, fake).m
-			if n, _ := alive(); n != 0 {
-				t.Fatalf("%d old workers run after Open", n)
-			}
+			// Open has had the core end them; a process that was killed may keep its command line for a moment.
+			eventually(t, "the old workers to end", func() bool { n, _ := alive(); return n == 0 })
 			start(m, 4)
 			if n, _ := alive(); n != 2 {
 				t.Errorf("%d workers run, want 2", n)

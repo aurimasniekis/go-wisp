@@ -1,6 +1,6 @@
 import { Alert, Button, Group, Modal, PasswordInput, SegmentedControl, Stack, Text, TextInput } from '@mantine/core'
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { auth } from '@/api/auth'
 import { useMe } from '@/api/queries'
 import { ProblemAlert } from '@/components/ProblemAlert'
@@ -55,6 +55,19 @@ export function StepUpModal() {
     open.current = null
     setNeed(null)
   }
+  // Every open Mantine modal closes on Escape through its own listener on window, so one key would also close the
+  // dialog that asked. This listener is registered before theirs (a layout effect runs first) and keeps the key.
+  useLayoutEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing || !open.current) return
+      e.stopImmediatePropagation()
+      open.current.resolve(false)
+      open.current = null
+      setNeed(null)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
   const askPassword = !!me?.has_password && (need === 'password' || need === 'mfa')
   const askCode = need === 'mfa' && !!me?.two_factor_enabled
   const submit = async () => {

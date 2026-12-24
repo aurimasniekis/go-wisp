@@ -113,6 +113,8 @@ type Deps struct {
 	appReads                 recordingReads
 	// accessing runs before the caller's access is read (tests).
 	accessing func()
+	// revoking sees the context an unlink ends the sessions with (tests).
+	revoking func(context.Context)
 }
 
 // Config is the OpenAPI description's configuration.
@@ -169,6 +171,7 @@ func Describe(version string) huma.API {
 func register(a huma.API, d *Deps) {
 	registerSystem(a, d)
 	registerConfig(a, d)
+	registerOldData(a, d)
 	registerPrompts(a, d)
 	registerSecrets(a, d)
 	registerConversations(a, d)

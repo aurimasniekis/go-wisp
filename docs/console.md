@@ -83,7 +83,8 @@ wisp account list | passwd <username> | reset-2fa <username> | delete <username>
   request: a stream that stays open, as the iOS app's, doesn't move it.
 - `/accounts` (admins): add accounts (with a password, or SSO only), rename, set a password, remove the second
   factor, unlink SSO identities (which ends the account's sessions; an administrator unlinking their own keeps
-  the current one), delete (which ends the account's sessions and revokes its tokens).
+  the current one; its API tokens stay, and are revoked by their owner or with the account), delete (which ends
+  the account's sessions and revokes its tokens).
 - Step-up: a sensitive action answered with `reauth_required` or `mfa_required` opens a dialog for the password
   (and the code, when the account has a second factor), calls `POST /auth/reauth` and tries the action again.
   Actions that need the second factor ask only accounts that have one.
@@ -163,6 +164,11 @@ account to your operator on the Accounts page to approve requests in the web cha
 What an operator account may not see reads as missing: lists leave other operators out, and a conversation,
 feedback comment, playground or worker of another operator is `404`, as if it didn't exist. The iOS app's routes refuse an operator the setup no longer has, even when the account is still linked to it. The console hides
 the pages the role can't use (configuration, secrets, accounts, SSO providers, voice, Telegram, health, audit).
+
+**Don't give an operator's id to another person.** Removing an operator from the setup removes nothing kept under
+its id: account links, conversations, brain sessions, memory, the iOS app's history and attachments stay. An operator
+added under the id again gets all of it back, and the accounts linked before see the operator at once. The console
+says so when such an id is typed for a new operator (`GET /api/v1/config/operator/{id}/old-data`).
 
 Browser requests go through the session middleware (cookie, CSRF, same origin). A request with an
 `Authorization: Bearer` header goes through the token middleware instead, with no cookies and no CSRF; Terralink
@@ -481,8 +487,9 @@ the last 500 events since the last clear and replays them, so a page that comes 
 Events are numbered in order; the numbers start at the Unix time in milliseconds at which wisp began the log, so
 they are higher after a restart, and `after` (or `Last-Event-ID`) with a number not given yet replays all that is
 kept. The stream begins with a `log` event (`{"start": …}`), by which the page sees a restart and drops what the
-earlier run showed. The
-playground's conversations are tracked apart from real ones, so a real message never joins a playground
+earlier run showed.
+
+The playground's conversations are tracked apart from real ones, so a real message never joins a playground
 conversation. `wisp chat` and the playground run the same assistant code; both take the brain's credential and the
 MCP servers' `${NAME}` values from the secrets store first, then from the secrets folder and the environment.
 

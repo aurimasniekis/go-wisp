@@ -279,7 +279,9 @@ func (d *Deps) appTerminal(r *http.Request, w http.ResponseWriter, operator, id 
 		if begin.any || written && !live {
 			break
 		}
-		if closed {
+		// A worker with a session had its recording begun: one that is no
+		// longer written although the worker goes on gave up.
+		if closed || written && info.Session != "" {
 			// The recorder gave up with nothing stored, and the worker goes
 			// on: the app asks again.
 			c.end(sse.ReasonError)
@@ -500,11 +502,12 @@ func (t *appTerminal) start(from int64) (appTerminalRead, error) {
 		}
 		switch {
 		case len(out.records) == 0 && end <= from:
-			// What the app has. A size tells what its terminal has now.
-			if (rec.Kind == recording.KindOpen || rec.Kind == recording.KindSize) && rec.Cols > 0 && rec.Rows > 0 {
-				out.start.Cols, out.start.Rows = rec.Cols, rec.Rows
-			} else if rec.Kind == recording.KindGap && pos == from {
+			// What the app has. A size tells what its terminal has now. What
+			// was lost just before from, or a gap there, it hasn't been told.
+			if pos == from && (hole || rec.Kind == recording.KindGap) {
 				out.records, out.after = append(out.records, rec), before
+			} else if (rec.Kind == recording.KindOpen || rec.Kind == recording.KindSize) && rec.Cols > 0 && rec.Rows > 0 {
+				out.start.Cols, out.start.Rows = rec.Cols, rec.Rows
 			}
 		default:
 			if pos < from {

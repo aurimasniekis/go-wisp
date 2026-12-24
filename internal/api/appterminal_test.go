@@ -321,6 +321,12 @@ func TestAppTerminalHolesAndLimit(t *testing.T) {
 	story, _ = r.open(id, "?from=5").all()
 	same(t, story, "start 0 true 80x24", "output 4 aaaa", "gap", "output 8 bbbb", "end ended")
 
+	// What was lost just before a size record at the app's position is told.
+	r.rewrite(t, id, sized(1, recording.KindOpen, 80, 24), out(2, "aaaa"), sized(4, recording.KindSize, 100, 30), out(5, "bbbb"),
+		recording.Record{Seq: 6, Kind: recording.KindClose})
+	story, _ = r.open(id, "?from=4").all()
+	same(t, story, "start 4 false 80x24", "gap", "size 100x30", "output 8 bbbb", "end ended")
+
 	r.rewrite(t, id, sized(1, recording.KindOpen, 80, 24), out(2, "aaaa"), recording.Record{Seq: 9, Kind: recording.KindTrunc, Why: "quota"},
 		recording.Record{Seq: 10, Kind: recording.KindClose})
 	story, _ = r.open(id, "").all()
@@ -512,7 +518,7 @@ func TestAppTerminalResumeAtTheEnd(t *testing.T) {
 	})
 }
 
-// A recorder that gives up with nothing stored, while the worker goes on, ends
+// A recorder that gave up with nothing stored, while the worker goes on, ends
 // the stream: the app asks again.
 func TestAppTerminalRecorderGivesUp(t *testing.T) {
 	t.Parallel()
@@ -531,10 +537,17 @@ func TestAppTerminalRecorderGivesUp(t *testing.T) {
 	}
 	waitUntil(t, "the recorder to give up", func() bool { return !r.m.Recording(in.ID) })
 	s := r.open(in.ID, "")
-	waitUntil(t, "the viewer", func() bool { return r.m.Hub().Viewers(in.ID) == 1 })
-	r.m.Hub().End(in.ID)
-	story, _ := s.all()
-	same(t, story, "end error")
+	got := make(chan []string, 1)
+	go func() {
+		story, _ := s.all()
+		got <- story
+	}()
+	select {
+	case story := <-got:
+		same(t, story, "end error")
+	case <-time.After(10 * time.Second):
+		t.Fatal("only heartbeats")
+	}
 }
 
 // A stop of wisp ends an open terminal stream, also one that waits for its turn

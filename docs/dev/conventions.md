@@ -252,7 +252,8 @@ brain's sandbox (`make brain-image`). Both need BuildKit, Docker's default build
   new package is in by default. The list is of source packages: permissively licensed code linked into other packages (for
   example the Rust crates in `sqv` and `ripgrep`) is not listed. `brain-base`
   takes its packages' licence files from those sources, so it and `brain-sources` need Alpine's source servers; `brain`
-  doesn't.
+  doesn't. It also takes the licence texts of the Rust crates linked into ripgrep from crates.io
+  (`docker/sources/rust-crates.sh`, by the list cargo-auditable put into the binary).
 - **amd64 only.** The arm64 builds of the native libraries are not checked in a container. The brain's image also
   builds for arm64.
 
@@ -261,7 +262,7 @@ brain's sandbox (`make brain-image`). Both need BuildKit, Docker's default build
 The release workflow's `images` job runs `scripts/publish-images.sh`: `build`, the login, then `push`. The build runs
 before the login. From the login step on, the registry token is in the runner's Docker configuration, where every later
 step can read it. The job runs in the `docker-hub` environment, which the repository's administrator limits to `v*` tags
-and gives `DOCKERHUB_TOKEN`; a repository secret of that name works too.
+and gives `DOCKERHUB_TOKEN`.
 
 - **What is checked** before anything is pushed: each source image lists the packages of its image, and no layer of the
   four holds Claude Code, by its names or by the checksums the Dockerfiles pin (`scripts/check-no-claude.py`).
@@ -293,6 +294,19 @@ and gives `DOCKERHUB_TOKEN`; a repository secret of that name works too.
    deploy by digest.
 7. Edit the draft GitHub release: for a first release, replace the generated commit list with the changelog's
    introduction and a link to CHANGELOG.md at the tag. Check the archives and checksums, then publish it.
+
+## Opt-in tests
+
+Tests that need something a plain `go test` hasn't got are skipped unless asked for. `.github/workflows/optin.yml` runs
+these on pull requests that touch their packages, and weekly, with the versions of the `Dockerfile`; a skip fails it.
+
+| Tests | Need | Asked for with |
+|---|---|---|
+| `internal/worker`, `TestRealCore…` | `herdr-core` and `hc` on `PATH` | `WISP_TEST_HERDR=1` |
+| `internal/telegram/td` and `ntg` | the libraries TDLib loads, a C compiler; TDLib and NTgCalls are downloaded | `WISP_NATIVE_TEST=1` |
+| `internal/assistant`, the brain's containers | Docker and `wisp-brain:latest` (`make brain-image`) | the image being there |
+
+CI doesn't run the tests that need a credential (`WISP_TEST_CLAUDE`, `WISP_MEMORY_SMOKE`).
 
 ## Leak check
 

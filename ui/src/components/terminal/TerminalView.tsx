@@ -125,17 +125,21 @@ function LiveTerminal({ id, maxHeight, onEnd, onInput }: { id: string; maxHeight
   ended.current = onEnd
   useEffect(() => {
     if (!term || !visible) return
-    return followStream({
+    // Set when this effect is over: a check that is still out then says nothing about what the view shows now.
+    let left = false
+    const stop = followStream({
       url: () => `${recordingPath(id)}/stream`,
       onOpen: () => setState('live'),
       onError: () => setState('connecting'),
-      // Signed out, the worker has ended (its card shows the recording) or wisp has no such worker: asking again changes
-      // nothing. A proxy's 404, without wisp's code, can pass. A check that never answers is given up after 10 s.
+      // Signed out, no longer allowed, the worker has ended (its card shows the recording) or wisp has no such worker:
+      // asking again changes nothing. A proxy's 403 or 404, without wisp's code, can pass. A check that never answers is given up after 10 s.
       mayRetry: () =>
         api.GET('/workers/{id}', { params: { path: { id } }, signal: AbortSignal.timeout(10_000) }).then(
           ({ data, response, error }) => {
+            if (left) return false
             const over = !!data?.ended || (response.status === 404 && error?.code === 'not_found')
-            if (!over && response.status !== 401) return true
+            const refused = response.status === 401 || (response.status === 403 && error?.code === 'forbidden')
+            if (!over && !refused) return true
             setState('ended')
             if (over) ended.current?.()
             return false
@@ -146,9 +150,18 @@ function LiveTerminal({ id, maxHeight, onEnd, onInput }: { id: string; maxHeight
         es.addEventListener('tail', (ev) => {
           const tail = JSON.parse((ev as MessageEvent<string>).data) as RecordingTail
           redrawing.current = true
+          // ghostty-web hands over at most 256 bytes of answers with each write. What is left of the redraw's would
+          // come with the next, live, records and be typed: write NULs, which draw nothing, until all are out.
+          let full = false
+          const answers = term.onData((d) => (full = d.length >= 256))
           try {
             drawn.current = applyTail(term, tail)
+            while (full) {
+              full = false
+              term.write('\0')
+            }
           } finally {
+            answers.dispose()
             redrawing.current = false
           }
           setSum(drawn.current)
@@ -166,6 +179,10 @@ function LiveTerminal({ id, maxHeight, onEnd, onInput }: { id: string; maxHeight
         })
       },
     })
+    return () => {
+      left = true
+      stop()
+    }
   }, [term, id, visible])
   return (
     <Stack gap="xs">

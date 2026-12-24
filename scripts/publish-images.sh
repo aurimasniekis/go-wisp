@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds and publishes the images of a version tag: wisp's and the brain's, both without Claude Code, and their source
-# images (docs/container.md, "Published images"). The release workflow runs it; CI runs only its build.
+# images (docs/container.md, "Published images"). The release workflow runs it; the images workflow runs both steps against a registry on its runner.
 #
 # Usage: publish-images.sh build|push <version tag, such as v0.1.0>
 #

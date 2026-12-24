@@ -32,6 +32,10 @@ describe('items', () => {
     expect(describeItem(item('brain.paused', { waits_for: ['answer', 'timer'] })).title).toBe('Waits for: answer, timer')
     expect(describeItem(item('brain.paused', {})).title).toBe('Waits for a message')
   })
+  it('reads dropped wakes', () => {
+    expect(describeItem(item('brain.dropped', { wakes: ['a'], why: 'the session had ended' }))).toEqual({ title: 'A wake dropped, without a turn', text: 'the session had ended' })
+    expect(describeItem(item('brain.dropped', { wakes: ['a', 'b'], why: 'too many waited for a start' })).title).toBe('2 wakes dropped, without a turn')
+  })
   it('reads a failed brain turn', () => {
     expect(describeItem(item('brain.turn_failed', { retry: true })).title).toBe('Turn failed, tried again at once')
     expect(describeItem(item('brain.turn_failed', { retry: false })).title).toBe('Turn failed')

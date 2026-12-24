@@ -1,0 +1,102 @@
+# The tests that are skipped unless asked for, because they need a real herdr core, the Telegram libraries or the
+# brain's image. None needs a credential: those that do (WISP_TEST_CLAUDE, WISP_MEMORY_SMOKE) are not run. Versions
+# come from the Dockerfile, so they are what the images ship. A test that skips fails its job, and so does one that is
+# not run: each job needs the PASS line of every test it names (a renamed test runs nothing and says "no tests to run").
+name: opt-in tests
+
+on:
+  pull_request:
+    paths:
+      - "internal/worker/**"
+      - "internal/assistant/**"
+      - "internal/telegram/libs/**"
+      - "internal/telegram/td/**"
+      - "internal/telegram/ntg/**"
+      - "go.mod"
+      - "go.sum"
+      - "Dockerfile"
+      - "docker/brain.Dockerfile"
+      - ".github/workflows/optin.yml"
+  schedule:
+    - cron: "47 4 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  herdr:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: herdr-core, as in the image
+        run: |
+          version=$(sed -n 's/^ARG HERDR_CORE_VERSION=//p' Dockerfile)
+          sum=$(sed -n 's/^ARG HERDR_CORE_SHA256=//p' Dockerfile)
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 5 -o herdr-core.tar.gz \
+            "https://releases.herdr.dev/core/$version/herdr-core-linux-x86_64.tar.gz"
+          echo "$sum  herdr-core.tar.gz" | sha256sum -c -
+          mkdir bin
+          tar -xzf herdr-core.tar.gz -C bin herdr-core
+          ln -s herdr-core bin/hc
+          echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
+      - name: Workers in a real herdr core
+        env:
+          WISP_TEST_HERDR: "1"
+        shell: bash
+        run: |
+          go test -count=1 -v -run '^TestRealCore' ./internal/worker | tee "$RUNNER_TEMP/test.log"
+          if grep -e '--- SKIP' -e 'no tests to run' "$RUNNER_TEMP/test.log"; then exit 1; fi
+          for t in TestRealCoreKEK TestRealCore TestRealCoreCrash; do
+            grep -q -- "--- PASS: $t " "$RUNNER_TEMP/test.log" || { echo "$t did not pass" >&2; exit 1; }
+          done
+
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # In the image's own base, with the libraries the image installs: the runner's distribution differs.
+      - name: TDLib and NTgCalls
+        shell: bash
+        run: |
+          image=$(sed -n 's/^FROM \(.*golang:.*\) AS build$/\1/p' Dockerfile)
+          docker run --rm -v "$PWD:/src:ro" -w /src -e WISP_NATIVE_TEST=1 -e GOTOOLCHAIN=local "$image" sh -euc '
+            apt-get update
+            apt-get install -y --no-install-recommends libc++1 libc++abi1 libssl3t64 libunwind-19 zlib1g
+            go test -count=1 -v -run "^(TestNative|TestABI)\$" ./internal/telegram/td ./internal/telegram/ntg
+          ' | tee "$RUNNER_TEMP/test.log"
+          if grep -e '--- SKIP' -e 'no tests to run' "$RUNNER_TEMP/test.log"; then exit 1; fi
+          for t in TestNative TestABI; do
+            grep -q -- "--- PASS: $t " "$RUNNER_TEMP/test.log" || { echo "$t did not pass" >&2; exit 1; }
+          done
+
+  containers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: The brain's image
+        run: make brain-image
+      - name: The brain's containers
+        shell: bash
+        run: |
+          go test -count=1 -v -run '^(TestReplacesRemovedContainer|TestRemoveStaleContainers)$' ./internal/assistant |
+            tee "$RUNNER_TEMP/test.log"
+          if grep -e '--- SKIP' -e 'no tests to run' "$RUNNER_TEMP/test.log"; then exit 1; fi
+          for t in TestReplacesRemovedContainer TestRemoveStaleContainers; do
+            grep -q -- "--- PASS: $t " "$RUNNER_TEMP/test.log" || { echo "$t did not pass" >&2; exit 1; }
+          done

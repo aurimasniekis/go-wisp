@@ -1914,6 +1914,11 @@ a setup change, which replaces the assistant. Its row, unless it is over, become
 `stopped`, as [at a start](#at-a-start). Its own `finished`
 item, when there is one and it comes first, sets the state instead, and the row then stays.
 
+**An end that no item told**, as when a setup change came between a `worker_stop`, or a job's end, and the item: once a
+minute, after a read that took in all items, wisp ends the open `worker` rows whose worker `worker.Manager.Get` no
+longer knows, or has had over for a minute, as [at a start](#at-a-start). A worker that ended just now is left for its
+item.
+
 #### At a start
 
 A lost item can have been a job's or a worker's last one, and then nothing would ever correct its row:

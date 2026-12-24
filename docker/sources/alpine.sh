@@ -79,7 +79,8 @@ for id in $(cut -f5 /tmp/packages | tr '() ' '\n\n\n' | grep -vxE 'AND|OR|WITH|'
 done
 cat >"$licences/README" <<'END'
 Licences of the Alpine Linux packages in this image: PACKAGES.tsv lists them, <source package>/ holds the licence and
-copyright files of its upstream source, and spdx/ the standard text of every licence they declare.
+copyright files of its upstream source, and spdx/ the standard text of every licence they declare. ripgrep/crates/ holds
+those of the Rust crates linked into ripgrep.
 
 The source of these exact versions is published as an image next to this one, in the same registry repository, tagged
 <version>-source, and kept as long as this image. It is built by docker/brain.Dockerfile (target brain-sources) of

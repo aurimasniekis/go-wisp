@@ -9,6 +9,7 @@ import { KINDS } from '@/lib/kinds'
 import { DataTable, type ColumnDef } from './DataTable'
 import { DocEditor } from './DocEditor'
 import { McpCheckPanel, McpState, useMcpHealth } from './mcp/McpStatus'
+import { OldOperatorData } from './OldOperatorData'
 import { ErrorAlert } from './ErrorAlert'
 import { PageHeader } from './PageHeader'
 
@@ -55,7 +56,8 @@ export function ResourcePage({ kind, children }: { kind: string; children?: Reac
       <Drawer opened={open !== null} onClose={() => setOpen(null)} position="right" size="xl"
         title={open?.mode === 'edit' ? <Group gap="xs">Edit {info.noun} <Text span className="mono" fw={600}>{open.id}</Text></Group> : `New ${info.noun}`}>
         {open?.mode === 'new' && (
-          <DocEditor kind={kind} form={formOf(kind)} noun={info.noun} template={info.template} onSaved={(r) => setOpen({ mode: 'edit', id: r.id })} />
+          <DocEditor kind={kind} form={formOf(kind)} noun={info.noun} template={info.template}
+            idNote={kind === 'operator' ? (id) => <OldOperatorData id={id} /> : undefined} onSaved={(r) => setOpen({ mode: 'edit', id: r.id })} />
         )}
         {open?.mode === 'edit' && current && mcp && <McpCheckPanel name={current.id} />}
         {open?.mode === 'edit' && current && (

@@ -102,6 +102,10 @@ export function describe(it: Item): { title: string; text?: string; lang?: CodeL
       return { title: `Woken by ${str(d.origin) || 'something'}${d.subject ? `: ${str(d.subject)}` : ''}${d.ref ? ` (${str(d.ref)})` : ''}`, text: str(d.text) || str(d.note) }
     case 'brain.route':
       return { title: `Routed: ${str(d.rule)}` }
+    case 'brain.dropped': {
+      const n = Array.isArray(d.wakes) ? d.wakes.length : 0
+      return { title: `${n > 1 ? `${n} wakes` : 'A wake'} dropped, without a turn`, text: str(d.why) }
+    }
     case 'brain.unrouted':
       return { title: 'Wake not routed', text: str(d.why) }
     case 'brain.hold': {

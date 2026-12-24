@@ -40,6 +40,10 @@ type dispatcher struct {
 	// doesn't have, kept from its first look: a brain that is away for a day
 	// loses none.
 	gapsFrom string
+	// kept are the tasks a look found that the brain isn't known to have yet,
+	// and keptFor the message they were looked for: see giveKept. Nil is no look.
+	kept    []answer
+	keptFor string
 	// unwritten is what a turn answered whose items could not be written, so
 	// that nothing has come of it yet.
 	unwritten *front.Output
@@ -220,14 +224,14 @@ func (o *dispatcher) giveTasks(ctx context.Context) error {
 			}
 			o.gapsFrom = from
 		}
-		if err := o.closeTasks(ctx, "", o.gapsFrom); err != nil {
+		if err := o.giveKept(ctx, "", o.gapsFrom); err != nil {
 			return err
 		}
 		o.tasksClosed = true
 	}
 	for len(o.owed) > 0 {
 		// All there is of it, however long the brain was away.
-		if err := o.closeTasks(ctx, o.owed[0], ""); err != nil {
+		if err := o.giveKept(ctx, o.owed[0], ""); err != nil {
 			return err
 		}
 		o.owed = o.owed[1:]

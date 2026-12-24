@@ -3,7 +3,9 @@ package iosapp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/applog"
@@ -158,31 +160,65 @@ func (o *dispatcher) closeTasks(ctx context.Context, ref, from string) error {
 		return err
 	}
 	for _, a := range as {
-		if a.Kind != front.KindTask || !a.message && a.Job == "" {
-			continue
-		}
-		t := front.Task{Re: a.Re, Thread: a.thread, New: a.New, Text: a.Text, Job: a.Job}
-		if !a.message {
-			if err := o.a.GiveTask(ctx, o.operator, t); err != nil {
-				return err
-			}
-			continue
-		}
-		rows, err := o.g.cfg.App.AllByRef(ctx, o.operator, a.Re)
-		if err != nil {
-			return err
-		}
-		if len(rows) == 0 {
-			return applog.ErrNoRow
-		}
-		m, err := o.message(ctx, rows)
-		if err != nil {
-			return err
-		}
-		t.Said, t.At, t.ReplyTo, t.Source = m.Text, m.At, m.ReplyTo, m.Source
-		if err := o.a.GiveTask(ctx, o.operator, t); err != nil {
+		if err := o.giveTask(ctx, a); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// giveKept is closeTasks for a look that is tried again while the brain is
+// away, every Config.Poll: what it found is kept, so that the items, up to a
+// day of them, aren't read each time. When the brain has all of that, one more
+// look finds what came up while it was away.
+func (o *dispatcher) giveKept(ctx context.Context, ref, from string) error {
+	for {
+		again := o.kept != nil && o.keptFor == ref
+		if !again {
+			as, err := o.answersFrom(ctx, ref, from)
+			if err != nil {
+				return err
+			}
+			o.kept, o.keptFor = append([]answer{}, slices.DeleteFunc(as, func(a answer) bool { return !a.task() })...), ref
+		}
+		for len(o.kept) > 0 {
+			// A task whose message was pruned has nothing to give: it is dropped, so the ones after it go on.
+			if err := o.giveTask(ctx, o.kept[0]); err != nil && !errors.Is(err, applog.ErrNoRow) {
+				return err
+			}
+			o.kept = o.kept[1:]
+		}
+		o.kept = nil
+		if !again {
+			return nil
+		}
+	}
+}
+
+// task says whether an answer is work the brain is to have.
+func (a answer) task() bool { return a.Kind == front.KindTask && (a.message || a.Job != "") }
+
+// giveTask gives the brain the task of an answer, if it is one and it doesn't
+// have it.
+func (o *dispatcher) giveTask(ctx context.Context, a answer) error {
+	if !a.task() {
+		return nil
+	}
+	t := front.Task{Re: a.Re, Thread: a.thread, New: a.New, Text: a.Text, Job: a.Job}
+	if !a.message {
+		return o.a.GiveTask(ctx, o.operator, t)
+	}
+	rows, err := o.g.cfg.App.AllByRef(ctx, o.operator, a.Re)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return applog.ErrNoRow
+	}
+	m, err := o.message(ctx, rows)
+	if err != nil {
+		return err
+	}
+	t.Said, t.At, t.ReplyTo, t.Source = m.Text, m.At, m.ReplyTo, m.Source
+	return o.a.GiveTask(ctx, o.operator, t)
 }

@@ -34,11 +34,13 @@ export function usePlaygroundRun(operator: string | null) {
       url: () => `${API_PREFIX}/playground/${encodeURIComponent(operator)}/events`,
       onOpen: () => setStream('live'),
       onError: (closed) => setStream(closed ? 'off' : 'connecting'),
-      // Signed out: asking again changes nothing. Anything else may pass, as for the web chat. A check that never
-      // answers is given up after 10 s.
+      // Signed out, or the operator is no longer this account's: asking again changes nothing. Anything else may pass,
+      // as for the web chat. A check that never answers is given up after 10 s. It asks for the operator's chat lines:
+      // that answers 404 only when the account can't see the operator, whether or not a playground runs.
       mayRetry: () =>
-        api.GET('/playground', { signal: AbortSignal.timeout(10_000) }).then(
-          ({ response }) => response.status !== 401,
+        api.GET('/chat/{operator}/messages', { params: { path: { operator }, query: { after: Number.MAX_SAFE_INTEGER } }, signal: AbortSignal.timeout(10_000) }).then(
+          ({ response, error }) =>
+            !(response.status === 401 || (response.status === 403 && error?.code === 'forbidden') || (response.status === 404 && error?.code === 'not_found')),
           () => true,
         ),
       listen: (es) => {

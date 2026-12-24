@@ -69,7 +69,7 @@ export interface paths {
         get: operations["list-account-identities"];
         put?: never;
         post?: never;
-        /** Unlink an SSO identity from an account, not its only way to sign in (its sessions end); needs a recent sign-in */
+        /** Unlink an SSO identity from an account, not its only way to sign in (its sessions end, its API tokens stay); needs a recent sign-in */
         delete: operations["unlink-account-identity"];
         options?: never;
         head?: never;
@@ -428,6 +428,23 @@ export interface paths {
         put?: never;
         /** Check an MCP server now: connect with its secrets and list its tools (a stdio server's command runs on this host) */
         post: operations["check-mcp-server"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/config/operator/{id}/old-data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What is already kept under an id that no operator has: an operator added under it gets all of it back */
+        get: operations["operator-old-data"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2589,6 +2606,16 @@ export interface components {
             items: components["schemas"]["BrainSessionView"][];
             next_before?: string;
         };
+        ListString: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/ListString.json
+             */
+            readonly $schema?: string;
+            items: string[];
+            next_before?: string;
+        };
         ListThread: {
             /**
              * Format: uri
@@ -4704,6 +4731,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["McpcheckResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "operator-old-data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListString"];
                 };
             };
             /** @description Error */
