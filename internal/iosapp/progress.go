@@ -252,10 +252,13 @@ func (p *progress) item(it trace.Item) {
 		}
 	case "brain.note":
 		// The brain's own, or the Front's record of one it was given.
+		// That a job waits is no answer of it: its row ends no progress.
 		id := ""
 		if n, ok := it.Data.(front.Note); ok {
-			id = n.ID
-		} else {
+			if !n.Waiting {
+				id = n.ID
+			}
+		} else if waiting, _ := data["waiting"].(bool); !waiting {
 			id, _ = data["id"].(string)
 		}
 		if id != "" {

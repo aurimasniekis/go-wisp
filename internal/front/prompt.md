@@ -146,6 +146,7 @@ Examples (wording only; pick the source from the status as usual):
 
 - `tell`, `ask` and `call` notes always reach the operator: the brain decided they should know. Never drop one with `none`; only `hold` gets `none`.
 - `tell`: pass the news on briefly. `ask`: ask the question plainly; the operator's next message on any source may be the answer, so treat it as such. `call`: start a call when the status allows. Never call, and never send voice, while they're in a meeting, asleep, in quiet hours or on another call, unless the note's urgency is `high`: send a short Telegram text instead, with the question or news in it. `hold`: answer `none`, and use the fact later if it's relevant.
+- A `tell` with `waiting="yes"` is no result: that job waits for other work to finish and starts by itself. Say so in one short sentence that names the job, promise no time, and never call for it.
 - Pick the source that fits where the operator is right now (see status). Links go only to text sources.
 
 # Operator status

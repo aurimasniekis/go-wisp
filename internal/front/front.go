@@ -136,6 +136,12 @@ type Note struct {
 	// Reminds is the id of the question's note, when the note says that the
 	// question is still open: a reply to this one answers that one.
 	Reminds string `json:",omitempty"`
+	// Waiting says that the job waits for a free turn: not its result, never a
+	// reason to call, and not given again after a restart.
+	Waiting bool `json:",omitempty"`
+	// Withdrawn, when set, says that the note is no longer true, such as a
+	// waiting job's that has started: what is not out yet of it is dropped.
+	Withdrawn func() bool `json:"-"`
 	// Expired says that the question ran out unanswered. Config.FindNote sets
 	// it; it is not part of the note as stored.
 	Expired bool `json:"-"`
@@ -143,6 +149,8 @@ type Note struct {
 
 // nameTheQuestion goes with a note that has Reminds, in the envelope.
 const nameTheQuestion = "(Whoever passes this on must name what the question is about: the operator may be thinking of another one.)"
+
+func (n Note) withdrawn() bool { return n.Withdrawn != nil && n.Withdrawn() }
 
 // Input is everything that arrived for the operator since the last turn.
 type Input struct {
@@ -438,6 +446,7 @@ func (f *Front) Handle(ctx context.Context, in Input) (Output, error) {
 	for _, src := range slices.Sorted(maps.Keys(in.Greeted)) {
 		f.greeted(src, in.Greeted[src])
 	}
+	in.Notes = slices.DeleteFunc(slices.Clone(in.Notes), Note.withdrawn)
 	if len(in.Msgs)+len(in.Notes) == 0 {
 		return Output{}, nil
 	}
@@ -526,7 +535,7 @@ func (f *Front) turn(ctx, mctx context.Context, in Input) (Output, error) {
 		if n.Reminds != "" {
 			said += "\n" + nameTheQuestion
 		}
-		env.notes = append(env.notes, envNote{id: id, thread: short, kind: n.Kind, urgency: n.Urgency, via: n.Via, as: f.threadAs[n.Thread], text: said, content: n.Content, def: n.Default,
+		env.notes = append(env.notes, envNote{id: id, thread: short, kind: n.Kind, urgency: n.Urgency, via: n.Via, as: f.threadAs[n.Thread], text: said, content: n.Content, def: n.Default, waiting: n.Waiting,
 			expires: n.Expires, at: n.At, files: fileNames(n.Files)})
 	}
 	if len(f.status) > 0 && !f.status.Equal(f.shown) {
@@ -1202,6 +1211,9 @@ func (f *Front) apply(t *turn, blocks []Block, b Block, out *Output) {
 	if t.homes[note.ID] != "" {
 		data["job"] = note.Thread // a restart finds the job by it
 	}
+	if note.Waiting {
+		data["waiting"] = true // a start doesn't store it late for the app
+	}
 	switch b.Kind {
 	case KindNone:
 		data["why"] = b.Why
@@ -1234,6 +1246,13 @@ func (f *Front) apply(t *turn, blocks []Block, b Block, out *Output) {
 			f.hold(trace.Item{Span: t.span, Type: "runtime.guard", Source: target, Data: map[string]any{"rule": rule, "re": ext,
 				"before": map[string]string{"kind": d.Kind, "target": d.Target}, "after": map[string]string{"kind": kind, "target": target}}})
 			d.Kind, d.Target = kind, target
+		}
+		if note.withdrawn() { // while the model answered
+			guard("the note was withdrawn", KindNone, d.Target)
+			return
+		}
+		if note.Waiting && d.Kind == KindCall {
+			guard("a waiting job is no reason to call", KindSend, c.noteTarget(f.status))
 		}
 		if src, _ := c.Source(d.Target); src.Live && !f.live[d.Target] && d.Kind != KindCall {
 			guard("live source not active", d.Kind, src.Companion)

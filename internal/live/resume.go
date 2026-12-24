@@ -124,7 +124,8 @@ func (m *Manager) unanswered(ctx context.Context, operator string, now, before t
 				Said: d.Said, Files: d.Files, Forwarded: d.Forwarded, ByOther: d.ByOther}
 		default:
 			var n front.Note
-			if json.Unmarshal([]byte(data), &n) != nil || n.ID == "" || done[n.ID] {
+			// That a job waited is stale by now: the line is made anew.
+			if json.Unmarshal([]byte(data), &n) != nil || n.ID == "" || n.Waiting || done[n.ID] {
 				continue
 			}
 			done[n.ID] = true

@@ -68,6 +68,9 @@ func UntakenData(m Msg, line string) map[string]any {
 // noteData is a note's item data.
 func noteData(n Note, short string) map[string]any {
 	d := map[string]any{"id": n.ID, "short": short, "kind": n.Kind, "urgency": n.Urgency, "text": n.Text, "at": n.At}
+	if n.Waiting {
+		d["waiting"] = true
+	}
 	if n.Content != "" {
 		d["content"] = n.Content
 	}

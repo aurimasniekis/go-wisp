@@ -110,6 +110,8 @@ func TestJobAskedInTheApp(t *testing.T) {
 	urgent.Urgency = "high"
 	open := note
 	open.Reminds = "note-0"
+	waiting := note
+	waiting.Waiting = true
 	filed := note
 	filed.Files = []attachment.Attachment{{ID: "f-1", Name: "plan.pdf"}}
 	const app, voice, telegram = front.SourceApp, front.SourceAppVoice, "telegram_chat"
@@ -144,6 +146,9 @@ func TestJobAskedInTheApp(t *testing.T) {
 		{name: "files", home: app, note: filed, answer: `<send to="telegram_chat" re="n1">Done.</send>`, want: []string{"send ios_client files"}},
 		{name: "files the answer left", home: voice, note: filed, answer: `<send to="telegram_chat" re="n1">Done.</send>`,
 			want: []string{"send ios_client_voice", "send ios_client files"}},
+		{name: "waiting", home: app, note: waiting, answer: `<send to="telegram_chat" re="n1">It waits.</send>`, want: []string{"send ios_client"}},
+		{name: "waiting, in a call", home: app, note: waiting, answer: `<call to="telegram_call" re="n1">It waits.</call>`, want: []string{"send ios_client"}},
+		{name: "waiting, without a home", note: waiting, answer: `<call to="telegram_call" re="n1">It waits.</call>`, want: []string{"send telegram_chat"}},
 		{name: "no home", note: note, answer: `<send to="telegram_chat" re="n1">Done.</send>`, want: []string{"send telegram_chat"}},
 		{name: "a question without a home", note: question, answer: `<send to="telegram_chat" re="n1">Delete it?</send>`, want: []string{"send telegram_chat"}},
 		{name: "a home that can't be read", home: app, err: errors.New("the disk is gone"), note: note,

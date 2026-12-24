@@ -57,6 +57,8 @@ func TestResume(t *testing.T) {
 	put(43*time.Second, "brain.note", "", front.Note{ID: "rem-1", Kind: front.NoteTell, Reminds: "ask-1", Text: "Still open: which shop?"})
 	put(42*time.Second, "brain.note", "", front.Note{ID: "ask-2", Kind: front.NoteAsk, Text: "Which day?", Expires: now.Add(-time.Second)})
 	put(41*time.Second, "brain.note", "", front.Note{ID: "rem-2", Kind: front.NoteTell, Reminds: "ask-2", Text: "Still open: which day?"})
+	// That a job waited is stale.
+	put(40*time.Second, "brain.note", "", front.Note{ID: "wait-1", Kind: front.NoteTell, Waiting: true, Text: "It waits."})
 
 	sess := &script{answers: []string{
 		`<reply to="telegram_chat" re="m1">Sorry, it slipped: the reviewer works on PR 12.</reply>`,

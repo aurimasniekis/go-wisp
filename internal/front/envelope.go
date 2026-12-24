@@ -96,6 +96,7 @@ func (r *envReply) attrs() string {
 type envNote struct {
 	id, thread, kind, urgency, via, as, text, content, def, files string
 	at, expires                                                   time.Time
+	waiting                                                       bool
 }
 
 func (e envelope) render() string {
@@ -154,6 +155,9 @@ func (e envelope) render() string {
 		}
 		if n.as != "" {
 			extra += fmt.Sprintf(" as=%q", attr(n.as))
+		}
+		if n.waiting {
+			extra += ` waiting="yes"`
 		}
 		if n.def != "" {
 			extra += fmt.Sprintf(" default=%q", attr(n.def))

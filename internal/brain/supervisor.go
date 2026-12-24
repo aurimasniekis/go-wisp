@@ -139,6 +139,9 @@ type Supervisor struct {
 	// for one of them to end (Config.ParallelTurns), first come first.
 	active int
 	line   []*session
+	// passed counts the turns of jobs the operator waits for that started ahead
+	// of another in line (nextInLine).
+	passed int
 	// lastRetry is when a retry of a failed start last began.
 	lastRetry time.Time
 	idle      chan struct{}
@@ -193,7 +196,14 @@ type session struct {
 	queue                           []Wake
 	running, finished, autoFinished bool
 	// inLine says the session is in Supervisor.line.
-	inLine            bool
+	inLine bool
+	// waitSince is when the operator began to wait for the turn it is in line
+	// for, zero when they don't. notice withdraws the word to them that it
+	// waits, nil while none was said for this wait (line.go).
+	waitSince time.Time
+	notice    *atomic.Bool
+	// joined says a message of the operator came while it was in line.
+	joined            bool
 	summary, outcome  string
 	turns, notes, seq int
 	costUSD           float64
@@ -453,7 +463,7 @@ func (s *Supervisor) restore() error {
 		switch {
 		case !ss.retryAt.IsZero():
 			ss.unseen, ss.queue = append(ss.unseen, ss.queue...), nil
-		case slices.ContainsFunc(ss.queue, func(w Wake) bool { return w.Origin == OriginFront }):
+		case ss.waitedFor():
 		case s.lastRetry.IsZero():
 			s.lastRetry = now
 		default:
@@ -830,12 +840,11 @@ func (s *Supervisor) OnState(old, cur State) {
 	}
 }
 
-// Tick fires what is due: timers, question expiries and cron routines.
-// Run calls it; tests with a fake clock may call it directly.
+// Tick fires what is due: timers, question expiries, cron routines and the word
+// that a job waits. Run calls it; tests with a fake clock may call it directly.
 func (s *Supervisor) Tick() {
 	now := s.now()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.batch++
 	for _, th := range s.order {
 		ss := s.sessions[th]
@@ -872,6 +881,11 @@ func (s *Supervisor) Tick() {
 		}
 	}
 	s.endBatch()
+	notices := s.waitNotices(now)
+	s.mu.Unlock()
+	if s.cfg.OnNote != nil && len(notices) > 0 {
+		s.cfg.OnNote(notices...)
+	}
 }
 
 // expire closes an unanswered question and wakes its session to go with
@@ -921,8 +935,8 @@ func (ss *session) answerQueued() bool {
 	return slices.ContainsFunc(ss.queue, func(w Wake) bool { return w.Origin == OriginFront })
 }
 
-// NextDue returns when the next timer, question expiry or cron routine is
-// due.
+// NextDue returns when the next timer, question expiry, cron routine or word
+// that a job waits is due.
 func (s *Supervisor) NextDue() (time.Time, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -951,6 +965,11 @@ func (s *Supervisor) NextDue() (time.Time, bool) {
 			consider(r.next)
 		}
 	}
+	for _, ss := range s.line {
+		if s.toTell(ss) {
+			consider(ss.waitSince.Add(waitNotice))
+		}
+	}
 	return best, !best.IsZero()
 }
 
@@ -974,13 +993,17 @@ func (s *Supervisor) endBatch() {
 	if s.batch > 0 {
 		return
 	}
-	s.fill()
+	// All are in line before any starts: the order is the line's (nextInLine),
+	// also when it is made anew after a restart.
+	s.batch++
 	for _, th := range s.order {
 		ss := s.sessions[th]
 		if len(ss.queue) > 0 && !ss.running {
 			s.launch(ss)
 		}
 	}
+	s.batch--
+	s.fill()
 }
 
 // Quiet waits until no session is running and nothing is queued.
@@ -1073,6 +1096,10 @@ func (s *Supervisor) enqueue(ss *session, w Wake, reason string) {
 	if w.Origin == OriginFront {
 		ss.owed = true
 	}
+	if ss.inLine {
+		ss.joined = ss.joined || w.Origin == OriginFront
+		s.await(ss)
+	}
 	if s.batch == 0 && !ss.running {
 		s.launch(ss)
 	}
@@ -1103,16 +1130,19 @@ func (s *Supervisor) wait(ss *session) {
 	if ss.inLine {
 		ss.state = StateQueued
 		s.markDirty(ss)
+		s.await(ss)
 	}
 }
 
-// fill starts the first sessions in line, as many as may run. Once closed
+// fill starts sessions in line (nextInLine), as many as may run. Once closed
 // it starts none: their wakes stay queued, and saved. s.mu is held.
 func (s *Supervisor) fill() {
 	for len(s.line) > 0 && !s.closed && s.batch == 0 && (s.cfg.ParallelTurns <= 0 || s.active < s.cfg.ParallelTurns) {
-		ss := s.line[0]
-		s.line = slices.Delete(s.line, 0, 1)
+		i := s.nextInLine()
+		ss := s.line[i]
+		s.line = slices.Delete(s.line, i, i+1)
 		ss.inLine, ss.running = false, true
+		ss.waited()
 		if s.idle == nil {
 			s.idle = make(chan struct{})
 		}
