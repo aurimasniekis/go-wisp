@@ -474,7 +474,7 @@ they last were, with `holds` `false` and `outcome`.
 | `ended` | It ended without a message; `outcome` says why |
 
 - The word that a job [waits for a turn](brain.md#sessions) is a `message` row that names no progress: the job's
-  progress goes on as `handed_over`.
+  progress goes on as `handed_over`. A start of wisp doesn't add such a row when the run before didn't store it.
 - **It is sent again every 8 seconds** while open, unchanged or not. After 20 seconds without one the app may drop the
   bubble and stop holding.
 - A state can go back: a turn that was cut makes `thinking` `waiting` again.

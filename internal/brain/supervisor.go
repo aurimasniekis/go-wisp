@@ -463,7 +463,7 @@ func (s *Supervisor) restore() error {
 		switch {
 		case !ss.retryAt.IsZero():
 			ss.unseen, ss.queue = append(ss.unseen, ss.queue...), nil
-		case slices.ContainsFunc(ss.queue, func(w Wake) bool { return w.Origin == OriginFront }):
+		case ss.waitedFor():
 		case s.lastRetry.IsZero():
 			s.lastRetry = now
 		default:

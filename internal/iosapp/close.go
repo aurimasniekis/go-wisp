@@ -31,7 +31,8 @@ type answer struct {
 	N            int    `json:"n"`
 	Spoken       bool   `json:"spoken"`
 	New          bool   `json:"new"`
-	Job          string `json:"job"` // the note's, when it has a home
+	Waiting      bool   `json:"waiting"` // says that a job waits for a turn
+	Job          string `json:"job"`     // the note's, when it has a home
 	// Written by versions up to 0.2.0, which asked a question outside the app
 	// too: Asked is on the app's delivery of it, Copy on the other.
 	Asked bool `json:"asked"`
@@ -123,13 +124,14 @@ func (o *dispatcher) answersFrom(ctx context.Context, ref, from string) ([]answe
 	return out, rows.Err()
 }
 
-// closeDeliveries stores the deliveries of the last day that have no rows.
+// closeDeliveries stores the deliveries of the last day that have no rows. The
+// word that a job waited is stale by now, as the line is made anew: it gets none.
 func (o *dispatcher) closeDeliveries(ctx context.Context) error {
 	as, err := o.answers(ctx, "")
 	if err != nil {
 		return err
 	}
-	return o.storeAll(ctx, as)
+	return o.storeAll(ctx, slices.DeleteFunc(as, func(a answer) bool { return a.Waiting }))
 }
 
 // storeAll stores those of the answers that go to the app and have no rows.

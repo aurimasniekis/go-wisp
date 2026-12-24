@@ -1,6 +1,7 @@
 package brain
 
 import (
+	"fmt"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -86,7 +87,8 @@ func (s *Supervisor) waitNotices(now time.Time) []front.Note {
 		if ss.turns > 0 {
 			what = "has not gone on yet"
 		}
-		text := "The job " + what + ": it waits because other work is running, and starts by itself."
+		// Named: a Front started anew knows nothing of the thread.
+		text := fmt.Sprintf("The job %s: it waits because other work is running, and starts by itself. The job: %s.", what, clip(ss.purpose, 300))
 		if ss.joined {
 			text += " What you added is read then."
 		}

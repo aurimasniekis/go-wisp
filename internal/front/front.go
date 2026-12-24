@@ -1211,6 +1211,9 @@ func (f *Front) apply(t *turn, blocks []Block, b Block, out *Output) {
 	if t.homes[note.ID] != "" {
 		data["job"] = note.Thread // a restart finds the job by it
 	}
+	if note.Waiting {
+		data["waiting"] = true // a start doesn't store it late for the app
+	}
 	switch b.Kind {
 	case KindNone:
 		data["why"] = b.Why

@@ -18,7 +18,7 @@ func TestWaitingNote(t *testing.T) {
 
 	t.Run("spoken in a call", func(t *testing.T) {
 		t.Parallel()
-		f, s, _ := newFront(t, front.Declared, `<send to="telegram_call" re="n1">That has to wait a moment.</send>`)
+		f, s, mem := newFront(t, front.Declared, `<send to="telegram_call" re="n1">That has to wait a moment.</send>`)
 		out, err := f.Handle(t.Context(), front.Input{Live: map[string]bool{"telegram_call": true}, Notes: []front.Note{waiting(new(bool))}})
 		if err != nil {
 			t.Fatal(err)
@@ -28,6 +28,16 @@ func TestWaitingNote(t *testing.T) {
 		}
 		if !strings.Contains(s.last(), `urgency="normal" waiting="yes"`) {
 			t.Errorf("envelope:\n%s", s.last())
+		}
+		// Both items say so: the app's progress and its start go by it.
+		marked := map[string]any{}
+		for _, it := range mem.Items() {
+			if data, ok := it.Data.(map[string]any); ok && data["waiting"] == true {
+				marked[it.Type] = true
+			}
+		}
+		if marked["brain.note"] != true || marked["front.block"] != true {
+			t.Errorf("items marked as waiting: %v", marked)
 		}
 	})
 

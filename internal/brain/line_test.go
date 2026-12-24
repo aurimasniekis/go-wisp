@@ -111,6 +111,38 @@ func TestLineRestart(t *testing.T) {
 	r.quiet(t)
 }
 
+// A job that only still owes the operator its answer is theirs after a restart
+// too: it goes before an older routine, whose turn takes the one place for the
+// others.
+func TestLineRestartOwed(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state string
+		wakes []Wake
+	}{
+		{"its rescue waited", StateQueued, []Wake{{ID: "w2", Origin: OriginRescue, Thread: "J1", Text: "say something"}}},
+		{"killed in its turn", StateActive, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &memStore{m: map[string]SessionView{
+				"A": {Thread: "A", Purpose: "routine job", Origin: OriginRoutine, Routine: "r", Started: t0.Add(-time.Hour), State: StateQueued,
+					Pending: []Wake{{ID: "w1", Origin: OriginRoutine, Thread: "A", Text: "run"}}},
+				"J1": {Thread: "J1", Purpose: "job J1", Origin: OriginFront, Started: t0.Add(-time.Minute), State: tc.state,
+					Turns: 1, Owed: true, Pending: tc.wakes},
+			}}
+			eng := &fakeEngine{t: t, scripts: map[string]script{}, turns: map[string][]string{}}
+			g := newGate(&rig{eng: eng})
+			r := newRigWith(t, Config{Store: st, ParallelTurns: 1, Routines: []Routine{lineRoutine}}, eng)
+			if th := g.next(t); th != "J1" {
+				t.Fatalf("%s runs first", th)
+			}
+			g.run(t, "A")
+			g.free <- struct{}{}
+			r.quiet(t)
+		})
+	}
+}
+
 // A job the operator waits for that is in line for waitNotice is said to wait,
 // once; the word is withdrawn when it starts, and its answer still comes.
 func TestWaitNotice(t *testing.T) {
@@ -130,6 +162,7 @@ func TestWaitNotice(t *testing.T) {
 	r.later(time.Hour)
 	got := r.waitingNotes()
 	if len(got) != 1 || got[0].Thread != "J1" || got[0].Kind != front.NoteTell || !strings.Contains(got[0].Text, "has not started yet") ||
+		!strings.Contains(got[0].Text, "The job: job J1.") ||
 		strings.Contains(got[0].Text, "added") || got[0].Withdrawn() {
 		t.Fatalf("notices %+v", got)
 	}
@@ -193,6 +226,35 @@ func TestWaitNoticeJoined(t *testing.T) {
 	g.run(t, a)
 	g.free <- struct{}{}
 	r.quiet(t)
+}
+
+// A closed supervisor says nothing of the jobs left in its line.
+func TestNoWaitNoticeOnceClosed(t *testing.T) {
+	r := newRig(t, Config{ParallelTurns: 1})
+	g := newGate(r)
+	r.newJob(t, "J0")
+	g.next(t)
+	r.newJob(t, "J1")
+	if err := r.sup.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r.later(time.Hour)
+	if n := r.waitingNotes(); len(n) != 0 {
+		t.Fatalf("notices %+v", n)
+	}
+	if next, ok := r.sup.NextDue(); ok {
+		t.Errorf("due %s", next)
+	}
+}
+
+// That a job waited is no line of its record for the advisor.
+func TestWaitNoticeNotInHistory(t *testing.T) {
+	ss := &session{}
+	ss.remember("brain.note", front.Note{Kind: front.NoteTell, Waiting: true, Text: "It waits."})
+	ss.remember("brain.note", front.Note{Kind: front.NoteTell, Text: "Done."})
+	if want := []string{"note tell: Done."}; !slices.Equal(ss.history, want) {
+		t.Errorf("history %q, want %q", ss.history, want)
+	}
 }
 
 // Run wakes for it on its own.

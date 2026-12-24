@@ -68,8 +68,12 @@ A session is one headless Claude Code conversation (go-x `claude/headless`) with
     events, state changes, timers, worker reports or API wakes. Within each group they start in the order they joined
     the line. A session already in line moves up when a message of the operator joins it. No running turn is
     interrupted.
-  - **The others are not starved.** After three turns of the operator's jobs have started ahead of another session
-    that was in line before them, the first of the others is next.
+  - **The others are not starved.** The line counts the turns of the operator's jobs that start ahead of another
+    session that was in line before them. After three, the first of the others is next. The count starts again when one
+    of the others starts, and when none of them is left in line. It is one count for the line, not one for each
+    session: the turn goes to whichever of the others is first then, which may have just joined (a session that was
+    passed three times may have moved up to the operator's meanwhile), and a session behind other waiting ones can be
+    passed more often.
   - Wakes that arrive meanwhile join the waiting turn. So does a message that calls the job off: the session reads it
     together with the job.
   - A session with more wakes after its turn goes to the end of the line. A session counts until its turn's process
@@ -77,14 +81,13 @@ A session is one headless Claude Code conversation (go-x `claude/headless`) with
   - The line holds up nothing else. The Front takes messages, timers and routines fire on time, and a start's
     [retries](#sessions) are counted when it is tried. A question the operator answered does not expire while the answer
     waits, and a worker's permission request does not run out ([Workers](#workers)).
-  - What waits is saved and comes again after a restart. The line is then made anew: the sessions with the operator's
-    message to be given again and one of the others, in the same order as above, oldest first within each group. The
-    rest, such as those whose turn was cut after it had begun, join later, one at a time
-    ([Stored state](#stored-state)). A job that waited for its rescue still ends with a result or with word to the
-    operator that there is none.
+  - What waits is saved and comes again after a restart. The line is then made anew: the sessions the operator waits
+    for and one of the others, in the same order as above, oldest first within each group. The rest, such as routines
+    whose turn was cut after it had begun, join later, one at a time ([Stored state](#stored-state)). A job that
+    waited for its rescue still ends with a result or with word to the operator that there is none.
   - The [advisor](#advisor) runs beside the limit: the turn that asks it waits for it, and so may the Front.
-  - **The operator is told** when a job they wait for has been in line for 10 seconds: that it waits because other
-    work is running, and starts by itself. It is said once for each wait, and never for a job nobody waits for. A wait
+  - **The operator is told** when a job they wait for has been in line for 10 seconds: which job it is, that it
+    waits because other work is running, and that it starts by itself. It is said once for each wait, and never for a job nobody waits for. A wait
     begins when the job joins the line, or when the operator begins to wait for one already in it, and ends when its
     turn starts; a restart or a setup change makes the line anew, and a wait with it.
     - It is a [note to the Front](#notes-to-the-front) (`tell`, marked `waiting="yes"`), so it arrives where the job's
@@ -205,8 +208,9 @@ volume per operator (`wisp-brain-<operator>`), so the conversations survive as w
   routines start from now (missed runs are skipped). With Telegram off, the assistants start at the first chat
   message, so a due reminder waits until someone writes in the web chat. Once a message was sent from the iOS app,
   they start with wisp.
-- Sessions with the operator's message to be given again start at once. The others with wakes to be given
-  again start one at a time, 5 s apart, and a session that waits for a retry goes on waiting until its time.
+- Sessions the operator waits for, with a message of theirs to be given again or an answer still owed
+  ([Turns at once](#sessions)), join the line at once. The others with wakes to be given again join it one at a time,
+  5 s apart, and a session that waits for a retry goes on waiting until its time.
 - A session whose turn was cut by the shutdown, or whose workers stopped with it, is woken (origin
   `restart`) to check what was done or start new workers. A turn counts as cut when it ended with an error
   after wisp began stopping, when it was still running after the 5 s wisp waits for it, or when the session
