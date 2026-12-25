@@ -594,15 +594,17 @@ Each missing file is then marked deleted when the app next asks for it.
    rm -r backup/check
    ```
 
-4. Have at least as much free disk space as `wisp.db` is large: an update may write tables anew.
+4. Have at least twice as much free disk space as `wisp.db` is large: an update may write tables anew, and the
+   write-ahead log then holds them a second time.
 5. `docker compose up -d`. The new wisp brings the database up to date and starts brains from the new image. A large
    database takes a while: the console answers only when it is done, and wisp logs each migration.
 
 **From 0.3.0 or earlier, the audit log is converted** to a new hash chain at the first start
 ([console.md](console.md#audit)). Right before you stop the old wisp, keep the `head_seq` and `head_hash` that
 `GET /api/v1/audit/verify` answers. The start logs how far it is every 10,000 events; 100,000 made-up events took about
-8 seconds when we tried it. Afterwards press "Verify the chain" on the Audit page: it shows the old log's last event and
-hash, which should be the ones you kept, and whether that log was intact. If something restarts wisp when `/healthz`
+8 seconds when we tried it. Afterwards press "Verify the chain" on the Audit page: it shows whether the old log was
+intact, and its last event and hash, which should be the ones you kept (or a later event, if something was recorded in
+between). The old log stays in the database, which is larger from then on by the size of the log. If something restarts wisp when `/healthz`
 doesn't answer, give it more time for this start: a start that is stopped begins the conversion again. The Compose
 example only shows the container as unhealthy meanwhile.
 
