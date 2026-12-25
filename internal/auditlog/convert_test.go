@@ -256,6 +256,13 @@ func TestConvert(t *testing.T) {
 				t.Fatal(err)
 			}
 			first := dump(t, db)
+			var again bytes.Buffer
+			if _, err := Open(t.Context(), db, testSealer(fixtureKey), slog.New(slog.NewTextHandler(&again, nil))); err != nil {
+				t.Fatal(err)
+			}
+			if warned := strings.Contains(again.String(), "level=WARN"); warned != (problem != "") {
+				t.Errorf("the second start's log: %s", again.String())
+			}
 			_, recs := convertedLog(t, db, before, testSealer(fixtureKey)) // a second start
 			if !reflect.DeepEqual(dump(t, db), first) {
 				t.Error("the second start changed the log")
@@ -478,6 +485,47 @@ func TestConvertStops(t *testing.T) {
 			sameEvents(t, recs)
 		})
 	}
+}
+
+// stoppedCommit commits and then ends with a stop's error, as SQLite can when
+// the stop arrives during the commit.
+type stoppedCommit struct {
+	*store.DB
+	stop context.CancelFunc
+}
+
+func (s stoppedCommit) Tx(ctx context.Context, name string, fn func(*store.Tx) error) error {
+	if err := s.DB.Tx(ctx, name, fn); err != nil {
+		return err
+	}
+	s.stop()
+	return fmt.Errorf("commit: %w", ctx.Err())
+}
+
+// TestConvertStoppedAtCommit: a stop during the commit doesn't claim that
+// the log is unchanged, and the next start still warns of the damage.
+func TestConvertStoppedAtCommit(t *testing.T) {
+	db := oldLog(t, "log", "UPDATE auditchain_events SET action = 'user.logout' WHERE seq = 7")
+	before := dump(t, db)
+	s := testSealer(fixtureKey)
+	c, err := auditchain.New(t.Context(), db.DB, auditchain.WithUseNumber(), auditchain.WithSealer(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err = convert(ctx, stoppedCommit{db, cancel}, c, s, slog.New(slog.DiscardHandler))
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "the old log is converted") || strings.Contains(err.Error(), "unchanged") {
+		t.Fatalf("err = %v", err)
+	}
+	var log bytes.Buffer
+	if _, err := Open(t.Context(), db, s, slog.New(slog.NewTextHandler(&log, nil))); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(log.String(), "level=WARN") || !strings.Contains(log.String(), "event 7: hash mismatch") {
+		t.Errorf("the next start: %s", log.String())
+	}
+	convertedLog(t, db, before, s)
 }
 
 // TestConvertRefuses: with events in both logs nothing is merged, replaced or

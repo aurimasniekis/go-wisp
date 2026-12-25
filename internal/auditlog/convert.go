@@ -3,6 +3,7 @@ package auditlog
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -69,12 +70,18 @@ type conversion struct {
 	problems                []string
 }
 
+// database is what the conversion needs of the store.
+type database interface {
+	Tx(ctx context.Context, name string, fn func(*store.Tx) error) error
+	Read() *sql.DB
+}
+
 // convert moves a log of auditchain 0.1.0 into the chain: it checks the old
 // one, appends every event again in order, keeps the old tables under other
 // names and records what it found, all in one transaction. The old tables'
 // own names are the sign that it is still to do. It needs the sealer, as the
 // details are sealed to their place, so it is no migration.
-func convert(ctx context.Context, db *store.DB, chain *auditchain.Store, seal auditchain.Sealer, log *slog.Logger) error {
+func convert(ctx context.Context, db database, chain *auditchain.Store, seal auditchain.Sealer, log *slog.Logger) error {
 	var c *conversion
 	err := db.Tx(ctx, "auditlog.convert", func(tx *store.Tx) error {
 		c = nil // Tx runs this again when the database is busy
@@ -100,15 +107,27 @@ func convert(ctx context.Context, db *store.DB, chain *auditchain.Store, seal au
 	case errors.Is(err, errBothLogs):
 		return fmt.Errorf("audit log: %w", err)
 	case err != nil:
-		return fmt.Errorf("audit log: convert the old log (it is unchanged, the next start tries again): %w", err)
+		return failed(ctx, db, err)
 	case c == nil:
 		return nil
 	}
 	log.InfoContext(ctx, "audit log: converted", "events", c.done, "old_head_seq", c.headSeq, "old_head_hash", base64.StdEncoding.EncodeToString(c.headHash))
-	if len(c.problems) > 0 {
-		log.WarnContext(ctx, "audit log: the log was damaged before the upgrade; the Audit page shows this with every check", "problem", c.problem())
-	}
 	return nil
+}
+
+// failed says what err left behind. A commit can end with an error, such as
+// a stop's, and still have happened, so the database is asked.
+func failed(ctx context.Context, db database, err error) error {
+	have, terr := tables(context.WithoutCancel(ctx), db.Read())
+	switch {
+	case terr != nil:
+		return fmt.Errorf("audit log: convert the old log (whether it was converted can't be read: %w): %w", terr, err)
+	case have[oldEvents] || have[oldPrune]:
+		return fmt.Errorf("audit log: convert the old log (it is unchanged, the next start tries again): %w", err)
+	case have[archiveEvents] || have[archivePrune]:
+		return fmt.Errorf("audit log: the old log is converted, but the start stops: %w", err)
+	}
+	return fmt.Errorf("audit log: %w", err)
 }
 
 // tables says which of the old tables and the archive's exist.

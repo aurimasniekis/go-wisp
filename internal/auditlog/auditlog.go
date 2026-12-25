@@ -46,7 +46,21 @@ func Open(ctx context.Context, db *store.DB, seal auditchain.Sealer, log *slog.L
 	if err := convert(ctx, db, c, seal, log); err != nil {
 		return nil, err
 	}
-	return &Log{Chain: c, Rec: audit.New(c), db: db}, nil
+	l := &Log{Chain: c, Rec: audit.New(c), db: db}
+	l.warnDamaged(ctx, log)
+	return l, nil
+}
+
+// warnDamaged says at every start that the log was damaged before the
+// upgrade, from what the conversion recorded. The kept old log is not walked
+// here: the check on the Audit page does that.
+func (l *Log) warnDamaged(ctx context.Context, log *slog.Logger) {
+	switch b, err := l.BeforeUpgrade(ctx); {
+	case err != nil:
+		log.WarnContext(ctx, "audit log: can't read what the log was like before the upgrade", "err", err)
+	case b != nil && !b.OK:
+		log.WarnContext(ctx, "audit log: the log was damaged before the upgrade; the Audit page shows this with every check", "problem", b.Problem)
+	}
 }
 
 // Recorder returns the log's recorder; nil for a nil log, which records
