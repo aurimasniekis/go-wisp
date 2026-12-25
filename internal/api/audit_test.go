@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"database/sql"
 	"fmt"
 	"net/http"
 	"os"
@@ -160,8 +161,10 @@ func TestAuditBeforeUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var db *sql.DB
 	c := newServerWith(t, func(d *api.Deps) {
-		if _, err := d.DB.Write().ExecContext(t.Context(), string(old)+"UPDATE auditchain_events SET action = 'user.logout' WHERE seq = 7"); err != nil {
+		db = d.DB.Write()
+		if _, err := db.ExecContext(t.Context(), string(old)+"UPDATE auditchain_events SET action = 'user.logout' WHERE seq = 7"); err != nil {
 			t.Fatal(err)
 		}
 		if d.Audit, err = auditlog.Open(t.Context(), d.DB, nil, nil); err != nil {
@@ -174,6 +177,23 @@ func TestAuditBeforeUpgrade(t *testing.T) {
 		if st != 200 || v["ok"] != true || v["events"] != 13.0 || b["ok"] != false || b["events"] != 12.0 || b["head_seq"] != 12.0 || b["head_hash"] == nil ||
 			!strings.HasPrefix(fmt.Sprint(b["problem"]), "event 7: hash mismatch (event modified)") {
 			t.Errorf("verify: %d %v", st, v)
+		}
+		if b["archive_problem"] != nil {
+			t.Errorf("an unchanged old log: %v", b["archive_problem"])
+		}
+	}
+
+	for _, tt := range []struct{ change, want string }{
+		{"UPDATE auditchain_events_v1 SET action = 'x' WHERE seq = 3", "event 3: hash mismatch (event modified)"},
+		{"DROP TABLE auditchain_events_v1", "the table auditchain_events_v1 is missing"},
+	} {
+		if _, err := db.ExecContext(t.Context(), tt.change); err != nil {
+			t.Fatal(err)
+		}
+		st, _, v := c.do("GET", "/audit/verify", nil)
+		b, _ := v["before_upgrade"].(map[string]any)
+		if st != 200 || v["ok"] != true || b["archive_problem"] != tt.want {
+			t.Errorf("after %s: %d %v", tt.change, st, v)
 		}
 	}
 }

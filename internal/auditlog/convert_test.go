@@ -169,7 +169,7 @@ func TestVerifyOld(t *testing.T) {
 			db := oldLog(t, tt.Base, tt.Tamper)
 			var got auditchain.Result
 			if err := db.ReadTx(t.Context(), "test", func(tx *store.Tx) (err error) {
-				got, err = verifyOld(t.Context(), tx)
+				got, err = verifyOld(t.Context(), tx, liveOld)
 				return err
 			}); err != nil {
 				t.Fatal(err)
@@ -526,6 +526,55 @@ func TestConvertStoppedAtCommit(t *testing.T) {
 		t.Errorf("the next start: %s", log.String())
 	}
 	convertedLog(t, db, before, s)
+}
+
+// TestCheckArchive: a change to the kept old log, and its loss, are found,
+// also behind the event where an already damaged one fails its check.
+func TestCheckArchive(t *testing.T) {
+	const damaged = "UPDATE auditchain_events SET action = 'user.logout' WHERE seq = 7"
+	for _, tt := range []struct {
+		name, before, after, want string
+		key                       string // fixtureKey when empty
+	}{
+		{name: "intact"},
+		{name: "damaged, unchanged since", before: damaged},
+		{name: "a row that can't be read, unchanged since", before: "UPDATE auditchain_events SET outcome = x'00' WHERE seq = 6"},
+		{name: "a missing table, unchanged since", before: "DROP TABLE auditchain_events"},
+		{name: "edited", after: "UPDATE auditchain_events_v1 SET action = 'x' WHERE seq = 3", want: "event 3: hash mismatch (event modified)"},
+		{name: "edited behind the damage", before: damaged, after: "UPDATE auditchain_events_v1 SET action = 'x' WHERE seq = 9", want: "its 12 events are not the ones that were converted"},
+		{name: "tail cut", after: "DELETE FROM auditchain_events_v1 WHERE seq = 12", want: "its last event is not the one that was converted"},
+		{name: "cut behind the damage", before: damaged, after: "DELETE FROM auditchain_events_v1 WHERE seq = 12", want: "its last event is not the one that was converted"},
+		{name: "events dropped", after: "DROP TABLE auditchain_events_v1", want: "the table auditchain_events_v1 is missing"},
+		{name: "both dropped", after: "DROP TABLE auditchain_events_v1; DROP TABLE auditchain_prune_v1", want: "the table auditchain_events_v1 is missing"},
+		{name: "another shape", after: "ALTER TABLE auditchain_events_v1 DROP COLUMN reason", want: "it can't be read: "},
+		{name: "no key, tail cut", key: "another", after: "DELETE FROM auditchain_events_v1 WHERE seq = 12", want: "its last event is not the one that was converted"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			db := oldLog(t, "log", tt.before)
+			key := tt.key
+			if key == "" {
+				key = fixtureKey
+			}
+			l, err := Open(t.Context(), db, testSealer(key), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.after != "" {
+				exec(t, db, tt.after)
+			}
+			b, err := l.BeforeUpgrade(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := l.CheckArchive(t.Context(), b); err != nil {
+				t.Fatal(err)
+			}
+			if tt.want == "" && b.ArchiveProblem != "" || !strings.HasPrefix(b.ArchiveProblem, tt.want) {
+				t.Errorf("%q, want %q", b.ArchiveProblem, tt.want)
+			}
+		})
+	}
 }
 
 // TestConvertRefuses: with events in both logs nothing is merged, replaced or

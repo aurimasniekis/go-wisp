@@ -1499,6 +1499,10 @@
       "AuditlogBeforeUpgrade": {
         "additionalProperties": false,
         "properties": {
+          "archive_problem": {
+            "description": "How the kept old log differs from what was converted: changed or missing. Absent when no difference was found",
+            "type": "string"
+          },
           "at": {
             "description": "When the log was converted",
             "format": "date-time",

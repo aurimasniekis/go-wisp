@@ -3,12 +3,14 @@ package auditlog
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"log/slog"
 	"net/netip"
 	"strconv"
@@ -54,6 +56,11 @@ type BeforeUpgrade struct {
 	HeadHash []byte    `json:"head_hash,omitempty" doc:"The hash of that event, as the check of the old log gave it"`
 	Problem  string    `json:"problem,omitempty" doc:"What was wrong with the old log"`
 	At       time.Time `json:"at,omitzero" doc:"When the log was converted"`
+	// ArchiveProblem is set by CheckArchive.
+	ArchiveProblem string `json:"archive_problem,omitempty" doc:"How the kept old log differs from what was converted: changed or missing. Absent when no difference was found"`
+
+	recorded bool   // the conversion's event is there to compare with
+	digest   string // of every old row, empty when the details can't be opened
 }
 
 // conversion is one attempt to convert the old log.
@@ -67,6 +74,7 @@ type conversion struct {
 	below                   int64 // events numbered below 1
 	headSeq                 int64
 	headHash                []byte
+	digest                  hash.Hash // of every old row
 	problems                []string
 }
 
@@ -96,7 +104,7 @@ func convert(ctx context.Context, db database, chain *auditchain.Store, seal aud
 		if used || have[archiveEvents] || have[archivePrune] {
 			return errBothLogs
 		}
-		n := &conversion{chain: chain, seal: seal, log: log}
+		n := &conversion{chain: chain, seal: seal, log: log, digest: sha256.New()}
 		if err := n.run(ctx, tx, have); err != nil {
 			return err
 		}
@@ -163,15 +171,12 @@ func (c *conversion) run(ctx context.Context, tx *store.Tx, have map[string]bool
 		return err
 	}
 	c.log.InfoContext(ctx, "audit log: converting to the new chain", "events", c.total)
-	res, err := verifyOld(ctx, tx)
+	res, err := verifyOld(ctx, tx, liveOld)
 	if err != nil {
 		return err
 	}
-	switch {
-	case !res.OK && res.BrokenAt == 0:
-		c.problems = append(c.problems, res.Problem)
-	case !res.OK:
-		c.problems = append(c.problems, fmt.Sprintf("event %d: %s", res.BrokenAt, res.Problem))
+	if !res.OK {
+		c.problems = append(c.problems, chainProblem(res))
 	}
 	if res.PrunedThrough != 0 {
 		c.problems = append(c.problems, fmt.Sprintf("the events up to %d were pruned, which wisp never did", res.PrunedThrough))
@@ -179,7 +184,7 @@ func (c *conversion) run(ctx context.Context, tx *store.Tx, have map[string]bool
 
 	var after *int64
 	for {
-		rows, err := oldRows(ctx, tx, after)
+		rows, err := oldRows(ctx, tx, liveOld, after)
 		if err != nil {
 			return err
 		}
@@ -216,6 +221,7 @@ func (c *conversion) run(ctx context.Context, tx *store.Tx, have map[string]bool
 func (c *conversion) carry(ctx context.Context, tx *store.Tx, r *oldRow) error {
 	c.done++
 	c.headSeq, c.headHash = r.seq, r.hash
+	r.addTo(c.digest)
 	if r.seq < 1 {
 		c.below++
 	}
@@ -263,7 +269,7 @@ func (c *conversion) record(ctx context.Context, tx *store.Tx) error {
 	}
 	e := audit.Event{Action: ActionConverted, Outcome: audit.OutcomeSuccess, Reason: c.problem(), Actor: upgradeActor(),
 		Target:  audit.Target{Kind: "audit", ID: strconv.FormatInt(c.headSeq, 10), Name: hex.EncodeToString(c.headHash)},
-		Details: map[string]any{"events": c.total, "unreadable": c.unreadable, "unconverted": c.unconverted}}
+		Details: map[string]any{"events": c.total, "unreadable": c.unreadable, "unconverted": c.unconverted, "archive": hex.EncodeToString(c.digest.Sum(nil))}}
 	if len(c.problems) > 0 {
 		e.Outcome = audit.OutcomeFailure
 	}
@@ -357,7 +363,8 @@ func (l *Log) BeforeUpgrade(ctx context.Context) (*BeforeUpgrade, error) {
 		return &BeforeUpgrade{Problem: "the event " + ActionConverted + ", which says what the old log was like, is missing"}, nil
 	}
 	e := recs[0].Event
-	b := &BeforeUpgrade{OK: e.Outcome == audit.OutcomeSuccess, Problem: e.Reason, At: e.Time}
+	b := &BeforeUpgrade{OK: e.Outcome == audit.OutcomeSuccess, Problem: e.Reason, At: e.Time, recorded: true}
+	b.digest, _ = e.Details["archive"].(string)
 	// Whoever changed these broke the new chain, and its check says so.
 	b.HeadSeq, _ = strconv.ParseInt(e.Target.ID, 10, 64)
 	b.HeadHash, _ = hex.DecodeString(e.Target.Name)
