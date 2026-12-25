@@ -61,6 +61,16 @@ describe('audit page', () => {
     expect(screen.queryByText(/The old log is kept in the database/)).not.toBeInTheDocument()
   })
 
+  it('does not call an old log changed when it could not be checked', async () => {
+    const before = { ok: false, events: 12, problem: 'event 7: hash mismatch (event modified)', archive_unchecked: 'read the old events: disk I/O error' }
+    mockApi({ 'GET /audit': { items: [] }, 'GET /audit/verify': { ok: true, events: 13, before_upgrade: before }, 'GET /feedback': { items: [] } })
+    renderAt('/audit')
+    fireEvent.click(await screen.findByRole('button', { name: 'Verify the chain' }))
+    expect(await screen.findByText('The old log could not be checked')).toBeInTheDocument()
+    expect(screen.getByText(/disk I\/O error/)).toBeInTheDocument()
+    expect(screen.queryByText('The old log was changed or is missing')).not.toBeInTheDocument()
+  })
+
   it('says when the chain is broken', async () => {
     mockApi({ 'GET /audit': { items: [] }, 'GET /audit/verify': { ok: false, events: 9, broken_at: 4, problem: 'hash mismatch' }, 'GET /feedback': { items: [] } })
     renderAt('/audit')

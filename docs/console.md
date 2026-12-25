@@ -204,8 +204,9 @@ SHA-256 hash of the one before it, and its details are sealed by the keyring's `
     `head_hash`, `problem`, `at`), and so does the Audit page. The new chain is intact also when it was made from a
     damaged log, so its own result can't show that.
   - That check also walks the kept old log and compares it with what was converted: its last event, and a digest of
-    every row in `audit.converted`'s sealed details. A difference or a missing table comes as
-    `before_upgrade.archive_problem`, and the Audit page says so. Without the key the digest can't be read, and a change
+    every row of both tables, kept in `audit.converted`'s sealed details. A difference or a missing table comes as
+    `before_upgrade.archive_problem`, and the Audit page says so. An old log that can't be read is not called changed:
+    `before_upgrade.archive_unchecked` says why it could not be checked. Without the key the digest can't be read, and a change
     behind the first damaged event of an old log that was already damaged goes unseen. The start doesn't do this walk.
   - A damaged log doesn't stop the start; wisp logs a warning at this and every later start. An event whose details can't be opened keeps the rest and
     gets the detail `unreadable: true`. One that can't be kept as it was, such as one with an address that isn't one, is

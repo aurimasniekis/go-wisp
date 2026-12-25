@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"hash"
+	"math"
 	"strconv"
 
 	"github.com/aurimasniekis/go-x/audit"
@@ -90,7 +91,7 @@ type oldRow struct {
 	raw     []byte
 }
 
-// addTo adds everything r holds to h, the digest of a whole old log.
+// addTo adds everything r holds to h, the digest of the old log.
 func (r *oldRow) addTo(h hash.Hash) {
 	field := func(b []byte) {
 		var l [8]byte
@@ -106,6 +107,31 @@ func (r *oldRow) addTo(h hash.Hash) {
 	field(r.compute(r.prevHash))
 	field(r.prevHash)
 	field(r.hash)
+}
+
+// addPrune adds every row of the old prune table to h, after the events. The
+// mark in front is a length no field can have, so no event reads as a row of
+// this table or the other way round.
+func addPrune(ctx context.Context, q audit.Querier, src oldSource, h hash.Hash) error {
+	h.Write(binary.BigEndian.AppendUint64(nil, math.MaxUint64))
+	rows, err := q.QueryContext(ctx, "SELECT id, through_seq, through_hash, through_at, pruned FROM "+src.prune+" ORDER BY 1, 2, 3, 4, 5")
+	if err != nil {
+		return fmt.Errorf("read the old prune table: %w", err)
+	}
+	defer rows.Close()
+	var v [5]any
+	for rows.Next() {
+		if err := rows.Scan(&v[0], &v[1], &v[2], &v[3], &v[4]); err != nil {
+			return fmt.Errorf("read the old prune table: %w", err)
+		}
+		row := fmt.Appendf(nil, "%#v", v)
+		h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(row))))
+		h.Write(row)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read the old prune table: %w", err)
+	}
+	return nil
 }
 
 const oldColumns = "seq, id, at, action, outcome, reason, actor_kind, actor_id, actor_name, actor_via, actor_run, actor_channel, " +

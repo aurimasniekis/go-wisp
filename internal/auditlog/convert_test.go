@@ -535,18 +535,22 @@ func TestCheckArchive(t *testing.T) {
 	for _, tt := range []struct {
 		name, before, after, want string
 		key                       string // fixtureKey when empty
+		unchecked                 string
 	}{
 		{name: "intact"},
 		{name: "damaged, unchanged since", before: damaged},
 		{name: "a row that can't be read, unchanged since", before: "UPDATE auditchain_events SET outcome = x'00' WHERE seq = 6"},
 		{name: "a missing table, unchanged since", before: "DROP TABLE auditchain_events"},
 		{name: "edited", after: "UPDATE auditchain_events_v1 SET action = 'x' WHERE seq = 3", want: "event 3: hash mismatch (event modified)"},
-		{name: "edited behind the damage", before: damaged, after: "UPDATE auditchain_events_v1 SET action = 'x' WHERE seq = 9", want: "its 12 events are not the ones that were converted"},
+		{name: "edited behind the damage", before: damaged, after: "UPDATE auditchain_events_v1 SET action = 'x' WHERE seq = 9", want: "its 12 events or its prune table are not the ones that were converted"},
+		{name: "a prune mark added behind the damage", before: "DELETE FROM auditchain_events WHERE seq = 9",
+			after: "INSERT INTO auditchain_prune_v1 SELECT 1, seq, hash, 0, 3 FROM auditchain_events_v1 WHERE seq = 3",
+			want:  "its 11 events or its prune table are not the ones that were converted"},
 		{name: "tail cut", after: "DELETE FROM auditchain_events_v1 WHERE seq = 12", want: "its last event is not the one that was converted"},
 		{name: "cut behind the damage", before: damaged, after: "DELETE FROM auditchain_events_v1 WHERE seq = 12", want: "its last event is not the one that was converted"},
 		{name: "events dropped", after: "DROP TABLE auditchain_events_v1", want: "the table auditchain_events_v1 is missing"},
 		{name: "both dropped", after: "DROP TABLE auditchain_events_v1; DROP TABLE auditchain_prune_v1", want: "the table auditchain_events_v1 is missing"},
-		{name: "another shape", after: "ALTER TABLE auditchain_events_v1 DROP COLUMN reason", want: "it can't be read: "},
+		{name: "another shape", after: "ALTER TABLE auditchain_events_v1 DROP COLUMN reason", unchecked: "read the old events: "},
 		{name: "no key, tail cut", key: "another", after: "DELETE FROM auditchain_events_v1 WHERE seq = 12", want: "its last event is not the one that was converted"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -572,6 +576,9 @@ func TestCheckArchive(t *testing.T) {
 			}
 			if tt.want == "" && b.ArchiveProblem != "" || !strings.HasPrefix(b.ArchiveProblem, tt.want) {
 				t.Errorf("%q, want %q", b.ArchiveProblem, tt.want)
+			}
+			if tt.unchecked == "" && b.ArchiveUnchecked != "" || !strings.HasPrefix(b.ArchiveUnchecked, tt.unchecked) {
+				t.Errorf("unchecked %q, want %q", b.ArchiveUnchecked, tt.unchecked)
 			}
 		})
 	}

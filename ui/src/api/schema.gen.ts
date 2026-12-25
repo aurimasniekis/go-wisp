@@ -1987,6 +1987,8 @@ export interface components {
         AuditlogBeforeUpgrade: {
             /** @description How the kept old log differs from what was converted: changed or missing. Absent when no difference was found */
             archive_problem?: string;
+            /** @description Why the kept old log could not be checked, so it is not known whether it changed */
+            archive_unchecked?: string;
             /**
              * Format: date-time
              * @description When the log was converted

@@ -15,7 +15,8 @@ import (
 )
 
 // CheckArchive walks the kept old log and sets b.ArchiveProblem when it is
-// missing or is not what was converted. b is what BeforeUpgrade returned;
+// missing or is not what was converted, or b.ArchiveUnchecked when it can't
+// be read. b is what BeforeUpgrade returned;
 // without the conversion's event there is nothing to compare with. Like the
 // check of the chain it reads the log page by page, in one transaction.
 func (l *Log) CheckArchive(ctx context.Context, b *BeforeUpgrade) error {
@@ -31,7 +32,8 @@ func (l *Log) CheckArchive(ctx context.Context, b *BeforeUpgrade) error {
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case err != nil:
-		problem = "it can't be read: " + err.Error()
+		b.ArchiveUnchecked = err.Error()
+		return nil
 	}
 	b.ArchiveProblem = problem
 	return nil
@@ -79,11 +81,14 @@ func checkArchive(ctx context.Context, q audit.Querier, b *BeforeUpgrade) (strin
 		}
 		after = &rows[len(rows)-1].seq
 	}
+	if err := addPrune(ctx, q, archivedOld, digest); err != nil {
+		return "", err
+	}
 	switch {
 	case headSeq != b.HeadSeq || !bytes.Equal(headHash, b.HeadHash):
 		return "its last event is not the one that was converted", nil
 	case b.digest != "" && b.digest != hex.EncodeToString(digest.Sum(nil)):
-		return fmt.Sprintf("its %d events are not the ones that were converted", events), nil
+		return fmt.Sprintf("its %d events or its prune table are not the ones that were converted", events), nil
 	}
 	return "", nil
 }

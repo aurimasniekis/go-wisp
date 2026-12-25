@@ -56,8 +56,9 @@ type BeforeUpgrade struct {
 	HeadHash []byte    `json:"head_hash,omitempty" doc:"The hash of that event, as the check of the old log gave it"`
 	Problem  string    `json:"problem,omitempty" doc:"What was wrong with the old log"`
 	At       time.Time `json:"at,omitzero" doc:"When the log was converted"`
-	// ArchiveProblem is set by CheckArchive.
-	ArchiveProblem string `json:"archive_problem,omitempty" doc:"How the kept old log differs from what was converted: changed or missing. Absent when no difference was found"`
+	// CheckArchive sets one of these two, or neither.
+	ArchiveProblem   string `json:"archive_problem,omitempty" doc:"How the kept old log differs from what was converted: changed or missing. Absent when no difference was found"`
+	ArchiveUnchecked string `json:"archive_unchecked,omitempty" doc:"Why the kept old log could not be checked, so it is not known whether it changed"`
 
 	recorded bool   // the conversion's event is there to compare with
 	digest   string // of every old row, empty when the details can't be opened
@@ -74,7 +75,7 @@ type conversion struct {
 	below                   int64 // events numbered below 1
 	headSeq                 int64
 	headHash                []byte
-	digest                  hash.Hash // of every old row
+	digest                  hash.Hash // of every old row, of both tables
 	problems                []string
 }
 
@@ -209,6 +210,9 @@ func (c *conversion) run(ctx context.Context, tx *store.Tx, have map[string]bool
 		return fmt.Errorf("%d of %d events were carried over", stored, c.total)
 	}
 
+	if err := addPrune(ctx, tx, liveOld, c.digest); err != nil {
+		return err
+	}
 	for _, t := range [][2]string{{oldEvents, archiveEvents}, {oldPrune, archivePrune}} {
 		if _, err := tx.ExecContext(ctx, "ALTER TABLE "+t[0]+" RENAME TO "+t[1]); err != nil {
 			return err

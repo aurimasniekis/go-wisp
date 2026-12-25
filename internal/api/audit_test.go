@@ -185,6 +185,7 @@ func TestAuditBeforeUpgrade(t *testing.T) {
 
 	for _, tt := range []struct{ change, want string }{
 		{"UPDATE auditchain_events_v1 SET action = 'x' WHERE seq = 3", "event 3: hash mismatch (event modified)"},
+		{"ALTER TABLE auditchain_events_v1 DROP COLUMN reason", ""},
 		{"DROP TABLE auditchain_events_v1", "the table auditchain_events_v1 is missing"},
 	} {
 		if _, err := db.ExecContext(t.Context(), tt.change); err != nil {
@@ -192,7 +193,10 @@ func TestAuditBeforeUpgrade(t *testing.T) {
 		}
 		st, _, v := c.do("GET", "/audit/verify", nil)
 		b, _ := v["before_upgrade"].(map[string]any)
-		if st != 200 || v["ok"] != true || b["archive_problem"] != tt.want {
+		problem, _ := b["archive_problem"].(string)
+		unchecked, _ := b["archive_unchecked"].(string)
+		// A log that can't be read is not called changed.
+		if st != 200 || v["ok"] != true || problem != tt.want || (unchecked != "") != (tt.want == "") {
 			t.Errorf("after %s: %d %v", tt.change, st, v)
 		}
 	}
