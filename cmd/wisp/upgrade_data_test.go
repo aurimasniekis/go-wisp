@@ -731,6 +731,28 @@ func TestUpgradeFails(t *testing.T) {
 	}
 }
 
+// TestUpgradeAtOnce: commands started at the same moment on an old database
+// all open it.
+func TestUpgradeAtOnce(t *testing.T) {
+	path := upgrades[2].load(t)
+	errs := make(chan error)
+	for range 5 {
+		go func() {
+			db, err := openDB(t.Context(), path)
+			if err == nil {
+				err = db.Close()
+			}
+			errs <- err
+		}()
+	}
+	for range 5 {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	verifyModules(t, mustOpen(t, path))
+}
+
 // TestUpgradeFindsEditedMigration: the conversion keeps the checksums, so a
 // migration that was changed after it ran is still refused.
 func TestUpgradeFindsEditedMigration(t *testing.T) {
