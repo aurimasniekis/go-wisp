@@ -5198,6 +5198,10 @@
             "description": "The revision it was read at: when the note changed since, nothing is written and the answer is 412. Empty: whatever the note holds now is replaced",
             "type": "string"
           },
+          "create": {
+            "description": "Only write a new note: when the path already holds another text, nothing is written and the answer is 412. Not with base or delete",
+            "type": "boolean"
+          },
           "delete": {
             "description": "Delete the note instead",
             "type": "boolean"

@@ -237,6 +237,7 @@ func registerMemory(a huma.API, d *Deps) {
 			Path   string `json:"path" doc:"The note's path, such as people/ona.md"`
 			Text   string `json:"text,omitempty" doc:"The whole file: frontmatter and body"`
 			Base   string `json:"base,omitempty" doc:"The revision it was read at: when the note changed since, nothing is written and the answer is 412. Empty: whatever the note holds now is replaced"`
+			Create bool   `json:"create,omitempty" doc:"Only write a new note: when the path already holds another text, nothing is written and the answer is 412. Not with base or delete"`
 			Delete bool   `json:"delete,omitempty" doc:"Delete the note instead"`
 		}
 	}
@@ -246,7 +247,13 @@ func registerMemory(a huma.API, d *Deps) {
 			if err != nil {
 				return nil, err
 			}
+			if in.Body.Create && (in.Body.Delete || in.Body.Base != "") {
+				return nil, fail(apperr.New(apperr.CodeInvalid, "create doesn't go with base or delete"))
+			}
 			ch := xmem.Change{Op: xmem.OpPut, Path: in.Body.Path, Data: []byte(in.Body.Text)}
+			if in.Body.Create {
+				ch.Base = xmem.Absent
+			}
 			reason := "edited in the console"
 			if in.Body.Delete {
 				ch, reason = xmem.Change{Op: xmem.OpDelete, Path: in.Body.Path}, "deleted in the console"
@@ -260,6 +267,9 @@ func registerMemory(a huma.API, d *Deps) {
 				}
 			}
 			res, err := d.Memory.Store().Commit(ctx, c.Scope(), base, []xmem.Change{ch}, xmem.Meta{Author: Actor(ctx), Reason: reason})
+			if in.Body.Create && errors.Is(err, xmem.ErrConflict) {
+				return nil, fail(apperr.New(apperr.CodePrecondition, "there is already a note %s", in.Body.Path))
+			}
 			if err != nil {
 				return nil, fail(memoryErr(err))
 			}

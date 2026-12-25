@@ -79,6 +79,28 @@ func TestMemory(t *testing.T) {
 			t.Errorf("stale %s: %d %v", name, st, p)
 		}
 	}
+	// "Create only" never replaces a note; sending the same text again, as after
+	// an answer that got lost, is fine.
+	mine := strings.ReplaceAll(onaNote, "sister", "aunt")
+	if st, _, p := c.do("POST", "/memory/me/note", map[string]any{"path": "people/ona.md", "text": mine, "create": true}); st != 412 || p["code"] != "precondition_failed" || p["detail"] != "there is already a note people/ona.md" {
+		t.Errorf("create an existing note: %d %v", st, p)
+	}
+	for range 2 {
+		if st, _, p := c.do("POST", "/memory/me/note", map[string]any{"path": "people/new.md", "text": mine, "create": true}); st != 200 {
+			t.Errorf("create: %d %v", st, p)
+		}
+	}
+	for name, in := range map[string]map[string]any{
+		"base":   {"path": "people/new.md", "text": mine, "create": true, "base": first},
+		"delete": {"path": "people/new.md", "delete": true, "create": true},
+	} {
+		if st, _, p := c.do("POST", "/memory/me/note", in); st != 422 {
+			t.Errorf("create with %s: %d %v", name, st, p)
+		}
+	}
+	if st, _, _ := c.do("POST", "/memory/me/note", map[string]any{"path": "people/new.md", "delete": true}); st != 200 {
+		t.Errorf("delete: %d", st)
+	}
 	if st, _, p := c.do("POST", "/memory/me/undo", map[string]any{"revision": first}); st != 412 || p["code"] != "precondition_failed" {
 		t.Errorf("stale undo: %d %v", st, p)
 	}

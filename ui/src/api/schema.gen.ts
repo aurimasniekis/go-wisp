@@ -3309,6 +3309,8 @@ export interface components {
             readonly $schema?: string;
             /** @description The revision it was read at: when the note changed since, nothing is written and the answer is 412. Empty: whatever the note holds now is replaced */
             base?: string;
+            /** @description Only write a new note: when the path already holds another text, nothing is written and the answer is 412. Not with base or delete */
+            create?: boolean;
             /** @description Delete the note instead */
             delete?: boolean;
             /** @description The note's path, such as people/ona.md */

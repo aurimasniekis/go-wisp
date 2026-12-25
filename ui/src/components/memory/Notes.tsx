@@ -8,6 +8,7 @@ import { ConfirmModal } from '@/components/ConfirmModal'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { SaveLock } from '@/components/SaveLock'
+import { isConflict } from '@/lib/problem'
 import { memoryKey, NEW_NOTE, noteKey } from './keys'
 import classes from './Memory.module.css'
 
@@ -82,7 +83,8 @@ function NoteView({ operator, path, meta, onGone }: { operator: string; path: st
   // The version being edited, as it was when the editor opened. The note's query reloads meanwhile: saving with its
   // newer revision would replace a change the operator never saw.
   const [editing, setEditing] = useState<Schemas['MemoryNoteText']>()
-  const [deleting, setDeleting] = useState(false)
+  // The version on screen when the dialog opened, for the same reason.
+  const [deleting, setDeleting] = useState<Schemas['MemoryNoteText']>()
   const query = {
     queryKey: noteKey(operator, path),
     queryFn: async ({ signal }: { signal: AbortSignal }) => unwrap(await api.GET('/memory/{operator}/note', { params: { path: { operator }, query: { path } }, signal })),
@@ -90,9 +92,9 @@ function NoteView({ operator, path, meta, onGone }: { operator: string; path: st
   const note = useQuery(query)
   const reload = useMutation({ mutationFn: () => qc.fetchQuery({ ...query, staleTime: 0, retry: false }), onSuccess: setEditing })
   const del = useMutation({
-    mutationFn: async (base?: string) => unwrap(await api.POST('/memory/{operator}/note', { params: { path: { operator } }, body: { path, delete: true, base } })),
-    onSuccess: () => setDeleting(false),
-    onError: () => setDeleting(false), // the note shows why
+    mutationFn: async (base: string) => unwrap(await api.POST('/memory/{operator}/note', { params: { path: { operator } }, body: { path, delete: true, base } })),
+    onSuccess: () => setDeleting(undefined),
+    onError: () => setDeleting(undefined), // the note shows why
     // Not returned: the answer does not wait for the list to reload.
     onSettled: () => { void qc.invalidateQueries({ queryKey: memoryKey(operator) }) },
   })
@@ -115,13 +117,13 @@ function NoteView({ operator, path, meta, onGone }: { operator: string; path: st
         </div>
         <Group gap="xs" wrap="nowrap">
           <Button size="xs" variant="default" leftSection={<IconPencil size={14} />} disabled={!note.data} onClick={() => setEditing(note.data)}>Edit</Button>
-          <Button size="xs" variant="subtle" color="red" leftSection={<IconTrash size={14} />} onClick={() => setDeleting(true)}>Delete</Button>
+          <Button size="xs" variant="subtle" color="red" leftSection={<IconTrash size={14} />} disabled={!note.data} onClick={() => setDeleting(note.data)}>Delete</Button>
         </Group>
       </Group>
       <ErrorAlert error={note.error ?? del.error} />
       {note.data && <CodeView code={note.data.text} lang="markdown" mah={560} label={`The note ${path}`} />}
-      <ConfirmModal opened={deleting} onClose={() => setDeleting(false)} title="Delete this note?" confirmLabel="Delete" color="red"
-        loading={del.isPending} onConfirm={() => del.mutate(note.data?.revision, { onSuccess: onGone })}>
+      <ConfirmModal opened={!!deleting} onClose={() => setDeleting(undefined)} title="Delete this note?" confirmLabel="Delete" color="red"
+        loading={del.isPending} onConfirm={() => { if (deleting) del.mutate(deleting.revision, { onSuccess: onGone }) }}>
         <Text size="sm">The assistant forgets what <b>{meta?.name || path}</b> says. The history keeps it, so it can be undone; a later dream may learn it again from what was said.</Text>
       </ConfirmModal>
     </Card>
@@ -143,7 +145,7 @@ function NoteEditor({ operator, path, text, base, onReload, reloadError, onDone 
   const [t, setT] = useState(text ?? NEW_NOTE)
   const pathError = p !== '' && !/^[a-z0-9][a-z0-9._/-]*\.md$/.test(p) ? 'A path like people/ona.md: lower case, ending in .md' : undefined
   const save = useMutation({
-    mutationFn: async (body: { path: string; text: string; base?: string }) => unwrap(await api.POST('/memory/{operator}/note', { params: { path: { operator } }, body })),
+    mutationFn: async (body: { path: string; text: string; base?: string; create?: boolean }) => unwrap(await api.POST('/memory/{operator}/note', { params: { path: { operator } }, body })),
     onSettled: () => { void qc.invalidateQueries({ queryKey: memoryKey(operator) }) },
   })
   return (
@@ -155,11 +157,13 @@ function NoteEditor({ operator, path, text, base, onReload, reloadError, onDone 
           <Textarea label="Note" description="Frontmatter (name, description, type, tags, pinned) then the text. Pinned notes are shown whole to the assistant and never changed by a dream."
             value={t} onChange={(e) => setT(e.currentTarget.value)} autosize minRows={10} maxRows={30} classNames={{ input: classes.mono }} />
         </SaveLock>
-        <ProblemAlert error={save.error} title="Not saved" onReload={onReload} />
+        {!path && isConflict(save.error)
+          ? <ErrorAlert error={save.error} title="Not saved: pick another path, or edit that note" />
+          : <ProblemAlert error={save.error} title="Not saved" onReload={onReload} />}
         <ErrorAlert error={reloadError} />
         <Group justify="flex-end" gap="xs">
           <Button variant="default" onClick={() => onDone(path)}>Cancel</Button>
-          <Button loading={save.isPending} disabled={!p || !!pathError || t.trim() === ''} onClick={() => save.mutate({ path: p, text: t, base }, { onSuccess: (_, body) => onDone(body.path) })}>Save</Button>
+          <Button loading={save.isPending} disabled={!p || !!pathError || t.trim() === ''} onClick={() => save.mutate(path ? { path: p, text: t, base } : { path: p, text: t, create: true }, { onSuccess: (_, body) => onDone(body.path) })}>Save</Button>
         </Group>
       </Stack>
     </Card>
