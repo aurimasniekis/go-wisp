@@ -13,19 +13,24 @@ go first when brain turns are limited, and small gaps in the console, the iOS ap
 
 ### Upgrading
 
-- **Stop Wisp, then make a backup** ([docs/deployment.md](docs/deployment.md#backup)). The first start of 0.4.0
-  converts the database and 0.3.0 then refuses it: only the backup leads back. Every `wisp` command that opens the
-  database converts it, so don't run a new one beside an old `wisp serve`.
-- Have at least twice as much free disk space as `wisp.db` is large. The old audit log stays in the database, which
-  grows by the size of that log.
-- **Before you stop 0.3.0, verify the audit log's chain** (the Audit page, or `GET /api/v1/audit/verify`) and note
-  `head_seq` and `head_hash`. After the update, verify again: `before_upgrade` has the old log's last event and hash,
-  which should be the ones you noted, or a later event if something was recorded in between. If `before_upgrade` is
-  missing, the old log was gone.
-- The first start can take longer while the audit log is converted; it logs how far it is every 10,000 events. If
-  something restarts Wisp when `/healthz` doesn't answer, give this start more time: a stopped conversion begins again.
+- Update in this order:
+  1. **With 0.3.0 still running, verify the audit log's chain** (`GET /api/v1/audit/verify`) and note `head_seq` and
+     `head_hash`; the Audit page of 0.3.0 doesn't show them.
+  2. Check the free disk space: have at least twice as much as `wisp.db` is large. The old audit log stays in the
+     database, which grows by the size of that log.
+  3. **Stop Wisp, then make a backup** ([docs/deployment.md](docs/deployment.md#backup)). The first start of 0.4.0
+     converts the database and 0.3.0 then refuses it: only the backup leads back. Every `wisp` command that opens the
+     database converts it, so don't run a new one beside an old `wisp serve`.
+  4. Update and start. The first start can take longer while the audit log is converted; it logs how far it is every
+     10,000 events. If something restarts Wisp when `/healthz` doesn't answer, give this start more time: a stopped
+     conversion begins again.
+  5. Verify again and compare: `before_upgrade` has the old log's last event and hash, which should be the ones you
+     noted, or a later event if something was recorded in between. If `before_upgrade` is missing, the old log was
+     gone.
 - Sign-ins, API tokens and secrets stay valid. Reload console pages that were open during the update.
 - **API clients:**
+  - In `GET /api/v1/audit/verify`, the top-level `ok` stays true for a log that was damaged before the update;
+    `before_upgrade.ok` says so.
   - `at` in `GET /api/v1/watch` is in milliseconds; it was in microseconds.
   - `GET /api/v1/audit` gives times to the millisecond, and `next_before` has another form: don't keep one across the
     update.
@@ -39,7 +44,7 @@ go first when brain turns are limited, and small gaps in the console, the iOS ap
 ### Added
 
 - The check of the audit log's chain says what the log of 0.3.0 was like when it was converted (`before_upgrade`), also
-  on the Audit page. It checks the kept old log too and says when it was changed or is missing
+  on the Audit page. It checks the kept old log too and says when it was changed, is missing or could not be checked
   ([docs/console.md](docs/console.md#audit)). A damaged old log doesn't stop the start; Wisp warns of it at every start.
 - With a limit on brain turns (`--brain-parallel-turns`, 4 by default),
   you are told when a job has waited 10 seconds for a free turn.
@@ -59,7 +64,7 @@ go first when brain turns are limited, and small gaps in the console, the iOS ap
 
 ### Fixed
 
-- Several `wisp` commands started at once on an old database no longer fail with "database is locked".
+- Several `wisp` commands started at once on an old database no longer fail.
 - Adding a note on the Memory page under a path that is in use no longer replaces that note, and deleting one no longer
   deletes a version that wasn't on screen.
 - Large integers in the details of audit events are no longer rounded by the API.
