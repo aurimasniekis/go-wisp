@@ -3528,7 +3528,7 @@
             "type": "string"
           },
           "status": {
-            "description": "open, merging, merged, rejected, superseded or no_change",
+            "description": "open, merging, merged, rejected, superseded, no_change or refused (the guardrails refused every change)",
             "type": "string"
           },
           "summary": {
@@ -3636,7 +3636,7 @@
             "type": "string"
           },
           "status": {
-            "description": "open, merging, merged, rejected, superseded or no_change",
+            "description": "open, merging, merged, rejected, superseded, no_change or refused (the guardrails refused every change)",
             "type": "string"
           },
           "summary": {
@@ -3769,10 +3769,6 @@
       "MemoryNote": {
         "additionalProperties": false,
         "properties": {
-          "conflict": {
-            "description": "The note this one conflicts with: two edits of it could not be merged",
-            "type": "string"
-          },
           "description": {
             "type": "string"
           },
@@ -3949,10 +3945,6 @@
               "$ref": "#/components/schemas/MemoryFileDiff"
             },
             "type": "array"
-          },
-          "merged": {
-            "description": "It was merged onto changes made meanwhile",
-            "type": "boolean"
           },
           "parent": {
             "type": "string"
@@ -5162,7 +5154,7 @@
             "type": "string"
           },
           "base": {
-            "description": "The revision it was read at; changes made since are merged",
+            "description": "The revision it was read at: when the note changed since, nothing is written and the answer is 412. Empty: whatever the note holds now is replaced",
             "type": "string"
           },
           "delete": {

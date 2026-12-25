@@ -7,7 +7,8 @@ import { followStream } from './stream'
 /** One event of the change feed (GET /api/v1/watch, `event: change`). The feed is SSE and not in the OpenAPI document. */
 export interface Change {
   seq: number
-  at?: string
+  /** Unix milliseconds. */
+  at?: number
   type: string
   id: string
   action: string

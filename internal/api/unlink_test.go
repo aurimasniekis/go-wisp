@@ -147,7 +147,7 @@ func TestAdminUnlink(t *testing.T) {
 		t.Parallel()
 		c, _, _, admin, unlink := setup(t)
 		if _, err := c.db.Write().ExecContext(t.Context(),
-			`CREATE TRIGGER keep_sessions BEFORE UPDATE OF revoked_us ON sessions BEGIN SELECT RAISE(ABORT, 'broken'); END`); err != nil {
+			`CREATE TRIGGER keep_sessions BEFORE UPDATE OF revoked_at ON auth_sessions BEGIN SELECT RAISE(ABORT, 'broken'); END`); err != nil {
 			t.Fatal(err)
 		}
 		st, p := admin.do("DELETE", unlink, nil)

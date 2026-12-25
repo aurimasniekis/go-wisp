@@ -12,6 +12,7 @@ import (
 
 	"github.com/aurimasniekis/go-x/llm/dreamer"
 	"github.com/aurimasniekis/go-x/llm/dreamer/dreamertest"
+	xmem "github.com/aurimasniekis/go-x/llm/memory"
 
 	"github.com/aurimasniekis/go-wisp/internal/memory"
 	"github.com/aurimasniekis/go-wisp/internal/store"
@@ -208,6 +209,91 @@ func TestDreamAndRead(t *testing.T) {
 	}
 	if due, _ := svc.Due(ctx, "me", memory.Settings{Nightly: "off", Idle: time.Hour}, time.UTC); due {
 		t.Fatal("due before the idle time")
+	}
+}
+
+// TestStaleDream: a note edited while a dream ran is not overwritten. Without
+// review the dream is rejected and the next one runs; with it, the reviewer
+// decides.
+func TestStaleDream(t *testing.T) {
+	const edited = "---\nname: Ona\ndescription: The operator's sister\ntype: user\n---\nEdited meanwhile.\n"
+	for _, review := range []bool{false, true} {
+		t.Run(fmt.Sprintf("review %v", review), func(t *testing.T) {
+			ctx := t.Context()
+			db := openDB(t)
+			w := &world{t: t, db: db, now: time.Now().Add(-time.Hour)}
+			w.conv("c1", "me", false)
+			id := w.item("me", "c1", "operator.message", map[string]any{"text": "My sister Ona's birthday is on 3 May."})
+			be := dreamertest.NewWorkspace()
+			svc, err := memory.New(memory.Config{DB: db, Backend: func(memory.Settings) dreamer.Backend { return be }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := svc.Collection("me")
+			if err != nil {
+				t.Fatal(err)
+			}
+			put := func(text string) error {
+				head, err := c.Head(ctx)
+				if err != nil && !errors.Is(err, xmem.ErrNotFound) {
+					return err
+				}
+				_, err = svc.Store().Commit(ctx, c.Scope(), head, []xmem.Change{{Op: xmem.OpPut, Path: "people/ona.md", Data: []byte(text)}}, xmem.Meta{Author: "sam"})
+				return err
+			}
+			if err := put(strings.Replace(ona, "; birthday 3 May", "", 1)); err != nil {
+				t.Fatal(err)
+			}
+			step := dreamertest.Step{
+				Check: func(*dreamer.Input) error {
+					if review {
+						return nil
+					}
+					return put(edited)
+				},
+				Write: map[string]string{"people/ona.md": ona},
+				Report: dreamer.Report{Summary: "Ona", Ops: []dreamer.Op{{Kind: dreamer.OpUpdate, Path: "people/ona.md", Reason: "said",
+					Evidence: []dreamer.Ref{{ID: "chat:" + id, Quote: "birthday is on 3 May"}}}}},
+			}
+			be.Push(step, dreamertest.Step{Report: dreamer.Report{Summary: "nothing", NoChange: true}})
+			set := memory.Settings{Enabled: true, Review: review}
+			p, err := svc.Dream(ctx, "me", set)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if review {
+				if p.Status != dreamer.StatusOpen {
+					t.Fatalf("status %s, want open", p.Status)
+				}
+				if err := put(edited); err != nil {
+					t.Fatal(err)
+				}
+				d, err := svc.Dreamer("me", set)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := d.Accept(ctx, c.Scope(), p.ID, dreamer.Feedback{Author: "sam"}); !errors.Is(err, dreamer.ErrStale) {
+					t.Errorf("accept: %v, want ErrStale", err)
+				}
+				if _, err := svc.Dream(ctx, "me", set); !errors.Is(err, dreamer.ErrDreamOpen) {
+					t.Errorf("the next dream: %v, want ErrDreamOpen", err)
+				}
+			} else {
+				if p.Status != dreamer.StatusRejected || len(p.Feedback) != 1 || !strings.Contains(p.Feedback[0].Text, "nothing was merged") {
+					t.Errorf("status %s, feedback %+v", p.Status, p.Feedback)
+				}
+				if p, err := svc.Dream(ctx, "me", set); err != nil || p.Status != dreamer.StatusNoChange {
+					t.Errorf("the next dream: %+v %v", p, err)
+				}
+			}
+			head, err := c.Head(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if b, err := c.ReadFile(ctx, head, "people/ona.md"); err != nil || string(b) != edited {
+				t.Errorf("the note: %q %v", b, err)
+			}
+		})
 	}
 }
 

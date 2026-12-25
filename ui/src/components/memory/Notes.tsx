@@ -6,6 +6,7 @@ import { api, unwrap, type Schemas } from '@/api/client'
 import { CodeView } from '@/components/CodeView'
 import { ConfirmModal } from '@/components/ConfirmModal'
 import { ErrorAlert } from '@/components/ErrorAlert'
+import { ProblemAlert } from '@/components/ProblemAlert'
 import { SaveLock } from '@/components/SaveLock'
 import { memoryKey, NEW_NOTE, noteKey } from './keys'
 import classes from './Memory.module.css'
@@ -57,7 +58,6 @@ export function NotesTab({ operator, view, note, onNote }: {
                   <Group gap={6} wrap="nowrap">
                     <Text size="sm" fw={500} truncate>{n.name || n.path}</Text>
                     {n.pinned && <IconPin size={12} aria-label="pinned" />}
-                    {n.conflict && <Badge size="xs" color="red" variant="light">conflict</Badge>}
                   </Group>
                   {n.description && <Text size="xs" c="dimmed" lineClamp={2}>{n.description}</Text>}
                 </UnstyledButton>
@@ -79,12 +79,16 @@ export function NotesTab({ operator, view, note, onNote }: {
 
 function NoteView({ operator, path, meta, onGone }: { operator: string; path: string; meta?: Note; onGone: () => void }) {
   const qc = useQueryClient()
-  const [editing, setEditing] = useState(false)
+  // The version being edited, as it was when the editor opened. The note's query reloads meanwhile: saving with its
+  // newer revision would replace a change the operator never saw.
+  const [editing, setEditing] = useState<Schemas['MemoryNoteText']>()
   const [deleting, setDeleting] = useState(false)
-  const note = useQuery({
+  const query = {
     queryKey: noteKey(operator, path),
-    queryFn: async ({ signal }) => unwrap(await api.GET('/memory/{operator}/note', { params: { path: { operator }, query: { path } }, signal })),
-  })
+    queryFn: async ({ signal }: { signal: AbortSignal }) => unwrap(await api.GET('/memory/{operator}/note', { params: { path: { operator }, query: { path } }, signal })),
+  }
+  const note = useQuery(query)
+  const reload = useMutation({ mutationFn: () => qc.fetchQuery({ ...query, staleTime: 0, retry: false }), onSuccess: setEditing })
   const del = useMutation({
     mutationFn: async (base?: string) => unwrap(await api.POST('/memory/{operator}/note', { params: { path: { operator } }, body: { path, delete: true, base } })),
     onSuccess: () => setDeleting(false),
@@ -92,8 +96,9 @@ function NoteView({ operator, path, meta, onGone }: { operator: string; path: st
     // Not returned: the answer does not wait for the list to reload.
     onSettled: () => { void qc.invalidateQueries({ queryKey: memoryKey(operator) }) },
   })
-  if (editing && note.data) {
-    return <NoteEditor operator={operator} path={path} text={note.data.text} base={note.data.revision} onDone={() => setEditing(false)} />
+  if (editing) {
+    return <NoteEditor key={editing.revision} operator={operator} path={path} text={editing.text} base={editing.revision}
+      onReload={() => reload.mutate()} reloadError={reload.error} onDone={() => { reload.reset(); setEditing(undefined) }} />
   }
   return (
     <Card withBorder padding="md">
@@ -109,7 +114,7 @@ function NoteView({ operator, path, meta, onGone }: { operator: string; path: st
           </Group>
         </div>
         <Group gap="xs" wrap="nowrap">
-          <Button size="xs" variant="default" leftSection={<IconPencil size={14} />} disabled={!note.data} onClick={() => setEditing(true)}>Edit</Button>
+          <Button size="xs" variant="default" leftSection={<IconPencil size={14} />} disabled={!note.data} onClick={() => setEditing(note.data)}>Edit</Button>
           <Button size="xs" variant="subtle" color="red" leftSection={<IconTrash size={14} />} onClick={() => setDeleting(true)}>Delete</Button>
         </Group>
       </Group>
@@ -123,7 +128,16 @@ function NoteView({ operator, path, meta, onGone }: { operator: string; path: st
   )
 }
 
-function NoteEditor({ operator, path, text, base, onDone }: { operator: string; path?: string; text?: string; base?: string; onDone: (path?: string) => void }) {
+function NoteEditor({ operator, path, text, base, onReload, reloadError, onDone }: {
+  operator: string
+  path?: string
+  text?: string
+  base?: string
+  /** Loads the current version into the editor, after a save found the note changed. */
+  onReload?: () => void
+  reloadError?: unknown
+  onDone: (path?: string) => void
+}) {
   const qc = useQueryClient()
   const [p, setP] = useState(path ?? '')
   const [t, setT] = useState(text ?? NEW_NOTE)
@@ -141,7 +155,8 @@ function NoteEditor({ operator, path, text, base, onDone }: { operator: string; 
           <Textarea label="Note" description="Frontmatter (name, description, type, tags, pinned) then the text. Pinned notes are shown whole to the assistant and never changed by a dream."
             value={t} onChange={(e) => setT(e.currentTarget.value)} autosize minRows={10} maxRows={30} classNames={{ input: classes.mono }} />
         </SaveLock>
-        <ErrorAlert error={save.error} />
+        <ProblemAlert error={save.error} title="Not saved" onReload={onReload} />
+        <ErrorAlert error={reloadError} />
         <Group justify="flex-end" gap="xs">
           <Button variant="default" onClick={() => onDone(path)}>Cancel</Button>
           <Button loading={save.isPending} disabled={!p || !!pathError || t.trim() === ''} onClick={() => save.mutate({ path: p, text: t, base }, { onSuccess: (_, body) => onDone(body.path) })}>Save</Button>

@@ -69,6 +69,28 @@ func TestMemory(t *testing.T) {
 	if st != 200 || len(l["items"].([]any)) != 2 || l["items"].([]any)[0].(map[string]any)["revision"] != r["revision"] {
 		t.Fatalf("log: %d %v", st, l)
 	}
+	// An edit or a delete made from an older version, and undoing a change
+	// that was changed again, write nothing; another note's edits don't matter.
+	for name, in := range map[string]map[string]any{
+		"edit":   {"path": "people/ona.md", "text": onaNote + "Mine.\n", "base": first},
+		"delete": {"path": "people/ona.md", "delete": true, "base": first},
+	} {
+		if st, _, p := c.do("POST", "/memory/me/note", in); st != 412 || p["code"] != "precondition_failed" || p["detail"] != "people/ona.md changed in the meantime" {
+			t.Errorf("stale %s: %d %v", name, st, p)
+		}
+	}
+	if st, _, p := c.do("POST", "/memory/me/undo", map[string]any{"revision": first}); st != 412 || p["code"] != "precondition_failed" {
+		t.Errorf("stale undo: %d %v", st, p)
+	}
+	if _, _, n := c.do("GET", "/memory/me/note?path=people/ona.md", nil); n["text"] != changed {
+		t.Errorf("after the stale writes: %v", n["text"])
+	}
+	if st, _, p := c.do("POST", "/memory/me/note", map[string]any{"path": "people/kim.md", "text": strings.ReplaceAll(onaNote, "Ona", "Kim"), "base": first}); st != 200 {
+		t.Errorf("another note from an older revision: %d %v", st, p)
+	}
+	if st, _, _ := c.do("POST", "/memory/me/note", map[string]any{"path": "people/kim.md", "delete": true}); st != 200 {
+		t.Errorf("delete: %d", st)
+	}
 	if st, _, u := c.do("POST", "/memory/me/undo", map[string]any{"revision": r["revision"]}); st != 200 || !strings.HasPrefix(u["reason"].(string), "undid ") {
 		t.Fatalf("undo: %d %v", st, u)
 	}

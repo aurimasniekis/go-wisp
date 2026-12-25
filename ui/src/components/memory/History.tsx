@@ -47,7 +47,6 @@ function RevisionCard({ operator, rev, latest }: { operator: string; rev: Schema
             <Text size="sm" fw={500} style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDateTime(rev.at)}</Text>
             <Text size="sm" c="dimmed">by {authorLabel(rev.author)}</Text>
             {rev.reason && <Text size="sm" truncate>· {rev.reason}</Text>}
-            {rev.merged && <Badge size="xs" variant="light" color="gray">merged</Badge>}
           </Group>
         </UnstyledButton>
         <Group gap={4} wrap="nowrap">
