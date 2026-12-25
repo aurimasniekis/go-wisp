@@ -584,8 +584,16 @@ Each missing file is then marked deleted when the app next asks for it.
    `compose.yaml` (the 6 GB sizes, say) over to the new one. Put the new digests in `.env` and keep the old ones.
 2. `docker compose --profile images build`. The running wisp goes on; the downloads happen here. The new images take the
    old names, so a brain that starts from now on uses the new one: go on right away.
-3. `docker compose stop wisp`, and copy the volumes as in [Backup](#backup), without starting it again. Check that the
-   copy opens and that you have the key-encryption key: the copy is the only way back.
+3. `docker compose stop wisp`, and copy the volumes as in [Backup](#backup), without starting it again. Check that you
+   have the key-encryption key and that the copy opens, for it is the only way back. Use SQLite's own `sqlite3` on
+   files unpacked for this check, never the new `wisp`, which would convert them:
+
+   ```sh
+   mkdir backup/check && tar -C backup/check -xzf backup/wisp_data.tgz
+   sqlite3 backup/check/wisp.db "PRAGMA integrity_check"    # must say ok
+   rm -r backup/check
+   ```
+
 4. Have at least as much free disk space as `wisp.db` is large: an update may write tables anew.
 5. `docker compose up -d`. The new wisp brings the database up to date and starts brains from the new image. A large
    database takes a while: the console answers only when it is done, and wisp logs each migration.
