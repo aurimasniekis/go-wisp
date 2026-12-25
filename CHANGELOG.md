@@ -14,12 +14,16 @@ go first when brain turns are limited, and small gaps in the console, the iOS ap
 ### Upgrading
 
 - Update in this order:
-  1. **With 0.3.0 still running, verify the audit log's chain** (`GET /api/v1/audit/verify`) and note `head_seq` and
-     `head_hash`; the Audit page of 0.3.0 doesn't show them.
+  1. **With 0.3.0 still running, verify the audit log's chain**: as an admin, open
+     `<your console>/api/v1/audit/verify` in the browser where you are signed in, or call it with a token for everything
+     your account can do. Note `head_seq` and `head_hash`; the Audit page of 0.3.0 doesn't show them. If it answers
+     `ok: false`, note `broken_at` and `problem` instead; after the update, `before_upgrade.problem` should name the
+     same event.
   2. Check the free disk space: have at least twice as much as `wisp.db` is large. The old audit log stays in the
      database, which grows by the size of that log.
-  3. **Stop Wisp, then make a backup** ([docs/deployment.md](docs/deployment.md#backup)). The first start of 0.4.0
-     converts the database and 0.3.0 then refuses it: only the backup leads back. Every `wisp` command that opens the
+  3. **Stop Wisp, then make a backup, without starting it again** ([docs/deployment.md](docs/deployment.md#backup); with
+     Docker Compose, follow [docs/deployment.md](docs/deployment.md#update)). The first start of 0.4.0 converts the
+     database and 0.3.0 then refuses it: only the backup leads back. Every `wisp` command that opens the
      database converts it, so don't run a new one beside an old `wisp serve`.
   4. Update and start. The first start can take longer while the audit log is converted; it logs how far it is every
      10,000 events. If something restarts Wisp when `/healthz` doesn't answer, give this start more time: a stopped

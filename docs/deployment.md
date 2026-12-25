@@ -584,9 +584,11 @@ Each missing file is then marked deleted when the app next asks for it.
    `compose.yaml` (the 6 GB sizes, say) over to the new one. Put the new digests in `.env` and keep the old ones.
 2. `docker compose --profile images build`. The running wisp goes on; the downloads happen here. The new images take the
    old names, so a brain that starts from now on uses the new one: go on right away.
-3. From 0.3.0 or earlier, first keep the `head_seq` and `head_hash` that `GET /api/v1/audit/verify` answers on the
-   running wisp (its Audit page doesn't show them). After the update you compare them; the new wisp converts the audit
-   log, so it can't be asked for them later.
+3. From 0.3.0 or earlier, first verify the audit log's chain on the running wisp: as an admin, open
+   `<your console>/api/v1/audit/verify` in the browser where you are signed in, or call it with a token for everything
+   your account can do. Keep the `head_seq` and `head_hash` it answers (its Audit page doesn't show them). If it
+   answers `ok: false`, keep `broken_at` and `problem` instead. After the update you compare them: the new wisp
+   converts the audit log, so it can't be asked for them later, and `before_upgrade.problem` should name the same event.
 4. Have at least twice as much free disk space as `wisp.db` is large: an update may write tables anew, and the
    write-ahead log then holds them a second time.
 5. `docker compose stop wisp`, and copy the volumes as in [Backup](#backup), without starting it again. Check that you
