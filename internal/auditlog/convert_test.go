@@ -240,19 +240,15 @@ func TestConvert(t *testing.T) {
 			db := oldLog(t, tt.Base, tt.Tamper)
 			before := dump(t, db)
 			old := map[string]int64{}
-			var head sql.NullInt64
-			rows, err := db.Read().QueryContext(t.Context(), "SELECT id, seq FROM auditchain_events ORDER BY seq")
-			if err != nil {
-				t.Fatal(err)
-			}
-			for rows.Next() {
+			var head int64
+			for _, line := range before[oldEvents] {
+				var seq int64
 				var id string
-				if err := rows.Scan(&id, &head); err != nil {
-					t.Fatal(err)
+				if n, _ := fmt.Sscanf(line, "integer %d,text %s", &seq, &id); n == 2 {
+					id, _, _ = strings.Cut(strings.TrimPrefix(id, "'"), "'")
+					old[id], head = seq, seq
 				}
-				old[id] = head.Int64
 			}
-			_ = rows.Close()
 
 			var log bytes.Buffer
 			l, err := Open(t.Context(), db, testSealer(fixtureKey), slog.New(slog.NewTextHandler(&log, nil)))
@@ -294,10 +290,10 @@ func TestConvert(t *testing.T) {
 			if err != nil || b == nil {
 				t.Fatal(b, err)
 			}
-			if b.OK != (problem == "") || b.Problem != problem || b.HeadSeq != head.Int64 || b.Events != int64(len(recs)-1) {
+			if b.OK != (problem == "") || b.Problem != problem || b.HeadSeq != head || b.Events != int64(len(recs)-1) {
 				t.Errorf("before the upgrade: %+v\nwant %q", b, problem)
 			}
-			if tt.Result != nil && tt.Result.OK && tt.Result.HeadSeq == head.Int64 && !bytes.Equal(b.HeadHash, tt.Result.HeadHash) {
+			if tt.Result != nil && tt.Result.OK && tt.Result.HeadSeq == head && !bytes.Equal(b.HeadHash, tt.Result.HeadHash) {
 				t.Errorf("the old head %x, 0.1.0 said %x", b.HeadHash, tt.Result.HeadHash)
 			}
 			if warned := strings.Contains(log.String(), "level=WARN"); warned != (problem != "") || !strings.Contains(log.String(), problem) {
