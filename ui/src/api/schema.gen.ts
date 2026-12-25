@@ -1938,6 +1938,27 @@ export interface components {
             run?: string;
             via?: string;
         };
+        AuditCheck: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/AuditCheck.json
+             */
+            readonly $schema?: string;
+            /** @description The check of the log of wisp 0.3.0 or earlier, made when it was converted to this chain; absent when there was none */
+            before_upgrade?: components["schemas"]["AuditlogBeforeUpgrade"];
+            /** Format: int64 */
+            broken_at?: number;
+            /** Format: int64 */
+            events: number;
+            head_hash?: string;
+            /** Format: int64 */
+            head_seq?: number;
+            ok: boolean;
+            problem?: string;
+            /** Format: int64 */
+            pruned_through?: number;
+        };
         AuditEvent: {
             action: string;
             actor: components["schemas"]["AuditActor"];
@@ -1963,24 +1984,28 @@ export interface components {
             kind?: string;
             name?: string;
         };
-        AuditchainResult: {
+        AuditlogBeforeUpgrade: {
             /**
-             * Format: uri
-             * @description A URL to the JSON Schema for this object.
-             * @example /api/v1/schemas/AuditchainResult.json
+             * Format: date-time
+             * @description When the log was converted
              */
-            readonly $schema?: string;
-            /** Format: int64 */
-            broken_at?: number;
-            /** Format: int64 */
-            events: number;
+            at?: string;
+            /**
+             * Format: int64
+             * @description How many events the old log held
+             */
+            events?: number;
+            /** @description The hash of that event, as the check of the old log gave it */
             head_hash?: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description The old log's last event
+             */
             head_seq?: number;
+            /** @description Whether the old chain was intact and every event could be carried over */
             ok: boolean;
+            /** @description What was wrong with the old log */
             problem?: string;
-            /** Format: int64 */
-            pruned_through?: number;
         };
         BrainQuestion: {
             /** Format: date-time */
@@ -3284,6 +3309,8 @@ export interface components {
             readonly $schema?: string;
             /** @description The revision it was read at: when the note changed since, nothing is written and the answer is 412. Empty: whatever the note holds now is replaced */
             base?: string;
+            /** @description Only write a new note: when the path already holds another text, nothing is written and the answer is 412. Not with base or delete */
+            create?: boolean;
             /** @description Delete the note instead */
             delete?: boolean;
             /** @description The note's path, such as people/ona.md */
@@ -4455,7 +4482,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuditchainResult"];
+                    "application/json": components["schemas"]["AuditCheck"];
                 };
             };
             /** @description Error */

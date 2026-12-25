@@ -6,9 +6,12 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"slices"
+	"time"
 
 	"github.com/aurimasniekis/go-x/sqlitedb"
 	"github.com/aurimasniekis/go-x/sqlmigrate"
@@ -77,10 +80,40 @@ func (db *DB) migrate(ctx context.Context, fsys fs.FS, extra []sqlmigrate.Migrat
 	if err := db.convertVersions(ctx, log); err != nil {
 		return fmt.Errorf("store: convert schema_migrations: %w", err)
 	}
-	if _, err := m.Up(ctx, db.Write()); err != nil {
+	if err := db.up(ctx, m); err != nil {
 		return fmt.Errorf("store: migrate: %w", err)
 	}
 	return nil
+}
+
+// upWait is how long up tries again while another process has the database.
+const upWait = 30 * time.Second
+
+// up applies the pending migrations. Several commands started at once on an
+// old database all try to: a migration that fails because the database is
+// busy, or because another process applied it first, is no failure. Each one
+// is a transaction, so nothing of a failed attempt is left.
+func (db *DB) up(ctx context.Context, m *sqlmigrate.Migrator) error {
+	for start := time.Now(); ; {
+		_, err := m.Up(ctx, db.Write())
+		if err == nil {
+			return nil
+		}
+		again := sqlitedb.IsBusy(err) && time.Since(start) < upWait
+		var me *sqlmigrate.MigrationError
+		if !again && errors.As(err, &me) {
+			st, serr := m.Status(ctx, db.Write())
+			again = serr == nil && slices.ContainsFunc(st.Applied, func(r sqlmigrate.Record) bool { return r.Version == me.Version })
+		}
+		if !again {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 // schemaMigrations is the table of applied migrations as of sqlmigrate 0.3.0.

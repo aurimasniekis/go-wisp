@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aurimasniekis/go-x/auditchain"
 	"github.com/aurimasniekis/go-x/auth/sqlstore"
 	"github.com/aurimasniekis/go-x/changefeed"
 	"github.com/aurimasniekis/go-x/llm/memory"
@@ -50,7 +51,7 @@ func TestModuleSchemas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range append(mem.Schema(), sqlstore.Schema, changefeed.Schema, sqlkeystore.Schema, sqlmigrate.Schema) {
+	for _, q := range append(mem.Schema(), sqlstore.Schema, auditchain.Schema, changefeed.Schema, sqlkeystore.Schema, sqlmigrate.Schema) {
 		if _, err := modules.Write().ExecContext(ctx, q); err != nil {
 			t.Fatal(err)
 		}

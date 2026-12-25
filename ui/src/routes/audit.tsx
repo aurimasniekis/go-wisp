@@ -103,10 +103,38 @@ function Audit() {
   )
 }
 
-function VerifyResult({ res }: { res: Schemas['AuditchainResult'] }) {
+function VerifyResult({ res }: { res: Schemas['AuditCheck'] }) {
+  const before = res.before_upgrade
+  return (
+    <>
+      <ChainResult res={res} />
+      {before && <BeforeUpgrade before={before} />}
+    </>
+  )
+}
+
+/** The check of the log an older wisp kept, from when it was converted: the chain made from it is intact also when it wasn't. */
+function BeforeUpgrade({ before }: { before: Schemas['AuditlogBeforeUpgrade'] }) {
+  const when = before.at ? ` on ${fmtDateTime(before.at)}` : ''
+  const head = before.head_seq ? <> Its last event was #{before.head_seq}, with the hash <Code>{before.head_hash}</Code>.</> : null
+  if (before.ok) {
+    return (
+      <Alert color="gray" title="Before the upgrade the log was intact" mb="md">
+        It was converted to this chain{when}, with {before.events ?? 0} event{before.events === 1 ? '' : 's'}.{head}
+      </Alert>
+    )
+  }
+  return (
+    <Alert color="urgent" title="Before the upgrade the log was damaged" mb="md">
+      Found when it was converted to this chain{when}: {before.problem}. The check above can&apos;t show this. The old log is kept in the database.{head}
+    </Alert>
+  )
+}
+
+function ChainResult({ res }: { res: Schemas['AuditCheck'] }) {
   if (res.ok) {
     return (
-      <Alert color="location" title="The chain is intact" mb="md" icon={<IconShieldCheck size={16} />}>
+      <Alert color="location" title={res.before_upgrade ? 'The chain is intact since the upgrade' : 'The chain is intact'} mb="md" icon={<IconShieldCheck size={16} />}>
         {res.events} event{res.events === 1 ? '' : 's'}, none edited, removed or reordered{res.pruned_through ? ` (pruned through #${res.pruned_through})` : ''}.
       </Alert>
     )

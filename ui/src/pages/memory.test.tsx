@@ -124,6 +124,47 @@ describe('memory page', () => {
     expect(saves()[2]).toEqual({ path: 'people/ona.md', text: current.text, base: 'r3' })
   })
 
+  it('never replaces a note with a new one', async () => {
+    const calls = mockApi({
+      'GET /config/operator': { items: [resource('operator', 'me', { id: 'me' })] },
+      'GET /memory/me': view,
+      'POST /memory/me/note': problem(412, 'precondition_failed', 'there is already a note people/tom.md'),
+    })
+    renderAt('/memory')
+    fireEvent.click(await screen.findByRole('button', { name: 'New note' }))
+    fireEvent.change(await screen.findByLabelText('Path'), { target: { value: 'people/tom.md' } })
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: ona } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('there is already a note people/tom.md')).toBeInTheDocument()
+    expect(screen.queryByText('Changed by someone else')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Note')).toHaveValue(ona)
+    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ path: 'people/tom.md', text: ona, create: true })
+  })
+
+  it('deletes the version that was on screen when the dialog opened', async () => {
+    let current = { path: 'people/ona.md', text: ona, revision: 'r2' }
+    const calls = mockApi({
+      'GET /config/operator': { items: [resource('operator', 'me', { id: 'me' })] },
+      'GET /memory/me': view,
+      'GET /memory/me/note': () => current,
+      'POST /memory/me/note': problem(412, 'precondition_failed', 'people/ona.md changed in the meantime'),
+    })
+    const reads = () => calls.filter((c) => c.method === 'GET' && c.path.startsWith('/memory/me/note?')).length
+    const router = renderAt('/memory?note=people/ona.md')
+    await screen.findByLabelText('The note people/ona.md')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    const dialog = await screen.findByRole('dialog')
+
+    // The note loads again behind the dialog, with someone else's change.
+    current = { path: 'people/ona.md', text: ona + 'Theirs.\n', revision: 'r3' }
+    void router.options.context.queryClient.invalidateQueries()
+    await waitFor(() => expect(reads()).toBeGreaterThan(1))
+    await waitFor(() => expect(document.body).toHaveTextContent('Theirs.'))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ path: 'people/ona.md', delete: true, base: 'r2' }))
+    expect(await screen.findByText('people/ona.md changed in the meantime')).toBeInTheDocument()
+  })
+
   it('says when memory is off', async () => {
     mockApi({
       'GET /config/operator': { items: [resource('operator', 'me', { id: 'me' })] },

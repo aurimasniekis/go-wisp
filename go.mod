@@ -7,7 +7,7 @@ require (
 	github.com/aurimasniekis/go-x/apperr v0.3.0
 	github.com/aurimasniekis/go-x/audio v0.1.0
 	github.com/aurimasniekis/go-x/audit v0.3.0
-	github.com/aurimasniekis/go-x/auditchain v0.1.0
+	github.com/aurimasniekis/go-x/auditchain v0.5.0
 	github.com/aurimasniekis/go-x/auth/oidc v0.2.0
 	github.com/aurimasniekis/go-x/auth/otp v0.2.0
 	github.com/aurimasniekis/go-x/auth/password v0.1.1

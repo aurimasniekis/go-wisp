@@ -19,7 +19,7 @@ func TestClientAddress(t *testing.T) {
 	const proxy = "10.0.0.1:1234"
 	s := newService(t, &SSO{}, nil)
 	ctx := t.Context()
-	log, err := auditlog.Open(ctx, s.cfg.DB, nil)
+	log, err := auditlog.Open(ctx, s.cfg.DB, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

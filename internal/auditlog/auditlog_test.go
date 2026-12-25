@@ -1,6 +1,7 @@
 package auditlog_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -22,7 +23,7 @@ func TestMiddleware(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	l, err := auditlog.Open(t.Context(), db, nil)
+	l, err := auditlog.Open(t.Context(), db, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +51,7 @@ func TestMiddleware(t *testing.T) {
 		put.Actor.Kind != audit.KindAnonymous || put.Meta.Via != "terralink" || !put.Meta.IP.IsValid() {
 		t.Errorf("put: %+v", put)
 	}
-	if del.Action != "terralink.delete" || del.Outcome != audit.OutcomeFailure || del.Details["status"] != float64(422) {
+	if del.Action != "terralink.delete" || del.Outcome != audit.OutcomeFailure || del.Details["status"] != json.Number("422") {
 		t.Errorf("delete: %+v", del)
 	}
 	// Behind a trusted proxy the address is the resolved one, not the peer's.

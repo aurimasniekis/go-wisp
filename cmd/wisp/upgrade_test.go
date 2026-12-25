@@ -66,7 +66,7 @@ func TestOpen010Database(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	al, err := auditlog.Open(ctx, db, kr.Sealer(secrets.PurposeAudit))
+	al, err := auditlog.Open(ctx, db, kr.Sealer(secrets.PurposeAudit), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

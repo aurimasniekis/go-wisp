@@ -162,7 +162,7 @@ The API is under `/api/v1/memory/{operator}`:
 |---|---|
 | `GET /memory/{operator}` | The notes (no bodies), their problems, the revision, whether memory is on, whether a dream runs, the dream open for review, the last dream. |
 | `GET /memory/{operator}/note?path=&revision=` | One note's file. |
-| `POST /memory/{operator}/note` | Write (`path`, `text`, `base`) or delete (`delete: true`) one note. When the note changed since `base`, nothing is written and the answer is 412; changes to other notes don't matter. Without `base` the note is replaced. A note that fails to parse or holds a secret is refused. |
+| `POST /memory/{operator}/note` | Write (`path`, `text`, `base`) or delete (`delete: true`) one note. When the note changed since `base`, nothing is written and the answer is 412; changes to other notes don't matter. With `create: true` (not with `base`) only a new note is written: when the path already holds another text, the answer is 412. Without either the note is replaced. A note that fails to parse or holds a secret is refused. |
 | `GET /memory/{operator}/log?path=&limit=` | The history, newest first, with both versions of each changed file. |
 | `POST /memory/{operator}/undo` | Puts a revision's files back as they were before it, as a new revision on top. 412 when one of them changed again since. |
 | `GET /memory/{operator}/dreams`, `GET …/dreams/{id}` | The dreams; one in full. |

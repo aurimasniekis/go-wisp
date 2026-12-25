@@ -29,6 +29,28 @@ describe('audit page', () => {
     await waitFor(() => expect(calls.some((c) => c.path.startsWith('/audit?') && c.path.includes('action=user.login'))).toBe(true))
   })
 
+  it('says with every check what the log was like before the upgrade', async () => {
+    const before = { ok: false, events: 12, head_seq: 12, head_hash: 'b2xkIGhlYWQ=', at: '2026-12-25T10:00:00Z', problem: 'event 7: hash mismatch (event modified)' }
+    let check: object = { ok: true, events: 13, before_upgrade: before }
+    const calls = mockApi({ 'GET /audit': { items: [] }, 'GET /audit/verify': () => check, 'GET /feedback': { items: [] } })
+    renderAt('/audit')
+    const verify = await screen.findByRole('button', { name: 'Verify the chain' })
+    for (const n of [1, 2]) {
+      fireEvent.click(verify)
+      await waitFor(() => expect(calls.filter((c) => c.path === '/audit/verify')).toHaveLength(n))
+      expect(await screen.findByText('Before the upgrade the log was damaged')).toBeInTheDocument()
+      expect(screen.getByText(/event 7: hash mismatch/)).toBeInTheDocument()
+      expect(screen.getByText('b2xkIGhlYWQ=')).toBeInTheDocument()
+      expect(screen.queryByText('The chain is intact')).not.toBeInTheDocument()
+    }
+
+    check = { ok: true, events: 13, before_upgrade: { ...before, ok: true, problem: undefined } }
+    fireEvent.click(verify)
+    expect(await screen.findByText('Before the upgrade the log was intact')).toBeInTheDocument()
+    expect(screen.getByText(/Its last event was #12/)).toBeInTheDocument()
+    expect(screen.queryByText('Before the upgrade the log was damaged')).not.toBeInTheDocument()
+  })
+
   it('says when the chain is broken', async () => {
     mockApi({ 'GET /audit': { items: [] }, 'GET /audit/verify': { ok: false, events: 9, broken_at: 4, problem: 'hash mismatch' }, 'GET /feedback': { items: [] } })
     renderAt('/audit')

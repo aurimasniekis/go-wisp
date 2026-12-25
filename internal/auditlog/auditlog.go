@@ -7,6 +7,7 @@ package auditlog
 
 import (
 	"context"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -24,12 +25,17 @@ import (
 type Log struct {
 	Chain *auditchain.Store
 	Rec   *audit.Recorder
+	db    *store.DB
 }
 
 // Open opens the log in db; seal seals event details (nil stores them as
-// JSON).
-func Open(ctx context.Context, db *store.DB, seal auditchain.Sealer) (*Log, error) {
-	var opts []auditchain.Option
+// JSON). A log of wisp 0.3.0 or earlier is converted first (convert.go), which
+// can take a while; log says how far it is (nil logs nothing).
+func Open(ctx context.Context, db *store.DB, seal auditchain.Sealer, log *slog.Logger) (*Log, error) {
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	opts := []auditchain.Option{auditchain.WithUseNumber()}
 	if seal != nil {
 		opts = append(opts, auditchain.WithSealer(seal))
 	}
@@ -37,7 +43,10 @@ func Open(ctx context.Context, db *store.DB, seal auditchain.Sealer) (*Log, erro
 	if err != nil {
 		return nil, err
 	}
-	return &Log{Chain: c, Rec: audit.New(c)}, nil
+	if err := convert(ctx, db, c, seal, log); err != nil {
+		return nil, err
+	}
+	return &Log{Chain: c, Rec: audit.New(c), db: db}, nil
 }
 
 // Recorder returns the log's recorder; nil for a nil log, which records

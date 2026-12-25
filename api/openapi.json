@@ -1372,6 +1372,55 @@
         },
         "type": "object"
       },
+      "AuditCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/AuditCheck.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "before_upgrade": {
+            "$ref": "#/components/schemas/AuditlogBeforeUpgrade",
+            "description": "The check of the log of wisp 0.3.0 or earlier, made when it was converted to this chain; absent when there was none"
+          },
+          "broken_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "events": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "head_hash": {
+            "contentEncoding": "base64",
+            "type": "string"
+          },
+          "head_seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "problem": {
+            "type": "string"
+          },
+          "pruned_through": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "events"
+        ],
+        "type": "object"
+      },
       "AuditEvent": {
         "additionalProperties": false,
         "properties": {
@@ -1447,48 +1496,40 @@
         },
         "type": "object"
       },
-      "AuditchainResult": {
+      "AuditlogBeforeUpgrade": {
         "additionalProperties": false,
         "properties": {
-          "$schema": {
-            "description": "A URL to the JSON Schema for this object.",
-            "examples": [
-              "/api/v1/schemas/AuditchainResult.json"
-            ],
-            "format": "uri",
-            "readOnly": true,
+          "at": {
+            "description": "When the log was converted",
+            "format": "date-time",
             "type": "string"
           },
-          "broken_at": {
-            "format": "int64",
-            "type": "integer"
-          },
           "events": {
+            "description": "How many events the old log held",
             "format": "int64",
             "type": "integer"
           },
           "head_hash": {
             "contentEncoding": "base64",
+            "description": "The hash of that event, as the check of the old log gave it",
             "type": "string"
           },
           "head_seq": {
+            "description": "The old log's last event",
             "format": "int64",
             "type": "integer"
           },
           "ok": {
+            "description": "Whether the old chain was intact and every event could be carried over",
             "type": "boolean"
           },
           "problem": {
+            "description": "What was wrong with the old log",
             "type": "string"
-          },
-          "pruned_through": {
-            "format": "int64",
-            "type": "integer"
           }
         },
         "required": [
-          "ok",
-          "events"
+          "ok"
         ],
         "type": "object"
       },
@@ -5157,6 +5198,10 @@
             "description": "The revision it was read at: when the note changed since, nothing is written and the answer is 412. Empty: whatever the note holds now is replaced",
             "type": "string"
           },
+          "create": {
+            "description": "Only write a new note: when the path already holds another text, nothing is written and the answer is 412. Not with base or delete",
+            "type": "boolean"
+          },
           "delete": {
             "description": "Delete the note instead",
             "type": "boolean"
@@ -7497,7 +7542,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuditchainResult"
+                  "$ref": "#/components/schemas/AuditCheck"
                 }
               }
             },
