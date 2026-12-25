@@ -604,7 +604,8 @@ Each missing file is then marked deleted when the app next asks for it.
 `GET /api/v1/audit/verify` answers. The start logs how far it is every 10,000 events; 100,000 made-up events took about
 8 seconds when we tried it. Afterwards press "Verify the chain" on the Audit page: it shows whether the old log was
 intact, and its last event and hash, which should be the ones you kept (or a later event, if something was recorded in
-between). The old log stays in the database, which is larger from then on by the size of the log. If something restarts wisp when `/healthz`
+between). If `before_upgrade` is missing after an update from 0.3.0, the old log was gone before the new wisp
+saw it. The old log stays in the database, which is larger from then on by the size of the log. If something restarts wisp when `/healthz`
 doesn't answer, give it more time for this start: a start that is stopped begins the conversion again. The Compose
 example only shows the container as unhealthy meanwhile.
 
