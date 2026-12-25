@@ -191,8 +191,23 @@ SHA-256 hash of the one before it, and its details are sealed by the keyring's `
   which is refused before its body is read; and what the CLI (`wisp seed`, `wisp account`) does to the
   database directly.
 - **Reading it:** `GET /api/v1/audit` (newest first; `action`, `actor`, `outcome`, `target_kind`, `target_id`,
-  pages with `before`), and `GET /api/v1/audit/verify`, which walks the chain and names the first event that
-  was edited, removed or reordered. Admins only. The Audit page shows both.
+  pages with `before`, the `next_before` of the page before), and `GET /api/v1/audit/verify`, which walks the
+  chain and names the first event that was edited, removed or reordered. Admins only. The Audit page shows both.
+- **A log from wisp 0.3.0 or earlier** is converted when `wisp serve` first opens it, as the new chain hashes other
+  values. In one transaction it checks the old chain, appends every event again in order (same id, fields and details;
+  the time to the millisecond), and renames the old tables to `auditchain_events_v1` and `auditchain_prune_v1`. Wisp
+  never deletes them: they hold the original hashes. A start that is stopped halfway leaves the old log as it was, and the
+  next one begins again.
+  - The last converted event is followed by `audit.converted`: its target is the old log's head (the last event's number,
+    and its hash in hex), its outcome is `failure` when anything was wrong, and its reason says what.
+  - `GET /api/v1/audit/verify` repeats it with every check as `before_upgrade` (`ok`, `events`, `head_seq`,
+    `head_hash`, `problem`, `at`), and so does the Audit page. The new chain is intact also when it was made from a
+    damaged log, so its own result can't show that.
+  - A damaged log doesn't stop the start; wisp logs a warning. An event whose details can't be opened keeps the rest and
+    gets the detail `unreadable: true`. One that can't be kept as it was, such as one with an address that isn't one, is
+    replaced by `audit.unconverted`, whose target is its old number. When events are missing from the old log, those
+    after them get lower numbers than before.
+  - When the database holds events in both the old and the new tables, wisp refuses to start and changes nothing.
 - **Its limit:** the hash is unkeyed, so someone who can rewrite the whole database can rewrite the whole chain;
   keep the head (`head_seq`, `head_hash` from verify) somewhere they can't write to compare later.
 

@@ -105,7 +105,6 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err := api.EnsureAppServerID(ctx, appLog.Durable()); err != nil {
 		return err
 	}
-	defer keepAppLog(ctx, appLog, log)()
 
 	bus := pubsub.New[changefeed.Change]()
 	feed := changefeed.NewRecorder(bus)
@@ -136,9 +135,11 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	lookup := lookupFrom(ctx, d.Secrets, d.SecretFiles)
 	check := secretCheck(ctx, d.Secrets)
 	access := secretAccess{lookup: lookup, check: check}
-	if d.Audit, err = auditlog.Open(ctx, conn, kr.Sealer(secrets.PurposeAudit)); err != nil {
+	if d.Audit, err = auditlog.Open(ctx, conn, kr.Sealer(secrets.PurposeAudit), log); err != nil {
 		return err
 	}
+	// After the audit log, whose conversion keeps every other write waiting.
+	defer keepAppLog(ctx, appLog, log)()
 	if d.SignIn, err = signin.New(ctx, signin.Config{DB: conn, Keyring: kr, PublicURL: *publicURL, Prefix: api.Prefix + "/auth",
 		Dev: *dev, SSO: ssoFrom(conn), Lookup: lookup, Log: log, Audit: d.Audit.Recorder()}); err != nil {
 		return err

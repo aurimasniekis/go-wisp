@@ -2,10 +2,8 @@ package api
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"net/http"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/aurimasniekis/go-x/apperr"
@@ -59,6 +57,14 @@ type AuditEvent struct {
 	Unreadable bool `json:"unreadable,omitempty"`
 }
 
+// AuditCheck is the result of a walk of the audit log's chain.
+type AuditCheck struct {
+	auditchain.Result
+	// BeforeUpgrade comes with every check: the chain itself is intact also
+	// when it was made from a damaged log.
+	BeforeUpgrade *auditlog.BeforeUpgrade `json:"before_upgrade,omitempty" doc:"The check of the log of wisp 0.3.0 or earlier, made when it was converted to this chain; absent when there was none"`
+}
+
 func registerAudit(a huma.API, d *Deps) {
 	tag := "Audit"
 	type listIn struct {
@@ -78,45 +84,35 @@ func registerAudit(a huma.API, d *Deps) {
 			if in.Limit == 0 {
 				in.Limit = 100
 			}
-			f := auditchain.Filter{Action: in.Action, ActorID: in.Actor, Outcome: audit.Outcome(in.Outcome),
-				TargetKind: in.TargetKind, TargetID: in.TargetID, Newest: true, Limit: in.Limit + 1}
-			var beforeSeq int64
-			if in.Before != "" {
-				seq, at, err := parseCursor(in.Before)
-				if err != nil {
-					return nil, fail(apperr.New(apperr.CodeInvalid, "before: %v", err))
-				}
-				// Events at the cursor's time may come before it in the chain:
-				// query to just past it and drop what was already shown.
-				beforeSeq, f.Until = seq, at.Add(time.Microsecond)
-				f.Limit += 50
+			page, err := d.Audit.Chain.List(ctx, auditchain.ListOptions{Action: in.Action, ActorID: in.Actor, Outcome: audit.Outcome(in.Outcome),
+				TargetKind: in.TargetKind, TargetID: in.TargetID, Limit: in.Limit, Cursor: in.Before})
+			if errors.Is(err, auditchain.ErrInvalidCursor) {
+				return nil, fail(apperr.New(apperr.CodeInvalid, "before: not a page cursor"))
 			}
-			recs, err := d.Audit.Chain.Query(ctx, f)
 			if err != nil {
 				return nil, fail(err)
 			}
-			out := list[AuditEvent]{Items: []AuditEvent{}}
-			for _, r := range recs {
-				if beforeSeq > 0 && r.Seq >= beforeSeq {
-					continue
-				}
-				if len(out.Items) == in.Limit {
-					last := out.Items[len(out.Items)-1]
-					out.NextBefore = fmt.Sprintf("%d:%d", last.Seq, last.Time.UnixMicro())
-					break
-				}
+			out := list[AuditEvent]{Items: []AuditEvent{}, NextBefore: page.NextCursor}
+			for _, r := range page.Records {
 				out.Items = append(out.Items, eventOf(r))
 			}
 			return &body[list[AuditEvent]]{out}, nil
 		})
 	huma.Register(a, op("verify-audit", http.MethodGet, "/audit/verify",
 		"Check the audit log's hash chain: whether any stored event was edited, removed or reordered", tag),
-		func(ctx context.Context, _ *struct{}) (*body[auditchain.Result], error) {
+		func(ctx context.Context, _ *struct{}) (*body[AuditCheck], error) {
 			if d.Audit == nil {
 				return nil, fail(errNoAudit)
 			}
 			res, err := d.Audit.Chain.Verify(ctx)
-			return &body[auditchain.Result]{res}, fail(err)
+			if err != nil {
+				return nil, fail(err)
+			}
+			before, err := d.Audit.BeforeUpgrade(ctx)
+			if err != nil {
+				return nil, fail(err)
+			}
+			return &body[AuditCheck]{AuditCheck{Result: res, BeforeUpgrade: before}}, nil
 		})
 }
 
@@ -128,14 +124,4 @@ func eventOf(r auditchain.Record) AuditEvent {
 		out.IP = e.Meta.IP.String()
 	}
 	return out
-}
-
-func parseCursor(s string) (int64, time.Time, error) {
-	a, b, ok := strings.Cut(s, ":")
-	seq, err1 := strconv.ParseInt(a, 10, 64)
-	us, err2 := strconv.ParseInt(b, 10, 64)
-	if !ok || err1 != nil || err2 != nil || seq <= 0 {
-		return 0, time.Time{}, fmt.Errorf("not a page cursor")
-	}
-	return seq, time.UnixMicro(us), nil
 }

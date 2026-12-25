@@ -8,8 +8,8 @@ github.com/aurimasniekis/go-x/audio v0.1.0 h1:jQiy+NRZL2WleN5/eMgo8iQ9DKb8Xaa2YA
 github.com/aurimasniekis/go-x/audio v0.1.0/go.mod h1:s7zaq/4SO8xs+SkzjEy3Vaxt6chO5U3D2KVAlHK37ng=
 github.com/aurimasniekis/go-x/audit v0.3.0 h1:E0WFO2kyGtPTzbfP4nY7e1ilO+Ci7lPl94GY97IqwQo=
 github.com/aurimasniekis/go-x/audit v0.3.0/go.mod h1:EaaZ3ExKnu5zi3yMfdIJdaccdQX2pNsEpJZWF6nBhH4=
-github.com/aurimasniekis/go-x/auditchain v0.1.0 h1:C5YDybMV9lffOzLK01aZyW/IBFtO49hVykFn9091+uw=
-github.com/aurimasniekis/go-x/auditchain v0.1.0/go.mod h1:V2lk1lg64RI/0g8x1/TRuRrhqx4uD+i/pgmt/QXSL9E=
+github.com/aurimasniekis/go-x/auditchain v0.5.0 h1:zKomFD5NysTGkonsee1ul/23/DLe4I2ZzChk1iJONHI=
+github.com/aurimasniekis/go-x/auditchain v0.5.0/go.mod h1:KyHhxblR0d7EPIm+jFzTJt5fMjX7mtWs3gpltzNphK0=
 github.com/aurimasniekis/go-x/auth/oauth v0.6.0 h1:BgbTR89SC9cXEM0t8a4vI96duxzh5iZ9ta/t3upnPEg=
 github.com/aurimasniekis/go-x/auth/oauth v0.6.0/go.mod h1:P2tWegioRDBM5uwy6l7qVgJZXRMfW6ROuc+CkB6TLZw=
 github.com/aurimasniekis/go-x/auth/oidc v0.2.0 h1:SPlitzUuvp4JvaSkW17zJ+gL4oP+nMpat+Jb6i7PlmI=

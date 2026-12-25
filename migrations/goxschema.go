@@ -200,3 +200,43 @@ CREATE TABLE auth_login_throttle (
 const memory041 = `CREATE TABLE memory_blobs (scope TEXT NOT NULL, sum TEXT NOT NULL, data BLOB NOT NULL, touched_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (scope, sum)) STRICT;
 CREATE TABLE memory_heads (scope TEXT NOT NULL PRIMARY KEY, rev TEXT NOT NULL) STRICT;
 `
+
+// As of auditchain 0.5.0.
+const audit050 = `CREATE TABLE audit_events (
+	seq INTEGER PRIMARY KEY,
+	id TEXT NOT NULL UNIQUE,
+	at INTEGER NOT NULL,
+	action TEXT NOT NULL,
+	outcome TEXT NOT NULL,
+	reason TEXT NOT NULL,
+	actor_kind TEXT NOT NULL,
+	actor_id TEXT NOT NULL,
+	actor_name TEXT NOT NULL,
+	actor_via TEXT NOT NULL,
+	actor_run TEXT NOT NULL,
+	actor_channel TEXT NOT NULL,
+	target_kind TEXT NOT NULL,
+	target_id TEXT NOT NULL,
+	target_name TEXT NOT NULL,
+	request_id TEXT NOT NULL,
+	correlation_id TEXT NOT NULL,
+	ip TEXT NOT NULL,
+	user_agent TEXT NOT NULL,
+	via TEXT NOT NULL,
+	details TEXT NOT NULL,
+	sealed BLOB NOT NULL,
+	prev_hash BLOB NOT NULL,
+	hash BLOB NOT NULL
+) STRICT;
+CREATE TABLE audit_prune (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	through_seq INTEGER NOT NULL,
+	through_hash BLOB NOT NULL,
+	through_at INTEGER NOT NULL,
+	pruned INTEGER NOT NULL
+) STRICT;
+CREATE INDEX audit_events_at ON audit_events (at);
+CREATE INDEX audit_events_action ON audit_events (action, seq);
+CREATE INDEX audit_events_actor ON audit_events (actor_id, seq);
+CREATE INDEX audit_events_target ON audit_events (target_kind, target_id, seq);
+`

@@ -17,6 +17,9 @@ func Go() []sqlmigrate.Migration {
 		{Version: 20261217000000001, Name: "auth", Func: run(auth010)},
 		{Version: 20261222000000001, Name: "mcp_for", Func: mcpFor},
 		{Version: 20261231000000014, Name: "go_x_data", Func: goXData},
+		// Empty until wisp serve, which has the key, converts the old log
+		// (internal/auditlog). An older wisp refuses the database from here on.
+		{Version: 20270101000000015, Name: "audit", Func: run(audit050)},
 	}
 }
 

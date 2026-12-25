@@ -1,0 +1,259 @@
+[
+  {
+    "base": "log",
+    "name": "intact",
+    "result": {
+      "ok": true,
+      "events": 12,
+      "head_seq": 12,
+      "head_hash": "Z4MVNwrVQAfh/EHOONzIYmx6bV7PyTefncSNUwpLWDI="
+    },
+    "tamper": ""
+  },
+  {
+    "base": "log",
+    "name": "no events",
+    "result": {
+      "ok": true,
+      "events": 0
+    },
+    "tamper": "DELETE FROM auditchain_events"
+  },
+  {
+    "base": "log",
+    "name": "edited action",
+    "result": {
+      "ok": false,
+      "events": 7,
+      "broken_at": 7,
+      "problem": "hash mismatch (event modified)"
+    },
+    "tamper": "UPDATE auditchain_events SET action = 'user.logout' WHERE seq = 7"
+  },
+  {
+    "base": "log",
+    "name": "edited time",
+    "result": {
+      "ok": false,
+      "events": 3,
+      "broken_at": 3,
+      "problem": "hash mismatch (event modified)"
+    },
+    "tamper": "UPDATE auditchain_events SET at = at + 1 WHERE seq = 3"
+  },
+  {
+    "base": "log",
+    "name": "edited sealed details",
+    "result": {
+      "ok": false,
+      "events": 4,
+      "broken_at": 4,
+      "problem": "hash mismatch (event modified)"
+    },
+    "tamper": "UPDATE auditchain_events SET sealed = X'0102' WHERE seq = 4"
+  },
+  {
+    "base": "log",
+    "name": "plain details beside sealed ones",
+    "result": {
+      "ok": false,
+      "events": 4,
+      "broken_at": 4,
+      "problem": "hash mismatch (event modified)"
+    },
+    "tamper": "UPDATE auditchain_events SET details = '{\"x\":1}' WHERE seq = 4"
+  },
+  {
+    "base": "log",
+    "name": "edited hash",
+    "result": {
+      "ok": false,
+      "events": 12,
+      "broken_at": 12,
+      "problem": "hash mismatch (event modified)"
+    },
+    "tamper": "UPDATE auditchain_events SET hash = X'00' WHERE seq = 12"
+  },
+  {
+    "base": "log",
+    "name": "deleted in the middle",
+    "result": {
+      "ok": false,
+      "events": 5,
+      "broken_at": 6,
+      "problem": "sequence gap: expected 5, found 6 (events deleted or renumbered)"
+    },
+    "tamper": "DELETE FROM auditchain_events WHERE seq = 5"
+  },
+  {
+    "base": "log",
+    "name": "deleted at the start",
+    "result": {
+      "ok": false,
+      "events": 1,
+      "broken_at": 3,
+      "problem": "sequence gap: expected 1, found 3 (events deleted or renumbered)"
+    },
+    "tamper": "DELETE FROM auditchain_events WHERE seq <= 2"
+  },
+  {
+    "base": "log",
+    "name": "deleted and renumbered",
+    "result": {
+      "ok": false,
+      "events": 5,
+      "broken_at": 5,
+      "problem": "previous hash does not match the event before (events reordered or deleted)"
+    },
+    "tamper": "DELETE FROM auditchain_events WHERE seq = 5; UPDATE auditchain_events SET seq = seq - 1 WHERE seq > 5"
+  },
+  {
+    "base": "log",
+    "name": "swapped",
+    "result": {
+      "ok": false,
+      "events": 6,
+      "broken_at": 6,
+      "problem": "previous hash does not match the event before (events reordered or deleted)"
+    },
+    "tamper": "UPDATE auditchain_events SET seq = -6 WHERE seq = 6; UPDATE auditchain_events SET seq = 6 WHERE seq = 7; UPDATE auditchain_events SET seq = 7 WHERE seq = -6"
+  },
+  {
+    "base": "log",
+    "name": "number below 1",
+    "result": {
+      "ok": true,
+      "events": 11,
+      "head_seq": 11,
+      "head_hash": "tmN+Bai+17KtcCmWkFH54hMJrjEd7K2WRDc8wYdGSCk="
+    },
+    "tamper": "UPDATE auditchain_events SET seq = 0 WHERE seq = 12"
+  },
+  {
+    "base": "log",
+    "name": "bad address",
+    "result": {
+      "ok": false,
+      "events": 6,
+      "broken_at": 6,
+      "problem": "hash mismatch (event modified)"
+    },
+    "tamper": "UPDATE auditchain_events SET ip = 'nowhere' WHERE seq = 6"
+  },
+  {
+    "base": "log",
+    "name": "no action",
+    "result": {
+      "ok": false,
+      "events": 6,
+      "broken_at": 6,
+      "problem": "hash mismatch (event modified)"
+    },
+    "tamper": "UPDATE auditchain_events SET action = '' WHERE seq = 6"
+  },
+  {
+    "base": "log",
+    "name": "no id",
+    "result": {
+      "ok": false,
+      "events": 6,
+      "broken_at": 6,
+      "problem": "hash mismatch (event modified)"
+    },
+    "tamper": "UPDATE auditchain_events SET id = '' WHERE seq = 6"
+  },
+  {
+    "base": "log",
+    "name": "reserved action",
+    "result": {
+      "ok": false,
+      "events": 6,
+      "broken_at": 6,
+      "problem": "hash mismatch (event modified)"
+    },
+    "tamper": "UPDATE auditchain_events SET action = 'audit.converted' WHERE seq = 6"
+  },
+  {
+    "base": "log",
+    "name": "time out of range",
+    "result": {
+      "ok": false,
+      "events": 6,
+      "broken_at": 6,
+      "problem": "hash mismatch (event modified)"
+    },
+    "tamper": "UPDATE auditchain_events SET at = 9000000000000000000 WHERE seq = 6"
+  },
+  {
+    "base": "log",
+    "error": "auditchain: read events: sql: Scan error on column index 2, name \"at\": converting driver.Value type string (\"noon\") to a int64: invalid syntax",
+    "name": "unreadable row",
+    "tamper": "UPDATE auditchain_events SET at = 'noon' WHERE seq = 6"
+  },
+  {
+    "base": "log",
+    "name": "forged anchor",
+    "result": {
+      "ok": false,
+      "events": 8,
+      "broken_at": 4,
+      "problem": "prune anchor is not backed by a retained audit.pruned event (anchor forged or its event deleted)",
+      "pruned_through": 4
+    },
+    "tamper": "DELETE FROM auditchain_events WHERE seq <= 4; INSERT INTO auditchain_prune SELECT 1, 4, prev_hash, at, 4 FROM auditchain_events WHERE seq = 5"
+  },
+  {
+    "base": "log",
+    "error": "auditchain: read prune anchor: sql: Scan error on column index 0, name \"through_seq\": converting driver.Value type string (\"four\") to a int64: invalid syntax",
+    "name": "unreadable anchor",
+    "tamper": "INSERT INTO auditchain_prune VALUES (1, 'four', X'00', 0, 4)"
+  },
+  {
+    "base": "pruned",
+    "name": "pruned",
+    "result": {
+      "ok": true,
+      "events": 9,
+      "head_seq": 13,
+      "head_hash": "BQn3tU31osvRBAfMVeMUnSLoFXB0OQGP2wgMt4b23ZU=",
+      "pruned_through": 4
+    },
+    "tamper": ""
+  },
+  {
+    "base": "pruned",
+    "name": "pruned, then edited",
+    "result": {
+      "ok": false,
+      "events": 5,
+      "broken_at": 9,
+      "problem": "hash mismatch (event modified)",
+      "pruned_through": 4
+    },
+    "tamper": "UPDATE auditchain_events SET reason = 'other' WHERE seq = 9"
+  },
+  {
+    "base": "pruned",
+    "name": "pruned, its event deleted",
+    "result": {
+      "ok": false,
+      "events": 8,
+      "broken_at": 4,
+      "problem": "prune anchor is not backed by a retained audit.pruned event (anchor forged or its event deleted)",
+      "pruned_through": 4
+    },
+    "tamper": "DELETE FROM auditchain_events WHERE action = 'audit.pruned'"
+  },
+  {
+    "base": "pruned",
+    "name": "pruned, events back below the anchor",
+    "result": {
+      "ok": true,
+      "events": 9,
+      "head_seq": 13,
+      "head_hash": "BQn3tU31osvRBAfMVeMUnSLoFXB0OQGP2wgMt4b23ZU=",
+      "pruned_through": 4
+    },
+    "tamper": "INSERT INTO auditchain_events SELECT 2, 'extra', at, action, outcome, reason, actor_kind, actor_id, actor_name, actor_via, actor_run, actor_channel, target_kind, target_id, target_name, request_id, correlation_id, ip, user_agent, via, '{}', X'', prev_hash, hash FROM auditchain_events WHERE seq = 6"
+  }
+]

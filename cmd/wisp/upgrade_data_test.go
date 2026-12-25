@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,9 +15,11 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -53,13 +56,13 @@ import (
 // backend. Every name, password, token and key in them is made up. Do not
 // make them again with newer code.
 var upgrades = []upgrade{
-	{version: "0.1.0"},
+	{version: "0.1.0", auditHead: 3, auditHash: "Q9AyGG4LVhPU+o0TThc1zwYolA1o+JEwhcZgmnBqSQ4="},
 	{version: "0.2.0", now: "2026-12-24T12:01:04.828657Z", feed: 0,
 		session: "v72CR0oDZJd8E-Vk93EiJc2HuSOFBWT4Y4KSKgZtwvU", token: "wisp_at_Xy19lmpR76obTdifF1A79LZLpPeaolwAQ53eVZ6OqBM",
-		totp: "OAGTCCVF6ASFNOWEHKBF4YAS2UVQVEF3", recovery: "9pey-3n53-dsbe-ztde", auditHead: 4},
+		totp: "OAGTCCVF6ASFNOWEHKBF4YAS2UVQVEF3", recovery: "9pey-3n53-dsbe-ztde", auditHead: 4, auditHash: "sj5In3Q+VMQSsWFFAq6r78TICTKgYxfNohIGpW9NtLM="},
 	{version: "0.3.0", now: "2026-12-24T17:59:08.654321Z", feed: 2,
 		session: "qaVUI4g0zkEahBkn8EUJItWtAaPhbZ7rRGyAlP3DzmQ", token: "wisp_at_43fEMJy7DwjDeXYTNOj6FzyFGZkCUQjhKIuCuxp3dxw",
-		totp: "V7N7JQDMZCT4CNVVH2NTEKONDRU2OEYL", recovery: "5emw-ppb6-mry3-6km1", auditHead: 6},
+		totp: "V7N7JQDMZCT4CNVVH2NTEKONDRU2OEYL", recovery: "5emw-ppb6-mry3-6km1", auditHead: 6, auditHash: "OC1SbZRmI/0zv0ESM6z0h73I2u6qZznhe1lV1SGxQRw="},
 }
 
 const (
@@ -74,8 +77,11 @@ type upgrade struct {
 	now                            string
 	session, token, totp, recovery string
 	// feed is how many changes were left of the three the feed counted.
-	feed      int
+	feed int
+	// auditHead and auditHash are the audit log's head, as the check of the
+	// tag's own auditchain gave it.
 	auditHead int64
+	auditHash string
 }
 
 // load writes the fixture's database, still in its old form.
@@ -207,7 +213,7 @@ func TestUpgradeRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := auditlog.Open(t.Context(), db, kr.Sealer(secrets.PurposeAudit)); err != nil { // makes its own tables
+	if _, err := auditlog.Open(t.Context(), db, kr.Sealer(secrets.PurposeAudit), nil); err != nil {
 		t.Fatal(err)
 	}
 	_ = db.Close()
@@ -225,8 +231,12 @@ func TestUpgradeRows(t *testing.T) {
 			if !strings.Contains(log.String(), "go_x_data") || !strings.Contains(log.String(), "converted the table of applied migrations") {
 				t.Errorf("log: %s", log.String())
 			}
+			// The old audit log waits for wisp serve; then it is the archive.
+			notOldAudit := func(schema []string) []string {
+				return slices.DeleteFunc(schema, func(l string) bool { return strings.Contains(l, " on auditchain_") })
+			}
 			schema, after := contents(t, path)
-			diffLines(t, "schema", schema, wantSchema)
+			diffLines(t, "schema", notOldAudit(schema), wantSchema)
 			for _, table := range []string{"sessions", "api_tokens", "oidc_states", "auth_backoff", "changes", "keyring_keys", "keyring_canary",
 				"memory_blobs", "memory_heads", "auditchain_events", "accounts", "secrets", "items", "meta"} {
 				old, ok := before[table]
@@ -265,10 +275,52 @@ func TestUpgradeRows(t *testing.T) {
 			}
 			verifyModules(t, db)
 			_ = db.Close()
-			mustOpen(t, path) // a second start finds nothing to do
+			db = mustOpen(t, path) // a second start finds nothing to do
+
+			convertAudit(t, db, u.auditHead, u.auditHash)
+			schema, after = contents(t, path)
+			diffLines(t, "schema after serve", notOldAudit(schema), wantSchema)
+			for _, table := range []string{"auditchain_events", "auditchain_prune"} {
+				if after[table] != nil || fmt.Sprint(after[table+"_v1"]) != fmt.Sprint(before[table]) {
+					t.Errorf("the archive of %s differs", table)
+				}
+			}
+			for i, row := range before["auditchain_events"] {
+				got := after["audit_events"][i]
+				row["at"] = row["at"].(int64) / 1000
+				for _, c := range []string{"sealed", "prev_hash", "hash"} { // new ones, which the chain's check covers
+					delete(row, c)
+					delete(got, c)
+				}
+				if fmt.Sprint(got) != fmt.Sprint(row) {
+					t.Errorf("event %d:\n got %v\nwant %v", i+1, got, row)
+				}
+			}
 		})
 	}
 	t.Run("new", func(t *testing.T) { verifyModules(t, mustOpen(t, fresh)) })
+}
+
+// convertAudit opens the audit log as wisp serve does and checks that it is
+// whole, and that it says what the old one's head was.
+func convertAudit(t *testing.T, db *store.DB, head int64, hash string) *auditlog.Log {
+	t.Helper()
+	kr, err := secrets.OpenKeyring(t.Context(), db, []byte(upgradeKEK))
+	if err != nil {
+		t.Fatal(err)
+	}
+	al, err := auditlog.Open(t.Context(), db, kr.Sealer(secrets.PurposeAudit), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := al.Chain.Verify(t.Context()); err != nil || !res.OK || res.Events != head+1 {
+		t.Errorf("the audit log: %+v %v, want %d events", res, err, head+1)
+	}
+	b, err := al.BeforeUpgrade(t.Context())
+	if err != nil || b == nil || !b.OK || b.Problem != "" || b.Events != head || b.HeadSeq != head || base64.StdEncoding.EncodeToString(b.HeadHash) != hash {
+		t.Errorf("before the upgrade: %+v %v, want the head %d %s", b, err, head, hash)
+	}
+	return al
 }
 
 func verifyModules(t *testing.T, db *store.DB) {
@@ -282,7 +334,7 @@ func verifyModules(t *testing.T, db *store.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(sqlstore.Verify(ctx, db.DB), changefeed.Verify(ctx, db.Read()), sqlkeystore.Verify(ctx, db.DB), mem.Verify(ctx), mig.Verify(ctx, db.Write())); err != nil {
+	if err := errors.Join(sqlstore.Verify(ctx, db.DB), auditchain.Verify(ctx, db.Write()), changefeed.Verify(ctx, db.Read()), sqlkeystore.Verify(ctx, db.DB), mem.Verify(ctx), mig.Verify(ctx, db.Write())); err != nil {
 		t.Error(err)
 	}
 }
@@ -310,7 +362,7 @@ func openUpgrade(t *testing.T, u upgrade, sso signin.SSO, lookup func(string) st
 	if err != nil {
 		t.Fatal(err)
 	}
-	if up.al, err = auditlog.Open(ctx, up.db, kr.Sealer(secrets.PurposeAudit)); err != nil {
+	if up.al, err = auditlog.Open(ctx, up.db, kr.Sealer(secrets.PurposeAudit), nil); err != nil {
 		t.Fatal(err)
 	}
 	if up.s, err = signin.New(ctx, signin.Config{DB: up.db, Keyring: kr, PublicURL: "https://wisp.example.com", Prefix: "/api/v1/auth",
@@ -388,13 +440,14 @@ func TestUpgradeUse(t *testing.T) {
 				t.Errorf("the stored secret: %q %v %v", v, ok, err)
 			}
 
-			// The audit log keeps its own table and its hashes.
+			// The audit log goes on in its new chain.
 			res, err := up.al.Chain.Verify(ctx)
-			if err != nil || !res.OK || res.HeadSeq < u.auditHead {
+			if err != nil || !res.OK || res.HeadSeq <= u.auditHead+1 {
 				t.Errorf("the audit log: %+v %v", res, err)
 			}
 			recs, err := up.al.Chain.Query(ctx, auditchain.Filter{Action: "api.example", Limit: 1})
-			if err != nil || len(recs) != 1 || recs[0].Err != nil || recs[0].Event.Details["note"] != "sealed example" {
+			if err != nil || len(recs) != 1 || recs[0].Err != nil || recs[0].Event.Details["note"] != "sealed example" ||
+				recs[0].Event.Details["count"] != json.Number("9007199254740993") {
 				t.Errorf("the sealed audit event: %+v %v", recs, err)
 			}
 
@@ -602,8 +655,9 @@ func TestUpgradeFails(t *testing.T) {
 	const blob = "x'00'"
 	failLate := func() []sqlmigrate.Migration {
 		ms := migrations.Go()
-		run := ms[len(ms)-1].Func
-		ms[len(ms)-1].Func = func(ctx context.Context, tx *sql.Tx) error {
+		last := slices.IndexFunc(ms, func(m sqlmigrate.Migration) bool { return m.Name == "go_x_data" })
+		run := ms[last].Func
+		ms[last].Func = func(ctx context.Context, tx *sql.Tx) error {
 			if err := run(ctx, tx); err != nil {
 				return err
 			}
@@ -687,5 +741,124 @@ func TestUpgradeFindsEditedMigration(t *testing.T) {
 			_ = db.Close()
 		}
 		t.Errorf("err = %v, want ErrChecksum", err)
+	}
+}
+
+// TestUpgradeAuditTablesFail: when the migration for the audit log's new
+// tables fails, the old log stays as it is and the next start goes on.
+func TestUpgradeAuditTablesFail(t *testing.T) {
+	u := upgrades[2]
+	path := u.load(t)
+	_, before := contents(t, path)
+	rawExec(t, path, "CREATE TABLE audit_prune (x, y)")
+	if db, err := openDB(t.Context(), path); err == nil || !strings.Contains(err.Error(), "audit") {
+		if err == nil {
+			_ = db.Close()
+		}
+		t.Fatalf("err = %v", err)
+	}
+	if _, after := contents(t, path); after["audit_events"] != nil || fmt.Sprint(after["auditchain_events"]) != fmt.Sprint(before["auditchain_events"]) {
+		t.Error("the failed start changed the audit log")
+	}
+	rawExec(t, path, "DROP TABLE audit_prune")
+	convertAudit(t, mustOpen(t, path), u.auditHead, u.auditHash)
+}
+
+// serveTestDB makes this test binary run wisp serve on a database.
+const serveTestDB = "WISP_TEST_SERVE_DB"
+
+func TestServeProcess(t *testing.T) {
+	db := os.Getenv(serveTestDB)
+	if db == "" {
+		t.Skip("run by TestUpgradeKilled")
+	}
+	os.Args = []string{"wisp", "serve", "--db", db, "--addr", "127.0.0.1:0"}
+	main()
+}
+
+// TestUpgradeKilled stops a wisp serve that is converting the audit log. The
+// old log is as it was, and the next start converts every event once.
+func TestUpgradeKilled(t *testing.T) {
+	const events = 20_000
+	kek := filepath.Join(t.TempDir(), "kek")
+	if err := os.WriteFile(kek, []byte(base64.StdEncoding.EncodeToString([]byte(upgradeKEK))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, sig := range []syscall.Signal{syscall.SIGKILL, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			ctx := t.Context()
+			path := upgrades[2].load(t)
+			db := mustOpen(t, path)
+			sd := setup.Default()
+			sd.Operators = []persona.Operator{{ID: "me", Name: "Sam"}}
+			if _, err := setup.Seed(ctx, setup.NewStores(db), sd, "test"); err != nil {
+				t.Fatal(err)
+			}
+			_ = db.Close()
+			// Many more events; that their hashes are wrong doesn't matter.
+			rawExec(t, path, fmt.Sprintf(`WITH RECURSIVE n(i) AS (SELECT 7 UNION ALL SELECT i + 1 FROM n WHERE i < %d)
+				INSERT INTO auditchain_events SELECT i, printf('EV%%08d', i), at + i, action, outcome, reason, actor_kind, actor_id, actor_name, actor_via,
+					actor_run, actor_channel, target_kind, target_id, target_name, request_id, correlation_id, ip, user_agent, via, '{"n":1}', X'', hash, hash
+				FROM n, auditchain_events WHERE seq = 4`, events))
+			_, before := contents(t, path)
+
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestServeProcess$") //nolint:gosec // this test itself
+			cmd.Env = []string{serveTestDB + "=" + path, secrets.EnvKEKFile + "=" + kek, "PATH=" + t.TempDir(), "HOME=" + t.TempDir(), "TMPDIR=" + t.TempDir()}
+			stderr, err := cmd.StderrPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			var out strings.Builder
+			for sc := bufio.NewScanner(stderr); sc.Scan(); {
+				out.WriteString(sc.Text() + "\n")
+				if strings.Contains(sc.Text(), "done=10000") {
+					_ = cmd.Process.Signal(sig)
+				}
+			}
+			err = cmd.Wait()
+			if !strings.Contains(out.String(), "done=10000") || strings.Contains(out.String(), "audit log: converted") || err == nil {
+				t.Fatalf("not stopped halfway (%v): %s", err, out.String())
+			}
+			if sig == syscall.SIGTERM && (cmd.ProcessState.ExitCode() != 1 || !strings.Contains(out.String(), "it is unchanged, the next start tries again")) {
+				t.Errorf("exit %d: %s", cmd.ProcessState.ExitCode(), out.String())
+			}
+
+			_, stopped := contents(t, path)
+			if fmt.Sprint(stopped["auditchain_events"]) != fmt.Sprint(before["auditchain_events"]) || len(stopped["audit_events"]) != 0 || stopped["auditchain_events_v1"] != nil {
+				t.Error("the stopped conversion changed the log")
+			}
+
+			db = mustOpen(t, path)
+			kr, err := secrets.OpenKeyring(ctx, db, []byte(upgradeKEK))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var done []map[string]any
+			for range 2 { // the second start changes nothing
+				al, err := auditlog.Open(ctx, db, kr.Sealer(secrets.PurposeAudit), nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if res, err := al.Chain.Verify(ctx); err != nil || !res.OK || res.Events != events+1 {
+					t.Errorf("the new chain: %+v %v", res, err)
+				}
+				_, after := contents(t, path)
+				if fmt.Sprint(after["auditchain_events_v1"]) != fmt.Sprint(before["auditchain_events"]) {
+					t.Error("the archive is not the old log")
+				}
+				if done != nil && fmt.Sprint(done) != fmt.Sprint(after["audit_events"]) {
+					t.Error("the second start changed the log")
+				}
+				done = after["audit_events"]
+			}
+			for i, row := range before["auditchain_events"] {
+				if done[i]["seq"] != row["seq"] || done[i]["id"] != row["id"] {
+					t.Fatalf("event %d is %v", i+1, done[i])
+				}
+			}
+		})
 	}
 }

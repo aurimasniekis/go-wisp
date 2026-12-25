@@ -224,7 +224,7 @@ func TestAppUploadPanicAudit(t *testing.T) {
 	var log *auditlog.Log
 	c, _, _ := appFilesServer(t, false, func(d *api.Deps, o *appfiles.Options) {
 		var err error
-		if log, err = auditlog.Open(t.Context(), d.DB, nil); err != nil {
+		if log, err = auditlog.Open(t.Context(), d.DB, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		d.Audit = log
