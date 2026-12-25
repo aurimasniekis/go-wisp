@@ -33,9 +33,9 @@ func (l *Log) CheckArchive(ctx context.Context, b *BeforeUpgrade) error {
 		return ctx.Err()
 	case err != nil:
 		b.ArchiveUnchecked = err.Error()
-		return nil
+	default:
+		b.ArchiveProblem = problem
 	}
-	b.ArchiveProblem = problem
 	return nil
 }
 
