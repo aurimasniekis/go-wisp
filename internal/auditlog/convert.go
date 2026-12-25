@@ -3,11 +3,14 @@ package auditlog
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"log/slog"
 	"net/netip"
 	"strconv"
@@ -53,6 +56,12 @@ type BeforeUpgrade struct {
 	HeadHash []byte    `json:"head_hash,omitempty" doc:"The hash of that event, as the check of the old log gave it"`
 	Problem  string    `json:"problem,omitempty" doc:"What was wrong with the old log"`
 	At       time.Time `json:"at,omitzero" doc:"When the log was converted"`
+	// CheckArchive sets one of these two, or neither.
+	ArchiveProblem   string `json:"archive_problem,omitempty" doc:"How the kept old log differs from what was converted: changed or missing. Absent when no difference was found"`
+	ArchiveUnchecked string `json:"archive_unchecked,omitempty" doc:"Why the kept old log could not be checked, so it is not known whether it changed"`
+
+	recorded bool   // the conversion's event is there to compare with
+	digest   string // of every old row, empty when the details can't be opened
 }
 
 // conversion is one attempt to convert the old log.
@@ -66,7 +75,14 @@ type conversion struct {
 	below                   int64 // events numbered below 1
 	headSeq                 int64
 	headHash                []byte
+	digest                  hash.Hash // of every old row, of both tables
 	problems                []string
+}
+
+// database is what the conversion needs of the store.
+type database interface {
+	Tx(ctx context.Context, name string, fn func(*store.Tx) error) error
+	Read() *sql.DB
 }
 
 // convert moves a log of auditchain 0.1.0 into the chain: it checks the old
@@ -74,7 +90,7 @@ type conversion struct {
 // names and records what it found, all in one transaction. The old tables'
 // own names are the sign that it is still to do. It needs the sealer, as the
 // details are sealed to their place, so it is no migration.
-func convert(ctx context.Context, db *store.DB, chain *auditchain.Store, seal auditchain.Sealer, log *slog.Logger) error {
+func convert(ctx context.Context, db database, chain *auditchain.Store, seal auditchain.Sealer, log *slog.Logger) error {
 	var c *conversion
 	err := db.Tx(ctx, "auditlog.convert", func(tx *store.Tx) error {
 		c = nil // Tx runs this again when the database is busy
@@ -89,7 +105,7 @@ func convert(ctx context.Context, db *store.DB, chain *auditchain.Store, seal au
 		if used || have[archiveEvents] || have[archivePrune] {
 			return errBothLogs
 		}
-		n := &conversion{chain: chain, seal: seal, log: log}
+		n := &conversion{chain: chain, seal: seal, log: log, digest: sha256.New()}
 		if err := n.run(ctx, tx, have); err != nil {
 			return err
 		}
@@ -100,15 +116,27 @@ func convert(ctx context.Context, db *store.DB, chain *auditchain.Store, seal au
 	case errors.Is(err, errBothLogs):
 		return fmt.Errorf("audit log: %w", err)
 	case err != nil:
-		return fmt.Errorf("audit log: convert the old log (it is unchanged, the next start tries again): %w", err)
+		return failed(ctx, db, err)
 	case c == nil:
 		return nil
 	}
 	log.InfoContext(ctx, "audit log: converted", "events", c.done, "old_head_seq", c.headSeq, "old_head_hash", base64.StdEncoding.EncodeToString(c.headHash))
-	if len(c.problems) > 0 {
-		log.WarnContext(ctx, "audit log: the log was damaged before the upgrade; the Audit page shows this with every check", "problem", c.problem())
-	}
 	return nil
+}
+
+// failed says what err left behind. A commit can end with an error, such as
+// a stop's, and still have happened, so the database is asked.
+func failed(ctx context.Context, db database, err error) error {
+	have, terr := tables(context.WithoutCancel(ctx), db.Read())
+	switch {
+	case terr != nil:
+		return fmt.Errorf("audit log: convert the old log (whether it was converted can't be read: %w): %w", terr, err)
+	case have[oldEvents] || have[oldPrune]:
+		return fmt.Errorf("audit log: convert the old log (it is unchanged, the next start tries again): %w", err)
+	case have[archiveEvents] || have[archivePrune]:
+		return fmt.Errorf("audit log: the old log is converted, but the start stops: %w", err)
+	}
+	return fmt.Errorf("audit log: %w", err)
 }
 
 // tables says which of the old tables and the archive's exist.
@@ -144,15 +172,12 @@ func (c *conversion) run(ctx context.Context, tx *store.Tx, have map[string]bool
 		return err
 	}
 	c.log.InfoContext(ctx, "audit log: converting to the new chain", "events", c.total)
-	res, err := verifyOld(ctx, tx)
+	res, err := verifyOld(ctx, tx, liveOld)
 	if err != nil {
 		return err
 	}
-	switch {
-	case !res.OK && res.BrokenAt == 0:
-		c.problems = append(c.problems, res.Problem)
-	case !res.OK:
-		c.problems = append(c.problems, fmt.Sprintf("event %d: %s", res.BrokenAt, res.Problem))
+	if !res.OK {
+		c.problems = append(c.problems, chainProblem(res))
 	}
 	if res.PrunedThrough != 0 {
 		c.problems = append(c.problems, fmt.Sprintf("the events up to %d were pruned, which wisp never did", res.PrunedThrough))
@@ -160,7 +185,7 @@ func (c *conversion) run(ctx context.Context, tx *store.Tx, have map[string]bool
 
 	var after *int64
 	for {
-		rows, err := oldRows(ctx, tx, after)
+		rows, err := oldRows(ctx, tx, liveOld, after)
 		if err != nil {
 			return err
 		}
@@ -185,6 +210,9 @@ func (c *conversion) run(ctx context.Context, tx *store.Tx, have map[string]bool
 		return fmt.Errorf("%d of %d events were carried over", stored, c.total)
 	}
 
+	if err := addPrune(ctx, tx, liveOld, c.digest); err != nil {
+		return err
+	}
 	for _, t := range [][2]string{{oldEvents, archiveEvents}, {oldPrune, archivePrune}} {
 		if _, err := tx.ExecContext(ctx, "ALTER TABLE "+t[0]+" RENAME TO "+t[1]); err != nil {
 			return err
@@ -197,6 +225,7 @@ func (c *conversion) run(ctx context.Context, tx *store.Tx, have map[string]bool
 func (c *conversion) carry(ctx context.Context, tx *store.Tx, r *oldRow) error {
 	c.done++
 	c.headSeq, c.headHash = r.seq, r.hash
+	r.addTo(c.digest)
 	if r.seq < 1 {
 		c.below++
 	}
@@ -244,7 +273,7 @@ func (c *conversion) record(ctx context.Context, tx *store.Tx) error {
 	}
 	e := audit.Event{Action: ActionConverted, Outcome: audit.OutcomeSuccess, Reason: c.problem(), Actor: upgradeActor(),
 		Target:  audit.Target{Kind: "audit", ID: strconv.FormatInt(c.headSeq, 10), Name: hex.EncodeToString(c.headHash)},
-		Details: map[string]any{"events": c.total, "unreadable": c.unreadable, "unconverted": c.unconverted}}
+		Details: map[string]any{"events": c.total, "unreadable": c.unreadable, "unconverted": c.unconverted, "archive": hex.EncodeToString(c.digest.Sum(nil))}}
 	if len(c.problems) > 0 {
 		e.Outcome = audit.OutcomeFailure
 	}
@@ -338,7 +367,8 @@ func (l *Log) BeforeUpgrade(ctx context.Context) (*BeforeUpgrade, error) {
 		return &BeforeUpgrade{Problem: "the event " + ActionConverted + ", which says what the old log was like, is missing"}, nil
 	}
 	e := recs[0].Event
-	b := &BeforeUpgrade{OK: e.Outcome == audit.OutcomeSuccess, Problem: e.Reason, At: e.Time}
+	b := &BeforeUpgrade{OK: e.Outcome == audit.OutcomeSuccess, Problem: e.Reason, At: e.Time, recorded: true}
+	b.digest, _ = e.Details["archive"].(string)
 	// Whoever changed these broke the new chain, and its check says so.
 	b.HeadSeq, _ = strconv.ParseInt(e.Target.ID, 10, 64)
 	b.HeadHash, _ = hex.DecodeString(e.Target.Name)

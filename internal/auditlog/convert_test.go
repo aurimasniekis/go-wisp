@@ -169,7 +169,7 @@ func TestVerifyOld(t *testing.T) {
 			db := oldLog(t, tt.Base, tt.Tamper)
 			var got auditchain.Result
 			if err := db.ReadTx(t.Context(), "test", func(tx *store.Tx) (err error) {
-				got, err = verifyOld(t.Context(), tx)
+				got, err = verifyOld(t.Context(), tx, liveOld)
 				return err
 			}); err != nil {
 				t.Fatal(err)
@@ -256,6 +256,13 @@ func TestConvert(t *testing.T) {
 				t.Fatal(err)
 			}
 			first := dump(t, db)
+			var again bytes.Buffer
+			if _, err := Open(t.Context(), db, testSealer(fixtureKey), slog.New(slog.NewTextHandler(&again, nil))); err != nil {
+				t.Fatal(err)
+			}
+			if warned := strings.Contains(again.String(), "level=WARN"); warned != (problem != "") {
+				t.Errorf("the second start's log: %s", again.String())
+			}
 			_, recs := convertedLog(t, db, before, testSealer(fixtureKey)) // a second start
 			if !reflect.DeepEqual(dump(t, db), first) {
 				t.Error("the second start changed the log")
@@ -476,6 +483,103 @@ func TestConvertStops(t *testing.T) {
 			}
 			_, recs := convertedLog(t, db, before, testSealer(fixtureKey))
 			sameEvents(t, recs)
+		})
+	}
+}
+
+// stoppedCommit commits and then ends with a stop's error, as SQLite can when
+// the stop arrives during the commit.
+type stoppedCommit struct {
+	*store.DB
+	stop context.CancelFunc
+}
+
+func (s stoppedCommit) Tx(ctx context.Context, name string, fn func(*store.Tx) error) error {
+	if err := s.DB.Tx(ctx, name, fn); err != nil {
+		return err
+	}
+	s.stop()
+	return fmt.Errorf("commit: %w", ctx.Err())
+}
+
+// TestConvertStoppedAtCommit: a stop during the commit doesn't claim that
+// the log is unchanged, and the next start still warns of the damage.
+func TestConvertStoppedAtCommit(t *testing.T) {
+	db := oldLog(t, "log", "UPDATE auditchain_events SET action = 'user.logout' WHERE seq = 7")
+	before := dump(t, db)
+	s := testSealer(fixtureKey)
+	c, err := auditchain.New(t.Context(), db.DB, auditchain.WithUseNumber(), auditchain.WithSealer(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err = convert(ctx, stoppedCommit{db, cancel}, c, s, slog.New(slog.DiscardHandler))
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "the old log is converted") || strings.Contains(err.Error(), "unchanged") {
+		t.Fatalf("err = %v", err)
+	}
+	var log bytes.Buffer
+	if _, err := Open(t.Context(), db, s, slog.New(slog.NewTextHandler(&log, nil))); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(log.String(), "level=WARN") || !strings.Contains(log.String(), "event 7: hash mismatch") {
+		t.Errorf("the next start: %s", log.String())
+	}
+	convertedLog(t, db, before, s)
+}
+
+// TestCheckArchive: a change to the kept old log, and its loss, are found,
+// also behind the event where an already damaged one fails its check.
+func TestCheckArchive(t *testing.T) {
+	const damaged = "UPDATE auditchain_events SET action = 'user.logout' WHERE seq = 7"
+	for _, tt := range []struct {
+		name, before, after, want string
+		key                       string // fixtureKey when empty
+		unchecked                 string
+	}{
+		{name: "intact"},
+		{name: "damaged, unchanged since", before: damaged},
+		{name: "a row that can't be read, unchanged since", before: "UPDATE auditchain_events SET outcome = x'00' WHERE seq = 6"},
+		{name: "a missing table, unchanged since", before: "DROP TABLE auditchain_events"},
+		{name: "edited", after: "UPDATE auditchain_events_v1 SET action = 'x' WHERE seq = 3", want: "event 3: hash mismatch (event modified)"},
+		{name: "edited behind the damage", before: damaged, after: "UPDATE auditchain_events_v1 SET action = 'x' WHERE seq = 9", want: "its 12 events or its prune table are not the ones that were converted"},
+		{name: "a prune mark added behind the damage", before: "DELETE FROM auditchain_events WHERE seq = 9",
+			after: "INSERT INTO auditchain_prune_v1 SELECT 1, seq, hash, 0, 3 FROM auditchain_events_v1 WHERE seq = 3",
+			want:  "its 11 events or its prune table are not the ones that were converted"},
+		{name: "tail cut", after: "DELETE FROM auditchain_events_v1 WHERE seq = 12", want: "its last event is not the one that was converted"},
+		{name: "cut behind the damage", before: damaged, after: "DELETE FROM auditchain_events_v1 WHERE seq = 12", want: "its last event is not the one that was converted"},
+		{name: "events dropped", after: "DROP TABLE auditchain_events_v1", want: "the table auditchain_events_v1 is missing"},
+		{name: "both dropped", after: "DROP TABLE auditchain_events_v1; DROP TABLE auditchain_prune_v1", want: "the table auditchain_events_v1 is missing"},
+		{name: "another shape", after: "ALTER TABLE auditchain_events_v1 DROP COLUMN reason", unchecked: "read the old events: "},
+		{name: "no key, tail cut", key: "another", after: "DELETE FROM auditchain_events_v1 WHERE seq = 12", want: "its last event is not the one that was converted"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			db := oldLog(t, "log", tt.before)
+			key := tt.key
+			if key == "" {
+				key = fixtureKey
+			}
+			l, err := Open(t.Context(), db, testSealer(key), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.after != "" {
+				exec(t, db, tt.after)
+			}
+			b, err := l.BeforeUpgrade(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := l.CheckArchive(t.Context(), b); err != nil {
+				t.Fatal(err)
+			}
+			if tt.want == "" && b.ArchiveProblem != "" || !strings.HasPrefix(b.ArchiveProblem, tt.want) {
+				t.Errorf("%q, want %q", b.ArchiveProblem, tt.want)
+			}
+			if tt.unchecked == "" && b.ArchiveUnchecked != "" || !strings.HasPrefix(b.ArchiveUnchecked, tt.unchecked) {
+				t.Errorf("unchecked %q, want %q", b.ArchiveUnchecked, tt.unchecked)
+			}
 		})
 	}
 }

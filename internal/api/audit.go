@@ -112,6 +112,9 @@ func registerAudit(a huma.API, d *Deps) {
 			if err != nil {
 				return nil, fail(err)
 			}
+			if err := d.Audit.CheckArchive(ctx, before); err != nil {
+				return nil, fail(err)
+			}
 			return &body[AuditCheck]{AuditCheck{Result: res, BeforeUpgrade: before}}, nil
 		})
 }

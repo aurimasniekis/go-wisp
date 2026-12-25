@@ -8,6 +8,8 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"hash"
+	"math"
 	"strconv"
 
 	"github.com/aurimasniekis/go-x/audit"
@@ -23,6 +25,15 @@ const (
 
 	oldHashDomain = "go-x/auditchain/v1"
 	oldPage       = 1000
+)
+
+// oldSource names the tables an old log is read from: its own up to the
+// conversion, the archive's after it.
+type oldSource struct{ events, prune string }
+
+var (
+	liveOld     = oldSource{oldEvents, oldPrune}
+	archivedOld = oldSource{archiveEvents, archivePrune}
 )
 
 const oldEventsTable = `CREATE TABLE auditchain_events (
@@ -74,8 +85,53 @@ type oldRow struct {
 	sealed, prevHash, hash                  []byte
 
 	// damaged says that a column holds a value of another type, which 0.1.0
-	// could not read at all. Only seq is set then.
+	// could not read at all. Only seq and raw, the other values as they
+	// are, are set then.
 	damaged bool
+	raw     []byte
+}
+
+// addTo adds everything r holds to h, the digest of the old log.
+func (r *oldRow) addTo(h hash.Hash) {
+	field := func(b []byte) {
+		var l [8]byte
+		binary.BigEndian.PutUint64(l[:], uint64(len(b)))
+		h.Write(l[:])
+		h.Write(b)
+	}
+	field([]byte(strconv.FormatInt(r.seq, 10)))
+	if r.damaged {
+		field(r.raw)
+		return
+	}
+	field(r.compute(r.prevHash))
+	field(r.prevHash)
+	field(r.hash)
+}
+
+// addPrune adds every row of the old prune table to h, after the events. The
+// mark in front is a length no field can have, so no event reads as a row of
+// this table or the other way round.
+func addPrune(ctx context.Context, q audit.Querier, src oldSource, h hash.Hash) error {
+	h.Write(binary.BigEndian.AppendUint64(nil, math.MaxUint64))
+	rows, err := q.QueryContext(ctx, "SELECT id, through_seq, through_hash, through_at, pruned FROM "+src.prune+" ORDER BY 1, 2, 3, 4, 5")
+	if err != nil {
+		return fmt.Errorf("read the old prune table: %w", err)
+	}
+	defer rows.Close()
+	var v [5]any
+	for rows.Next() {
+		if err := rows.Scan(&v[0], &v[1], &v[2], &v[3], &v[4]); err != nil {
+			return fmt.Errorf("read the old prune table: %w", err)
+		}
+		row := fmt.Appendf(nil, "%#v", v)
+		h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(row))))
+		h.Write(row)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read the old prune table: %w", err)
+	}
+	return nil
 }
 
 const oldColumns = "seq, id, at, action, outcome, reason, actor_kind, actor_id, actor_name, actor_via, actor_run, actor_channel, " +
@@ -138,12 +194,12 @@ func scanOr(rows *sql.Rows, dest []any) (raw []any, damaged bool, err error) {
 // oldRows reads the next events in the chain's order, at most oldPage.
 // after is the last one read, nil at the start: a changed database can hold
 // any number, also below 1.
-func oldRows(ctx context.Context, q audit.Querier, after *int64) ([]oldRow, error) {
+func oldRows(ctx context.Context, q audit.Querier, src oldSource, after *int64) ([]oldRow, error) {
 	where, args := "", []any{}
 	if after != nil {
 		where, args = " WHERE seq > ?", []any{*after}
 	}
-	rows, err := q.QueryContext(ctx, "SELECT "+oldColumns+" FROM "+oldEvents+where+" ORDER BY seq LIMIT ?", append(args, oldPage)...)
+	rows, err := q.QueryContext(ctx, "SELECT "+oldColumns+" FROM "+src.events+where+" ORDER BY seq LIMIT ?", append(args, oldPage)...)
 	if err != nil {
 		return nil, fmt.Errorf("read the old events: %w", err)
 	}
@@ -160,7 +216,7 @@ func oldRows(ctx context.Context, q audit.Querier, after *int64) ([]oldRow, erro
 			if !ok {
 				return nil, fmt.Errorf("read the old events: an event's number is a %T", raw[0])
 			}
-			r = oldRow{seq: seq, damaged: true}
+			r = oldRow{seq: seq, damaged: true, raw: fmt.Appendf(nil, "%#v", raw[1:])}
 		}
 		out = append(out, r)
 	}
@@ -178,8 +234,8 @@ type oldAnchor struct {
 	damaged bool
 }
 
-func readOldAnchor(ctx context.Context, q audit.Querier) (oldAnchor, error) {
-	rows, err := q.QueryContext(ctx, "SELECT through_seq, through_hash, through_at, pruned FROM "+oldPrune+" WHERE id = 1")
+func readOldAnchor(ctx context.Context, q audit.Querier, src oldSource) (oldAnchor, error) {
+	rows, err := q.QueryContext(ctx, "SELECT through_seq, through_hash, through_at, pruned FROM "+src.prune+" WHERE id = 1")
 	if err != nil {
 		return oldAnchor{}, fmt.Errorf("read the old prune anchor: %w", err)
 	}
@@ -201,7 +257,7 @@ func readOldAnchor(ctx context.Context, q audit.Querier) (oldAnchor, error) {
 // verifyOld walks the old chain as auditchain 0.1.0 did and returns what it
 // returned. Where that failed on a value it could not read, the result says
 // so instead.
-func verifyOld(ctx context.Context, q audit.Querier) (auditchain.Result, error) {
+func verifyOld(ctx context.Context, q audit.Querier, src oldSource) (auditchain.Result, error) {
 	res := auditchain.Result{OK: true}
 	fail := func(seq int64, problem string) (auditchain.Result, error) {
 		res.OK, res.BrokenAt, res.Problem = false, seq, problem
@@ -209,7 +265,7 @@ func verifyOld(ctx context.Context, q audit.Querier) (auditchain.Result, error) 
 		return res, nil
 	}
 	prev, expect := make([]byte, sha256.Size), int64(1)
-	a, err := readOldAnchor(ctx, q)
+	a, err := readOldAnchor(ctx, q, src)
 	if err != nil {
 		return auditchain.Result{}, err
 	}
@@ -223,7 +279,7 @@ func verifyOld(ctx context.Context, q audit.Querier) (auditchain.Result, error) 
 	attested := !a.found
 	wantID, wantName := strconv.FormatInt(a.seq, 10), hex.EncodeToString(a.hash)
 	for {
-		batch, err := oldRows(ctx, q, &after)
+		batch, err := oldRows(ctx, q, src, &after)
 		if err != nil {
 			return auditchain.Result{}, err
 		}

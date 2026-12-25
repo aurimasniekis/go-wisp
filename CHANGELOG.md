@@ -6,6 +6,82 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-25
+
+The audit log, sign-in data, the change feed, the keyring and the memory move to new storage formats, your own messages
+go first when brain turns are limited, and small gaps in the console, the iOS app and the images are closed.
+
+### Upgrading
+
+- Update in this order:
+  1. **With 0.3.0 still running, verify the audit log's chain**: as an admin, open
+     `<your console>/api/v1/audit/verify` in the browser where you are signed in, or call it with a token for everything
+     your account can do. Note `head_seq` and `head_hash`; the Audit page of 0.3.0 doesn't show them. If it answers
+     `ok: false`, note `broken_at` and `problem` instead; after the update, `before_upgrade.problem` should name the
+     same event.
+  2. Check the free disk space: have at least twice as much as `wisp.db` is large. The old audit log stays in the
+     database, which grows by the size of that log.
+  3. **Stop Wisp, then make a backup, without starting it again** ([docs/deployment.md](docs/deployment.md#backup); with
+     Docker Compose, follow [docs/deployment.md](docs/deployment.md#update)). The first start of 0.4.0 converts the
+     database and 0.3.0 then refuses it: only the backup leads back. Every `wisp` command that opens the
+     database converts it, so don't run a new one beside an old `wisp serve`.
+  4. Update and start. The first start can take longer while the audit log is converted; it logs how far it is every
+     10,000 events. If something restarts Wisp when `/healthz` doesn't answer, give this start more time: a stopped
+     conversion begins again.
+  5. Verify again and compare: `before_upgrade` has the old log's last event and hash, which should be the ones you
+     noted, or a later event if something was recorded in between. If `before_upgrade` is missing, the old log was
+     gone.
+- Sign-ins, API tokens and secrets stay valid. Reload console pages that were open during the update.
+- **API clients:**
+  - In `GET /api/v1/audit/verify`, the top-level `ok` stays true for a log that was damaged before the update;
+    `before_upgrade.ok` says so.
+  - `at` in `GET /api/v1/watch` is in milliseconds; it was in microseconds.
+  - `GET /api/v1/audit` gives times to the millisecond, and `next_before` has another form: don't keep one across the
+    update.
+  - Memory: the fields `conflict` (notes) and `merged` (revisions) are gone. Saving, deleting or undoing a note that
+    changed since it was read answers 412 instead of merging. Saving without `base` still replaces the note; send
+    `create: true` to only write a new one. Dreams have the new status `refused`.
+- Memory notes named like `people/ona~c2df21077.md` come from old conflicts: move what is missing into the real note
+  and delete them.
+- A prompt you edited, or one with a draft, is not updated: take the changes to the built-in Front prompt over by hand.
+
+### Added
+
+- The check of the audit log's chain says what the log of 0.3.0 was like when it was converted (`before_upgrade`), also
+  on the Audit page. It checks the kept old log too and says when it was changed, is missing or could not be checked
+  ([docs/console.md](docs/console.md#audit)). A damaged old log doesn't stop the start; Wisp warns of it at every start.
+- With a limit on brain turns (`--brain-parallel-turns`, 4 by default),
+  you are told when a job has waited 10 seconds for a free turn.
+- The console warns when a new operator's id already has data.
+- `POST /api/v1/memory/{operator}/note` takes `create`, which never replaces a note.
+
+### Changed
+
+- **Breaking:** the database is converted at the first start, and older versions refuse it afterwards. The audit log
+  moves to a new hash chain. See Upgrading.
+- **Breaking:** a memory note that changed since it was read is no longer merged, and the console offers to load the
+  current version.
+- **Breaking:** the times of the change feed and the cursor of the audit log's pages have new forms. See Upgrading.
+- A dream whose notes changed while it ran is rejected by itself, or answers 409 when it is accepted in a review.
+- With the limit on turns reached, your own messages go before routines, events and timers.
+- `wisp serve` logs the database migrations it applies.
+
+### Fixed
+
+- Several `wisp` commands started at once on an old database no longer fail.
+- Adding a note on the Memory page under a path that is in use no longer replaces that note, and deleting one no longer
+  deletes a version that wasn't on screen.
+- Large integers in the details of audit events are no longer rounded by the API.
+- Escape in "Confirm it's you" no longer closes the dialog under it.
+- Two-factor secrets and recovery codes no longer stay in the page's cache.
+- A terminal and the playground stop retrying once access is gone, the playground's unread badge stays right, and old
+  terminal queries no longer type into a worker.
+- Unlinking an identity can no longer wait forever on ending its sessions.
+- The brain image ships the licence texts of the Rust crates in ripgrep.
+- iOS app: an ended worker is no longer shown as running until the next restart, and its terminal no longer stays silent
+  when nothing is being recorded.
+- iOS app: a task whose message was pruned while the brain was away no longer holds up the messages after it.
+
 ## [0.3.0] - 2026-12-24
 
 The iOS app can show the brain's work, down to its workers' terminals, Wisp goes on answering without Docker, and a
@@ -553,7 +629,8 @@ companion is not part of it yet.
 - The conversations list could freeze the browser tab, on opening it or a conversation: tables queued a page
   reset on every recomputed row model, which re-rendered them in a loop. Tables have no pages, so that's off.
 
-[Unreleased]: https://github.com/aurimasniekis/go-wisp/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/aurimasniekis/go-wisp/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/aurimasniekis/go-wisp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/aurimasniekis/go-wisp/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/aurimasniekis/go-wisp/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/aurimasniekis/go-wisp/compare/v0.1.0...v0.1.1

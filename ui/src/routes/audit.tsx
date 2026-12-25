@@ -109,6 +109,16 @@ function VerifyResult({ res }: { res: Schemas['AuditCheck'] }) {
     <>
       <ChainResult res={res} />
       {before && <BeforeUpgrade before={before} />}
+      {before?.archive_problem && (
+        <Alert color="urgent" title="The old log was changed or is missing" mb="md">
+          It is no longer what was converted: {before.archive_problem}. Someone with write access to the database changed it.
+        </Alert>
+      )}
+      {before?.archive_unchecked && (
+        <Alert color="time" title="The old log could not be checked" mb="md">
+          Whether it is still what was converted is not known: {before.archive_unchecked}.
+        </Alert>
+      )}
     </>
   )
 }
@@ -126,7 +136,7 @@ function BeforeUpgrade({ before }: { before: Schemas['AuditlogBeforeUpgrade'] })
   }
   return (
     <Alert color="urgent" title="Before the upgrade the log was damaged" mb="md">
-      Found when it was converted to this chain{when}: {before.problem}. The check above can&apos;t show this. The old log is kept in the database.{head}
+      Found when it was converted to this chain{when}: {before.problem}. The check above can&apos;t show this.{before.archive_problem || before.archive_unchecked ? '' : ' The old log is kept in the database.'}{head}
     </Alert>
   )
 }
