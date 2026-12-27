@@ -124,12 +124,14 @@ func (l *Log) Row(ctx context.Context, operator string, id int64) (r Row, err er
 }
 
 // refQuery, deliveredQuery and answeredQuery repeat their indexes' conditions.
+// A row that was deleted with its topic (chat 0) is nobody's home any more, but
+// its delivery and its answer still happened.
 // refQuery names its index, since the ORDER BY makes the primary key look good.
 // Rows of other channels answer and ask nothing here: only what was said in the
 // app is the app's to give, and an answer elsewhere is none in the app.
 const (
 	refQuery = `SELECT ` + rowColumns + ` FROM app_messages INDEXED BY app_messages_ref
-		WHERE operator = ? AND ref = ? AND ref <> '' AND kind = 'message' AND via = '' ORDER BY id LIMIT 1`
+		WHERE operator = ? AND ref = ? AND ref <> '' AND kind = 'message' AND via = '' AND chat <> 0 ORDER BY id LIMIT 1`
 	// One that was deleted with its topic isn't stored again either.
 	deliveredQuery = `SELECT EXISTS (SELECT 1 FROM app_messages WHERE operator = ?1 AND turn = ?2 AND turn <> '' AND n = ?3)
 		OR EXISTS (SELECT 1 FROM app_dropped WHERE operator = ?1 AND turn = ?2 AND n = ?3)`

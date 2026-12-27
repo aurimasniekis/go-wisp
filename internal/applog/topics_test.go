@@ -824,16 +824,128 @@ func TestStreamWithoutTopics(t *testing.T) {
 	}
 }
 
+// What was deleted with its topic is nobody's home, before it is removed too.
+func TestDeletedRowsAreNotFound(t *testing.T) {
+	t.Parallel()
+	l, _ := newLog(t)
+	l.topicsOn(t)
+	ctx := t.Context()
+	a, _, err := l.Accept(ctx, "alice", Send{ClientID: 1, Chat: QuickChat, Written: l.now(), Text: "plan", Format: "plain"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := "app-1"
+	l.mustWrite(t, "alice", func(tx *Tx) error {
+		return tx.Change(a.ID, func(r *Row) { r.State, r.Ref = StateDone, ref })
+	})
+	l.mustInner(t, "alice", Row{Chat: QuickChat, Kind: KindWorker, From: FromBrain, Ref: "w1", Talk: l.mustRow(t, a.ID).Talk}, Inner{Worker: &InnerWorker{ID: "w1"}})
+	l.mustDelete(t, l.sorted(t, l.mustRow(t, a.ID).Talk, true))
+
+	if r, err := l.ByRef(ctx, "alice", ref); !errors.Is(err, ErrNoRow) {
+		t.Errorf("ByRef: row %d in chat %d, %v", r.ID, r.Chat, err)
+	}
+	if rows, err := l.AllByRef(ctx, "alice", ref); err != nil || len(rows) != 0 {
+		t.Errorf("AllByRef: %v, %v", rows, err)
+	}
+	l.mustWrite(t, "alice", func(tx *Tx) error {
+		if r, err := tx.Asked(ref); !errors.Is(err, ErrNoRow) {
+			t.Errorf("Asked: row %d in chat %d, %v", r.ID, r.Chat, err)
+		}
+		// It was made all the same, and isn't made again.
+		if _, err := tx.InnerByRef(KindWorker, "w1"); err != nil {
+			t.Errorf("InnerByRef: %v", err)
+		}
+		return nil
+	})
+	if yes, err := l.HasInner(ctx, "alice", KindWorker, "w1"); err != nil || yes {
+		t.Errorf("HasInner: %v, %v", yes, err)
+	}
+}
+
+// A late row of a group whose talk was deleted gets a new id, which the talk
+// it begins uses up.
+func TestLateRowOfADeletedTalk(t *testing.T) {
+	t.Parallel()
+	l, _ := newLog(t)
+	l.topicsOn(t)
+	ctx := t.Context()
+	group := func(client int64, index int) (Accepted, error) {
+		a, _, err := l.Accept(ctx, "alice", Send{ClientID: client, Chat: QuickChat, Written: l.now(), Text: "photo", Format: "plain",
+			Group: Group{Key: "g", Index: index, Size: 3}})
+		return a, err
+	}
+	first, err := group(1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.mustWrite(t, "alice", func(tx *Tx) error { return tx.Change(first.ID, func(r *Row) { r.State = StateDone }) })
+	l.mustDelete(t, l.sorted(t, l.mustRow(t, first.ID).Talk, true))
+	second, err := group(2, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	talk := l.mustRow(t, second.ID).Talk
+	if second.ID < first.ID+3 || talk != second.ID {
+		t.Errorf("row %d in the talk %d, the group's ids end at %d", second.ID, talk, first.ID+2)
+	}
+	// Sorted before anything else is stored: the next send begins another talk.
+	l.mustWrite(t, "alice", func(tx *Tx) error { return tx.Change(second.ID, func(r *Row) { r.State = StateDone }) })
+	l.sorted(t, talk, true)
+	if next := l.said(t, "and then"); next <= talk {
+		t.Errorf("talk %d after %d", next, talk)
+	}
+}
+
 // topicPhone is an app's copy with topics, kept by the rules of the contract.
 type topicPhone struct {
 	cursor Cursor
 	rows   map[int64]Row
 	chats  map[int64]Chat
 	total  int
+
+	// What it needs for what arrives late: the highest up_to it was told, the
+	// ids that were deleted, and how often it took a snapshot and was told of
+	// something deleted, a snapshot counted too.
+	removed         int64
+	deleted         map[int64]bool
+	snapshots, lost int
 }
 
 func (p *topicPhone) clone() *topicPhone {
-	return &topicPhone{p.cursor, maps.Clone(p.rows), maps.Clone(p.chats), p.total}
+	c := *p
+	c.rows, c.chats, c.deleted = maps.Clone(p.rows), maps.Clone(p.chats), maps.Clone(p.deleted)
+	return &c
+}
+
+// page takes in a page of history that was asked for when lost was at.
+func (p *topicPhone) page(rows []Row, at int) {
+	if p.lost != at {
+		return // something was deleted, or a snapshot taken, since
+	}
+	for _, r := range rows {
+		if r.ID > p.removed && r.Rev > p.rows[r.ID].Rev {
+			p.rows[r.ID] = r
+		}
+	}
+}
+
+// answer takes in the answer to a request that was made when snapshots was at.
+func (p *topicPhone) answer(a Chat, at int) {
+	if p.snapshots != at || p.deleted[a.ID] {
+		return
+	}
+	c, known := p.chats[a.ID]
+	if !known {
+		p.chats[a.ID] = a
+		return
+	}
+	if a.Topic.Rev > c.Topic.Rev {
+		c.Topic = a.Topic
+	}
+	if a.Rev > c.Rev {
+		c.Rev, c.ReadState = a.Rev, a.ReadState
+	}
+	p.chats[a.ID] = c
 }
 
 func (p *topicPhone) take(t *testing.T, e Event) {
@@ -861,6 +973,8 @@ func (p *topicPhone) take(t *testing.T, e Event) {
 		p.total = e.UnreadTotal
 	case e.Topic != nil && e.Topic.Topic.Deleted:
 		delete(p.chats, e.Topic.ID)
+		p.deleted[e.Topic.ID] = true
+		p.lost++
 		maps.DeleteFunc(p.rows, func(_ int64, r Row) bool { return r.Topic == e.Topic.ID })
 		p.total = e.UnreadTotal
 	case e.Topic != nil:
@@ -875,7 +989,9 @@ func (p *topicPhone) take(t *testing.T, e Event) {
 		p.total = e.UnreadTotal
 	case e.Gone != 0:
 		delete(p.rows, e.Gone)
+		p.lost++
 	default:
+		p.removed = max(p.removed, e.UpTo)
 		maps.DeleteFunc(p.rows, func(id int64, _ Row) bool { return id <= e.UpTo })
 	}
 	p.cursor = e.Cursor
@@ -890,6 +1006,9 @@ func (p *topicPhone) renew(t *testing.T, l *Log) {
 		t.Fatal(err)
 	}
 	p.cursor, p.total, p.chats = s.Cursor, s.UnreadTotal, map[int64]Chat{}
+	p.snapshots++
+	p.lost++
+	p.removed = max(p.removed, s.RemovedUpTo)
 	for _, c := range s.Chats {
 		p.chats[c.ID] = c.Chat
 	}
@@ -980,7 +1099,7 @@ func serverState(t *testing.T, l *Log) *topicPhone {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &topicPhone{cursor: s.Cursor, rows: map[int64]Row{}, chats: map[int64]Chat{}, total: s.UnreadTotal}
+	p := &topicPhone{cursor: s.Cursor, rows: map[int64]Row{}, deleted: map[int64]bool{}, chats: map[int64]Chat{}, total: s.UnreadTotal}
 	for _, c := range s.Chats {
 		p.chats[c.ID] = c.Chat
 		for before := int64(0); ; {
@@ -1068,12 +1187,48 @@ func recount(t *testing.T, l *Log) (unread map[int64]int, total int) {
 	return unread, total
 }
 
+// slowPhone is a phone whose requests are answered late.
+type slowPhone struct {
+	*topicPhone
+	wait int      // one in this many of what is waited for arrives at each step
+	keep bool     // its cursor never expires
+	late []func() // what was asked for and hasn't arrived
+}
+
+func (p *slowPhone) askPage(t *testing.T, l *Log, r *rand.Rand) {
+	t.Helper()
+	ids := slices.Sorted(maps.Keys(p.chats))
+	rows, _, err := l.AllHistory(t.Context(), "alice", ids[r.Intn(len(ids))], int64(r.Intn(2)*r.Intn(200)), 7)
+	if errors.Is(err, ErrNoChat) {
+		return // deleted, and the phone doesn't know yet
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := p.lost
+	p.late = append(p.late, func() { p.page(rows, at) })
+}
+
+// arrive takes in some of what was asked for, or all of it.
+func (p *slowPhone) arrive(r *rand.Rand, all bool) {
+	kept := p.late[:0]
+	for _, f := range p.late {
+		if all || r.Intn(p.wait) == 0 {
+			f()
+		} else {
+			kept = append(kept, f)
+		}
+	}
+	p.late = kept
+}
+
 // Random messages, sorts, moves, reads, archives, deletes and removals. After
 // each, the counts are what a recount says. A phone that left after any event,
-// however it catches up, has what the server has.
+// however it catches up, has what the server has; so has one that lags behind,
+// loses its cursor, and gets pages of history and answers late.
 func TestTopicsAtRandom(t *testing.T) {
 	t.Parallel()
-	for seed := range int64(6) {
+	for seed := range int64(12) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			t.Parallel()
 			topicsAtRandom(t, rand.New(rand.NewSource(seed))) //nolint:gosec // repeats exactly
@@ -1088,9 +1243,14 @@ func topicsAtRandom(t *testing.T, r *rand.Rand) {
 	ctx := t.Context()
 	client := int64(1)
 	var talks []int64
-	stayed := &topicPhone{cursor: Start, rows: map[int64]Row{}, chats: map[int64]Chat{QuickChat: {ID: QuickChat, Kind: ChatQuick, Rev: 1}}}
+	stayed := &topicPhone{cursor: Start, rows: map[int64]Row{}, deleted: map[int64]bool{}, chats: map[int64]Chat{QuickChat: {ID: QuickChat, Kind: ChatQuick, Rev: 1}}}
 	left := []*topicPhone{stayed.clone()}
 	did := map[string]int{}
+	var slow []*slowPhone
+	for i := range 4 {
+		slow = append(slow, &slowPhone{topicPhone: stayed.clone(), wait: 5 << (i / 2), keep: i%2 == 1})
+	}
+	var answered []Chat
 	anyTopic := func() int64 { // 0: none
 		s, err := l.TopicSnapshot(ctx, "alice", 1, 0)
 		if err != nil {
@@ -1193,13 +1353,21 @@ func topicsAtRandom(t *testing.T, r *rand.Rand) {
 				return false
 			}
 			client++
-			_, _, err := l.CreateTopic(ctx, "alice", client, "", talks[r.Intn(len(talks))])
-			return ok(err, ErrNotSmall, ErrTooManyTopics)
+			a, _, err := l.CreateTopic(ctx, "alice", client, "", talks[r.Intn(len(talks))])
+			if !ok(err, ErrNotSmall, ErrTooManyTopics) {
+				return false
+			}
+			answered = append(answered, a)
+			return true
 		}},
 		{"new", func() bool {
 			client++
-			_, _, err := l.CreateTopic(ctx, "alice", client, "by hand", 0)
-			return ok(err, ErrTooManyTopics)
+			a, _, err := l.CreateTopic(ctx, "alice", client, "by hand", 0)
+			if !ok(err, ErrTooManyTopics) {
+				return false
+			}
+			answered = append(answered, a)
+			return true
 		}},
 		{"read", func() bool {
 			chat := int64(QuickChat)
@@ -1211,7 +1379,8 @@ func topicsAtRandom(t *testing.T, r *rand.Rand) {
 			if len(rows) == 0 {
 				return false
 			}
-			_, err = l.MarkRead(ctx, "alice", chat, rows[r.Intn(len(rows))].ID)
+			a, err := l.MarkRead(ctx, "alice", chat, rows[r.Intn(len(rows))].ID)
+			answered = append(answered, a)
 			return ok(err)
 		}},
 		{"change", func() bool {
@@ -1221,7 +1390,8 @@ func topicsAtRandom(t *testing.T, r *rand.Rand) {
 			}
 			archive := r.Intn(2) == 0
 			name := fmt.Sprintf("name %d", r.Intn(3))
-			_, err := l.ChangeTopic(ctx, "alice", topic, &name, &archive)
+			a, err := l.ChangeTopic(ctx, "alice", topic, &name, &archive)
+			answered = append(answered, a)
 			return ok(err)
 		}},
 		{"delete", func() bool {
@@ -1251,10 +1421,29 @@ func topicsAtRandom(t *testing.T, r *rand.Rand) {
 		if r.Intn(3) == 0 {
 			s = steps[r.Intn(5)] // more talk than the rest
 		}
+		for _, p := range slow {
+			p.askPage(t, l, r)
+		}
+		answered = answered[:0]
 		if !s.run() {
 			continue
 		}
 		did[s.name]++
+		for _, p := range slow {
+			// The request was made before what it did.
+			for _, a := range answered {
+				asked := p.snapshots
+				p.late = append(p.late, func() { p.answer(a, asked) })
+			}
+			// A cursor that expires just after a delete tells nothing of it.
+			switch n := r.Intn(8); {
+			case n == 0:
+				p.catchUp(t, l, 100, nil)
+			case !p.keep && (n == 1 || n < 5 && s.name == "delete"):
+				p.renew(t, l) // its cursor expired
+			}
+			p.arrive(r, false)
+		}
 		stayed.catchUp(t, l, 100, func() {
 			if r.Intn(10) == 0 {
 				left = append(left, stayed.clone())
@@ -1277,6 +1466,13 @@ func topicsAtRandom(t *testing.T, r *rand.Rand) {
 		}
 	}
 	want := serverState(t, l)
+	for i, p := range slow {
+		p.catchUp(t, l, 100, nil)
+		p.arrive(r, true)
+		if d := p.differs(want); d != "" {
+			t.Fatalf("phone %d with late pages and answers has other %s", i, d)
+		}
+	}
 	for i, p := range left {
 		for _, limit := range []int{1, 100} {
 			p := p.clone()
@@ -1289,7 +1485,7 @@ func topicsAtRandom(t *testing.T, r *rand.Rand) {
 	// An app that begins to ask for topics.
 	page, err := l.AllAfter(ctx, "alice", Start, 100000)
 	ok(err)
-	old := &topicPhone{rows: map[int64]Row{}}
+	old := &topicPhone{rows: map[int64]Row{}, deleted: map[int64]bool{}}
 	for _, e := range page.Events {
 		if e.Message != nil && e.Message.Rev > old.rows[e.Message.ID].Rev {
 			old.rows[e.Message.ID] = *e.Message

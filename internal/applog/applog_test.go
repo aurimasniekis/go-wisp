@@ -468,6 +468,8 @@ func TestLookupsUseIndexes(t *testing.T) {
 		{"app_messages_unread", unreadTotalQuery},
 		{"app_messages_unread", readTopicsQuery},
 		{"app_messages_topic", newestTopicRowQuery},
+		{"app_messages_topic", dropQuery},
+		{"app_messages_ref", shownInnerQuery},
 		{"app_messages_chat", newestRowQuery},
 		{"app_messages_topic_talk", topicPageQuery},
 		{"app_messages_topic", allTopicPageQuery},

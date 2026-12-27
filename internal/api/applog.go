@@ -117,9 +117,7 @@ func registerAppLog(a huma.API, d *Deps) {
 			var s applog.Snapshot
 			var err error
 			if in.topics() {
-				if err := d.AppLog.BeginTalks(ctx, in.Operator); err != nil {
-					return nil, fail(err)
-				}
+				// No talk begins yet (applog.Log.BeginTalks).
 				s, err = d.AppLog.TopicSnapshot(ctx, in.Operator, in.Messages, in.TopicMessages)
 			} else {
 				s, err = d.AppLog.Snapshot(ctx, in.Operator, in.Messages)

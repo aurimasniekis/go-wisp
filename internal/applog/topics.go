@@ -108,7 +108,11 @@ type Sorting struct {
 }
 
 // BeginTalks has the operator's messages from now on be parts of talks, unless
-// they are already: somebody asked for topics.
+// they are already.
+//
+// Nothing calls it yet. The snapshot and the stream are to call it at the first
+// request with topics=true, once something ends talks: before that, one talk
+// would take in every message and never be sorted.
 func (l *Log) BeginTalks(ctx context.Context, operator string) error {
 	var from int64
 	err := l.db.Read().QueryRowContext(ctx, `SELECT talks_from FROM app_operators WHERE operator = ?`, operator).Scan(&from)
@@ -132,7 +136,7 @@ func (t *Tx) lastID() (id int64, err error) {
 }
 
 // joinTalk returns the open talk for the operator's own message in the Quick
-// Chat, begun with it when there is none; 0 before anybody asked for topics.
+// Chat, begun with it when there is none; 0 before talks begin (BeginTalks).
 func (t *Tx) joinTalk() (int64, error) {
 	var from, next int64
 	if err := t.tx.QueryRowContext(t.ctx, `SELECT talks_from, next_id FROM app_operators WHERE operator = ?`, t.operator).
@@ -544,6 +548,11 @@ func (l *Log) ChangeTopic(ctx context.Context, operator string, id int64, title 
 const busyQuery = `SELECT EXISTS (SELECT 1 FROM app_messages INDEXED BY app_messages_open
 	WHERE operator = ? AND state IN ('queued', 'taken') AND topic = ?)`
 
+// dropQuery notes the deliveries of a topic's rows. It names the index, or
+// SQLite walks all of the operator's deliveries.
+const dropQuery = `INSERT INTO app_dropped (operator, turn, n, at) SELECT DISTINCT operator, turn, n, ? FROM app_messages INDEXED BY app_messages_topic
+	WHERE operator = ? AND topic = ? AND topic <> 0 AND turn <> '' ON CONFLICT DO NOTHING`
+
 // DeleteTopic deletes a topic for good, and its rows from both of their places
 // at once. Purge then removes them. Deleting it again changes nothing.
 func (l *Log) DeleteTopic(ctx context.Context, operator string, id int64) error {
@@ -568,8 +577,7 @@ func (l *Log) DeleteTopic(ctx context.Context, operator string, id int64) error 
 		if err := t.touch(QuickChat); err != nil {
 			return err
 		}
-		if _, err := t.tx.ExecContext(ctx, `INSERT INTO app_dropped (operator, turn, n, at) SELECT DISTINCT operator, turn, n, ? FROM app_messages
-			WHERE operator = ? AND topic = ? AND topic <> 0 AND turn <> '' ON CONFLICT DO NOTHING`, t.now.UnixMilli(), operator, id); err != nil {
+		if _, err := t.tx.ExecContext(ctx, dropQuery, t.now.UnixMilli(), operator, id); err != nil {
 			return err
 		}
 		if _, err := t.tx.ExecContext(ctx, `UPDATE app_messages SET chat = 0, topic = 0, talk = 0 WHERE operator = ? AND topic = ? AND topic <> 0`,

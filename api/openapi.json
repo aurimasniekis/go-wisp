@@ -6934,7 +6934,7 @@
                     "type": "integer"
                   },
                   "title": {
-                    "description": "1 to 80 code points without control characters",
+                    "description": "1 to 80 code points on one line, without control characters",
                     "type": "string"
                   }
                 },
@@ -7058,7 +7058,7 @@
                     "type": "boolean"
                   },
                   "title": {
-                    "description": "1 to 80 code points without control characters",
+                    "description": "1 to 80 code points on one line, without control characters",
                     "type": "string"
                   }
                 },

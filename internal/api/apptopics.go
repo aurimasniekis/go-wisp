@@ -55,15 +55,19 @@ func appTopicChat(c applog.Chat) AppTopicChat {
 // AppNewTopic makes a topic.
 type AppNewTopic struct {
 	ClientID string  `json:"client_id" doc:"A random signed 64-bit integer in decimal; a repeat of it gets the topic it made"`
-	Title    *string `json:"title,omitempty" doc:"1 to 80 code points without control characters"`
+	Title    *string `json:"title,omitempty" doc:"1 to 80 code points on one line, without control characters"`
 	Row      int64   `json:"row,omitempty" minimum:"1" maximum:"2147483647" doc:"A row among the small things: its whole talk becomes the topic"`
 }
 
 // AppTopicChange changes a topic: what is left out stays.
 type AppTopicChange struct {
-	Title    *string `json:"title,omitempty" doc:"1 to 80 code points without control characters"`
+	Title    *string `json:"title,omitempty" doc:"1 to 80 code points on one line, without control characters"`
 	Archived *bool   `json:"archived,omitempty"`
 }
+
+// breaksTitle says whether a title can't have r: a control character, or the
+// line or paragraph separator.
+func breaksTitle(r rune) bool { return unicode.IsControl(r) || r == 0x2028 || r == 0x2029 }
 
 // checkTitle trims a title and says whether it can be one.
 func checkTitle(title *string) error {
@@ -71,8 +75,8 @@ func checkTitle(title *string) error {
 		return nil
 	}
 	*title = strings.TrimSpace(*title)
-	if n := utf8.RuneCountInString(*title); n < 1 || n > applog.TitleChars || strings.ContainsFunc(*title, unicode.IsControl) {
-		return appInvalid("title", "1 to %d characters, without control characters", applog.TitleChars)
+	if n := utf8.RuneCountInString(*title); n < 1 || n > applog.TitleChars || strings.ContainsFunc(*title, breaksTitle) {
+		return appInvalid("title", "1 to %d characters on one line, without control characters", applog.TitleChars)
 	}
 	return nil
 }

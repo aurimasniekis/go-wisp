@@ -397,6 +397,9 @@ The newest `limit` rows with an id below `before`, oldest first. Without `before
 
 With `inner=true` the page has the [inner rows](#inner-traffic) too, and `limit` and `has_more` are about all of them.
 
+With [topics](#topics), a page can be out of date by the time it arrives. An app throws it away when something was
+[deleted](#events-of-topics) or it [took a new snapshot](#after-an-expired-cursor) since it asked for it.
+
 ## Events
 
 `GET /api/v1/app/{operator}/events?cursor=8123-9k2mf0qx`
@@ -714,7 +717,8 @@ requests may overlap and arrive in any order.
 - When several of its rows have a `reply_to`, the assistant is told of the one of the first row by index that has one.
 - A row that comes after the turn began is a message of its own to the assistant: it gets a turn of its own, and the
   answer's `reply_to` is its id. It keeps its reserved id and the group's time. Only if it comes more than 10 minutes
-  after the first row does it get a new id and time. It keeps its group key either way.
+  after the first row, or after a topic with rows of its group was deleted, does it get a new id and time. It keeps
+  its group key either way.
 - Every row of a group must give the same `size` and the same `chat` (422), and an index is used once (409). The server remembers keys for
   good, so a key used again weeks later would lose its photos to that 409.
 
@@ -954,7 +958,7 @@ written the app normally misses nothing: the rows come afterwards.
 ## Topics
 
 **Not switched on.** What this section says is built except where it says otherwise, but `topics` isn't in `features`
-yet. Until it is, a send to a topic is a 404, no talk ends by itself, and nothing makes a topic but the operator. An
+yet. Until it is, a send to a topic is a 404, no talk begins or ends, and nothing makes a topic but the operator. An
 app can be built from this section, and shows none of it before the server lists `topics`.
 
 The operator talks in the Quick Chat. That is a **talk**. Some time after it has gone quiet the server ends it and
@@ -991,8 +995,9 @@ with a higher `rev`. History takes no parameter: a topic's page is asked for by 
 - **An app that begins to ask takes a new snapshot with `topics=true` first,** and goes on as after [an expired
   cursor](#after-an-expired-cursor). Cursors are the same with and without, but the events before it can name topics
   that were left out.
-- **Talks begin at the operator's first request with `topics=true`.** What was said before belongs to no talk and
-  never gets a topic by itself.
+- **Talks begin at the operator's first request with `topics=true`** to a server that lists `topics` in `features`.
+  A request to one that doesn't begins none. What was said before talks began belongs to no talk and never gets a
+  topic by itself.
 
 ### A topic
 
@@ -1064,11 +1069,13 @@ In a snapshot with `topics=true`:
 | `DELETE /app/{operator}/chats/{chat}` | none | 204, also for a repeat |
 
 All need `app:write`. Every change also comes as a [`chat` event](#events-of-topics) to every device, one for a
-request; a request that changes nothing gives none.
+request; a request that changes nothing gives none. An answer can arrive after the event that says the topic is
+deleted: see [late answers](#events-of-topics) before taking one in.
 
 - **`client_id`** has the form of a send's, and is unique among the operator's topics, apart from the sends. A repeat
   gets the topic as it is now, whatever else it says. When that topic has been deleted since, it is a 404 `not_found`.
-- **`title`:** 1 to 80 code points after white space at both ends is taken off, without control characters, else 422.
+- **`title`:** 1 to 80 code points after white space at both ends is taken off, without control characters and
+  without the line and paragraph separators U+2028 and U+2029, else 422.
   It may be left out of a `POST`: the topic then has none, or with `row` the title the server had for that talk. A
   title in a request is the operator's: `named_by` becomes `operator`, also when it is the same text.
 - **`row`** may be any row of the talk. A row that isn't among the small things, or that the server doesn't have, is a
@@ -1114,12 +1121,17 @@ request; a request that changes nothing gives none.
   Keep the row, and draw no header until the `chat` event comes. It can also be behind: when a `chat` with `deleted`
   or a `gone` arrives while a page is asked for, throw that page away and ask again, or it brings back what was
   deleted.
+- **A late answer can bring a deleted topic back.** The answer to a `POST …/chats`, a `PATCH` or a `POST …/read`
+  can arrive after the `chat` event with `deleted`. **An id that was deleted never comes back:** ignore an answer
+  about it. Ignore also an answer to a request made before the last snapshot; the snapshot or an event has the topic.
 
 ### After an expired cursor
 
 After a 410 `cursor_expired`, and when the app asks for topics for the first time, the events it missed are gone, and
 with them those that told of deleted rows. So the app does this, before it opens the stream:
 
+0. It throws away every page of history that was asked for before this snapshot, and asks again. It ignores the
+   answer to a request that was made before it too.
 1. It takes a new snapshot with `topics=true` and deletes its rows up to `removed_up_to`.
 2. It drops every topic that the snapshot doesn't have, with every row whose `topic` it is.
 3. It counts all other rows it holds as **not confirmed**. A row that the snapshot, a page of history or an event
@@ -1484,7 +1496,7 @@ New tables, in one migration. Times are Unix milliseconds, tables are `STRICT`:
 
 | Table | Holds | Key |
 |---|---|---|
-| `app_operators` | `next_id`, `last_at`, `next_chat`, `removed_to`, `pruned_to` (the newest `seq` of the operator's that was pruned), `opened_at` (the first snapshot), `follow_from` and `followed` ([rows from other channels](#rows-from-other-channels)), `talks_from` (the first row id that can be in a [talk](#talks-and-topics); 0 before topics were asked for) | operator |
+| `app_operators` | `next_id`, `last_at`, `next_chat`, `removed_to`, `pruned_to` (the newest `seq` of the operator's that was pruned), `opened_at` (the first snapshot), `follow_from` and `followed` ([rows from other channels](#rows-from-other-channels)), `talks_from` (the first row id that can be in a [talk](#talks-and-topics); 0 until talks begin, which nothing does yet) | operator |
 | `app_chats` | kind, title, `rev` (raised in the transaction of every change of `read_up_to`, `taken_up_to` or `unread`, also when only `unread` changes: a new answer, or unread rows removed by retention), `read_up_to`, `taken_up_to`. Of a topic also `client_id`, `named_by`, `topic_rev`, `small`, the times it was made, archived and deleted, `touched` and `told` ([below](#talks-and-topics)) | operator, id |
 | `app_talks` | A talk: `state` (`open`, `ended`, `sorted`), when it ended, its topic, and how it was sorted: `keep`, title, why, model, cost, tries | operator, id |
 | `app_dropped` | The deliveries (`turn`, `n`) whose rows were deleted with a topic, for 7 days | operator, turn, n |
@@ -1559,15 +1571,18 @@ id stays one row, order by id holds in both places, and an app without topics ha
 - **Ending and sorting are two transactions** (`Tx.EndTalk`, `Tx.SortTalk`), since a model answers in between. New
   messages begin a new talk at once. What still comes for the ended talk carries its id, and is sorted with it. After
   the sort, a row that names the talk gets its topic when it is stored.
-- **What isn't built yet:** nothing ends or sorts a talk by itself, answers and jobs don't name their talk, and a send
-  to a topic is refused. The operations are there and tested.
+- **What isn't built yet:** nothing begins, ends or sorts a talk, answers and jobs don't name their talk, and a send
+  to a topic is refused. The operations are there and tested. `Log.BeginTalks` is to be called at the first request
+  with `topics=true` once something ends talks: before that, one talk would take in every message and never be sorted.
 - **A group** goes where its first row went: `app_groups` has its chat and talk. When that talk was deleted meanwhile,
-  a late row is part of the running talk.
+  a late row is part of the running talk, under a new id: a talk's id is the first id its rows can have, so a row
+  that begins one has to use it up.
 - **The order of events.** `app_chats.told` is the `seq` of the topic's first `chat` event. A reader with topics
   leaves out a `message` event with a lower `seq` whose row is in that topic now, also when the row was in another
   topic before. The row always has a later event, because getting a topic is a change of it.
 - **Deleting.** One transaction on the `FULL` connection sets `chat`, `topic` and `talk` of the rows to 0, which no
-  query shows, deletes the talks, marks the topic and writes the event. So the rows are gone from both places at once.
+  query shows, nor finds by a reference, deletes the talks, marks the topic and writes the event. So the rows are
+  gone from both places at once.
   They are then removed in batches of 1000, each with its files in one transaction, by the request and, after a stop
   or an error, by the hourly job, whatever `conversations.keep` says. The `app_chats` row stays without its title,
   because events name it.
@@ -2522,7 +2537,7 @@ One pull request per line. Each keeps main working on its own.
 | 12 | `inner`: tasks, brain replies, sessions and tool calls, with everything they stand on. **Built.** The items: a tool call written when it ends, `brain.paused`, `waits_for` in `brain.restored`, `unfinished`, `source` on a task. The migration, the follower, masking, the event type and its limits, sessions compared [at a start](#at-a-start). `inner=true` on history and the stream, a call's details, the text on the API tokens page. `inner` is in `features` | 11 | Large, and the hard one: it touches the brain's turn, the log and the follower at once. The app can show the brain's work with it. Without `inner=true` every answer but `GET /app` is byte for byte what it was, with inner rows in the database too. The measurements under [Inner rows](#inner-rows) are in the pull request. Its changelog entry says under "Upgrading" that [existing tokens read tool calls](#permission-and-scoping), and that the database changes |
 | 13 | `workers` and `terminal`, both in `features`. **Built.** The worker event `working`, kept off Pulse, and `pending` in the items; the worker's row, compared [at a start](#at-a-start) too; the terminal's stream on code shared with the console's; the text on the API tokens page | 12 | Medium: the terminal is a new route on recordings that exist. The console's recording page works as before. The bytes a phone puts together from a stream broken at any place are those of the recording. Its changelog entry says under "Upgrading" that [existing tokens show the terminals](#permission-and-scoping), and that the database changes |
 | 14 | Topics, the log: talks, both read states, the four requests that make and change topics, `topics=true`, deleting and retention. **Built, not switched on:** `topics` isn't in `features` | 12 | Without `topics=true` every answer but `GET /app`, whose `limits` get three numbers, is byte for byte what it was until a talk is sorted. Its changelog entry says that the database changes |
-| 15 | Topics, talking in them: sends to a topic, one queue and one progress for each chat, jobs and answers that name their talk, the end of a talk | 14 | A plain "yes" in one topic never answers a question shown in another |
+| 15 | Topics, talking in them: sends to a topic, one queue and one progress for each chat, jobs and answers that name their talk, the start and the end of a talk | 14 | A plain "yes" in one topic never answers a question shown in another |
 | 16 | Topics, sorting and titles by a model, and a way to see why a talk went where it did. `topics` joins `features` | 15 | Every ended talk is sorted exactly once, also when the model is down |
 
 12 and 13 are [inner traffic](#inner-traffic), the first part of milestone 2. Each is complete with its tests, the

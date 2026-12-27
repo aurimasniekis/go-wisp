@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -118,6 +119,9 @@ func appTalk(t *testing.T, l *applog.Log, client int64, text string, s applog.So
 func TestAppTopics(t *testing.T) {
 	t.Parallel()
 	c, l := appLogServer(t)
+	if err := l.BeginTalks(t.Context(), "me"); err != nil {
+		t.Fatal(err)
+	}
 	st, _, snap := c.do("GET", "/app/me/snapshot?topics=true", nil)
 	if st != http.StatusOK || snap["unread_total"] != float64(0) || len(snap["chats"].([]any)) != 1 {
 		t.Fatalf("empty snapshot: %d %v", st, snap)
@@ -262,6 +266,8 @@ func TestAppTopicsRefuse(t *testing.T) {
 		{"POST", "/app/me/chats", map[string]any{"client_id": "2", "title": " "}, 422, "validation_failed"},
 		{"POST", "/app/me/chats", map[string]any{"client_id": "2", "title": "a\nb"}, 422, "validation_failed"},
 		{"POST", "/app/me/chats", map[string]any{"client_id": "2", "title": strings.Repeat("ä", 81)}, 422, "validation_failed"},
+		{"POST", "/app/me/chats", map[string]any{"client_id": "2", "title": "a" + string(rune(0x2028)) + "b"}, 422, "validation_failed"},
+		{"PATCH", path, map[string]any{"title": "a" + string(rune(0x2029)) + "b"}, 422, "validation_failed"},
 		{"POST", "/app/me/chats", map[string]any{"client_id": "2", "titel": "x"}, 422, "validation_failed"},
 		{"POST", "/app/me/chats", map[string]any{"client_id": "2", "row": 0}, 422, "validation_failed"},
 		{"POST", "/app/me/chats", map[string]any{"client_id": "2", "row": rows[0]}, 422, "validation_failed"},
@@ -350,6 +356,22 @@ func TestAppTopicsScope(t *testing.T) {
 	if s, err := l.TopicSnapshot(t.Context(), "other", 1, 1); err != nil || len(s.Chats) != 4 || s.Chats[1].Topic.Title != "Not yours" {
 		t.Errorf("the other's topics: %+v, %v", s, err)
 	}
+}
+
+// Nothing ends a talk yet, so asking for topics begins none.
+func TestAppTopicsBeginNoTalk(t *testing.T) {
+	t.Parallel()
+	c, l := appLogServer(t)
+	_, _, snap := c.do("GET", "/app/me/snapshot?topics=true", nil)
+	cursor, _ := snap["cursor"].(string)
+	c.events("/app/me/events?topics=true&cursor=" + cursor)
+	appSend(t, l, "me", 1, "hello")
+	appWrite(t, l, func(tx *applog.Tx) error {
+		if k, err := tx.OpenTalk(); !errors.Is(err, applog.ErrNoRow) {
+			t.Errorf("a talk %+v, %v", k, err)
+		}
+		return nil
+	})
 }
 
 // As many topics as there can be stay a small answer. The time is logged only.

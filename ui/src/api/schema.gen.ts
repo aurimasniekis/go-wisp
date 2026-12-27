@@ -4184,7 +4184,7 @@ export interface operations {
                      * @description A row among the small things: its whole talk becomes the topic
                      */
                     row?: number;
-                    /** @description 1 to 80 code points without control characters */
+                    /** @description 1 to 80 code points on one line, without control characters */
                     title?: string;
                 };
             };
@@ -4263,7 +4263,7 @@ export interface operations {
             content: {
                 "application/json": {
                     archived?: boolean;
-                    /** @description 1 to 80 code points without control characters */
+                    /** @description 1 to 80 code points on one line, without control characters */
                     title?: string;
                 };
             };

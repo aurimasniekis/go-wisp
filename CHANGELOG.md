@@ -14,7 +14,7 @@ generated from Conventional Commits by the release workflow.
 ### Added
 
 - The iOS app's server side has the ground for topics: a talk in the Quick Chat can become a topic with a title, and topics
-  can be made, renamed, archived and deleted. It isn't switched on yet: nothing ends a talk by itself, and the app sees nothing of it
+  can be made, renamed, archived and deleted. It isn't switched on yet: nothing begins or ends a talk, and the app sees nothing of it
   ([docs/ios-app.md](docs/ios-app.md#topics)).
 
 ## [0.4.0] - 2026-12-25

@@ -257,11 +257,7 @@ func registerAppStream(a huma.API, d *Deps) {
 				return nil, fail(err)
 			}
 		}
-		if in.topics() {
-			if err := d.AppLog.BeginTalks(ctx, in.Operator); err != nil {
-				return nil, fail(err)
-			}
-		}
+		// With topics=true no talk begins yet (applog.Log.BeginTalks).
 		want := applog.Want{Inner: in.wanted(), Topics: in.topics()}
 		progress, progressed := d.appProgressOf(in.Operator) // before the read, as in the stream
 		first, changed, err := d.appRead(ctx, in.Operator, cursor, want)

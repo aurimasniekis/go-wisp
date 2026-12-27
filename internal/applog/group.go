@@ -37,10 +37,14 @@ func (t *Tx) insertGrouped(r Row) (Row, error) {
 	case used&bit != 0:
 		return r, ErrGroupIndex
 	}
-	// Into the talk of the first one, unless that was deleted since.
+	// Into the talk of the first one. If that was deleted since, into the running
+	// one, under a new id: a talk's id is the first id its rows can have, and must
+	// be used up by the row that begins it.
 	r.Talk = talk
+	deleted := false
 	if talk != 0 {
 		if _, err := t.Talk(talk); errors.Is(err, ErrNoRow) {
+			deleted = true
 			if r.Talk, err = t.joinTalk(); err != nil {
 				return r, err
 			}
@@ -57,7 +61,7 @@ func (t *Tx) insertGrouped(r Row) (Row, error) {
 	}
 	r.ID, r.At = first+int64(r.Group.Index), fromMillis(at)
 	// A row this late, or one whose id the app was told is gone, gets a new id.
-	if t.now.Sub(fromMillis(stored)) > lateRow || r.ID <= removed {
+	if deleted || t.now.Sub(fromMillis(stored)) > lateRow || r.ID <= removed {
 		r.At = time.Time{}
 		rows, err := t.Insert(r)
 		if err != nil {
@@ -162,7 +166,7 @@ func (l *Log) Gather(ctx context.Context, operator, key string) (g Gathered, err
 
 // refRowsQuery repeats the condition of app_messages_ref.
 const refRowsQuery = `SELECT ` + rowColumns + ` FROM app_messages INDEXED BY app_messages_ref
-	WHERE operator = ? AND ref = ? AND ref <> '' AND kind = 'message' AND via = '' ORDER BY id`
+	WHERE operator = ? AND ref = ? AND ref <> '' AND kind = 'message' AND via = '' AND chat <> 0 ORDER BY id`
 
 // AllByRef returns the app's rows the Front knows as ref, by id: the rows of a group
 // that were one message to it.
