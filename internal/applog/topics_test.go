@@ -881,14 +881,67 @@ func (p *topicPhone) take(t *testing.T, e Event) {
 	p.cursor = e.Cursor
 }
 
+// renew is what the contract asks for after an expired cursor, with history read
+// to its end.
+func (p *topicPhone) renew(t *testing.T, l *Log) {
+	t.Helper()
+	s, err := l.TopicSnapshot(t.Context(), "alice", 2, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.cursor, p.total, p.chats = s.Cursor, s.UnreadTotal, map[int64]Chat{}
+	for _, c := range s.Chats {
+		p.chats[c.ID] = c.Chat
+	}
+	maps.DeleteFunc(p.rows, func(id int64, r Row) bool {
+		_, known := p.chats[r.Topic]
+		return id <= s.RemovedUpTo || r.Topic != 0 && !known
+	})
+	confirmed := map[int64]bool{}
+	cover := func(chat, before int64, rows []Row, more, inner bool) {
+		for _, r := range rows {
+			confirmed[r.ID] = true
+			if r.Rev > p.rows[r.ID].Rev {
+				p.rows[r.ID] = r
+			}
+		}
+		var from int64
+		switch {
+		case more && len(rows) == 0:
+			return
+		case more:
+			from = rows[0].ID
+		}
+		maps.DeleteFunc(p.rows, func(id int64, r Row) bool {
+			shown := r.Topic == chat || chat == QuickChat && r.Chat == QuickChat
+			return shown && !confirmed[id] && id >= from && id < before && (inner || r.Kind == KindMessage)
+		})
+	}
+	for _, c := range s.Chats {
+		cover(c.ID, maxID+1, c.Rows, c.HasMore, false)
+	}
+	for _, c := range s.Chats {
+		for before, more := int64(maxID+1), true; more; {
+			var rows []Row
+			if rows, more, err = l.AllHistory(t.Context(), "alice", c.ID, before, 7); err != nil {
+				t.Fatal(err)
+			}
+			cover(c.ID, before, rows, more, true)
+			if more {
+				before = rows[0].ID
+			}
+		}
+	}
+}
+
 // catchUp follows the stream; an expired cursor leads to a new snapshot.
 func (p *topicPhone) catchUp(t *testing.T, l *Log, limit int, seen func()) {
 	t.Helper()
 	for {
 		page, err := l.AfterFor(t.Context(), "alice", p.cursor, limit, Want{Inner: true, Topics: true})
 		if errors.Is(err, ErrCursorExpired) {
-			*p = *serverState(t, l)
-			return
+			p.renew(t, l)
+			continue
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -1232,6 +1285,20 @@ func topicsAtRandom(t *testing.T, r *rand.Rand) {
 				t.Fatalf("limit %d: the phone %d that left at %s has other %s", limit, i, left[i].cursor, d)
 			}
 		}
+	}
+	// An app that begins to ask for topics.
+	page, err := l.AllAfter(ctx, "alice", Start, 100000)
+	ok(err)
+	old := &topicPhone{rows: map[int64]Row{}}
+	for _, e := range page.Events {
+		if e.Message != nil && e.Message.Rev > old.rows[e.Message.ID].Rev {
+			old.rows[e.Message.ID] = *e.Message
+		}
+	}
+	old.rows[maxID] = Row{ID: maxID, Rev: 1, Kind: KindMessage, Chat: QuickChat} // deleted, and never told
+	old.renew(t, l)
+	if d := old.differs(want); d != "" {
+		t.Fatalf("the app that begins to ask has other %s", d)
 	}
 	// Some cursors expire.
 	l.most, l.all, l.batch = 40, 40, 7
