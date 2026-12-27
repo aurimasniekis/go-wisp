@@ -17,6 +17,7 @@ type AppRow struct {
 	Rev        int64          `json:"rev"`
 	Kind       string         `json:"kind" doc:"message; with inner=true also task, brain_reply, session_start, session_end, tool_call and worker; later versions add others"`
 	Chat       int64          `json:"chat"`
+	Topic      int64          `json:"topic,omitempty" doc:"The topic it belongs to, once its talk has ended"`
 	At         string         `json:"at"`
 	From       string         `json:"from" doc:"operator, assistant or system; of an inner row front or brain"`
 	Via        string         `json:"via,omitempty" doc:"The channel it was said on, when that isn't the app"`
@@ -96,10 +97,12 @@ type AppReadState struct {
 	ReadUpTo  int64 `json:"read_up_to"`
 	TakenUpTo int64 `json:"taken_up_to"`
 	Unread    int   `json:"unread"`
+	// UnreadTotal is there only on events for who asked for topics.
+	UnreadTotal *int `json:"unread_total,omitempty" doc:"Of all chats, each row once; only on read events with topics=true"`
 }
 
 func appRow(r applog.Row) AppRow {
-	out := AppRow{ID: r.ID, Rev: r.Rev, Kind: r.Kind, Chat: r.Chat, At: r.At.UTC().Format(appTime), From: r.From, Via: r.Via,
+	out := AppRow{ID: r.ID, Rev: r.Rev, Kind: r.Kind, Chat: r.Chat, Topic: r.Topic, At: r.At.UTC().Format(appTime), From: r.From, Via: r.Via,
 		ReplyTo: r.ReplyTo, State: r.State, Progress: r.Progress}
 	if r.ClientID.Valid {
 		out.ClientID = strconv.FormatInt(r.ClientID.Int64, 10)

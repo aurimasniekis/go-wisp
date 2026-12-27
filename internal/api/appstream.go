@@ -65,14 +65,29 @@ const (
 // AppEvent is the envelope of every event of the stream but end.
 type AppEvent struct {
 	Cursor string `json:"cursor" doc:"Where to resume after this event"`
-	Type   string `json:"type" doc:"message, read, removed, ready or progress; later versions add others"`
+	Type   string `json:"type" doc:"message, read, removed, ready or progress, with topics=true also chat and gone; later versions add others"`
 	At     string `json:"at" doc:"The server's clock when the event was stored"`
-	Data   any    `json:"data" doc:"A row (message), a read state (read), {up_to} (removed), {progress} (ready) or a progress (progress)"`
+	Data   any    `json:"data" doc:"A row (message), a read state (read), {up_to} (removed), a topic (chat), {id} (gone), {progress} (ready) or a progress (progress)"`
 }
 
 // AppRemoved is the data of a removed event.
 type AppRemoved struct {
 	UpTo int64 `json:"up_to"`
+}
+
+// AppTopicEvent is the data of a chat event: the topic as it is now, or that it
+// was deleted.
+type AppTopicEvent struct {
+	Chat    int64     `json:"chat"`
+	Topic   *AppTopic `json:"topic,omitempty"`
+	Deleted bool      `json:"deleted,omitempty"`
+	// UnreadTotal changes without a read event when a topic goes.
+	UnreadTotal int `json:"unread_total" doc:"Of all chats, each row once"`
+}
+
+// AppGone is the data of a gone event.
+type AppGone struct {
+	ID int64 `json:"id"`
 }
 
 // AppReady is the data of a ready event: the progress still open.
@@ -212,8 +227,11 @@ func registerAppStream(a huma.API, d *Deps) {
 		Cursor      string `query:"cursor" doc:"Where to resume: the cursor of a snapshot or of an event"`
 		LastEventID string `header:"Last-Event-ID" doc:"The same, when the query has none"`
 		AppInner
+		AppTopics
 	}
 	a.OpenAPI().Components.Schemas.Schema(reflect.TypeFor[AppReady](), true, "AppReady")
+	a.OpenAPI().Components.Schemas.Schema(reflect.TypeFor[AppTopicEvent](), true, "AppTopicEvent")
+	a.OpenAPI().Components.Schemas.Schema(reflect.TypeFor[AppGone](), true, "AppGone")
 	o := op("stream-app-events", http.MethodGet, "/app/{operator}/events",
 		"The iOS app's event stream: the events after a cursor, then new ones", "App")
 	o.Responses = map[string]*huma.Response{"200": {Description: "Server-sent events; the data of each but end is an AppEvent",
@@ -239,8 +257,14 @@ func registerAppStream(a huma.API, d *Deps) {
 				return nil, fail(err)
 			}
 		}
+		if in.topics() {
+			if err := d.AppLog.BeginTalks(ctx, in.Operator); err != nil {
+				return nil, fail(err)
+			}
+		}
+		want := applog.Want{Inner: in.wanted(), Topics: in.topics()}
 		progress, progressed := d.appProgressOf(in.Operator) // before the read, as in the stream
-		first, changed, err := d.appRead(ctx, in.Operator, cursor, in.wanted())
+		first, changed, err := d.appRead(ctx, in.Operator, cursor, want)
 		if err != nil {
 			return nil, appCursorError(err)
 		}
@@ -258,7 +282,7 @@ func registerAppStream(a huma.API, d *Deps) {
 			}
 			replaced, done := d.appStreams.add(operator, by, appLimits.Streams)
 			defer done()
-			d.appStream(r, w, operator, in.wanted(), appRead{first, changed, progress, progressed}, replaced)
+			d.appStream(r, w, operator, want, appRead{first, changed, progress, progressed}, replaced)
 		}}, nil
 	})
 }
@@ -301,13 +325,9 @@ func (d *Deps) appProgressOf(operator string) (iosapp.ProgressView, <-chan struc
 
 // appRead reads the operator's events after cursor. changed is closed by any
 // change since before the read, so that none falls between it and the wait.
-func (d *Deps) appRead(ctx context.Context, operator string, cursor applog.Cursor, inner bool) (page applog.Page, changed <-chan struct{}, err error) {
+func (d *Deps) appRead(ctx context.Context, operator string, cursor applog.Cursor, want applog.Want) (page applog.Page, changed <-chan struct{}, err error) {
 	changed = d.AppLog.Changed(operator)
-	read := d.AppLog.After
-	if inner {
-		read = d.AppLog.AllAfter
-	}
-	page, err = read(ctx, operator, cursor, appStreamBatch)
+	page, err = d.AppLog.AfterFor(ctx, operator, cursor, appStreamBatch, want)
 	if d.appStreams.afterRead != nil {
 		d.appStreams.afterRead()
 	}
@@ -410,10 +430,10 @@ func (c *appConn) going() bool {
 	return true
 }
 
-// appStream writes the stream, with inner rows or without, until the client
+// appStream writes the stream, with what want asks for, until the client
 // leaves, the server stops, a newer stream takes its place or a check fails. first is the page after the
 // request's cursor, with what was there before it.
-func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string, inner bool, first appRead, replaced <-chan struct{}) {
+func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string, want applog.Want, first appRead, replaced <-chan struct{}) {
 	c, err := d.openAppConn(r, w, operator, replaced)
 	if err != nil {
 		return
@@ -441,7 +461,7 @@ func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string
 			if c.going() {
 				return
 			}
-			if err := sendAppEvent(sw, e); err != nil {
+			if err := sendAppEvent(sw, e, want.Topics); err != nil {
 				return
 			}
 			if e.Message != nil {
@@ -502,7 +522,7 @@ func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string
 			}
 		}
 		read.progress, read.progressed = d.appProgressOf(operator)
-		if read.page, read.changed, err = d.appRead(ctx, operator, at, inner); err != nil {
+		if read.page, read.changed, err = d.appRead(ctx, operator, at, want); err != nil {
 			// The events after the position can have been pruned under a slow
 			// reader. The app reconnects with its cursor, which is no later,
 			// and then gets the 410 cursor_expired.
@@ -534,13 +554,21 @@ func or(d, def time.Duration) time.Duration {
 	return def
 }
 
-func sendAppEvent(sw *sse.Writer, e applog.Event) error {
+func sendAppEvent(sw *sse.Writer, e applog.Event, topics bool) error {
 	out := AppEvent{Cursor: string(e.Cursor), Type: e.Type, At: e.At.UTC().Format(appTime)}
 	switch {
 	case e.Message != nil:
 		out.Data = appRow(*e.Message)
 	case e.Read != nil:
-		out.Data = appReadState(*e.Read)
+		s := appReadState(*e.Read)
+		if topics {
+			s.UnreadTotal = &e.UnreadTotal
+		}
+		out.Data = s
+	case e.Topic != nil:
+		out.Data = AppTopicEvent{Chat: e.Topic.ID, Topic: appTopic(*e.Topic), Deleted: e.Topic.Topic.Deleted, UnreadTotal: e.UnreadTotal}
+	case e.Gone != 0:
+		out.Data = AppGone{ID: e.Gone}
 	default:
 		out.Data = AppRemoved{UpTo: e.UpTo}
 	}

@@ -189,6 +189,7 @@ func register(a huma.API, d *Deps) {
 	registerMemory(a, d)
 	registerApp(a, d)
 	registerAppLog(a, d)
+	registerAppTopics(a, d)
 	registerAppSend(a, d)
 	registerAppStream(a, d)
 	registerAppTerminal(a, d)

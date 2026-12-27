@@ -130,8 +130,10 @@ func (l *Log) Row(ctx context.Context, operator string, id int64) (r Row, err er
 const (
 	refQuery = `SELECT ` + rowColumns + ` FROM app_messages INDEXED BY app_messages_ref
 		WHERE operator = ? AND ref = ? AND ref <> '' AND kind = 'message' AND via = '' ORDER BY id LIMIT 1`
-	deliveredQuery = `SELECT EXISTS (SELECT 1 FROM app_messages WHERE operator = ? AND turn = ? AND turn <> '' AND n = ?)`
-	answeredQuery  = `SELECT EXISTS (SELECT 1 FROM app_messages WHERE operator = ? AND re = ? AND re <> '' AND turn <> ? AND via = '')`
+	// One that was deleted with its topic isn't stored again either.
+	deliveredQuery = `SELECT EXISTS (SELECT 1 FROM app_messages WHERE operator = ?1 AND turn = ?2 AND turn <> '' AND n = ?3)
+		OR EXISTS (SELECT 1 FROM app_dropped WHERE operator = ?1 AND turn = ?2 AND n = ?3)`
+	answeredQuery = `SELECT EXISTS (SELECT 1 FROM app_messages WHERE operator = ? AND re = ? AND re <> '' AND turn <> ? AND via = '')`
 )
 
 // ByRef returns the row from the app that the Front knows as ref; ErrNoRow when

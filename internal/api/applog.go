@@ -21,19 +21,21 @@ import (
 type AppSnapshot struct {
 	Cursor      string    `json:"cursor" doc:"Where to open the event stream"`
 	RemovedUpTo int64     `json:"removed_up_to" doc:"The server no longer has rows with this id or a lower one"`
+	UnreadTotal *int      `json:"unread_total,omitempty" doc:"Of all chats, each row once; only with topics=true"`
 	Chats       []AppChat `json:"chats"`
 }
 
 // AppChat is a chat with its read state and newest rows.
 type AppChat struct {
-	ID        int64    `json:"id"`
-	Kind      string   `json:"kind" doc:"quick; later versions add others"`
-	Rev       int64    `json:"rev" doc:"Of read_up_to, taken_up_to and unread"`
-	ReadUpTo  int64    `json:"read_up_to"`
-	TakenUpTo int64    `json:"taken_up_to"`
-	Unread    int      `json:"unread"`
-	Messages  []AppRow `json:"messages" doc:"The newest rows, oldest first"`
-	HasMore   bool     `json:"has_more" doc:"Whether history has older rows"`
+	ID        int64     `json:"id"`
+	Kind      string    `json:"kind" doc:"quick, or topic with topics=true; later versions add others"`
+	Topic     *AppTopic `json:"topic,omitempty" doc:"Of a topic only"`
+	Rev       int64     `json:"rev" doc:"Of read_up_to, taken_up_to and unread"`
+	ReadUpTo  int64     `json:"read_up_to"`
+	TakenUpTo int64     `json:"taken_up_to"`
+	Unread    int       `json:"unread"`
+	Messages  []AppRow  `json:"messages" doc:"The newest rows, oldest first"`
+	HasMore   bool      `json:"has_more" doc:"Whether history has older rows"`
 }
 
 // AppHistory is a page of a chat's older rows.
@@ -53,6 +55,14 @@ var errNoAppLog = apperr.New(apperr.CodeUnavailable, "the app's log is not set u
 func appLogError(err error) error {
 	if errors.Is(err, applog.ErrNoChat) {
 		err = apperr.New(apperr.CodeNotFound, "chat not found")
+	}
+	switch {
+	case errors.Is(err, applog.ErrTooManyTopics):
+		return appProblem(http.StatusConflict, "too_many_topics", "there are too many topics: delete some")
+	case errors.Is(err, applog.ErrChatBusy):
+		return appProblem(http.StatusConflict, "chat_busy", "a message in the topic isn't finished")
+	case errors.Is(err, applog.ErrNotTopic):
+		return appProblem(http.StatusConflict, "not_a_topic", "the Quick Chat can't be changed")
 	}
 	return fail(err)
 }
@@ -75,6 +85,13 @@ type AppInner struct {
 
 func (i AppInner) wanted() bool { return i.Inner == "true" }
 
+// AppTopics asks for topics, like AppInner for inner rows.
+type AppTopics struct {
+	Topics string `query:"topics" enum:"true,false" doc:"true: topics too, and the rows written in them (docs/ios-app.md, Topics)"`
+}
+
+func (t AppTopics) topics() bool { return t.Topics == "true" }
+
 // AppToolCall are the details of a tool call.
 type AppToolCall struct {
 	ID        int64           `json:"id"`
@@ -87,7 +104,9 @@ type AppToolCall struct {
 func registerAppLog(a huma.API, d *Deps) {
 	type snapshotIn struct {
 		AppOperatorPath
-		Messages int `query:"messages" minimum:"1" maximum:"200" default:"50" doc:"How many of each chat's newest rows"`
+		Messages int `query:"messages" minimum:"1" maximum:"200" default:"50" doc:"How many of the Quick Chat's newest rows"`
+		AppTopics
+		TopicMessages int `query:"topic_messages" minimum:"0" maximum:"50" default:"1" doc:"With topics=true: how many of the newest rows of each topic that isn't archived"`
 	}
 	huma.Register(a, op("get-app-snapshot", http.MethodGet, "/app/{operator}/snapshot",
 		"The iOS app's chats with their newest rows, and the cursor to follow from", "App"),
@@ -95,13 +114,25 @@ func registerAppLog(a huma.API, d *Deps) {
 			if d.AppLog == nil {
 				return nil, fail(errNoAppLog)
 			}
-			s, err := d.AppLog.Snapshot(ctx, in.Operator, in.Messages)
+			var s applog.Snapshot
+			var err error
+			if in.topics() {
+				if err := d.AppLog.BeginTalks(ctx, in.Operator); err != nil {
+					return nil, fail(err)
+				}
+				s, err = d.AppLog.TopicSnapshot(ctx, in.Operator, in.Messages, in.TopicMessages)
+			} else {
+				s, err = d.AppLog.Snapshot(ctx, in.Operator, in.Messages)
+			}
 			if err != nil {
 				return nil, appLogError(err)
 			}
 			out := AppSnapshot{Cursor: string(s.Cursor), RemovedUpTo: s.RemovedUpTo, Chats: []AppChat{}}
+			if in.topics() {
+				out.UnreadTotal = &s.UnreadTotal
+			}
 			for _, c := range s.Chats {
-				out.Chats = append(out.Chats, AppChat{ID: c.ID, Kind: c.Kind, Rev: c.Rev, ReadUpTo: c.ReadUpTo,
+				out.Chats = append(out.Chats, AppChat{ID: c.ID, Kind: c.Kind, Topic: appTopic(c.Chat), Rev: c.Rev, ReadUpTo: c.ReadUpTo,
 					TakenUpTo: c.TakenUpTo, Unread: c.Unread, Messages: appRows(c.Rows), HasMore: c.HasMore})
 			}
 			return &body[AppSnapshot]{out}, nil

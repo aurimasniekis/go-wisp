@@ -72,10 +72,15 @@ type Log struct {
 	most  int
 	all   int
 	batch int // events pruned in one transaction
+	purge int // rows of deleted topics removed in one
+
+	topics, topicsAll int // MaxTopics and MaxTopicsAll
 
 	// afterCursor runs in a snapshot's read, between its cursor and the rest
 	// (tests).
 	afterCursor func()
+	// afterBatch runs after each batch of PurgeOf (tests).
+	afterBatch func() error
 
 	mu   sync.Mutex
 	wake map[string]chan struct{}
@@ -99,7 +104,7 @@ func Open(ctx context.Context, db *store.DB, o Options) (*Log, error) {
 		o.Now = time.Now
 	}
 	l := &Log{db: db, accept: accept, now: o.Now, keep: eventsFor, most: eventsMax, all: eventsAll, batch: 1000,
-		wake: map[string]chan struct{}{}, inner: map[string]bool{}}
+		purge: removeBatch, topics: MaxTopics, topicsAll: MaxTopicsAll, wake: map[string]chan struct{}{}, inner: map[string]bool{}}
 	if err := l.loadInner(ctx); err != nil {
 		_ = accept.Close()
 		return nil, fmt.Errorf("applog: %w", err)
@@ -221,10 +226,7 @@ func (l *Log) Accept(ctx context.Context, operator string, s Send) (a Accepted, 
 		if s.Group.Key != "" {
 			row, err = t.insertGrouped(row)
 		} else {
-			var rows []Row
-			if rows, err = t.Insert(row); err == nil {
-				row = rows[0]
-			}
+			row, err = t.insertSaid(row)
 		}
 		if err != nil {
 			return err

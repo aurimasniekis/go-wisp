@@ -480,6 +480,25 @@ func (f *Files) Remove(ctx context.Context, cutoff time.Time) (int, error) {
 	return n, err
 }
 
+// Purge removes the rows of deleted topics that are still there, with the files
+// that no row names any more, and returns how many rows went.
+func (f *Files) Purge(ctx context.Context) (int, error) {
+	removed, err := f.log.Purge(ctx)
+	n := 0
+	for _, r := range removed {
+		n += r.Rows
+		f.remove(r.Operator, r.Files)
+	}
+	return n, err
+}
+
+// PurgeOf is Purge for one operator.
+func (f *Files) PurgeOf(ctx context.Context, operator string) error {
+	r, err := f.log.PurgeOf(ctx, operator)
+	f.remove(operator, r.Files)
+	return err
+}
+
 // Keeps says whether the app's log has a record of the file: then the pruning
 // of attachments by age leaves it alone. When it can't tell, it says yes.
 func (f *Files) Keeps(ctx context.Context, operator, id string) bool {

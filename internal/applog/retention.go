@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/store"
@@ -103,53 +105,32 @@ func removable(ctx context.Context, tx *store.Tx, operator string, cutoff, now t
 }
 
 // remove removes the oldest batch of removable rows, with one removed event,
-// and returns how many and which files lost their last row.
+// and returns how many and which files lost their last row. A topic goes with its
+// last row.
 func (t *Tx) remove(cutoff time.Time) (int, []string, error) {
 	upTo, err := removable(t.ctx, t.tx, t.operator, cutoff, t.now)
 	if err != nil || upTo == 0 {
 		return 0, nil, err
 	}
-	type old struct {
-		chat     int64
-		file     string
-		clientID sql.NullInt64
-	}
-	load := func() ([]old, int64, error) {
-		rows, err := t.tx.QueryContext(t.ctx, `SELECT id, chat, file, client_id FROM app_messages
-			WHERE operator = ? AND id <= ? ORDER BY id LIMIT ?`, t.operator, upTo, removeBatch)
-		if err != nil {
-			return nil, 0, err
-		}
-		defer rows.Close()
-		var out []old
-		var last int64
-		for rows.Next() {
-			var o old
-			if err := rows.Scan(&last, &o.chat, &o.file, &o.clientID); err != nil {
-				return nil, 0, err
-			}
-			out = append(out, o)
-		}
-		return out, last, rows.Err()
-	}
-	batch, last, err := load()
+	batch, err := t.oldRows(`TRUE`, upTo, removeBatch)
 	if err != nil || len(batch) == 0 {
 		return 0, nil, err
 	}
+	last := batch[len(batch)-1].id
+	topics := map[int64]bool{}
 	for _, o := range batch {
-		if err := t.touch(o.chat); err != nil {
+		if o.chat == 0 {
+			continue // deleted before, and shown nowhere
+		}
+		if err := t.touchRow(o.chat, o.topic); err != nil {
 			return 0, nil, err
 		}
-		// The stored answer of a send keeps only what says which file it was.
-		if o.file != "" && o.clientID.Valid {
-			if _, err := t.tx.ExecContext(t.ctx, `UPDATE app_sends SET file = COALESCE((SELECT json_object('id', file,
-				'kind', kind, 'size', size, 'gone', json('true')) FROM app_files WHERE operator = ?1 AND file = ?2), '')
-				WHERE operator = ?1 AND client_id = ?3`, t.operator, o.file, o.clientID.Int64); err != nil {
-				return 0, nil, err
-			}
+		if o.topic != 0 {
+			topics[o.topic] = true
 		}
 	}
-	if _, err := t.tx.ExecContext(t.ctx, `DELETE FROM app_messages WHERE operator = ? AND id <= ?`, t.operator, last); err != nil {
+	files, err := t.erase(batch, `TRUE`)
+	if err != nil {
 		return 0, nil, err
 	}
 	if _, err := t.tx.ExecContext(t.ctx, `UPDATE app_operators SET removed_to = MAX(removed_to, ?) WHERE operator = ?`,
@@ -158,6 +139,64 @@ func (t *Tx) remove(cutoff time.Time) (int, []string, error) {
 	}
 	if err := t.event(eventRemoved, last); err != nil {
 		return 0, nil, err
+	}
+	for _, topic := range slices.Sorted(maps.Keys(topics)) {
+		newest, err := newestRow(t.ctx, t.tx, t.operator, topic)
+		if err != nil {
+			return 0, nil, err
+		}
+		if newest == 0 {
+			if err := t.endTopic(topic); err != nil {
+				return 0, nil, err
+			}
+		}
+	}
+	return len(batch), files, nil
+}
+
+// oldRow is a row that is about to be removed.
+type oldRow struct {
+	id, chat, topic int64
+	file            string
+	clientID        sql.NullInt64
+}
+
+// oldRows returns the operator's oldest rows up to an id for which where holds,
+// at most limit.
+func (t *Tx) oldRows(where string, upTo int64, limit int) (out []oldRow, err error) {
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT id, chat, topic, file, client_id FROM app_messages
+		WHERE operator = ? AND `+where+` AND id <= ? ORDER BY id LIMIT ?`, t.operator, upTo, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var o oldRow
+		if err := rows.Scan(&o.id, &o.chat, &o.topic, &o.file, &o.clientID); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+// erase deletes a batch: all the rows up to its last one for which where holds.
+// A file goes with the last row that names it, wherever that is; erase returns
+// those.
+func (t *Tx) erase(batch []oldRow, where string) ([]string, error) {
+	for _, o := range batch {
+		// The stored answer of a send keeps only what says which file it was.
+		if o.file != "" && o.clientID.Valid {
+			if _, err := t.tx.ExecContext(t.ctx, `UPDATE app_sends SET file = COALESCE((SELECT json_object('id', file,
+				'kind', kind, 'size', size, 'gone', json('true')) FROM app_files WHERE operator = ?1 AND file = ?2), '')
+				WHERE operator = ?1 AND client_id = ?3`, t.operator, o.file, o.clientID.Int64); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if _, err := t.tx.ExecContext(t.ctx, `DELETE FROM app_messages WHERE operator = ? AND id <= ? AND `+where,
+		t.operator, batch[len(batch)-1].id); err != nil {
+		return nil, err
 	}
 	var files []string
 	seen := map[string]bool{}
@@ -169,20 +208,20 @@ func (t *Tx) remove(cutoff time.Time) (int, []string, error) {
 		seen[o.file] = true
 		left, err := queryIDs(t.ctx, t.tx, fileRowsQuery, t.operator, o.file)
 		if err != nil {
-			return 0, nil, err
+			return nil, err
 		}
 		if len(left) > 0 {
 			continue
 		}
 		if _, err := t.tx.ExecContext(t.ctx, `UPDATE app_files SET gone_at = COALESCE(gone_at, ?), name = '', waveform = ''
 			WHERE operator = ? AND file = ?`, now, t.operator, o.file); err != nil {
-			return 0, nil, err
+			return nil, err
 		}
 		thumbs, err := dropThumbnails(t.ctx, t.tx, t.operator, o.file, now)
 		if err != nil {
-			return 0, nil, err
+			return nil, err
 		}
 		files = append(append(files, o.file), thumbs...)
 	}
-	return len(batch), files, nil
+	return files, nil
 }

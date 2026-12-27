@@ -127,6 +127,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/app/{operator}/chats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a topic: 201, or 200 with the topic for a repeat of its client_id */
+        post: operations["create-app-chat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/app/{operator}/chats/{chat}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a topic with its messages, for good */
+        delete: operations["delete-app-chat"];
+        options?: never;
+        head?: never;
+        /** Rename a topic, archive it or bring it back */
+        patch: operations["update-app-chat"];
+        trace?: never;
+    };
     "/app/{operator}/chats/{chat}/messages": {
         parameters: {
             query?: never;
@@ -1458,7 +1493,7 @@ export interface components {
             has_more: boolean;
             /** Format: int64 */
             id: number;
-            /** @description quick; later versions add others */
+            /** @description quick, or topic with topics=true; later versions add others */
             kind: string;
             /** @description The newest rows, oldest first */
             messages: components["schemas"]["AppRow"][];
@@ -1471,6 +1506,8 @@ export interface components {
             rev: number;
             /** Format: int64 */
             taken_up_to: number;
+            /** @description Of a topic only */
+            topic?: components["schemas"]["AppTopic"];
             /** Format: int64 */
             unread: number;
         };
@@ -1490,9 +1527,9 @@ export interface components {
             at: string;
             /** @description Where to resume after this event */
             cursor: string;
-            /** @description A row (message), a read state (read), {up_to} (removed), {progress} (ready) or a progress (progress) */
+            /** @description A row (message), a read state (read), {up_to} (removed), a topic (chat), {id} (gone), {progress} (ready) or a progress (progress) */
             data: unknown;
-            /** @description message, read, removed, ready or progress; later versions add others */
+            /** @description message, read, removed, ready or progress, with topics=true also chat and gone; later versions add others */
             type: string;
         };
         AppFile: {
@@ -1590,6 +1627,21 @@ export interface components {
             terminals: number;
             /** Format: int64 */
             text_chars: number;
+            /**
+             * Format: int64
+             * @description Unicode code points of a topic's title
+             */
+            title_chars: number;
+            /**
+             * Format: int64
+             * @description Topics that aren't archived; one more archives the one left alone for longest
+             */
+            topics: number;
+            /**
+             * Format: int64
+             * @description With the archived ones
+             */
+            topics_all: number;
             /** Format: int64 */
             unsent_bytes: number;
             /** Format: int64 */
@@ -1636,6 +1688,11 @@ export interface components {
             taken_up_to: number;
             /** Format: int64 */
             unread: number;
+            /**
+             * Format: int64
+             * @description Of all chats, each row once; only on read events with topics=true
+             */
+            unread_total?: number;
         };
         AppRow: {
             at: string;
@@ -1667,6 +1724,11 @@ export interface components {
             text?: string;
             text_cut?: boolean;
             tool?: components["schemas"]["ApplogInnerTool"];
+            /**
+             * Format: int64
+             * @description The topic it belongs to, once its talk has ended
+             */
+            topic?: number;
             transcript?: components["schemas"]["AppTranscript"];
             /** @description The channel it was said on, when that isn't the app */
             via?: string;
@@ -1736,6 +1798,11 @@ export interface components {
              * @description The server no longer has rows with this id or a lower one
              */
             removed_up_to: number;
+            /**
+             * Format: int64
+             * @description Of all chats, each row once; only with topics=true
+             */
+            unread_total?: number;
         };
         AppTerminalStart: {
             /**
@@ -1784,6 +1851,45 @@ export interface components {
             /** @description What the tool gave, at most 64 KiB */
             output?: string;
             output_cut?: boolean;
+        };
+        AppTopic: {
+            archived: boolean;
+            created_at: string;
+            /** @description operator or server */
+            named_by: string;
+            /**
+             * Format: int64
+             * @description Of this object: the higher one is right
+             */
+            rev: number;
+            /** @description The one topic for small things */
+            small: boolean;
+            /** @description Absent while it has none */
+            title?: string;
+        };
+        AppTopicChat: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/AppTopicChat.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            id: number;
+            /** @description topic */
+            kind: string;
+            /** Format: int64 */
+            read_up_to: number;
+            /**
+             * Format: int64
+             * @description Of read_up_to, taken_up_to and unread
+             */
+            rev: number;
+            /** Format: int64 */
+            taken_up_to: number;
+            topic: components["schemas"]["AppTopic"];
+            /** Format: int64 */
+            unread: number;
         };
         AppTranscript: {
             reason?: string;
@@ -4059,6 +4165,130 @@ export interface operations {
             };
         };
     };
+    "create-app-chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description A random signed 64-bit integer in decimal; a repeat of it gets the topic it made */
+                    client_id: string;
+                    /**
+                     * Format: int64
+                     * @description A row among the small things: its whole talk becomes the topic
+                     */
+                    row?: number;
+                    /** @description 1 to 80 code points without control characters */
+                    title?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description A repeat of the client_id: the topic as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppTopicChat"];
+                };
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppTopicChat"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "delete-app-chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+                chat: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "update-app-chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator: string;
+                chat: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    archived?: boolean;
+                    /** @description 1 to 80 code points without control characters */
+                    title?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppTopicChat"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
     "list-app-messages": {
         parameters: {
             query?: {
@@ -4140,6 +4370,8 @@ export interface operations {
                 cursor?: string;
                 /** @description true: the inner rows too (docs/ios-app.md, Inner traffic) */
                 inner?: "true" | "false";
+                /** @description true: topics too, and the rows written in them (docs/ios-app.md, Topics) */
+                topics?: "true" | "false";
             };
             header?: {
                 /** @description The same, when the query has none */
@@ -4282,8 +4514,12 @@ export interface operations {
     "get-app-snapshot": {
         parameters: {
             query?: {
-                /** @description How many of each chat's newest rows */
+                /** @description How many of the Quick Chat's newest rows */
                 messages?: number;
+                /** @description true: topics too, and the rows written in them (docs/ios-app.md, Topics) */
+                topics?: "true" | "false";
+                /** @description With topics=true: how many of the newest rows of each topic that isn't archived */
+                topic_messages?: number;
             };
             header?: never;
             path: {

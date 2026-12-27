@@ -21,10 +21,10 @@ const lateRow = 10 * time.Minute
 // insertGrouped stores the row of a group, at most 10 of them.
 func (t *Tx) insertGrouped(r Row) (Row, error) {
 	var size int
-	var first, at, stored, used, removed int64
+	var first, at, stored, used, removed, chat, talk int64
 	bit := int64(1) << r.Group.Index
-	err := t.tx.QueryRowContext(t.ctx, `SELECT size, first_id, at, stored_at, used FROM app_groups WHERE operator = ? AND key = ?`,
-		t.operator, r.Group.Key).Scan(&size, &first, &at, &stored, &used)
+	err := t.tx.QueryRowContext(t.ctx, `SELECT size, first_id, at, stored_at, used, chat, talk FROM app_groups WHERE operator = ? AND key = ?`,
+		t.operator, r.Group.Key).Scan(&size, &first, &at, &stored, &used, &chat, &talk)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return t.reserve(r)
@@ -32,8 +32,21 @@ func (t *Tx) insertGrouped(r Row) (Row, error) {
 		return r, err
 	case size != r.Group.Size:
 		return r, ErrGroupSize
+	case chat != r.Chat:
+		return r, ErrGroupChat
 	case used&bit != 0:
 		return r, ErrGroupIndex
+	}
+	// Into the talk of the first one, unless that was deleted since.
+	r.Talk = talk
+	if talk != 0 {
+		if _, err := t.Talk(talk); errors.Is(err, ErrNoRow) {
+			if r.Talk, err = t.joinTalk(); err != nil {
+				return r, err
+			}
+		} else if err != nil {
+			return r, err
+		}
 	}
 	if _, err := t.tx.ExecContext(t.ctx, `UPDATE app_groups SET used = used | ? WHERE operator = ? AND key = ?`,
 		bit, t.operator, r.Group.Key); err != nil {
@@ -55,6 +68,23 @@ func (t *Tx) insertGrouped(r Row) (Row, error) {
 	return r, t.put(&r)
 }
 
+// insertSaid stores what the operator said in the app: in the Quick Chat it is
+// part of the running talk.
+func (t *Tx) insertSaid(r Row) (Row, error) {
+	if r.Chat == QuickChat {
+		talk, err := t.joinTalk()
+		if err != nil {
+			return r, err
+		}
+		r.Talk = talk
+	}
+	rows, err := t.Insert(r)
+	if err != nil {
+		return r, err
+	}
+	return rows[0], nil
+}
+
 // reserve stores the first row of a group to arrive, and reserves ids and a
 // time for the others.
 func (t *Tx) reserve(r Row) (Row, error) {
@@ -66,10 +96,17 @@ func (t *Tx) reserve(r Row) (Row, error) {
 	if next+int64(r.Group.Size)-1 > maxID {
 		return r, ErrFull
 	}
+	if r.Chat == QuickChat {
+		talk, err := t.joinTalk()
+		if err != nil {
+			return r, err
+		}
+		r.Talk = talk
+	}
 	now := t.now.UnixMilli()
 	at := max(now, last)
-	if _, err := t.tx.ExecContext(t.ctx, `INSERT INTO app_groups (operator, key, size, first_id, at, stored_at, used)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, t.operator, r.Group.Key, r.Group.Size, next, at, now, int64(1)<<r.Group.Index); err != nil {
+	if _, err := t.tx.ExecContext(t.ctx, `INSERT INTO app_groups (operator, key, size, first_id, at, stored_at, used, chat, talk)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, t.operator, r.Group.Key, r.Group.Size, next, at, now, int64(1)<<r.Group.Index, r.Chat, r.Talk); err != nil {
 		return r, err
 	}
 	if _, err := t.tx.ExecContext(t.ctx, `UPDATE app_operators SET next_id = ?, last_at = ? WHERE operator = ?`,

@@ -463,7 +463,21 @@ func TestLookupsUseIndexes(t *testing.T) {
 	l, _ := newLog(t)
 	const rows = `SELECT id FROM app_messages WHERE operator = ? AND `
 	for _, tt := range []struct{ index, query string }{
-		{"app_messages_unread", unreadQuery},
+		{"app_messages_unread", chatQuery},
+		{"app_messages_topic_unread", chatQuery},
+		{"app_messages_unread", unreadTotalQuery},
+		{"app_messages_unread", readTopicsQuery},
+		{"app_messages_topic", newestTopicRowQuery},
+		{"app_messages_chat", newestRowQuery},
+		{"app_messages_topic_talk", topicPageQuery},
+		{"app_messages_topic", allTopicPageQuery},
+		{"app_messages_topic_talk", oldestTopicQuery},
+		{"app_messages_topic_taken", topicTakenQuery},
+		{"app_messages_open", topicOpenQuery},
+		{"app_messages_open", busyQuery},
+		{"app_messages_of_talk", talkRowsQuery},
+		{"app_messages_chat", rows + `chat = 0`},
+		{"app_messages_delivery", deliveredQuery},
 		{"app_messages_ref", rows + `ref = ? AND ref <> ''`},
 		{"app_messages_delivery", rows + `turn = ? AND n = ? AND part = ? AND turn <> ''`},
 		{"app_messages_file", rows + `file = ? AND file <> ''`},
