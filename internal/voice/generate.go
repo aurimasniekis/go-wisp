@@ -260,28 +260,6 @@ const DefaultWriterModel = "claude-opus-5-5"
 // login. extra are more options (tests: WithBinary).
 func ClaudeWriter(model string, maxUSD float64, auth func() (settings.Auth, error), extra ...headless.Option) Writer {
 	return func(ctx context.Context, prompt string) (string, float64, error) {
-		var cred settings.Auth
-		if auth != nil {
-			var err error
-			if cred, err = auth(); err != nil {
-				return "", 0, fmt.Errorf("credential: %w", err)
-			}
-		}
-		opts := []headless.Option{headless.WithModel(model),
-			headless.WithTools(),
-			headless.WithStrictMCPConfig(),
-			headless.WithSettingSources(),
-			headless.WithDisableSlashCommands(),
-			headless.WithMaxBudgetUSD(maxUSD),
-			headless.WithEnv("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")}
-		res, err := headless.New().Run(ctx, prompt, append(append(opts, claudeauth.Options(cred)...), extra...)...)
-		cost := 0.0
-		if res != nil {
-			cost = res.TotalCostUSD
-		}
-		if err != nil {
-			return "", cost, claudeauth.Explain(err, claudeauth.MissingHost)
-		}
-		return res.Result, cost, nil
+		return claudeauth.Once(ctx, model, maxUSD, auth, prompt, extra...)
 	}
 }

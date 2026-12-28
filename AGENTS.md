@@ -63,7 +63,7 @@ make serve   # build the UI and wisp, seed data/wisp.db if empty, run the consol
 make serve-dev  # the same API, with the UI from Vite (hot reload) on localhost:5173
 ```
 
-`make check` runs `fmt-check`, `vet`, `lint` (golangci-lint, actionlint), `gen-check`, `leak-check`, `race`,
+`make check` runs `fmt-check`, `vet`, `lint` (golangci-lint, actionlint), `gen-check`, `leak-check`, `race`, `full-size`,
 `vuln`, `companion-check`, `ui-check` and `build`. The companion check skips, with a message, until
 `companion/Cargo.toml` exists. CI runs the same targets.
 

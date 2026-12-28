@@ -17,6 +17,9 @@ const (
 		"(docs/container.md) and set the setup's brain.image to it"
 )
 
+// ErrCredential says that the configured credential can't be had.
+var ErrCredential = errors.New("credential")
+
 // Explain puts fix, MissingHost or MissingBrain, before an error that says
 // claude was not found or exited with status 127; it returns any other error as it is.
 func Explain(err error, fix string) error {

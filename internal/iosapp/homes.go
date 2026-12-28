@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/aurimasniekis/go-wisp/internal/applog"
+	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 )
 
@@ -22,6 +24,29 @@ func (g *Gateway) Home(ctx context.Context, operator, job string) (string, error
 		return "", nil
 	}
 	return j.Source, err
+}
+
+// Unseen are the notes of the sessions' open questions that nobody can see any
+// more: they were shown only in the app, and no row of theirs is left. One that
+// another channel has too stays open there.
+func (g *Gateway) Unseen(ctx context.Context, operator string, sessions []brain.SessionView) ([]string, error) {
+	var notes []string
+	for _, s := range sessions {
+		if s.Question == nil || len(s.Question.Seen) == 0 {
+			continue
+		}
+		if slices.ContainsFunc(slices.Collect(maps.Keys(s.Question.Seen)), func(place string) bool { return !front.InApp(place) }) {
+			continue
+		}
+		chats, err := g.cfg.App.Places(ctx, operator, s.Question.Note)
+		if err != nil {
+			return nil, err
+		}
+		if len(chats) == 0 {
+			notes = append(notes, s.Question.Note)
+		}
+	}
+	return notes, nil
 }
 
 // Used says whether the operator ever sent a message from the app.

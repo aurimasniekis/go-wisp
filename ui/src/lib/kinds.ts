@@ -70,7 +70,7 @@ export const SETTINGS = [
   { id: 'brain', title: 'Brain', description: 'The brain\'s model, image, limits, question timeouts and MCP servers.' },
   { id: 'conversations', title: 'Conversations', description: 'When conversations end: the quiet gap, per source.' },
   { id: 'memory', title: 'Memory', description: 'What the assistant remembers: on or off, the dreams\' model, when they run and what one may cost.' },
-  { id: 'topics', title: 'Topics', description: 'The iOS app: how long a talk in the Quick Chat is quiet before it ends and becomes a topic.' },
+  { id: 'topics', title: 'Topics', description: 'The iOS app: how long a talk in the Quick Chat is quiet before it ends, and the model that sorts it into topics.' },
   { id: 'telegram', title: 'Telegram', description: 'The Telegram gateway: the app id and hash, who else she may answer, call timing.' },
   { id: 'sign_in', title: 'Sign-in', description: 'Who a first SSO sign-in may create an account for (jit), and whether SSO still asks for the authenticator code.' },
   { id: 'voice', title: 'Voice', description: 'Text to speech and speech to text: providers, voice, models, and what she says when one is down.' },

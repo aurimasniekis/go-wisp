@@ -18,6 +18,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/talksort"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/internal/voice"
 )
@@ -98,6 +99,14 @@ type Config struct {
 	// TalkEvery is how often a running talk is looked at; a minute when zero
 	// (tests set it).
 	TalkEvery time.Duration
+	// Sorter asks the model that sorts and names talks (package talksort); with
+	// nil every talk gets a topic of its own, with its first words as the title.
+	Sorter talksort.Ask
+	// SortLimit bounds one call to it, and SortWaits are the waits after the
+	// first and the second failed one; a minute, 2 and 10 minutes when zero
+	// (tests set them).
+	SortLimit time.Duration
+	SortWaits [2]time.Duration
 	// Flush waits until the items emitted so far are written to DB.
 	Flush func()
 	Log   *slog.Logger
@@ -126,6 +135,10 @@ type Gateway struct {
 	assistants Assistants // nil until Start
 	operators  map[string]*dispatcher
 	closed     bool
+	// unsorted counts the talks in a row that the model didn't sort, the last one
+	// for whyUnsorted.
+	unsorted    int
+	whyUnsorted string
 }
 
 // New returns a Gateway. It takes deliveries at once, and gives the assistants
@@ -175,6 +188,12 @@ func New(cfg Config) *Gateway {
 	}
 	if cfg.TalkEvery == 0 {
 		cfg.TalkEvery = talkEvery
+	}
+	if cfg.SortLimit == 0 {
+		cfg.SortLimit = sortLimit
+	}
+	if cfg.SortWaits == ([2]time.Duration{}) {
+		cfg.SortWaits = sortWaits
 	}
 	if cfg.JobLimit == 0 {
 		cfg.JobLimit = jobLimit
@@ -242,7 +261,8 @@ func (g *Gateway) start(operator string, sends bool) *dispatcher {
 	o := g.operators[operator]
 	if o == nil {
 		o = &dispatcher{g: g, operator: operator, kick: make(chan struct{}, 1), begun: make(chan struct{}, 1),
-			writing: make(chan struct{}, 1), tell: make(chan struct{}, 1)}
+			writing: make(chan struct{}, 1), tell: make(chan struct{}, 1),
+			again: map[int64]time.Time{}, againName: map[int64]time.Time{}}
 		o.sends.Store(sends)
 		o.p = newProgress(o)
 		g.operators[operator] = o

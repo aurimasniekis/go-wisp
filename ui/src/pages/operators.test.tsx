@@ -4,6 +4,21 @@ import { mockApi, renderAt } from '@/test/render'
 
 afterEach(() => vi.unstubAllGlobals())
 
+describe('the talks of the iOS app', () => {
+  it('show where each went, why and what it cost', async () => {
+    const talk = { id: 7, ended_at: '2030-01-02T10:00:00.000Z', sorted: true, topic: 3, title: 'A greeting', keep: false, why: 'Only a hello.', model: 'haiku', cost_usd: 0.0004, tries: 1 }
+    mockApi({
+      'GET /config/operator': { items: [{ kind: 'operator', id: 'me', doc: { id: 'me' }, position: 0, revision: 1, created_at: '', updated_at: '' }] },
+      'GET /feedback': { items: [] },
+      'GET /app/me/talks': { talks: [talk] },
+    })
+    renderAt('/operators')
+    expect(await screen.findByText('Only a hello.')).toBeInTheDocument()
+    expect(screen.getByText('Small things')).toBeInTheDocument()
+    expect(screen.getByText('$0.0004')).toBeInTheDocument()
+  })
+})
+
 describe('a new operator', () => {
   it('under an id that has old data is warned about before it is created', async () => {
     mockApi({

@@ -40,9 +40,11 @@ conversations:
   sources: {}
 
 # The iOS app's topics (docs/ios-app.md, "The end of a talk"): a talk in the
-# Quick Chat ends after this long without a message in it, 5m to 24h.
+# Quick Chat ends after this long without a message in it, 5m to 24h. The model
+# then says whether it is worth a topic of its own, and names it.
 topics:
   quiet: 30m
+  model: haiku
 
 # Text to speech and speech to text (docs/voice.md). Off until a provider is set:
 #   tts: {provider: elevenlabs, key: ${ELEVENLABS_API_KEY}, voice: <voice id>,

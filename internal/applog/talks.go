@@ -27,6 +27,8 @@ type TopicSettings struct {
 	// Quiet ends a talk in the app's Quick Chat after this long without a message
 	// in it; DefaultQuiet when zero.
 	Quiet time.Duration `yaml:"quiet" json:"quiet,omitempty"`
+	// Model sorts and names talks; talksort.DefaultModel when empty.
+	Model string `yaml:"model" json:"model,omitempty"`
 }
 
 // Validate reports a time out of its limits.

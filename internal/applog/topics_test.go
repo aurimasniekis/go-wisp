@@ -594,6 +594,9 @@ func TestTopicLimits(t *testing.T) {
 	if !l.mustChat(t, s).Topic.Small {
 		t.Error("a talk without room isn't among the small things")
 	}
+	if k, err := l.Talks(t.Context(), "alice", 1); err != nil || len(k) != 1 || k[0].Keep || k[0].Why != "No room for another topic. a test" {
+		t.Errorf("the talk without room says %+v, %v", k, err)
+	}
 	l.mustDelete(t, one)
 	l.mustDelete(t, three)
 	if c := l.mustTopic(t, 5, "five"); c.ID != s+1 {

@@ -907,6 +907,84 @@
         ],
         "type": "object"
       },
+      "AppTalk": {
+        "additionalProperties": false,
+        "properties": {
+          "cost_usd": {
+            "format": "double",
+            "type": "number"
+          },
+          "ended_at": {
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "keep": {
+            "description": "A topic of its own; else it went to the small things",
+            "type": "boolean"
+          },
+          "model": {
+            "description": "Absent when no model was asked",
+            "type": "string"
+          },
+          "sorted": {
+            "description": "false while the model is still to be asked",
+            "type": "boolean"
+          },
+          "title": {
+            "description": "As it was sorted",
+            "type": "string"
+          },
+          "topic": {
+            "description": "Where its messages are",
+            "format": "int64",
+            "type": "integer"
+          },
+          "tries": {
+            "description": "How often the model was asked",
+            "format": "int64",
+            "type": "integer"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ended_at",
+          "sorted",
+          "keep",
+          "cost_usd",
+          "tries"
+        ],
+        "type": "object"
+      },
+      "AppTalks": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/schemas/AppTalks.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "talks": {
+            "items": {
+              "$ref": "#/components/schemas/AppTalk"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "talks"
+        ],
+        "type": "object"
+      },
       "AppTerminalStart": {
         "additionalProperties": false,
         "properties": {
@@ -7571,6 +7649,59 @@
           }
         },
         "summary": "The iOS app's chats with their newest rows, and the cursor to follow from",
+        "tags": [
+          "App"
+        ]
+      }
+    },
+    "/app/{operator}/talks": {
+      "get": {
+        "operationId": "list-app-talks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppTalks"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "How the iOS app's talks were sorted into topics, the last one first",
         "tags": [
           "App"
         ]

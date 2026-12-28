@@ -36,7 +36,9 @@ const (
 	beforeChars  = 1500
 	beforeAge    = 24 * time.Hour
 	lineChars    = 300
-	contextWait  = 5 * time.Second
+	// jobChars is how much of a job's task says which job it is, in code points.
+	jobChars    = 60
+	contextWait = 5 * time.Second
 )
 
 // watch ends the operator's talks, until a stop. All it goes by is stored, so a
@@ -56,19 +58,20 @@ func (o *dispatcher) watch() {
 	}
 }
 
-// endTalk ends the running talk if it is over, and gives those that have ended
-// their topics.
+// endTalk ends the running talk if it is over, gives those that have ended
+// their topics, and names what wants a name.
 func (o *dispatcher) endTalk(ctx context.Context) error {
-	// What a stop came between.
-	ended, err := o.g.cfg.App.Ended(ctx, o.operator)
-	if err != nil {
+	if err := o.endQuiet(ctx); err != nil {
 		return err
 	}
-	for _, talk := range ended {
-		if err := o.sortTalk(ctx, talk); err != nil {
-			return err
-		}
+	if err := o.sortEnded(ctx); err != nil {
+		return err
 	}
+	return o.nameTopics(ctx)
+}
+
+// endQuiet ends the running talk if it is over.
+func (o *dispatcher) endQuiet(ctx context.Context) error {
 	s, err := o.g.cfg.App.Still(ctx, o.operator)
 	if errors.Is(err, applog.ErrNoRow) {
 		return nil
@@ -93,10 +96,7 @@ func (o *dispatcher) endTalk(ctx context.Context) error {
 	if errors.Is(err, applog.ErrTalkState) {
 		return nil // something was said meanwhile
 	}
-	if err != nil {
-		return err
-	}
-	return o.sortTalk(ctx, s.Talk)
+	return err
 }
 
 // atWork says whether something is still to come for a talk, or whether that
@@ -151,43 +151,6 @@ func busy(s brain.SessionView) bool {
 		s.Question != nil || len(s.Workers) > 0
 }
 
-// sortTalk gives a talk that has ended a topic of its own, which has its first
-// words as the title.
-func (o *dispatcher) sortTalk(ctx context.Context, talk int64) error {
-	var topic int64
-	var notes []string
-	err := o.g.cfg.App.Write(ctx, o.operator, func(tx *applog.Tx) error {
-		first, err := tx.FirstSaid(talk)
-		if err != nil && !errors.Is(err, applog.ErrNoRow) {
-			return err
-		}
-		if notes, err = tx.TalkNotes(talk); err != nil {
-			return err
-		}
-		topic, err = tx.SortTalk(talk, applog.Sorting{Keep: true, Title: firstWords(first)})
-		return err
-	})
-	if errors.Is(err, applog.ErrTalkState) {
-		return nil
-	}
-	if err != nil || topic == 0 {
-		return err
-	}
-	// The topic shows the talk's questions from now on. After a stop at this point
-	// closeDeliveries finds them.
-	for _, note := range notes {
-		is, open, err := o.g.question(ctx, o.operator, note)
-		if err != nil {
-			o.g.log.Warn("iosapp: look up a note", "operator", o.operator, "err", err)
-			is, open = true, true
-		}
-		if is && open {
-			o.report(shown{note, front.InChat(front.SourceApp, topic), false})
-		}
-	}
-	return nil
-}
-
 // Asks says whether one of the brain's notes is a question that is still open.
 func (g *Gateway) Asks(ctx context.Context, operator string, notes []string) (bool, error) {
 	for _, note := range notes {
@@ -201,7 +164,7 @@ func (g *Gateway) Asks(ctx context.Context, operator string, notes []string) (bo
 // firstWords is a title made of a talk's first message: its first words, or what
 // file it is.
 func firstWords(r applog.Row) string {
-	words := strings.Join(strings.FieldsFunc(r.Text, func(c rune) bool { return unicode.IsSpace(c) || unicode.IsControl(c) }), " ")
+	words := oneLine(r.Text)
 	if words != "" {
 		return clip(words, titleWords)
 	}
@@ -219,6 +182,11 @@ func firstWords(r applog.Row) string {
 	return "Talk"
 }
 
+// oneLine is s with its words apart by one space, without control characters.
+func oneLine(s string) string {
+	return strings.Join(strings.FieldsFunc(s, func(c rune) bool { return unicode.IsSpace(c) || unicode.IsControl(c) }), " ")
+}
+
 // clip cuts s to at most most code points, at a word when there is one.
 func clip(s string, most int) string {
 	if utf8.RuneCountInString(s) <= most {
@@ -230,35 +198,53 @@ func clip(s string, most int) string {
 // context is what the Front may have to be told of the chat a message is written
 // in. Without it the message goes all the same.
 func (o *dispatcher) context(ctx context.Context, row applog.Row) *front.Context {
-	if row.Chat == applog.QuickChat && row.Talk == 0 {
-		return nil
-	}
 	ctx, cancel := context.WithTimeout(ctx, contextWait)
 	defer cancel()
-	told, before, err := o.g.cfg.App.Before(ctx, o.operator, row, contextLines, beforeAge, beforeLines)
+	c, err := FrontContext(ctx, o.g.cfg.App, o.operator, row, func() []brain.SessionView {
+		sessions, _ := o.a.Sessions(o.operator)
+		return sessions
+	})
 	if err != nil {
 		o.g.log.Warn("iosapp: read what was said before; the message goes without", "operator", o.operator, "err", err)
 		return nil
+	}
+	return c
+}
+
+// FrontContext reads from the log what the Front may have to be told of the chat
+// the row is written in; nil for a row of no chat or talk. sessions are the
+// brain's jobs, asked for only when some were asked there. It is exported for the
+// trial of topics, which tells the models what the channel would.
+func FrontContext(ctx context.Context, log *applog.Log, operator string, row applog.Row, sessions func() []brain.SessionView) (*front.Context, error) {
+	if row.Chat == applog.QuickChat && row.Talk == 0 {
+		return nil, nil
+	}
+	told, before, err := log.Before(ctx, operator, row, contextLines, beforeAge, beforeLines)
+	if err != nil {
+		return nil, err
 	}
 	c := &front.Context{Key: talkKey(told.Talk), Lines: lines(told.Rows, contextChars)}
 	if row.Chat != applog.QuickChat {
 		c.Key, c.Topic, c.Title, c.Small = front.InChat("topic", row.Chat), true, told.Title, told.Small
 	}
-	if len(told.Rows) > 0 && !slices.ContainsFunc(told.Rows, func(r applog.Row) bool { return r.Talk != told.Rows[0].Talk }) {
+	// What was written in the topic is of no talk (0), and talkKey would name
+	// the first one.
+	if len(told.Rows) > 0 && told.Rows[0].Talk != 0 && !slices.ContainsFunc(told.Rows, func(r applog.Row) bool { return r.Talk != told.Rows[0].Talk }) {
 		c.Talk = talkKey(told.Rows[0].Talk)
 	}
 	if len(told.Jobs) > 0 {
-		sessions, _ := o.a.Sessions(o.operator)
+		has := sessions()
 		for _, job := range told.Jobs {
-			if len(c.Jobs) < contextJobs && slices.ContainsFunc(sessions, func(s brain.SessionView) bool { return s.Thread == job }) {
-				c.Jobs = append(c.Jobs, job)
+			i := slices.IndexFunc(has, func(s brain.SessionView) bool { return s.Thread == job })
+			if i >= 0 && len(c.Jobs) < contextJobs {
+				c.Jobs = append(c.Jobs, front.ContextJob{Thread: job, Is: clip(oneLine(has[i].Purpose), jobChars)})
 			}
 		}
 	}
 	if before != nil {
 		c.Before = &front.Context{Key: talkKey(before.Talk), Topic: before.Title != "", Title: before.Title, Lines: lines(before.Rows, beforeChars)}
 	}
-	return c
+	return c, nil
 }
 
 func talkKey(talk int64) string { return front.InChat("talk", talk) }

@@ -130,7 +130,7 @@ func TestAppTopics(t *testing.T) {
 	}
 	cursor := snap["cursor"].(string)
 	topic, rows := appTalk(t, l, 1, "Find two hotels", applog.Sorting{Keep: true, Title: "Lisbon in May"})
-	small, few := appTalk(t, l, 2, "Lights off", applog.Sorting{Title: "Lights"})
+	small, few := appTalk(t, l, 2, "Lights off", applog.Sorting{Title: "Lights", Why: "A switch.", Model: "haiku", Cost: 0.0004})
 
 	_, _, snap = c.do("GET", "/app/me/snapshot?topics=true", nil)
 	chats := snap["chats"].([]any)
@@ -155,6 +155,20 @@ func TestAppTopics(t *testing.T) {
 	_, _, page := c.do("GET", fmt.Sprintf("/app/me/chats/%d/messages", topic), nil)
 	if !slices.Equal(rowIDs(page["messages"]), []int{int(rows[0]), int(rows[1])}) || page["has_more"] != false {
 		t.Errorf("history %v", page)
+	}
+
+	// Why each talk went where it did.
+	st, _, told := c.do("GET", "/app/me/talks", nil)
+	talks, _ := told["talks"].([]any)
+	if st != http.StatusOK || len(talks) != 2 {
+		t.Fatalf("talks: %d %v", st, told)
+	}
+	if k := talks[0].(map[string]any); k["topic"] != float64(small) || k["keep"] != false || k["sorted"] != true || k["title"] != "Lights" ||
+		k["why"] != "A switch." || k["model"] != "haiku" || k["cost_usd"] != 0.0004 || k["tries"] != float64(0) || !appTimePattern.MatchString(k["ended_at"].(string)) {
+		t.Errorf("talk %v", k)
+	}
+	if st, _, body := c.do("GET", "/app/nobody/talks", nil); st != http.StatusNotFound && st != http.StatusForbidden {
+		t.Errorf("another operator's talks: %d %v", st, body)
 	}
 
 	// By hand: made once, changed, deleted.
@@ -224,9 +238,8 @@ func TestAppTopics(t *testing.T) {
 		}
 	}
 
-	// Nothing says yet that topics are there.
 	_, _, app := c.do("GET", "/app", nil)
-	if limits := app["limits"].(map[string]any); slices.Contains(app["features"].([]any), any("topics")) || limits["topics"] != float64(500) ||
+	if limits := app["limits"].(map[string]any); !slices.Contains(app["features"].([]any), any("topics")) || limits["topics"] != float64(500) ||
 		limits["topics_all"] != float64(5000) || limits["title_chars"] != float64(80) {
 		t.Errorf("GET /app: %v", app)
 	}

@@ -20,9 +20,16 @@ type Context struct {
 	Title string
 	Small bool // the topic for small things: many short talks
 	Lines []ContextLine
-	Jobs  []string // the brain's jobs asked there, the last one first
+	Jobs  []ContextJob // the brain's jobs asked there, the last one first
 	// Before is the talk before, for the first message of a new one.
 	Before *Context
+}
+
+// ContextJob is one of the brain's jobs asked in a chat.
+type ContextJob struct {
+	Thread string
+	// Is says what the job is, in a few words on one line; "" when not known.
+	Is string
 }
 
 // ContextLine is a message of it that was dealt with.
@@ -70,9 +77,14 @@ func (f *Front) renderContext(c *Context) string {
 	if len(c.Jobs) > 0 {
 		jobs := make([]string, len(c.Jobs))
 		for i, j := range c.Jobs {
-			jobs[i] = f.shortThread(j)
+			jobs[i] = f.shortThread(j.Thread)
+			if j.Is != "" {
+				// ";" keeps the jobs apart, so none has one of its own: it goes
+				// before the escaping, which writes some.
+				jobs[i] += ": " + attr(strings.ReplaceAll(j.Is, ";", ","))
+			}
 		}
-		attrs += fmt.Sprintf(" jobs=%q", strings.Join(jobs, " "))
+		attrs += fmt.Sprintf(" jobs=%q", strings.Join(jobs, "; "))
 	}
 	return f.contextBlock(tag, attrs, note+", for context only: it has been answered.", c.Lines)
 }

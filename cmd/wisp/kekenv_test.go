@@ -135,6 +135,7 @@ func testChildrenLackKEK(t *testing.T, byValue bool) {
 		envDump(t, filepath.Join(bin, name), out)
 	}
 
+	storetest.Seed(t, db)
 	conn, err := openDB(ctx, db)
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +149,6 @@ func testChildrenLackKEK(t *testing.T, byValue bool) {
 	}
 
 	// The key command.
-	storetest.Seed(t, db)
 	if err := run(ctx, []string{"account", "add", "sam", "--password-stdin", "--db", db}, strings.NewReader("correct horse battery staple\n"), io.Discard); err != nil {
 		t.Fatalf("account add: %v", err)
 	}

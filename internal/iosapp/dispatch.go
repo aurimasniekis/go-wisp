@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -53,6 +51,9 @@ type dispatcher struct {
 	settled atomic.Bool
 	// sends says that the operator has sent something from the app.
 	sends atomic.Bool
+	// again and againName are when the model is asked next about a talk and a
+	// topic's title; the talk watcher's own.
+	again, againName map[int64]time.Time
 
 	begun chan struct{}
 	p     *progress
@@ -217,25 +218,17 @@ func (o *dispatcher) step() (time.Duration, error) {
 	return waits, nil
 }
 
-// withdraw closes the open questions that the app showed and whose rows are gone,
-// deleted with a topic: nobody can see them any more. A stop loses nothing, as
-// each step looks. Without its brain there is nothing to close yet.
+// withdraw closes the open questions that only the app showed and whose rows are
+// gone, deleted with a topic: nobody can see them any more. A stop loses nothing,
+// as each step looks. Without its brain there is nothing to close yet.
 func (o *dispatcher) withdraw(ctx context.Context) error {
 	sessions, _ := o.a.Sessions(o.operator)
-	for _, s := range sessions {
-		if s.Question == nil || !slices.ContainsFunc(slices.Collect(maps.Keys(s.Question.Seen)), front.InApp) { // the app never had it
-			continue
-		}
-		chats, err := o.g.cfg.App.Places(ctx, o.operator, s.Question.Note)
-		if err != nil {
-			return err
-		}
-		if len(chats) > 0 {
-			continue
-		}
-		if err := o.a.Withdraw(o.operator, s.Question.Note); err != nil && !errors.Is(err, live.ErrNoBrain) {
-			return err
-		}
+	notes, err := o.g.Unseen(ctx, o.operator, sessions)
+	if err != nil || len(notes) == 0 {
+		return err
+	}
+	if err := o.a.Withdraw(o.operator, notes...); err != nil && !errors.Is(err, live.ErrNoBrain) {
+		return err
 	}
 	return nil
 }
@@ -364,6 +357,12 @@ func (o *dispatcher) give(ctx context.Context, rows []applog.Row) (time.Duration
 	msg, err := o.message(ctx, rows)
 	if err != nil {
 		return 0, err
+	}
+	if row.Chat != applog.QuickChat {
+		// A topic made without a title is named by its first words at once.
+		if err := o.g.cfg.App.FirstTitle(ctx, o.operator, row.Chat, firstWords(row)); err != nil {
+			o.g.log.Warn("iosapp: title a topic", "operator", o.operator, "err", err)
+		}
 	}
 	msg.Context = o.context(ctx, row)
 	if o.g.ctx.Err() != nil {

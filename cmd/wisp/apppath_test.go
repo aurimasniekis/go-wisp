@@ -584,9 +584,9 @@ func TestAppWholePath(t *testing.T) {
 	}
 
 	p := &appPath{t: t, db: filepath.Join(t.TempDir(), "wisp.db")}
+	storetest.Seed(t, p.db)
 	seedPath(t, p.db)
 	const password = "correct horse battery staple"
-	storetest.Seed(t, p.db)
 	if err := accountCmd(t.Context(), []string{"add", "sam", "--password-stdin", "--db", p.db}, strings.NewReader(password+"\n"), io.Discard); err != nil {
 		t.Fatal(err)
 	}
@@ -613,7 +613,7 @@ func TestAppWholePath(t *testing.T) {
 		p.get(http.StatusOK, &who, http.MethodGet, "/app", nil)
 		return slices.Contains(who.Features, "voice")
 	})
-	for _, f := range []string{"messages", "files", "groups", "voice", "progress", "other_channels", "inner"} {
+	for _, f := range []string{"messages", "files", "groups", "voice", "progress", "other_channels", "inner", "topics"} {
 		if !slices.Contains(who.Features, f) {
 			t.Errorf("features %v lack %s", who.Features, f)
 		}

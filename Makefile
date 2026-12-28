@@ -24,7 +24,7 @@ ACTIONLINT := $(TOOLS_BIN)/actionlint-$(ACTIONLINT_VERSION)/actionlint
 HAS_COMPANION := $(wildcard companion/Cargo.toml)
 HAS_UI := $(wildcard ui/pnpm-lock.yaml)
 
-.PHONY: all tools build test test-go race vet lint golint lint-actions fmt fmt-check gen gen-check generate \
+.PHONY: all tools build test test-go race full-size vet lint golint lint-actions fmt fmt-check gen gen-check generate \
 	generate-check vuln leak-check companion-check ui-deps ui go-licenses third-party-licenses ui-check test-companion test-ui check release-snapshot image brain-image \
 	image-sources clean serve serve-dev account
 
@@ -53,6 +53,10 @@ test-go:
 
 race:
 	$(GO) test -race -count=1 ./...
+
+# The tests that run smaller under the race detector, at their full size.
+full-size:
+	$(GO) test -count=1 -run '^(TestTopicsAtRandom|TestAppSnapshotSize)$$' ./internal/applog ./internal/api
 
 vet:
 	$(GO) vet ./...
@@ -177,7 +181,7 @@ endif
 
 # ---- The gate ----
 # Everything CI runs, in one command. Ordered to fail fast: the static checks first, then the tests and the build.
-check: fmt-check vet lint gen-check leak-check go-licenses race vuln companion-check ui-check build
+check: fmt-check vet lint gen-check leak-check go-licenses race full-size vuln companion-check ui-check build
 
 # ---- Release ----
 # wisp's container image (Dockerfile, docs/container.md). IMAGE_TARGET=wisp-base leaves Claude Code out.

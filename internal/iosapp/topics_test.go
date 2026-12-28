@@ -418,6 +418,161 @@ func TestDeletedTopicClosesItsQuestion(t *testing.T) {
 	})
 }
 
+// TestDeletedWhileTheFrontAnswers: the dispatcher waits for the Front's turn, so
+// the question of a topic deleted meanwhile is closed as the turn hands its tasks
+// over: the "yes" doesn't answer it.
+func TestDeletedWhileTheFrontAnswers(t *testing.T) {
+	t.Parallel()
+	db := seeded(t)
+	m := passing()
+	var hold atomic.Bool
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	m.before = func(ctx context.Context) error {
+		if hold.Load() {
+			entered <- struct{}{}
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		}
+		return nil
+	}
+	w := run(t, db, m, options{brain: asking(30), talkEvery: 20 * time.Millisecond})
+	if err := w.app.BeginTalks(t.Context(), "me"); err != nil {
+		t.Fatal(err)
+	}
+	first := w.send(t, 1, "new clean-up", 0)
+	waitFor(t, "the question", func() bool { return slices.Contains(w.told(t), "Delete it?") })
+	if err := w.app.Write(t.Context(), "me", func(tx *applog.Tx) error {
+		k, err := tx.OpenTalk()
+		if err != nil {
+			return err
+		}
+		return tx.EndTalk(k.ID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var topic int64
+	waitFor(t, "the brain to know", func() bool {
+		topic = w.row(t, first.ID).Topic
+		return topic != 0 && len(w.sessions()[0].Question.Seen) == 2
+	})
+	time.Sleep(second) // a "yes" counts only for what had arrived
+	hold.Store(true)
+	w.send(t, 2, "yes", 0)
+	<-entered
+	hold.Store(false)
+	if err := w.app.DeleteTopic(t.Context(), "me", topic); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	waitFor(t, "word of it", func() bool { return slices.Contains(w.told(t), "Dropped.") })
+	if n := count(t, db, answered); n != 0 {
+		t.Errorf("%d questions answered", n)
+	}
+}
+
+// TestSortedOverARestart: a stop during the model's call, and the next start
+// sorts the talk, once.
+func TestSortedOverARestart(t *testing.T) {
+	t.Parallel()
+	db := seeded(t)
+	var calls atomic.Int32
+	hang := func(ctx context.Context, _, _, _ string) (string, float64, error) {
+		calls.Add(1)
+		<-ctx.Done()
+		return "", 0, ctx.Err()
+	}
+	w := run(t, db, &model{say: echo}, options{sorter: hang, talkEvery: 20 * time.Millisecond})
+	if err := w.app.BeginTalks(t.Context(), "me"); err != nil {
+		t.Fatal(err)
+	}
+	first := w.send(t, 1, "hello", 0)
+	w.settled(t)
+	if err := w.app.Write(t.Context(), "me", func(tx *applog.Tx) error {
+		k, err := tx.OpenTalk()
+		if err != nil {
+			return err
+		}
+		return tx.EndTalk(k.ID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the call", func() bool { return calls.Load() == 1 })
+	// A message goes while the model is asked, and begins another talk.
+	w.send(t, 2, "and now?", 0)
+	w.settled(t)
+	w.stop(t)
+	answer := func(context.Context, string, string, string) (string, float64, error) {
+		calls.Add(1)
+		return `{"keep":true,"title":"A greeting"}`, 0, nil
+	}
+	w = run(t, db, &model{say: echo}, options{sorter: answer, talkEvery: 20 * time.Millisecond})
+	waitFor(t, "the topic", func() bool { return w.row(t, first.ID).Topic != 0 })
+	time.Sleep(100 * time.Millisecond) // a few looks more
+	talks, err := w.app.Talks(t.Context(), "me", 10)
+	if err != nil || len(talks) != 1 || talks[0].Title != "A greeting" || talks[0].Tries != 2 || calls.Load() != 2 {
+		t.Errorf("%d calls, %+v, %v", calls.Load(), talks, err)
+	}
+}
+
+// TestTopicWithoutTitle: it has the first words of its first message at once,
+// and the model's title after the answer.
+func TestTopicWithoutTitle(t *testing.T) {
+	t.Parallel()
+	db := seeded(t)
+	release := make(chan struct{})
+	name := func(ctx context.Context, _, _, _ string) (string, float64, error) {
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return `{"keep":true,"title":"Garden shed"}`, 0, nil
+	}
+	w := run(t, db, &model{say: echo}, options{sorter: name, talkEvery: 20 * time.Millisecond})
+	topic := w.topic(t, 101, "")
+	w.sendTo(t, topic, 1, "a shed for the tools", 0)
+	title := func() string {
+		s, err := w.app.TopicSnapshot(t.Context(), "me", 1, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range s.Chats {
+			if c.ID == topic {
+				return c.Topic.Title
+			}
+		}
+		return ""
+	}
+	waitFor(t, "the first words", func() bool { return title() == "a shed for the tools" })
+	close(release)
+	waitFor(t, "the title", func() bool { return title() == "Garden shed" })
+}
+
+// TestUnseen: a question is closed only when no channel but the app has it.
+func TestUnseen(t *testing.T) {
+	t.Parallel()
+	db := seeded(t)
+	w := run(t, db, &model{}, options{held: true})
+	ask := func(note string, places ...string) brain.SessionView {
+		seen := map[string]time.Time{}
+		for _, p := range places {
+			seen[p] = time.Now()
+		}
+		return brain.SessionView{Question: &brain.Question{Note: note, Seen: seen}}
+	}
+	got, err := w.gw.Unseen(t.Context(), "me", []brain.SessionView{
+		{},
+		ask("n-nowhere"),
+		ask("n-app", front.ChannelApp, front.InChat(front.ChannelApp, 7)),
+		ask("n-telegram-too", front.InChat(front.ChannelApp, 7), "telegram"),
+		ask("n-telegram", "telegram"),
+	})
+	if err != nil || !slices.Equal(got, []string{"n-app"}) {
+		t.Errorf("unseen: %v, %v", got, err)
+	}
+}
+
 // TestTaskRowOfATopic: the row of a task is where it was asked, also while the job
 // has no home yet.
 func TestTaskRowOfATopic(t *testing.T) {

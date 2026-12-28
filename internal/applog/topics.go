@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/store"
@@ -208,13 +209,17 @@ func (t *Tx) SortTalk(id int64, s Sorting) (topic int64, err error) {
 	if s.Keep {
 		topic, err = t.newTopic(newTopic{title: s.Title, namedBy: NamedByServer})
 	}
-	if !s.Keep || errors.Is(err, ErrTooManyTopics) {
+	if errors.Is(err, ErrTooManyTopics) {
+		// What is stored says where the talk went, not what the model wanted.
+		s.Keep, s.Why = false, strings.TrimSpace("No room for another topic. "+s.Why)
+	}
+	if !s.Keep {
 		topic, err = t.smallThings()
 	}
 	if err != nil {
 		return 0, err
 	}
-	if _, err := t.tx.ExecContext(t.ctx, `UPDATE app_talks SET state = 'sorted', topic = ?, title = ?, keep = ?, why = ?, model = ?, cost = ?
+	if _, err := t.tx.ExecContext(t.ctx, `UPDATE app_talks SET state = 'sorted', topic = ?, title = ?, keep = ?, why = ?, model = ?, cost = cost + ?
 		WHERE operator = ? AND id = ?`, topic, s.Title, s.Keep, s.Why, s.Model, s.Cost, t.operator, id); err != nil {
 		return 0, err
 	}
@@ -434,7 +439,11 @@ func (l *Log) CreateTopic(ctx context.Context, operator string, clientID int64, 
 			n.namedBy = NamedByServer
 		}
 		if row == 0 {
-			id, err = t.newTopic(n)
+			if id, err = t.newTopic(n); err != nil || title != "" {
+				return err
+			}
+			// The model names it after its first answer.
+			_, err = t.tx.ExecContext(ctx, `UPDATE app_chats SET naming = 0 WHERE operator = ? AND id = ?`, operator, id)
 			return err
 		}
 		talk, small, err := t.smallTalk(row)
@@ -530,7 +539,7 @@ func (l *Log) ChangeTopic(ctx context.Context, operator string, id int64, title 
 		}
 		set, args := "", []any{}
 		if rename {
-			set, args = `title = ?, named_by = ?`, append(args, *title, NamedByOperator)
+			set, args = `title = ?, named_by = ?, naming = NULL`, append(args, *title, NamedByOperator)
 		}
 		if move {
 			if rename {

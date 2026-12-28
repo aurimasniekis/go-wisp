@@ -101,6 +101,9 @@ type Homes interface {
 	Home(ctx context.Context, operator, job string) (source string, err error)
 	// Assign sets the homes of the tasks' jobs, before the brain gets them.
 	Assign(ctx context.Context, operator string, tasks ...front.Task) error
+	// Unseen are the notes of the sessions' open questions that nobody can see
+	// any more. They are closed before the brain gets a turn's tasks.
+	Unseen(ctx context.Context, operator string, sessions []brain.SessionView) ([]string, error)
 	// Used says whether the operator ever sent a message from the app.
 	Used(ctx context.Context, operator string) (bool, error)
 }
@@ -506,7 +509,22 @@ func (m *Manager) newRun(ctx context.Context, d setup.Data, operator string, alo
 	var usesApp func(context.Context) (bool, error)
 	if h := m.cfg.Homes; h != nil {
 		home = func(ctx context.Context, job string) (string, error) { return h.Home(ctx, operator, job) }
-		assign = func(ctx context.Context, tasks ...front.Task) error { return h.Assign(ctx, operator, tasks...) }
+		assign = func(ctx context.Context, tasks ...front.Task) error {
+			// The brain may have been away when a question's rows were deleted:
+			// no "yes" among these tasks may answer it. r.a is read here and not
+			// through the manager, which waits during a setup change for this
+			// very turn.
+			if b := r.a.Brain(); b != nil {
+				notes, err := h.Unseen(ctx, operator, b.Sessions())
+				if err != nil {
+					return err
+				}
+				if len(notes) > 0 {
+					b.Withdraw(notes...)
+				}
+			}
+			return h.Assign(ctx, operator, tasks...)
+		}
 		usesApp = func(ctx context.Context) (bool, error) { return h.Used(ctx, operator) }
 	}
 	a, err := m.cfg.Start(ctx, d, assistant.Options{Operator: operator, Sink: m.tracker.Load(), Brain: true, FrontAlone: alone, FindNote: findNote, Home: home, Assign: assign, UsesApp: usesApp,
