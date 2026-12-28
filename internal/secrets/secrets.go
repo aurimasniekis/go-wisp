@@ -16,7 +16,6 @@ import (
 	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/aurimasniekis/go-x/changefeed"
 	"github.com/aurimasniekis/go-x/keyring"
-	"github.com/aurimasniekis/go-x/sqlitedb"
 	"github.com/aurimasniekis/go-x/sqlkeystore"
 
 	"github.com/aurimasniekis/go-wisp/internal/store"
@@ -124,7 +123,7 @@ func scan(scan func(...any) error) (Secret, error) {
 	var s Secret
 	var rotated, created, updated int64
 	err := scan(&s.Name, &s.Description, &s.Version, &rotated, &s.Revision, &created, &updated, &s.UpdatedBy)
-	s.RotatedAt, s.CreatedAt, s.UpdatedAt = sqlitedb.FromMicros(rotated), sqlitedb.FromMicros(created), sqlitedb.FromMicros(updated)
+	s.RotatedAt, s.CreatedAt, s.UpdatedAt = store.FromMicros(rotated), store.FromMicros(created), store.FromMicros(updated)
 	return s, err
 }
 
@@ -193,7 +192,7 @@ func (s *Store) Put(ctx context.Context, by string, p Put) (Secret, error) {
 		case !exists && p.Value == nil:
 			return apperr.New(apperr.CodeInvalid, "secret %q needs a value", p.Name)
 		}
-		now := tx.NowMicros()
+		now := tx.Now().UnixMicro()
 		var sealed []byte
 		if p.Value != nil {
 			if sealed, err = s.kr.Seal(Purpose, aad(p.Name), []byte(*p.Value)); err != nil {

@@ -17,7 +17,6 @@ import (
 
 	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/aurimasniekis/go-x/changefeed"
-	"github.com/aurimasniekis/go-x/sqlitedb"
 	"github.com/aurimasniekis/go-x/ulid"
 
 	"github.com/aurimasniekis/go-wisp/internal/store"
@@ -98,7 +97,7 @@ func scan(scan func(...any) error) (Feedback, error) {
 		&f.Revision, &created, &updated); err != nil {
 		return f, err
 	}
-	f.CreatedAt, f.UpdatedAt = sqlitedb.FromMicros(created), sqlitedb.FromMicros(updated)
+	f.CreatedAt, f.UpdatedAt = store.FromMicros(created), store.FromMicros(updated)
 	if err := json.Unmarshal([]byte(labels), &f.Labels); err != nil {
 		return f, fmt.Errorf("feedback %s: labels: %w", f.ID, err)
 	}
@@ -165,11 +164,11 @@ func (s *Store) Add(ctx context.Context, author string, n New) (Feedback, error)
 				return apperr.New(apperr.CodeInvalid, "a reply answers a comment of the same conversation, not a reply")
 			}
 		}
-		now := tx.NowMicros()
+		now := tx.Now().UnixMicro()
 		lb, _ := json.Marshal(labels)
 		out = Feedback{ID: ids.New().String(), Conversation: n.Conversation, Item: n.Item, Parent: n.Parent, Author: author,
 			Rating: n.Rating, Labels: labels, Body: n.Body, State: Open, Revision: 1,
-			CreatedAt: sqlitedb.FromMicros(now), UpdatedAt: sqlitedb.FromMicros(now)}
+			CreatedAt: store.FromMicros(now), UpdatedAt: store.FromMicros(now)}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO feedback (`+cols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', '', 1, ?, ?)`,
 			out.ID, n.Conversation, n.Item, n.Parent, author, n.Rating, string(lb), n.Body, now, now); err != nil {
 			return err
@@ -223,9 +222,9 @@ func (s *Store) Update(ctx context.Context, id string, ifMatch int64, c Change) 
 				return err
 			}
 		}
-		now := tx.NowMicros()
+		now := tx.Now().UnixMicro()
 		f.Revision++
-		f.UpdatedAt = sqlitedb.FromMicros(now)
+		f.UpdatedAt = store.FromMicros(now)
 		lb, _ := json.Marshal(f.Labels)
 		if _, err := tx.ExecContext(ctx, `UPDATE feedback SET state = ?, resolution = ?, labels = ?, revision = ?, updated_at = ? WHERE id = ?`,
 			f.State, f.Resolution, string(lb), f.Revision, now, id); err != nil {

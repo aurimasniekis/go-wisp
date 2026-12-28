@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/aurimasniekis/go-x/apperr"
-	"github.com/aurimasniekis/go-x/sqlitedb"
 
 	"github.com/aurimasniekis/go-wisp/internal/store"
 )
@@ -60,9 +59,9 @@ func scanConv(scan func(...any) error) (Conversation, error) {
 	if err := scan(&c.ID, &c.Operator, &c.Origin, &c.Source, &started, &last, &ended, &c.Follows, &c.Live, &c.Playground, &sum, &c.Feedback); err != nil {
 		return c, err
 	}
-	c.StartedAt, c.LastAt = sqlitedb.FromMicros(started), sqlitedb.FromMicros(last)
+	c.StartedAt, c.LastAt = store.FromMicros(started), store.FromMicros(last)
 	if ended.Valid {
-		t := sqlitedb.FromMicros(ended.Int64)
+		t := store.FromMicros(ended.Int64)
 		c.EndedAt = &t
 	}
 	_ = json.Unmarshal([]byte(sum), &c.Summary) // a bad summary reads as empty
