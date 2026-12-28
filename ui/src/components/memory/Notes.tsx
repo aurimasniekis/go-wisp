@@ -11,6 +11,7 @@ import { SaveLock } from '@/components/SaveLock'
 import { isConflict } from '@/lib/problem'
 import { memoryKey, NEW_NOTE, noteKey } from './keys'
 import classes from './Memory.module.css'
+import { useUnsaved } from '@/lib/unsaved'
 
 type Note = Schemas['MemoryNote']
 
@@ -143,6 +144,7 @@ function NoteEditor({ operator, path, text, base, onReload, reloadError, onDone 
   const qc = useQueryClient()
   const [p, setP] = useState(path ?? '')
   const [t, setT] = useState(text ?? NEW_NOTE)
+  useUnsaved(t !== (text ?? NEW_NOTE) || p !== (path ?? ''))
   const pathError = p !== '' && !/^[a-z0-9][a-z0-9._/-]*\.md$/.test(p) ? 'A path like people/ona.md: lower case, ending in .md' : undefined
   const save = useMutation({
     mutationFn: async (body: { path: string; text: string; base?: string; create?: boolean }) => unwrap(await api.POST('/memory/{operator}/note', { params: { path: { operator } }, body })),

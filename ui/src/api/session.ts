@@ -1,9 +1,11 @@
 import type { Middleware } from 'openapi-fetch'
+import { holdPage } from '@/lib/unsaved'
 
 /**
  * Browser session plumbing, as go-spaceman's. The session cookie is HttpOnly; the page holds only the session's CSRF
  * token (from GET /api/v1/auth/me or a sign-in response) and sends it as X-CSRF-Token on state-changing requests. A 401
- * outside /auth/ means the session is gone: the browser goes to sign-in and comes back afterwards.
+ * outside /auth/ means the session is gone: the browser goes to sign-in and comes back afterwards, unless the page has
+ * unsaved text (lib/unsaved).
  */
 
 export const CSRF_HEADER = 'X-CSRF-Token'
@@ -81,7 +83,7 @@ export const sessionMiddleware: Middleware = {
     return request
   },
   async onResponse({ request, response }) {
-    if (await sessionLost(request, response)) toSignIn()
+    if ((await sessionLost(request, response)) && !holdPage()) toSignIn()
     return response
   },
 }

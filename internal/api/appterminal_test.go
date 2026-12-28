@@ -607,9 +607,7 @@ func TestAppTerminalEnds(t *testing.T) {
 		account, phone := operatorAccount(t, r.c, "olive", "", nil)
 		s := phone.events("/app/me/workers/" + id + "/terminal")
 		s.term()
-		if err := r.c.sign.RevokeTokens(t.Context(), account); err != nil {
-			t.Fatal(err)
-		}
+		revokeTokens(t, r.c, account)
 		for {
 			if event, d := s.term(); event == "end" {
 				if d.Reason != "unauthenticated" {

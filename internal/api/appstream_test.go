@@ -524,9 +524,7 @@ func TestAppStreamEndsWithTheCredential(t *testing.T) {
 		end          func(t *testing.T, c *client, account string)
 	}{
 		{"token revoked", "unauthenticated", func(t *testing.T, c *client, account string) {
-			if err := c.sign.RevokeTokens(t.Context(), account); err != nil {
-				t.Fatal(err)
-			}
+			revokeTokens(t, c, account)
 		}},
 		{"account deleted", "unauthenticated", func(t *testing.T, c *client, account string) {
 			if _, err := c.db.Write().ExecContext(t.Context(), `DELETE FROM accounts WHERE id = ?`, account); err != nil {

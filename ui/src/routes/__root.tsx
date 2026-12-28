@@ -3,9 +3,11 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { createRootRouteWithContext, Link, Navigate, Outlet, useRouterState } from '@tanstack/react-router'
 import { useEffect } from 'react'
 import { useMe } from '@/api/queries'
-import { isPublicPath, onSessionDoubt, safeReturnTo } from '@/api/session'
+import { isPublicPath, onSessionDoubt, safeReturnTo, toSignIn } from '@/api/session'
 import { AppLayout } from '@/components/AppLayout'
 import { ErrorAlert } from '@/components/ErrorAlert'
+import { SignedOutNotice } from '@/components/SignedOutNotice'
+import { hasUnsaved, isHeld, useHeld } from '@/lib/unsaved'
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: Root,
@@ -14,7 +16,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 /**
  * Public pages (sign-in) render bare; every other page needs a session (GET /api/v1/auth/me) and sits in the shell.
- * Without one, or with the second factor still to enter, the browser goes to sign-in and comes back afterwards.
+ * Without one, or with the second factor still to enter, the browser goes to sign-in and comes back afterwards. A session
+ * that ends under unsaved text leaves the page as it is, with a notice (lib/unsaved).
  */
 function Root() {
   // A session that ended while a sign-in or account request ran: the new session document takes the page to sign-in.
@@ -29,6 +32,11 @@ function Root() {
 function Gate() {
   const me = useMe()
   const href = useRouterState({ select: (s) => (s.resolvedLocation ?? s.location).href })
+  const held = useHeld()
+  // Moving on within a held page: once no unsaved text is left, there is nothing to stay for.
+  useEffect(() => {
+    if (isHeld() && !hasUnsaved()) toSignIn()
+  }, [href])
   if (me.isPending) {
     return (
       <Center mih="100vh">
@@ -49,6 +57,7 @@ function Gate() {
   if (!me.data.authenticated || me.data.limited) return <Navigate to="/sign-in" search={{ return_to: safeReturnTo(href) }} replace />
   return (
     <AppLayout>
+      {held && <SignedOutNotice />}
       <Outlet />
     </AppLayout>
   )

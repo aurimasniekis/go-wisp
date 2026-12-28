@@ -13,6 +13,7 @@ import { describe } from '@/lib/items'
 import type { Attachment } from '@/lib/upload'
 import { audioParts, sourceLabel, type PaneLine, type PaneStyle, type PgAction } from '@/lib/playground'
 import classes from './Pane.module.css'
+import { useUnsaved } from '@/lib/unsaved'
 
 const STYLE_LABEL: Record<PaneStyle, string> = { call: 'call', voice: 'voice note', desktop: 'desktop', api: 'API', chat: 'chat' }
 
@@ -90,6 +91,7 @@ export function SourcePane({ operator, source, summary, style, lines, live, busy
 }) {
   const qc = useQueryClient()
   const [text, setText] = useState('')
+  useUnsaved(!!text.trim())
   const [conf, setConf] = useState(0.95)
   const [mode, setMode] = useState<'typed' | 'spoken'>(style === 'desktop' ? 'typed' : 'spoken')
   const end = useRef<HTMLDivElement>(null)

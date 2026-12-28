@@ -10,6 +10,7 @@ import { SaveLock } from '@/components/SaveLock'
 import { fmtCost, fmtDateTime } from '@/lib/format'
 import { dreamKey, dreamsKey, memoryKey } from './keys'
 import classes from './Memory.module.css'
+import { useUnsaved } from '@/lib/unsaved'
 
 type Dream = Schemas['MemoryDream']
 type Detail = Schemas['MemoryDreamDetail']
@@ -72,6 +73,7 @@ function StatusBadge({ d }: { d: Dream }) {
 function DreamDetail({ operator, id }: { operator: string; id: string }) {
   const qc = useQueryClient()
   const [text, setText] = useState('')
+  useUnsaved(!!text.trim())
   const dream = useQuery<Detail>({
     queryKey: dreamKey(operator, id),
     queryFn: async ({ signal }) => unwrap(await api.GET('/memory/{operator}/dreams/{id}', { params: { path: { operator, id } }, signal })),

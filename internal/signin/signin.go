@@ -413,12 +413,6 @@ func (s *Service) endSessions(ctx context.Context, accountID, except string) fun
 	}
 }
 
-// RevokeTokens revokes every API token of an account.
-func (s *Service) RevokeTokens(ctx context.Context, accountID string) error {
-	_, err := s.tokens.RevokeOwner(ctx, accountID)
-	return err
-}
-
 const recoveryMeta = "auth.recovery_key"
 
 // recoveryKey returns the key of the recovery codes' digests: 32 random

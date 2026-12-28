@@ -93,10 +93,19 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
 
 /** Ends the session. A 401 says that it has ended already; after any other failure the browser is still signed in. */
 export async function signOut(): Promise<void> {
+  const end = () =>
+    auth.logout().catch((e: unknown) => {
+      if (!(e instanceof ApiError && e.status === 401)) throw e
+    })
   try {
-    await auth.logout()
+    await end().catch(async (e: unknown) => {
+      if (!(e instanceof ApiError && e.code === 'csrf_failed')) throw e
+      // Another tab changed the session: read the current token and try once more.
+      await auth.me()
+      await end()
+    })
   } catch (e) {
-    if (!(e instanceof ApiError && e.status === 401)) throw new Error('Signing out failed. Try again.', { cause: e })
+    throw new Error('Signing out failed. Try again.', { cause: e })
   }
 }
 

@@ -12,6 +12,7 @@ import { PageHeader } from '@/components/PageHeader'
 import { SaveLock } from '@/components/SaveLock'
 import { fmtAgo, fmtDateTime } from '@/lib/format'
 import { notifyOk } from '@/lib/notify'
+import { useUnsaved } from '@/lib/unsaved'
 
 export const Route = createFileRoute('/voice')({ component: Voice })
 
@@ -67,6 +68,8 @@ function Voice() {
   const set = (patch: Partial<LineFilter>) => setFilter((f) => ({ ...f, ...patch }))
   const [text, setText] = useState('')
   const [said, setSaid] = useState<{ audio: string; cached: boolean; text: string } | null>(null)
+  // A line that was spoken is in the list.
+  useUnsaved(!!text.trim() && text !== said?.text)
   const speak = useMutation({
     mutationFn: async (line: string) => unwrap(await api.POST('/voice/speak', { body: { text: line } })),
     onSuccess: (r, line) => {
