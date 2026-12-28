@@ -62,13 +62,13 @@ func (g *Gateway) judged(failed string) {
 // judge asks the model about what was said. why says in a few words why it
 // failed, and last that another try can only fail too.
 func (o *dispatcher) judge(input string) (v talksort.Verdict, model string, cost float64, why string, last bool, err error) {
-	ctx, cancel := context.WithTimeout(o.g.ctx, o.g.cfg.SortLimit)
-	defer cancel()
-	d, err := setup.FromResources(ctx, o.g.cfg.DB.Read()) // each time: it may have changed
+	d, err := setup.FromResources(o.g.ctx, o.g.cfg.DB.Read()) // each time: it may have changed
 	if err != nil {
 		return v, "", 0, "the settings can't be read", false, err
 	}
 	model = cmp.Or(d.Topics.Model, talksort.DefaultModel)
+	ctx, cancel := context.WithTimeout(o.g.ctx, o.g.cfg.SortLimit) // the call's alone
+	defer cancel()
 	answer, cost, err := o.g.cfg.Sorter(ctx, model, talksort.System, input)
 	switch {
 	case err == nil:

@@ -135,7 +135,9 @@ func TestModelThatFails(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			k, j := sorting(t, tc.model)
-			k.g.cfg.SortLimit = 50 * time.Millisecond
+			if tc.name == "slow" {
+				k.g.cfg.SortLimit = 50 * time.Millisecond
+			}
 			k.after(31 * time.Minute)
 			for range 4 {
 				k.after(time.Minute)
