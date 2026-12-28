@@ -610,6 +610,8 @@ The UI uses go-spaceman's stack with go-orbit's colours.
     run once Telegram is enabled or the web chat is first used;
   - Workers: the brain's workers, each with its terminal (live while it runs, a replay after, an asciicast
     download), which conversations also show inline ([brain.md](brain.md#workers));
+  - Operators, under the form: the iOS app's ended talks, where each went, why and what deciding it cost
+    ([ios-app.md](ios-app.md#sorting-and-naming-a-talk));
   - Voice: both speech sides, the system lines and the stored voice lines;
   - Telegram: the account's state, its login and log-out, and the operators found ([gateways.md](gateways.md));
   - Health: the checks and their recent changes;
@@ -650,6 +652,7 @@ The UI uses go-spaceman's stack with go-orbit's colours.
 | `app_log.clock` | no | no row of that log is dated more than a minute ahead of the clock (`ahead`, with the operator and the time) ([ios-app.md](ios-app.md#ids-and-time)) |
 | `app_log.other_channels` | no | what is said on Telegram and in the web chat reaches that log (`behind`: it can't be written now, or writing it has taken over 30 s, and the rows come later) ([ios-app.md](ios-app.md#rows-from-other-channels)) |
 | `app_log.inner` | no | the brain's work reaches that log (`left_out`: rows of it broke the write in the last 24 hours, or since the last start, and are left out for good) ([ios-app.md](ios-app.md#inner-rows)) |
+| `app_log.talks` | no | the small model sorts the iOS app's talks (`unsorted`: it failed for the last 3 or more, which got topics with their first words) ([ios-app.md](ios-app.md#sorting-and-naming-a-talk)) |
 | `voice.tts`, `voice.stt` | no | the provider's health from `speech.Resilient` (healthy, on the fallback, down), and `off` when voice is not configured |
 | `telegram` | no | the account's state: degraded unless off or logged in, and `not_started` while its start is tried again ([gateways.md](gateways.md)) |
 | `signin.sso` | no | the stored SSO configuration is in use (degraded when it can't be, with the reason) |

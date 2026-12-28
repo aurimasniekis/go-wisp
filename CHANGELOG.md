@@ -20,6 +20,12 @@ generated from Conventional Commits by the release workflow.
   "yes" in one never answers a question shown in another. Once an app has asked for topics, a talk in the Quick Chat ends
   after 30 quiet minutes and becomes a topic. The time is the new setting `topics.quiet`, on the console's Settings page.
   Still not switched on: no server lists `topics` yet, and without it nothing changes.
+- **Topics in the iOS app are switched on:** `GET /app` lists `topics`. A small model sorts every ended talk: one worth
+  keeping becomes a topic with a title, any other goes into the small things, and a topic made without a title gets one.
+  When the model fails, the talk is a topic with its first words as the title. The new setting `topics.model` picks the
+  model (`haiku`), the Operators page shows why each talk went where it did and what that cost, and Health says when the
+  model keeps failing. It costs a small model call for each talk
+  ([docs/ios-app.md](docs/ios-app.md#sorting-and-naming-a-talk)).
 
 ## [0.4.0] - 2026-12-25
 

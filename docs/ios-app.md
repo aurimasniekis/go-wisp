@@ -4,8 +4,8 @@
 the design of the server side behind it.
 Milestone 1 (chat with voice messages, images and files) is specified in full, and so is the part of milestone 2 that
 comes first, [inner traffic](#inner-traffic). It is built: the brain's work (`inner`), its workers
-(`workers`) and their terminals (`terminal`). [Topics](#topics) are specified and built except for how a talk is judged and
-named, and **not switched on**: no server lists them in `features` yet. For the rest (audio calls, a System tab) it only says what is kept free.
+(`workers`) and their terminals (`terminal`). So are [topics](#topics) (`topics`).
+For the rest (audio calls, a System tab) it only says what is kept free.
 
 It has three parts:
 1. [The contract](#the-contract): routes, shapes, events, limits, errors. The app can be built from this part alone.
@@ -186,8 +186,8 @@ something is held back. Once the code is gone, it goes on by itself, with the sa
 ```json
 {
   "contract": 1,
-  "features": ["messages", "files", "groups", "voice", "progress", "other_channels", "inner", "workers",
-               "terminal"],
+  "features": ["messages", "files", "groups", "voice", "progress", "other_channels", "inner", "topics",
+               "workers", "terminal"],
   "server": {"id": "s-01j00000000000000000000000", "version": "0.3.0", "time": "2030-01-02T10:00:00.000Z"},
   "account": {"id": "01j00000000000000000000001", "name": "alice", "display_name": "Alice", "role": "operator"},
   "credential": {"kind": "token", "expires_at": "2030-12-31T00:00:00.000Z"},
@@ -963,12 +963,9 @@ written the app normally misses nothing: the rows come afterwards.
 
 ## Topics
 
-**Not switched on.** Everything here is built except one step, and `topics` isn't in `features` until that is: nothing
-judges yet whether a talk is worth keeping. **Such a server does all the rest when it is asked with `topics=true` all the
-same:** talks begin and end, and **every ended talk gets a topic of its own, with its first words as the title.** None
-goes among the small things, so there is no topic with `small` `true`. What it made stays when the server is updated
-to one that lists `topics`. An app that is being built can use such a server; one for daily use asks for no topics
-before the server lists them.
+The feature is `topics`. The app uses what this part describes only when `GET /app` lists it. A server from before
+the name was listed may already have given every ended talk a topic of its own, with its first words as the title; those
+stay as they are after an update.
 
 The operator talks in the Quick Chat. That is a **talk**. Some time after it has gone quiet the server ends it and
 sorts it: a talk worth keeping becomes a **topic** with a title, any other goes into the one topic for small things.
@@ -1028,10 +1025,71 @@ or at the latest after 6 hours (below):
   `topics.quiet` when that is longer. Then it ends whatever is at work and however much the assistant wrote meanwhile, and
   what comes later is a late answer. Only a message that is `queued` or `taken` still keeps it going.
 - **A message at the very moment of the end** is in exactly one talk: the old one, which then goes on, or a new one.
-- **There is no event for the end.** The app hears of it when the talk gets its topic, normally at once. A restart
+- **There is no event for the end.** The app hears of it when the talk gets its topic, normally within seconds
+  ([sorting](#sorting-and-naming-a-talk) says when it takes longer). A restart
   loses nothing: quiet time counts through it, and a talk that ended without getting its topic gets it then.
-- **The title** is made of the talk's first message: its first words, cut at a word, at most 40 code points; "Voice
-  message" for one without words, "Photo" for a picture without a text, else the file's name.
+
+### Sorting and naming a talk
+
+A small model reads each talk that has ended, once, and says whether it is worth keeping and what to call it. A talk
+it keeps gets a topic of its own with that title. Any other goes into the topic for small things, which the server
+makes with the title "Small things" when there is none. **For the app there is nothing to do:** the result comes as the
+[events of topics](#events-of-topics).
+
+- **It keeps** a plan, a decision, research, a piece of work and a subject talked about at length, finished or not,
+  and whatever it isn't sure about. **It doesn't keep** a greeting, a test, one quick fact, switching something or a
+  timer. A talk without a word or a file goes among the small things without the model.
+- **The title** is 2 to 6 words in the talk's language, on one line of at most 80 code points, without double
+  quotation marks.
+- **No talk is lost or left unsorted when the model fails.** It is asked up to 3 times about a talk, one minute at
+  most each: again 2 minutes after the first failure and 10 minutes after the second, and after a restart at once. Then
+  the talk gets a topic of its own with its first words as the title. The same happens at once when another try can
+  only fail too: the credential can't be read, Claude Code is missing or can't run, or the sign-in is refused. Until
+  then the talk's rows have no `topic`, and no message waits for any of this.
+- **First words** are the start of the talk's first message, cut at a word, at most 40 code points; "Voice message"
+  for one without words, "Photo" for a picture without a text, else the file's name. A talk that the model
+  keeps without giving a title has them too.
+- **A topic the operator made without a title** takes the first words of the first message sent to it, at once. After
+  the first answer the model gives it a better title, once, tried as above. A title the operator gives, before or while
+  the model writes, stays.
+- **The model** is the setting `topics.model` (`haiku` when empty), on the console's Settings page.
+- **What it is told** is the talk's messages, the operator's and the assistant's: the first 10 and the last 20, each cut
+  to 500 code points, and 12000 code points in all, leaving out from the middle. Of a file it gets the name, of a voice
+  message the words. The messages are given as data, one JSON object a line, and the model has no tools. It runs as
+  Claude Code on the server with the assistant's Claude credential, at most $0.05 a call, and keeps no session file.
+
+**Why a talk went where it did** is on the console's Operators page, and here:
+
+`GET /app/{operator}/talks?limit=50` (`app:read`; `limit` 1 to 200) has the ended talks, the newest first:
+
+```json
+{"talks": [{"id": 1052, "ended_at": "2030-01-02T11:04:00.000Z", "sorted": true, "topic": 7, "title": "A shed for the garden",
+            "keep": true, "why": "A plan with open questions.", "model": "haiku", "cost_usd": 0.0004, "tries": 1}]}
+```
+
+| Field | Meaning |
+|---|---|
+| `sorted` | `false` while the talk waits for the model. `keep` is then `false` and says nothing |
+| `topic` | Where it went when it was sorted; absent while it waits |
+| `title` | The title it was sorted with, not the topic's of today |
+| `why` | The model's reason, or "The model could not sort it: …." Absent when no model was asked |
+| `cost_usd`, `tries` | Of all calls about this talk. What naming a topic costs isn't counted here |
+
+Talks of a deleted topic aren't in it. The server's Health page has `app_log.talks` while the last 3 or more talks
+could not be sorted.
+
+#### The trial
+
+A test asks real models, with made-up talks: does the Front answer from the right topic, does the small model sort as
+expected, what do the context lines add to the time to the first words, and what does it cost. It runs only when asked,
+with Claude Code signed in on the computer, takes some minutes and stops at $1:
+
+```sh
+WISP_TOPICS_TRIAL=1 go test ./internal/talksort -run TestTrialTopics -v -timeout 30m
+```
+
+Good enough is 9 of 10 returns answered from the right topic, 18 of 20 talks sorted as marked, and first words at most
+0.3 s later than without the context.
 
 ### What ends where
 
@@ -1551,7 +1609,7 @@ New tables, in one migration. Times are Unix milliseconds, tables are `STRICT`:
 | Table | Holds | Key |
 |---|---|---|
 | `app_operators` | `next_id`, `last_at`, `next_chat`, `removed_to`, `pruned_to` (the newest `seq` of the operator's that was pruned), `opened_at` (the first snapshot), `follow_from` and `followed` ([rows from other channels](#rows-from-other-channels)), `talks_from` (the first row id that can be in a [talk](#talks-and-topics); 0 until talks begin) | operator |
-| `app_chats` | kind, title, `rev` (raised in the transaction of every change of `read_up_to`, `taken_up_to` or `unread`, also when only `unread` changes: a new answer, or unread rows removed by retention), `read_up_to`, `taken_up_to`. Of a topic also `client_id`, `named_by`, `topic_rev`, `small`, the times it was made, archived and deleted, `touched` and `told` ([below](#talks-and-topics)) | operator, id |
+| `app_chats` | kind, title, `rev` (raised in the transaction of every change of `read_up_to`, `taken_up_to` or `unread`, also when only `unread` changes: a new answer, or unread rows removed by retention), `read_up_to`, `taken_up_to`. Of a topic also `client_id`, `named_by`, `topic_rev`, `naming`, `small`, the times it was made, archived and deleted, `touched` and `told` ([below](#talks-and-topics)) | operator, id |
 | `app_talks` | A talk: `state` (`open`, `ended`, `sorted`), when it ended, its topic, and how it was sorted: `keep`, title, why, model, cost, tries | operator, id |
 | `app_dropped` | What gets no rows again, for 7 days: the deliveries (`turn`, `n`) and the inner rows (their kind and item, `n` 0) that were deleted with a topic, and second answers that were dropped | operator, turn, n |
 | `app_messages` | The rows, with `heard` (the whole of a transcript that is longer than the row's text), `stored_at` ([Ids and time](#ids-and-time)), `via` (empty for the app's own), `rev` (raised in the transaction of every change to the row that the app sees, `gone` included), `file`, `ref` (the Front's message id; for a row that is no message and no delivery, the item it came from; indexed with the operator), `written` (the time the Front gets), `state`, `tries`, and for deliveries `re` (the Front's id of the message or note it answers), `turn`, `n` (the delivery's number in its turn) and `part` (the row's number in its delivery: the pieces of a long text first, then a row per further file). `reply_to` is the row's id that the app is shown, on a system row the row it is about. Unique: operator, `turn`, `n`, `part`. `talk` and `topic` are 0 for none; `chat` 0 is a row deleted with its topic that waits for its removal | operator, id |
@@ -1631,7 +1689,10 @@ id stays one row, order by id holds in both places, and an app without topics ha
   look, so a change holds for the running talk too. Ages go by `stored_at`; a row stored while the clock was ahead is
   as old as the next one that wasn't. `Log.EndQuiet` checks the quiet time and the waiting messages again in the
   transaction that ends the talk: a message comes before that and keeps it going, or after it and begins another.
-- **What isn't built yet:** the model that judges and names a talk. Until then `sortTalk` keeps every one.
+- **Sorting** ([the contract](#sorting-and-naming-a-talk)) runs in that same loop (`internal/iosapp/sorting.go`), never
+  in the dispatcher's step. A call is counted in `app_talks` before it is made, so that one that stops wisp doesn't come
+  back for ever; when to try again is only in memory. A topic that wants a name has the count in `app_chats.naming`,
+  `NULL` for none; a rename sets it to `NULL`. The model's part is `internal/talksort`.
 - **A question's places.** The Quick Chat is the place `ios`, as it was before topics, so stored questions keep
   theirs; topic 7 is `ios/7` (`front.InChat`). When a question's row is stored, the brain is told of each chat that
   shows it; when a talk with an open question gets its topic, of the topic too. A stop in between only delays that: the
@@ -2633,9 +2694,9 @@ One pull request per line. Each keeps main working on its own.
 | 11 | `other_channels`: rows from Telegram and the web chat, and the rule in [voice.md](voice.md) for Telegram's voice notes. **Built.** `other_channels` is in `features` | 4, 6b, 7, 9 | Nothing on the way of a Telegram or web chat message but saving a voice note. The fields `said` and `files` of `operator.message`, `attachment` and `n` of `telegram.message`, the three new items; an item marked `copy` by a version up to 0.2.0 is skipped. Late items, repeats after a restart, the playground. Its changelog entry repeats that a token for `app` now reads Telegram and the web chat. Nothing before it waits for it |
 | 12 | `inner`: tasks, brain replies, sessions and tool calls, with everything they stand on. **Built.** The items: a tool call written when it ends, `brain.paused`, `waits_for` in `brain.restored`, `unfinished`, `source` on a task. The migration, the follower, masking, the event type and its limits, sessions compared [at a start](#at-a-start). `inner=true` on history and the stream, a call's details, the text on the API tokens page. `inner` is in `features` | 11 | Large, and the hard one: it touches the brain's turn, the log and the follower at once. The app can show the brain's work with it. Without `inner=true` every answer but `GET /app` is byte for byte what it was, with inner rows in the database too. The measurements under [Inner rows](#inner-rows) are in the pull request. Its changelog entry says under "Upgrading" that [existing tokens read tool calls](#permission-and-scoping), and that the database changes |
 | 13 | `workers` and `terminal`, both in `features`. **Built.** The worker event `working`, kept off Pulse, and `pending` in the items; the worker's row, compared [at a start](#at-a-start) too; the terminal's stream on code shared with the console's; the text on the API tokens page | 12 | Medium: the terminal is a new route on recordings that exist. The console's recording page works as before. The bytes a phone puts together from a stream broken at any place are those of the recording. Its changelog entry says under "Upgrading" that [existing tokens show the terminals](#permission-and-scoping), and that the database changes |
-| 14 | Topics, the log: talks, both read states, the four requests that make and change topics, `topics=true`, deleting and retention. **Built, not switched on:** `topics` isn't in `features` | 12 | Without `topics=true` every answer but `GET /app`, whose `limits` get three numbers, is byte for byte what it was until a talk is sorted. Its changelog entry says that the database changes |
-| 15 | Topics, talking in them: sends to a topic, one queue and one progress for each chat, jobs and answers that name their talk, the start and the end of a talk, what the Front is told of a chat. **Built, not switched on** | 14 | A plain "yes" in one topic never answers a question shown in another |
-| 16 | Topics, sorting and titles by a model, and a way to see why a talk went where it did. `topics` joins `features` | 15 | Every ended talk is sorted exactly once, also when the model is down |
+| 14 | Topics, the log: talks, both read states, the four requests that make and change topics, `topics=true`, deleting and retention. **Built** | 12 | Without `topics=true` every answer but `GET /app`, whose `limits` get three numbers, is byte for byte what it was until a talk is sorted. Its changelog entry says that the database changes |
+| 15 | Topics, talking in them: sends to a topic, one queue and one progress for each chat, jobs and answers that name their talk, the start and the end of a talk, what the Front is told of a chat. **Built** | 14 | A plain "yes" in one topic never answers a question shown in another |
+| 16 | Topics, sorting and titles by a model, and a way to see why a talk went where it did. **Built.** `topics` is in `features` | 15 | Every ended talk is sorted exactly once, also when the model is down |
 
 12 and 13 are [inner traffic](#inner-traffic), the first part of milestone 2. Each is complete with its tests, the
 documents it changes ([brain.md](brain.md), [console.md](console.md)) and a step in the walk-through. A name is in `features` from the part that brings it.
