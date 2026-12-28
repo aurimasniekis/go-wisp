@@ -19,6 +19,9 @@ type answering struct {
 	iosapp.Assistants
 	gw  *iosapp.Gateway
 	say chan string
+	// stopped ends the turns under way, as a stop of the assistants does: the
+	// gateway gives them a context that doesn't end.
+	stopped <-chan struct{}
 }
 
 func (*answering) Sessions(string) ([]brain.SessionView, bool) { return nil, true }
@@ -41,6 +44,8 @@ func (a *answering) Message(ctx context.Context, operator string, m front.Msg) (
 		}
 		return front.Output{}, a.gw.Deliver(ctx, persona.Operator{ID: operator},
 			front.Delivery{Kind: front.KindReply, Target: front.SourceApp, Re: m.ID, Text: text, N: 1}, "turn-"+m.ID)
+	case <-a.stopped:
+		return front.Output{}, context.Canceled
 	case <-ctx.Done():
 		return front.Output{}, ctx.Err()
 	}
@@ -56,8 +61,8 @@ func appProgressServer(t *testing.T) (*client, *answering) {
 		d.IOSApp = iosapp.New(iosapp.Config{DB: d.DB, App: d.AppLog, Poll: 10 * time.Millisecond})
 		deps = d
 	})
-	a.gw = deps.IOSApp
 	ctx, cancel := context.WithCancel(context.Background())
+	a.gw, a.stopped = deps.IOSApp, ctx.Done()
 	t.Cleanup(func() { cancel(); a.gw.Close() })
 	if err := a.gw.Start(ctx, a); err != nil {
 		t.Fatal(err)
