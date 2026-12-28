@@ -164,3 +164,7 @@ func (db *DB) SchemaVersion(ctx context.Context) (int64, error) {
 	err := db.Read().QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&v)
 	return v, err
 }
+
+// FromMicros returns the time of an INTEGER column that holds microseconds,
+// as the tables of wisp's own do; go-x's hold milliseconds.
+func FromMicros(us int64) time.Time { return time.UnixMicro(us).UTC() }

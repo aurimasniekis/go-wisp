@@ -4411,6 +4411,10 @@
             "maxLength": 1024,
             "minLength": 1,
             "type": "string"
+          },
+          "revoke_tokens": {
+            "description": "Also revoke the account's API tokens; left out, they stay",
+            "type": "boolean"
           }
         },
         "required": [
@@ -6908,7 +6912,7 @@
             "description": "Error"
           }
         },
-        "summary": "Set an account's password (its sessions end); needs a recent sign-in with the second factor",
+        "summary": "Set an account's password (its sessions end; its API tokens stay, unless revoke_tokens is set); needs a recent sign-in with the second factor",
         "tags": [
           "Accounts"
         ]

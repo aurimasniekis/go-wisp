@@ -22,7 +22,7 @@ const appSourcesKey = "setup.ios_sources"
 func markAppSources(ctx context.Context) func(*store.Tx) error {
 	return func(tx *store.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO meta (key, value, updated_at) VALUES (?, '1', ?) ON CONFLICT (key) DO NOTHING`,
-			appSourcesKey, tx.NowMicros())
+			appSourcesKey, tx.Now().UnixMicro())
 		return err
 	}
 }

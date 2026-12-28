@@ -35,7 +35,31 @@ func (d *Deps) auditWrites(ctx huma.Context, next func(huma.Context)) {
 	if status == 0 {
 		status = http.StatusOK
 	}
-	d.Audit.Request(r, "api", auditlog.Write{Action: "api." + ctx.Operation().OperationID, Target: auditlog.Target(Prefix, r.URL.Path), Status: status})
+	d.Audit.Request(r, "api", auditlog.Write{Action: "api." + ctx.Operation().OperationID, Target: auditlog.Target(Prefix, r.URL.Path), Status: status, Details: detailsOf(ctx.Context())})
+}
+
+type auditDetails struct{}
+
+// withAuditDetails gives each request a place for auditDetail. It goes around
+// routeTimes, which must see the request that a handler reads: the files of an
+// upload are cleaned up through it.
+func withAuditDetails(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), auditDetails{}, map[string]any{})))
+	})
+}
+
+func detailsOf(ctx context.Context) map[string]any {
+	m, _ := ctx.Value(auditDetails{}).(map[string]any)
+	return m
+}
+
+// auditDetail adds a detail to the event of the request that ctx belongs to:
+// what it did beyond its name. Never anything from its body.
+func auditDetail(ctx context.Context, key string, value any) {
+	if m := detailsOf(ctx); m != nil {
+		m[key] = value
+	}
 }
 
 // AuditEvent is an audit log event as the console shows it.

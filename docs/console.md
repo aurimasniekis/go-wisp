@@ -65,26 +65,42 @@ key-encryption key and the loopback alias of the public URL. The first account i
 
 ```
 wisp account add <username> [--name "…"] [--password-stdin]
-wisp account list | passwd <username> | reset-2fa <username> | delete <username>
+wisp account list | passwd <username> [--revoke-tokens] | reset-2fa <username> | delete <username>
 ```
 
 (`make account USERNAME=…` runs the first against the dev database.)
 
 **In the console:**
 
+- **Sign out** ends the session. When that fails, the page says so and the browser stays signed in; the audit log has a
+  failed `logout`.
 - Pages need a session. Without one (or with the second factor still to enter) the browser goes to `/sign-in`
   and comes back to where it was (`return_to`, same-origin paths only).
 - `/sign-in`: user name and password, then the authenticator code or a recovery code; one button per SSO
-  provider; a failed SSO sign-in comes back with `sso_error`.
+  provider; a failed SSO sign-in comes back with `sso_error`: `failed`, `denied`, `unavailable`,
+  `rate_limited`, `not_allowed` (no account may sign in with the identity) or `linked_elsewhere`.
 - `/account`: change the password (ends the other sessions), set up or turn off the authenticator app (a QR code,
   then a code to confirm; recovery codes are shown once), and see and end sessions.
 - `/tokens`: the account's own tokens: everything it can do, Terraform's scope, or chosen areas (read, or read
   and write), with an expiry of up to a year. A new token is shown once. "Last used" is when the token last made a
   request: a stream that stays open, as the iOS app's, doesn't move it.
 - `/accounts` (admins): add accounts (with a password, or SSO only), rename, set a password, remove the second
-  factor, unlink SSO identities (which ends the account's sessions; an administrator unlinking their own keeps
-  the current one; its API tokens stay, and are revoked by their owner or with the account), delete (which ends
-  the account's sessions and revokes its tokens).
+  factor, unlink SSO identities, delete. The last four end the account's sessions; an administrator unlinking their
+  own identity keeps the current one. Deleting revokes the account's API tokens; removing the second factor and
+  unlinking leave them.
+- **Setting an account's password** asks each time whether to revoke its API tokens as well ("Also revoke API tokens",
+  `revoke_tokens` in the API, `--revoke-tokens` on the command line). Off, the default, is for a forgotten password.
+  On is for when someone else may have had access; the iOS app then needs a new token.
+- **Each of these changes is one transaction** with the sessions it ends and the tokens it revokes, in the console and
+  on the command line: all of it is stored, or nothing. In it wisp checks again that who asks is still signed in, and
+  for the Accounts page still an administrator. Otherwise nothing is changed, and the answer is 401
+  `unauthenticated` or 403 `forbidden`. The same goes for an account's own changes: its password, second factor,
+  recovery codes, linked identities and tokens.
+- **Open streams** (live updates, chat, playground, a worker's terminal, and the iOS app's) repeat the checks of a new
+  request every 5 seconds, without counting as use of the session or token. They end within that time after sign-out,
+  revocation, expiry, deletion of the account, or the loss of the permission or the operator. The page then goes to
+  sign-in, or stops and shows that the stream has ended. A step-up or a password change gives the browser a new session:
+  its streams end too, and connect again by themselves. A message that was sent is worked on whatever becomes of the stream.
 - Step-up: a sensitive action answered with `reauth_required` or `mfa_required` opens a dialog for the password
   (and the code, when the account has a second factor), calls `POST /auth/reauth` and tries the action again.
   Actions that need the second factor ask only accounts that have one.
@@ -184,7 +200,10 @@ SHA-256 hash of the one before it, and its details are sealed by the keyring's `
   (`api.<operation id>`, such as `api.put-resource`) and Terralink (`terralink.put`, …), after it is
   answered: who (account or token), the target (the path's area and the rest, `config` `operator/me`), the
   outcome (`success`, `failure` or `denied`, from the status, with the status text as the reason), the
-  address, user agent and request id. Request bodies are never recorded: they may hold secrets.
+  address, user agent and request id. Request bodies are never recorded: they may hold secrets. A password set with
+  the account's API tokens revoked says how many (`tokens_revoked`, in the details). A sign-in event says why it failed
+  in its reason: `account_changed` (the account is no longer as the request found it) and `session_ended` among
+  others. A refused SSO sign-in names the identity's subject at the provider.
 - **Not recorded:** requests the authentication refuses before they reach the API (webapi counts those);
   requests the API refuses before its handlers: an operator the caller may not see, an upload for an operator
   that doesn't exist or when too many are running (429), and a request whose length is over its limit (413),

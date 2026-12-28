@@ -54,6 +54,13 @@ func TestIdentityConformance(t *testing.T) {
 	})
 }
 
+func TestChangeCheckConformance(t *testing.T) {
+	webapitest.RunChangeCheck(t, func(t *testing.T) webapitest.Seeder {
+		db := open(t)
+		return seeder{Store: accounts.New(db), db: db, t: t}
+	})
+}
+
 func TestAdmin(t *testing.T) {
 	ctx := t.Context()
 	s := accounts.New(open(t))

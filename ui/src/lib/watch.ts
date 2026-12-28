@@ -1,6 +1,7 @@
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
+import { auth } from '@/api/auth'
 import { API_PREFIX } from '@/api/session'
 import { followStream } from './stream'
 
@@ -92,6 +93,17 @@ export function useWatch(): LiveState {
         dropped = true
         setState(closed ? 'offline' : 'connecting')
       },
+      // Signed out: asking again changes nothing, and the new session document takes the page to sign-in. Anything else
+      // may pass. A check that never answers is given up after 10 s.
+      mayRetry: () =>
+        auth.me(AbortSignal.timeout(10_000)).then(
+          (me) => {
+            if (me.authenticated && !me.limited) return true
+            void qc.invalidateQueries({ queryKey: ['me'] })
+            return false
+          },
+          () => true,
+        ),
       listen: (es) => {
         es.addEventListener('change', (ev) => {
           try {

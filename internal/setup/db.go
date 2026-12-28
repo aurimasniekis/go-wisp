@@ -359,7 +359,7 @@ func Save(ctx context.Context, st Stores, d Data, from string) error {
 	}
 	return st.DB.Tx(ctx, "setup.seeded", func(tx *store.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO meta (key, value, updated_at) VALUES ('seeded', ?, ?)
-			ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, string(b), tx.NowMicros())
+			ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, string(b), tx.Now().UnixMicro())
 		return err
 	})
 }

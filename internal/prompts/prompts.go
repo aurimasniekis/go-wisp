@@ -97,9 +97,9 @@ func scanVersion(scan func(...any) error) (Version, error) {
 	var created int64
 	var published sql.NullInt64
 	err := scan(&v.ID, &v.PromptID, &v.Number, &v.State, &v.Body, &v.Notes, &v.SHA256, &v.Revision, &created, &v.CreatedBy, &published, &v.PublishedBy)
-	v.CreatedAt = sqlitedb.FromMicros(created)
+	v.CreatedAt = store.FromMicros(created)
 	if published.Valid {
-		t := sqlitedb.FromMicros(published.Int64)
+		t := store.FromMicros(published.Int64)
 		v.PublishedAt = &t
 	}
 	return v, err
@@ -168,7 +168,7 @@ func get(ctx context.Context, q config.Querier, id string) (Prompt, error) {
 	if err != nil {
 		return p, err
 	}
-	p.CreatedAt, p.UpdatedAt = sqlitedb.FromMicros(created), sqlitedb.FromMicros(updated)
+	p.CreatedAt, p.UpdatedAt = store.FromMicros(created), store.FromMicros(updated)
 	rows, err := q.QueryContext(ctx, `SELECT `+versionCols+` FROM prompt_versions WHERE prompt_id = ?
 		ORDER BY state = 'published', number DESC`, id)
 	if err != nil {
@@ -222,7 +222,7 @@ func (s *Store) Create(ctx context.Context, by, id, name, description, body stri
 	}
 	var out Prompt
 	err := s.db.Tx(ctx, "prompts.create", func(tx *store.Tx) error {
-		now := tx.NowMicros()
+		now := tx.Now().UnixMicro()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO prompts (id, name, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
 			id, name, description, now, now); err != nil {
 			if sqlitedb.IsConstraint(err) {
@@ -244,9 +244,9 @@ func (s *Store) Create(ctx context.Context, by, id, name, description, body stri
 }
 
 func (s *Store) insertPublished(ctx context.Context, tx *store.Tx, by, promptID, body, notes string, number int) (Version, error) {
-	now := tx.NowMicros()
+	now := tx.Now().UnixMicro()
 	v := Version{ID: ids.New().String(), PromptID: promptID, Number: number, State: Published, Body: body, Notes: notes,
-		SHA256: digest(body), Revision: 1, CreatedAt: sqlitedb.FromMicros(now), CreatedBy: by, PublishedBy: by}
+		SHA256: digest(body), Revision: 1, CreatedAt: store.FromMicros(now), CreatedBy: by, PublishedBy: by}
 	t := v.CreatedAt
 	v.PublishedAt = &t
 	_, err := tx.ExecContext(ctx, `INSERT INTO prompt_versions (`+versionCols+`) VALUES (?, ?, ?, 'published', ?, ?, ?, 1, ?, ?, ?, ?)`,
@@ -266,7 +266,7 @@ func (s *Store) record(ctx context.Context, tx *store.Tx, id, action string, ver
 func (s *Store) touch(ctx context.Context, tx *store.Tx, id string) (int64, error) {
 	var rev int64
 	err := tx.QueryRowContext(ctx, `UPDATE prompts SET revision = revision + 1, updated_at = ? WHERE id = ? RETURNING revision`,
-		tx.NowMicros(), id).Scan(&rev)
+		tx.Now().UnixMicro(), id).Scan(&rev)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, apperr.New(apperr.CodeNotFound, "prompt %q not found", id)
 	}
@@ -285,13 +285,13 @@ func (s *Store) SaveDraft(ctx context.Context, by, promptID, body, notes string,
 		if err != nil {
 			return err
 		}
-		now := tx.NowMicros()
+		now := tx.Now().UnixMicro()
 		switch {
 		case p.Draft == nil && ifMatch != 0:
 			return apperr.New(apperr.CodePrecondition, "prompt %q has no draft", promptID)
 		case p.Draft == nil:
 			out = Version{ID: ids.New().String(), PromptID: promptID, State: Draft, Body: body, Notes: notes, SHA256: digest(body),
-				Revision: 1, CreatedAt: sqlitedb.FromMicros(now), CreatedBy: by}
+				Revision: 1, CreatedAt: store.FromMicros(now), CreatedBy: by}
 			_, err = tx.ExecContext(ctx, `INSERT INTO prompt_versions (`+versionCols+`) VALUES (?, ?, 0, 'draft', ?, ?, ?, 1, ?, ?, NULL, '')`,
 				out.ID, promptID, body, notes, out.SHA256, now, by)
 		case ifMatch == 0:
@@ -337,13 +337,13 @@ func (s *Store) Publish(ctx context.Context, by, promptID string, ifMatch int64)
 		if p.Latest != nil {
 			number = p.Latest.Number + 1
 		}
-		now := tx.NowMicros()
+		now := tx.Now().UnixMicro()
 		if _, err := tx.ExecContext(ctx, `UPDATE prompt_versions SET state = 'published', number = ?, revision = revision + 1,
 			published_at = ?, published_by = ? WHERE id = ?`, number, now, by, p.Draft.ID); err != nil {
 			return err
 		}
 		out = *p.Draft
-		t := sqlitedb.FromMicros(now)
+		t := store.FromMicros(now)
 		out.State, out.Number, out.Revision, out.PublishedAt, out.PublishedBy = Published, number, out.Revision+1, &t, by
 		rev, err := s.touch(ctx, tx, promptID)
 		if err != nil {

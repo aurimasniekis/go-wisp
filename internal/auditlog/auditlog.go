@@ -78,6 +78,8 @@ type Write struct {
 	Action string
 	Target audit.Target
 	Status int
+	// Details go beside the request's method, path and status.
+	Details map[string]any
 }
 
 // Request records a write request after it was answered: the caller (from
@@ -92,6 +94,9 @@ func (l *Log) Request(r *http.Request, via string, w Write) {
 	e := audit.Event{Action: w.Action, Target: w.Target, Outcome: Outcome(w.Status), Actor: Actor(ctx),
 		Meta:    audit.Meta{RequestID: httpmw.RequestIDFrom(ctx), IP: clientIP(r), UserAgent: r.UserAgent(), Via: via},
 		Details: map[string]any{"method": r.Method, "path": r.URL.Path, "status": w.Status}}
+	for k, v := range w.Details {
+		e.Details[k] = v
+	}
 	if e.Outcome != audit.OutcomeSuccess {
 		e.Reason = http.StatusText(w.Status)
 	}

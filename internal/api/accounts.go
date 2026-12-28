@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"net/http"
-	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
@@ -119,11 +118,12 @@ func registerAccounts(a huma.API, d *Deps) {
 	type passwordIn struct {
 		AccountPath
 		Body struct {
-			Password string `json:"password" minLength:"1" maxLength:"1024"`
+			Password     string `json:"password" minLength:"1" maxLength:"1024"`
+			RevokeTokens bool   `json:"revoke_tokens,omitempty" doc:"Also revoke the account's API tokens; left out, they stay"`
 		}
 	}
 	huma.Register(a, sensitive(op("set-account-password", http.MethodPost, "/accounts/{id}/password",
-		"Set an account's password (its sessions end); needs a recent sign-in with the second factor", tag), true),
+		"Set an account's password (its sessions end; its API tokens stay, unless revoke_tokens is set); needs a recent sign-in with the second factor", tag), true),
 		func(ctx context.Context, in *passwordIn) (*struct{}, error) {
 			acc, err := d.account(ctx, in.ID)
 			if err != nil {
@@ -133,10 +133,14 @@ func registerAccounts(a huma.API, d *Deps) {
 			if err != nil {
 				return nil, fail(err)
 			}
-			if err := d.SignIn.Accounts.SetPasswordHash(ctx, acc.ID, h); err != nil {
+			revoked, err := d.SignIn.SetPassword(ctx, acc.ID, h, ownSession(ctx, acc.ID), in.Body.RevokeTokens)
+			if err != nil {
 				return nil, fail(err)
 			}
-			return nil, fail(d.endSessions(ctx, acc.ID))
+			if in.Body.RevokeTokens {
+				auditDetail(ctx, "tokens_revoked", revoked)
+			}
+			return nil, nil
 		})
 	huma.Register(a, sensitive(op("reset-account-2fa", http.MethodPost, "/accounts/{id}/reset-2fa",
 		"Turn an account's second factor off, for someone who lost it (its sessions end); needs a recent sign-in with the second factor", tag), true),
@@ -145,10 +149,7 @@ func registerAccounts(a huma.API, d *Deps) {
 			if err != nil {
 				return nil, err
 			}
-			if err := d.SignIn.Accounts.DisableTOTP(ctx, acc.ID); err != nil {
-				return nil, fail(err)
-			}
-			return nil, fail(d.endSessions(ctx, acc.ID))
+			return nil, fail(d.SignIn.ResetSecondFactor(ctx, acc.ID, ownSession(ctx, acc.ID)))
 		})
 	type accessIn struct {
 		ID   string `path:"id" doc:"The account's id or username"`
@@ -185,13 +186,7 @@ func registerAccounts(a huma.API, d *Deps) {
 			if err != nil {
 				return nil, err
 			}
-			if err := d.SignIn.Accounts.Delete(ctx, acc.ID); err != nil {
-				return nil, fail(err)
-			}
-			if err := d.endSessions(ctx, acc.ID); err != nil {
-				return nil, fail(err)
-			}
-			if err := d.SignIn.RevokeTokens(ctx, acc.ID); err != nil {
+			if err := d.SignIn.DeleteAccount(ctx, acc.ID); err != nil {
 				return nil, fail(err)
 			}
 			return nil, fail(d.SignIn.Grants(ctx))
@@ -217,36 +212,16 @@ func registerAccounts(a huma.API, d *Deps) {
 			if err != nil {
 				return nil, err
 			}
-			if err := d.SignIn.Accounts.Unlink(ctx, acc.ID, in.Issuer, in.Subject); err != nil {
-				return nil, fail(err)
-			}
-			// A retry finds no identity, so a client that gave up must not
-			// stop this, and the error says how else to end the sessions.
-			revoke, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
-			defer cancel()
-			if d.revoking != nil {
-				d.revoking(revoke)
-			}
-			if err := d.endSessions(revoke, acc.ID); err != nil {
-				if d.Log != nil {
-					d.Log.Error("api: end sessions after an unlink", "account", acc.ID, "err", err)
-				}
-				return nil, fail(apperr.Wrap(apperr.CodeInternal, err, "the identity is unlinked, but the account's sessions were not ended: "+
-					"set a new password for the account to end them (for your own, sign out everywhere else on your account page)"))
-			}
-			return nil, nil
+			return nil, fail(d.SignIn.Unlink(ctx, acc.ID, in.Issuer, in.Subject, ownSession(ctx, acc.ID)))
 		})
 }
 
-// revokeTimeout bounds a session revocation that goes on without its request.
-const revokeTimeout = 10 * time.Second
-
-// endSessions ends an account's sessions, but the caller's own: an
-// administrator changing their own password keeps this session.
-func (d *Deps) endSessions(ctx context.Context, accountID string) error {
-	except := ""
+// ownSession is the caller's session when the account is their own, which a
+// change that ends the account's sessions keeps: an administrator changing
+// their own password stays signed in here.
+func ownSession(ctx context.Context, accountID string) string {
 	if p, ok := webapi.PrincipalFrom(ctx); ok && p.UserID == accountID {
-		except = p.SessionID
+		return p.SessionID
 	}
-	return d.SignIn.RevokeSessions(ctx, accountID, except)
+	return ""
 }

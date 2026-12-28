@@ -3,7 +3,7 @@ import { useEffect, useReducer, useState } from 'react'
 import { api } from '@/api/client'
 import { API_PREFIX } from '@/api/session'
 import { initialPg, pgReducer, type PgEvent } from '@/lib/playground'
-import { followStream } from '@/lib/stream'
+import { followStream, refused } from '@/lib/stream'
 
 export type StreamState = 'off' | 'connecting' | 'live' | 'ended'
 
@@ -39,8 +39,7 @@ export function usePlaygroundRun(operator: string | null) {
       // that answers 404 only when the account can't see the operator, whether or not a playground runs.
       mayRetry: () =>
         api.GET('/chat/{operator}/messages', { params: { path: { operator }, query: { after: Number.MAX_SAFE_INTEGER } }, signal: AbortSignal.timeout(10_000) }).then(
-          ({ response, error }) =>
-            !(response.status === 401 || (response.status === 403 && error?.code === 'forbidden') || (response.status === 404 && error?.code === 'not_found')),
+          ({ response, error }) => !refused(response, error),
           () => true,
         ),
       listen: (es) => {

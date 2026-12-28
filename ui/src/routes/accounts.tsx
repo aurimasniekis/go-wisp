@@ -135,6 +135,7 @@ function AccountDetail({ id, onDeleted }: { id: string; onDeleted: () => void })
   const refresh = () => qc.invalidateQueries({ queryKey: accountsKey })
   const [name, setName] = useState<string | null>(null)
   const [password, setPassword] = useState('')
+  const [revokeTokens, setRevokeTokens] = useState(false)
   const [confirm, setConfirm] = useState<'reset' | 'delete' | null>(null)
 
   const rename = useMutation({
@@ -142,9 +143,9 @@ function AccountDetail({ id, onDeleted }: { id: string; onDeleted: () => void })
     onSuccess: () => { notifyOk('Saved'); setName(null); void refresh() },
   })
   const setPw = useMutation({
-    mutationFn: (body: { password: string }) => withStepUp(async () => check(await api.POST('/accounts/{id}/password', { params: { path: { id } }, body }))),
+    mutationFn: (body: { password: string; revoke_tokens?: boolean }) => withStepUp(async () => check(await api.POST('/accounts/{id}/password', { params: { path: { id } }, body }))),
     onSettled: (_data, _error, body) => { body.password = '' },
-    onSuccess: () => { notifyOk('Password set; their sessions ended'); setPassword(''); void refresh() },
+    onSuccess: (_data, body) => { notifyOk(body.revoke_tokens ? 'Password set; their sessions ended and their API tokens were revoked' : 'Password set; their sessions ended'); setPassword(''); setRevokeTokens(false); void refresh() },
   })
   const reset = useMutation({
     mutationFn: () => withStepUp(async () => check(await api.POST('/accounts/{id}/reset-2fa', { params: { path: { id } } }))),
@@ -202,7 +203,7 @@ function AccountDetail({ id, onDeleted }: { id: string; onDeleted: () => void })
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            setPw.mutate({ password })
+            setPw.mutate({ password, ...(revokeTokens ? { revoke_tokens: true } : {}) })
           }}
         >
           <SaveLock save={setPw}>
@@ -211,6 +212,8 @@ function AccountDetail({ id, onDeleted }: { id: string; onDeleted: () => void })
                 autoComplete="new-password" value={password} onChange={(e) => setPassword(e.currentTarget.value)} style={{ flex: 1 }} />
               <Button type="submit" variant="default" loading={setPw.isPending} disabled={password.length < MIN_PASSWORD}>Set</Button>
             </Group>
+            <Checkbox mt="xs" label="Also revoke API tokens" checked={revokeTokens} onChange={(e) => setRevokeTokens(e.currentTarget.checked)}
+              description="Leave it off for a forgotten password. Switch it on if someone else may have had access; the iOS app then needs a new token." />
           </SaveLock>
         </form>
       )}

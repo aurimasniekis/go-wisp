@@ -59,6 +59,21 @@ export async function sessionLost(request: Request, response: Response): Promise
   return !(typeof code === 'string' && STEP_UP.has(code))
 }
 
+let recheck: (() => void) | null = null
+
+/** Registers what reads the session document again (the root route). Returns the unregister function. */
+export function onSessionDoubt(fn: () => void): () => void {
+  recheck = fn
+  return () => {
+    if (recheck === fn) recheck = null
+  }
+}
+
+/** Called when a sign-in endpoint says that nobody is signed in: the page's session document may be out of date. */
+export function doubtSession() {
+  recheck?.()
+}
+
 /** Adds the CSRF token to unsafe requests; on a lost session, goes to sign-in. */
 export const sessionMiddleware: Middleware = {
   onRequest({ request }) {

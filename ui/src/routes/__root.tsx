@@ -1,8 +1,9 @@
 import { Anchor, Button, Center, Loader, Stack, Text, Title } from '@mantine/core'
-import type { QueryClient } from '@tanstack/react-query'
+import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { createRootRouteWithContext, Link, Navigate, Outlet, useRouterState } from '@tanstack/react-router'
+import { useEffect } from 'react'
 import { useMe } from '@/api/queries'
-import { isPublicPath, safeReturnTo } from '@/api/session'
+import { isPublicPath, onSessionDoubt, safeReturnTo } from '@/api/session'
 import { AppLayout } from '@/components/AppLayout'
 import { ErrorAlert } from '@/components/ErrorAlert'
 
@@ -16,6 +17,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
  * Without one, or with the second factor still to enter, the browser goes to sign-in and comes back afterwards.
  */
 function Root() {
+  // A session that ended while a sign-in or account request ran: the new session document takes the page to sign-in.
+  const qc = useQueryClient()
+  useEffect(() => onSessionDoubt(() => void qc.invalidateQueries({ queryKey: ['me'] })), [qc])
   // The rendered location, not the next one: during a navigation the location is already the next page's while the
   // outlet still renders this one, which must not escape the gate on its way to sign-in.
   const path = useRouterState({ select: (s) => (s.resolvedLocation ?? s.location).pathname })

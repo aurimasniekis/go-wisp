@@ -17,7 +17,6 @@ import (
 
 	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/aurimasniekis/go-x/changefeed"
-	"github.com/aurimasniekis/go-x/sqlitedb"
 
 	"github.com/aurimasniekis/go-wisp/internal/store"
 )
@@ -102,7 +101,7 @@ func scan(scan func(...any) error) (Resource, error) {
 		return r, err
 	}
 	r.Doc = json.RawMessage(doc)
-	r.CreatedAt, r.UpdatedAt = sqlitedb.FromMicros(created), sqlitedb.FromMicros(updated)
+	r.CreatedAt, r.UpdatedAt = store.FromMicros(created), store.FromMicros(updated)
 	return r, nil
 }
 
@@ -216,7 +215,7 @@ func (s *Store) apply(ctx context.Context, tx *store.Tx, by string, w Write) (Re
 	case w.IfMatch != 0 && w.IfMatch != cur.Revision:
 		return Resource{}, apperr.New(apperr.CodePrecondition, "%s %q changed: revision %d, not %d", w.Kind, w.ID, cur.Revision, w.IfMatch)
 	}
-	now := tx.NowMicros()
+	now := tx.Now().UnixMicro()
 	action := changefeed.Updated
 	r := Resource{Kind: w.Kind, ID: w.ID}
 	switch {
@@ -230,7 +229,7 @@ func (s *Store) apply(ctx context.Context, tx *store.Tx, by string, w Write) (Re
 			return r, apperr.New(apperr.CodeInvalid, "%s %q: the document is not a JSON object", w.Kind, w.ID)
 		}
 		r.Position, r.Doc, r.UpdatedBy = w.Position, w.Doc, by
-		r.UpdatedAt = sqlitedb.FromMicros(now)
+		r.UpdatedAt = store.FromMicros(now)
 		if exists {
 			r.Revision, r.CreatedAt = cur.Revision+1, cur.CreatedAt
 			_, err = tx.ExecContext(ctx, `UPDATE resources SET position = ?, doc = ?, revision = ?, updated_at = ?, updated_by = ?

@@ -54,6 +54,32 @@ describe('sign-in', () => {
     expect(calls.filter((c) => c.path === '/auth/login/2fa')).toHaveLength(2)
   })
 
+  it('goes back to the password when the sign-in ended before the code', async () => {
+    let me = { ...ADMIN_ME, limited: true, mfa_required: true, two_factor_enabled: true }
+    const calls = mockApi({
+      'GET /auth/me': () => me,
+      'POST /auth/login/2fa': () => {
+        me = SIGNED_OUT
+        return problem(401, 'unauthenticated')
+      },
+    })
+    const router = renderAt('/sign-in')
+    fireEvent.change(await screen.findByLabelText(/Code/), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(await screen.findByLabelText(/User name/)).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Sign in again')
+    expect(router.state.location.pathname).toBe('/sign-in')
+    expect(calls.filter((c) => c.path === '/auth/me')).toHaveLength(2)
+  })
+
+  it.each(['failed', 'not_allowed'])('stays on the page after sso_error=%s', async (flag) => {
+    const calls = mockApi({ 'GET /auth/me': { ...SIGNED_OUT, providers: [{ id: 'corp', label: 'Corp SSO' }] } })
+    const router = renderAt(`/sign-in?sso_error=${flag}`)
+    expect(await screen.findByRole('alert')).not.toBeEmptyDOMElement()
+    expect(router.state.location.pathname).toBe('/sign-in')
+    expect(calls.map((c) => c.path)).toEqual(['/auth/me'])
+  })
+
   it('says why single sign-on failed, and offers the providers', async () => {
     mockApi({ 'GET /auth/me': { ...SIGNED_OUT, providers: [{ id: 'corp', label: 'Corp SSO' }] } })
     renderAt('/sign-in?sso_error=not_allowed&return_to=%2Fsecrets')

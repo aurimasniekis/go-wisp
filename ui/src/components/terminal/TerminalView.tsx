@@ -2,7 +2,7 @@ import { ActionIcon, Badge, Box, Group, Loader, SegmentedControl, Slider, Stack,
 import { IconDownload, IconPlayerPauseFilled, IconPlayerPlayFilled, IconPlayerSkipBackFilled } from '@tabler/icons-react'
 import type { Terminal } from 'ghostty-web'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { followStream } from '@/lib/stream'
+import { followStream, refused } from '@/lib/stream'
 import { useTabVisible } from '@/lib/useTabVisible'
 import { api, unwrap } from '@/api/client'
 import { API_PREFIX } from '@/api/session'
@@ -138,8 +138,7 @@ function LiveTerminal({ id, maxHeight, onEnd, onInput }: { id: string; maxHeight
           ({ data, response, error }) => {
             if (left) return false
             const over = !!data?.ended || (response.status === 404 && error?.code === 'not_found')
-            const refused = response.status === 401 || (response.status === 403 && error?.code === 'forbidden')
-            if (!over && !refused) return true
+            if (!over && !refused(response, error)) return true
             setState('ended')
             if (over) ended.current?.()
             return false
