@@ -2,7 +2,6 @@ package live_test
 
 import (
 	"context"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/store/storetest"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/migrations"
 )
@@ -23,7 +23,7 @@ import (
 // gives nothing again.
 func TestResume(t *testing.T) {
 	ctx := t.Context()
-	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "wisp.db"), Migrations: migrations.Main(), Extra: migrations.Go()})
+	db, err := store.Open(ctx, store.Options{Path: storetest.Path(t), Migrations: migrations.Main(), Extra: migrations.Go()})
 	if err != nil {
 		t.Fatal(err)
 	}

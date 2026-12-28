@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/store/storetest"
 	"github.com/aurimasniekis/go-wisp/migrations"
 )
 
@@ -39,6 +40,7 @@ func (c *clock) add(d time.Duration) {
 
 func openLog(t *testing.T, path string, now func() time.Time) *Log {
 	t.Helper()
+	storetest.Seed(t, path)
 	db, err := store.Open(t.Context(), store.Options{Path: path, Migrations: migrations.Main(), Extra: migrations.Go()})
 	if err != nil {
 		t.Fatal(err)

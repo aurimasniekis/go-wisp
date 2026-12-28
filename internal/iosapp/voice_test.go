@@ -28,6 +28,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/store/storetest"
 	"github.com/aurimasniekis/go-wisp/internal/voice"
 	"github.com/aurimasniekis/go-wisp/migrations"
 )
@@ -112,7 +113,7 @@ func speechFor(t *testing.T, change ...func(*voice.Settings)) (*voice.Holder, *f
 	f := &fakeSpeech{heard: "Water the roses.", stuck: make(chan struct{})}
 	id := fmt.Sprintf("m%d", fakeIDs.Add(1))
 	fakes.Store(id, f)
-	db, err := store.Open(t.Context(), store.Options{Path: filepath.Join(t.TempDir(), "voice.db"), Migrations: migrations.Main(), Extra: migrations.Go()})
+	db, err := store.Open(t.Context(), store.Options{Path: storetest.Path(t), Migrations: migrations.Main(), Extra: migrations.Go()})
 	if err != nil {
 		t.Fatal(err)
 	}

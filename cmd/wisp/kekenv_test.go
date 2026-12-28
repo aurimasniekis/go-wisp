@@ -26,6 +26,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/store/storetest"
 	"github.com/aurimasniekis/go-wisp/internal/tools"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
@@ -147,6 +148,7 @@ func testChildrenLackKEK(t *testing.T, byValue bool) {
 	}
 
 	// The key command.
+	storetest.Seed(t, db)
 	if err := run(ctx, []string{"account", "add", "sam", "--password-stdin", "--db", db}, strings.NewReader("correct horse battery staple\n"), io.Discard); err != nil {
 		t.Fatalf("account add: %v", err)
 	}
