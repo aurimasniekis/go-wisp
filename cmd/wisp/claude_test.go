@@ -18,6 +18,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/api"
 	"github.com/aurimasniekis/go-wisp/internal/memory"
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
+	"github.com/aurimasniekis/go-wisp/internal/store/storetest"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
 
@@ -33,7 +34,7 @@ func TestHostClaude(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "env-key")
 	t.Setenv("ANTHROPIC_AUTH_TOKEN", "env-bearer")
 	ctx := t.Context()
-	conn, err := openDB(ctx, filepath.Join(t.TempDir(), "wisp.db"))
+	conn, err := openDB(ctx, storetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,6 +103,7 @@ func TestHostClaude(t *testing.T) {
 func TestSecretLookup(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
+	storetest.Seed(t, filepath.Join(dir, "wisp.db"))
 	db := filepath.Join(dir, "wisp.db")
 	conn, err := openDB(ctx, db)
 	if err != nil {

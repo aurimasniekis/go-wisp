@@ -382,7 +382,12 @@ func TestAppSnapshotSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	appSend(t, l, "me", 1, "hello")
-	const each = 20
+	// Messages per topic. All the topics there can be stay under race too; only
+	// the rows behind them are fewer there, as making 100,000 is slow.
+	each := 20
+	if raceEnabled {
+		each = 2
+	}
 	if _, err := c.db.Write().ExecContext(t.Context(), `
 		WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < 5001)
 		INSERT INTO app_chats (operator, id, kind, title, named_by, topic_rev, created_at, archived_at, told)

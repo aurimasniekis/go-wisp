@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -801,13 +802,17 @@ func TestServeProcess(t *testing.T) {
 // TestUpgradeKilled stops a wisp serve that is converting the audit log. The
 // old log is as it was, and the next start converts every event once.
 func TestUpgradeKilled(t *testing.T) {
-	const events = 20_000
+	t.Parallel()
+	// The conversion logs its progress every 10,000 events, which is where it is
+	// stopped: the rest is what is left to do when the signal arrives.
+	const events = 12_000
 	kek := filepath.Join(t.TempDir(), "kek")
 	if err := os.WriteFile(kek, []byte(base64.StdEncoding.EncodeToString([]byte(upgradeKEK))), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, sig := range []syscall.Signal{syscall.SIGKILL, syscall.SIGTERM} {
 		t.Run(sig.String(), func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			path := upgrades[2].load(t)
 			db := mustOpen(t, path)
@@ -849,7 +854,8 @@ func TestUpgradeKilled(t *testing.T) {
 			}
 
 			_, stopped := contents(t, path)
-			if fmt.Sprint(stopped["auditchain_events"]) != fmt.Sprint(before["auditchain_events"]) || len(stopped["audit_events"]) != 0 || stopped["auditchain_events_v1"] != nil {
+			// reflect.DeepEqual, as printing tables this long is slow under race.
+			if !reflect.DeepEqual(stopped["auditchain_events"], before["auditchain_events"]) || len(stopped["audit_events"]) != 0 || stopped["auditchain_events_v1"] != nil {
 				t.Error("the stopped conversion changed the log")
 			}
 
@@ -868,10 +874,10 @@ func TestUpgradeKilled(t *testing.T) {
 					t.Errorf("the new chain: %+v %v", res, err)
 				}
 				_, after := contents(t, path)
-				if fmt.Sprint(after["auditchain_events_v1"]) != fmt.Sprint(before["auditchain_events"]) {
+				if !reflect.DeepEqual(after["auditchain_events_v1"], before["auditchain_events"]) {
 					t.Error("the archive is not the old log")
 				}
-				if done != nil && fmt.Sprint(done) != fmt.Sprint(after["audit_events"]) {
+				if done != nil && !reflect.DeepEqual(done, after["audit_events"]) {
 					t.Error("the second start changed the log")
 				}
 				done = after["audit_events"]

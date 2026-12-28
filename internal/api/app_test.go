@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/api"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/store/storetest"
 	"github.com/aurimasniekis/go-wisp/migrations"
 )
 
@@ -339,7 +339,7 @@ func TestAppSession(t *testing.T) {
 func TestAppServerIDWithoutWriting(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "wisp.db")
+	path := storetest.Path(t)
 	open := func() *store.DB {
 		db, err := store.Open(ctx, store.Options{Path: path, Migrations: migrations.Main(), Extra: migrations.Go()})
 		if err != nil {

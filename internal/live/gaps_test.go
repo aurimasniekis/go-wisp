@@ -3,7 +3,6 @@ package live_test
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,6 +13,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/store/storetest"
 	"github.com/aurimasniekis/go-wisp/migrations"
 )
 
@@ -22,7 +22,7 @@ import (
 func TestFirstLoadFails(t *testing.T) {
 	for name, use := range map[string]bool{"retried": false, "used again": true} {
 		t.Run(name, func(t *testing.T) {
-			db, err := store.Open(t.Context(), store.Options{Path: filepath.Join(t.TempDir(), "wisp.db"), Migrations: migrations.Main(), Extra: migrations.Go()})
+			db, err := store.Open(t.Context(), store.Options{Path: storetest.Path(t), Migrations: migrations.Main(), Extra: migrations.Go()})
 			if err != nil {
 				t.Fatal(err)
 			}

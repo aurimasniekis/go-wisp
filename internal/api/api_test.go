@@ -28,6 +28,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/signin"
 	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/store/storetest"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/migrations"
 )
@@ -54,6 +55,7 @@ func newServerSignIn(t *testing.T, cfg func(*signin.Config), mod func(*api.Deps)
 	t.Helper()
 	ctx := t.Context()
 	dir := t.TempDir()
+	storetest.Seed(t, filepath.Join(dir, "wisp.db"))
 	db, err := store.Open(ctx, store.Options{Path: filepath.Join(dir, "wisp.db"), Migrations: migrations.Main(), Extra: migrations.Go()})
 	if err != nil {
 		t.Fatal(err)

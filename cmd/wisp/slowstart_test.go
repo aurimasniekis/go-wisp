@@ -16,6 +16,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/store/storetest"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/internal/voice"
 )
@@ -23,7 +24,7 @@ import (
 // An assistant that is long in starting, as with a slow pull of its image,
 // keeps neither the Telegram account nor a setup change waiting.
 func TestStartTelegramBesideASlowStart(t *testing.T) {
-	db, err := openDB(t.Context(), t.TempDir()+"/wisp.db")
+	db, err := openDB(t.Context(), storetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}

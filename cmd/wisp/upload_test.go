@@ -27,6 +27,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/signin"
+	"github.com/aurimasniekis/go-wisp/internal/store/storetest"
 )
 
 const (
@@ -44,6 +45,7 @@ func uploadServer(t *testing.T) (base, usual, token string) {
 	t.Helper()
 	ctx := t.Context()
 	dir := t.TempDir()
+	storetest.Seed(t, filepath.Join(dir, "wisp.db"))
 	conn, err := openDB(ctx, filepath.Join(dir, "wisp.db"))
 	if err != nil {
 		t.Fatal(err)

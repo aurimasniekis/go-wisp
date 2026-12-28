@@ -34,6 +34,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/store/storetest"
 	"github.com/aurimasniekis/go-wisp/internal/voice"
 )
 
@@ -585,6 +586,7 @@ func TestAppWholePath(t *testing.T) {
 	p := &appPath{t: t, db: filepath.Join(t.TempDir(), "wisp.db")}
 	seedPath(t, p.db)
 	const password = "correct horse battery staple"
+	storetest.Seed(t, p.db)
 	if err := accountCmd(t.Context(), []string{"add", "sam", "--password-stdin", "--db", p.db}, strings.NewReader(password+"\n"), io.Discard); err != nil {
 		t.Fatal(err)
 	}

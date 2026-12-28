@@ -1228,7 +1228,15 @@ func (p *slowPhone) arrive(r *rand.Rand, all bool) {
 // loses its cursor, and gets pages of history and answers late.
 func TestTopicsAtRandom(t *testing.T) {
 	t.Parallel()
-	for seed := range int64(12) {
+	seeds := []int64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}
+	if raceEnabled {
+		// Each seed is slow under race. Between them these catch a phone that
+		// keeps a stale page, after an event or after a new snapshot, one that
+		// takes an answer from before a snapshot (only 6 does), and one that
+		// takes an answer about a deleted topic.
+		seeds = []int64{6, 9, 10}
+	}
+	for _, seed := range seeds {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			t.Parallel()
 			topicsAtRandom(t, rand.New(rand.NewSource(seed))) //nolint:gosec // repeats exactly

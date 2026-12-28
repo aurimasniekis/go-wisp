@@ -28,6 +28,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/signin"
+	"github.com/aurimasniekis/go-wisp/internal/store/storetest"
 )
 
 // appFilesRig is the API behind the middleware of wisp serve, with the app's
@@ -47,6 +48,7 @@ func newAppFilesRig(t *testing.T, idle time.Duration) *appFilesRig {
 	t.Helper()
 	ctx := t.Context()
 	dir := t.TempDir()
+	storetest.Seed(t, filepath.Join(dir, "wisp.db"))
 	db, err := openDB(ctx, filepath.Join(dir, "wisp.db"))
 	must(t, err)
 	t.Cleanup(func() { _ = db.Close() })
