@@ -418,6 +418,84 @@ func TestDeletedTopicClosesItsQuestion(t *testing.T) {
 	})
 }
 
+// TestDeletedWhileTheFrontAnswers: the dispatcher waits for the Front's turn, so
+// the question of a topic deleted meanwhile is closed as the turn hands its tasks
+// over: the "yes" doesn't answer it.
+func TestDeletedWhileTheFrontAnswers(t *testing.T) {
+	t.Parallel()
+	db := seeded(t)
+	m := passing()
+	var hold atomic.Bool
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	m.before = func(ctx context.Context) error {
+		if hold.Load() {
+			entered <- struct{}{}
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		}
+		return nil
+	}
+	w := run(t, db, m, options{brain: asking(30), talkEvery: 20 * time.Millisecond})
+	if err := w.app.BeginTalks(t.Context(), "me"); err != nil {
+		t.Fatal(err)
+	}
+	first := w.send(t, 1, "new clean-up", 0)
+	waitFor(t, "the question", func() bool { return slices.Contains(w.told(t), "Delete it?") })
+	if err := w.app.Write(t.Context(), "me", func(tx *applog.Tx) error {
+		k, err := tx.OpenTalk()
+		if err != nil {
+			return err
+		}
+		return tx.EndTalk(k.ID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var topic int64
+	waitFor(t, "the brain to know", func() bool {
+		topic = w.row(t, first.ID).Topic
+		return topic != 0 && len(w.sessions()[0].Question.Seen) == 2
+	})
+	time.Sleep(second) // a "yes" counts only for what had arrived
+	hold.Store(true)
+	w.send(t, 2, "yes", 0)
+	<-entered
+	hold.Store(false)
+	if err := w.app.DeleteTopic(t.Context(), "me", topic); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	waitFor(t, "word of it", func() bool { return slices.Contains(w.told(t), "Dropped.") })
+	if n := count(t, db, answered); n != 0 {
+		t.Errorf("%d questions answered", n)
+	}
+}
+
+// TestUnseen: a question is closed only when no channel but the app has it.
+func TestUnseen(t *testing.T) {
+	t.Parallel()
+	db := seeded(t)
+	w := run(t, db, &model{}, options{held: true})
+	ask := func(note string, places ...string) brain.SessionView {
+		seen := map[string]time.Time{}
+		for _, p := range places {
+			seen[p] = time.Now()
+		}
+		return brain.SessionView{Question: &brain.Question{Note: note, Seen: seen}}
+	}
+	got, err := w.gw.Unseen(t.Context(), "me", []brain.SessionView{
+		{},
+		ask("n-nowhere"),
+		ask("n-app", front.ChannelApp, front.InChat(front.ChannelApp, 7)),
+		ask("n-telegram-too", front.InChat(front.ChannelApp, 7), "telegram"),
+		ask("n-telegram", "telegram"),
+	})
+	if err != nil || !slices.Equal(got, []string{"n-app"}) {
+		t.Errorf("unseen: %v, %v", got, err)
+	}
+}
+
 // TestTaskRowOfATopic: the row of a task is where it was asked, also while the job
 // has no home yet.
 func TestTaskRowOfATopic(t *testing.T) {

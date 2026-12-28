@@ -894,15 +894,18 @@ func (s *Supervisor) expire(ss *session, q *Question) {
 	s.closeUnanswered(ss, q, "expired", fmt.Sprintf("No answer by %s to your question %q.", q.Expires.In(s.cfg.Location).Format("15:04"), q.Text), q.Expires)
 }
 
-// Withdraw closes the open questions of these notes without an answer, as when
-// they run out: the operator deleted what showed them.
+// Withdraw closes the open questions of these notes without an answer: the
+// operator deleted what showed them. Unlike a question that runs out, its default
+// is not to be taken. A plain question whose answer already waits for the
+// session's next turn stays open and is answered; a permission request closes
+// at once all the same.
 func (s *Supervisor) Withdraw(notes ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.batch++
 	for _, th := range s.order {
 		ss := s.sessions[th]
-		if q := ss.question; q != nil && slices.Contains(notes, q.Note) {
+		if q := ss.question; q != nil && slices.Contains(notes, q.Note) && (len(q.Permissions) > 0 || !ss.answerQueued()) {
 			s.closeUnanswered(ss, q, "dropped", fmt.Sprintf("Your question %q gets no answer: the operator deleted the chat that showed it.", q.Text), s.now())
 		}
 	}
@@ -916,11 +919,17 @@ func (s *Supervisor) closeUnanswered(ss *session, q *Question, outcome, text str
 	s.unanswered(ss, q)
 	ss.closed, ss.closedAt = q, s.now()
 	s.emit(ss, "brain.ask_end", map[string]any{"outcome": outcome, "question": q.Text, "default": q.Default, "note": q.Note})
+	// Someone who deletes a chat may mean "forget it", so only a question that
+	// ran out leads to its default.
+	fallback := q.Default
+	if outcome == "dropped" {
+		fallback = ""
+	}
 	switch {
 	case len(q.Permissions) > 0:
 		text += fmt.Sprintf(" Deny what it asked for (decide_permission: %s), and tell the operator what was not done.", strings.Join(q.Permissions, ", "))
-	case q.Default != "":
-		text += fmt.Sprintf(" Go with your default (%s), then tell the operator what you did.", q.Default)
+	case fallback != "":
+		text += fmt.Sprintf(" Go with your default (%s), then tell the operator what you did.", fallback)
 	default:
 		text += " Drop what needed the answer, tell the operator what was not done, and finish."
 	}
@@ -929,7 +938,7 @@ func (s *Supervisor) closeUnanswered(ss *session, q *Question, outcome, text str
 		aside[i].taken, aside[i].past = true, true // heard already: not to count as an answer now
 	}
 	s.enqueue(ss, Wake{Origin: OriginSchedule, Text: text, Ref: q.Note, At: at, expired: aside,
-		Data: map[string]any{"question": q.Text, "default": q.Default, "expired": true}}, "question expired")
+		Data: map[string]any{"question": q.Text, "default": fallback, "expired": true}}, "question expired")
 }
 
 // expired returns what the wakes among wakes that tell of a question's expiry

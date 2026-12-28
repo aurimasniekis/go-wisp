@@ -584,9 +584,9 @@ func TestAppWholePath(t *testing.T) {
 	}
 
 	p := &appPath{t: t, db: filepath.Join(t.TempDir(), "wisp.db")}
+	storetest.Seed(t, p.db)
 	seedPath(t, p.db)
 	const password = "correct horse battery staple"
-	storetest.Seed(t, p.db)
 	if err := accountCmd(t.Context(), []string{"add", "sam", "--password-stdin", "--db", p.db}, strings.NewReader(password+"\n"), io.Discard); err != nil {
 		t.Fatal(err)
 	}

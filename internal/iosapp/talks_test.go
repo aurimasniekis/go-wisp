@@ -366,6 +366,34 @@ func TestProgressOfAMovedJob(t *testing.T) {
 	}
 }
 
+// A topic nobody had a talk in is no talk the Front may have heard, also when
+// the first talk's id is the one that rows without a talk would be named by.
+func TestContextOfATopicWithoutTalks(t *testing.T) {
+	t.Parallel()
+	k := talk(t)
+	if k.talk != 1 {
+		t.Fatalf("the first talk is %d", k.talk)
+	}
+	c, _, err := k.g.cfg.App.CreateTopic(t.Context(), "me", 50, "Kitchen", 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row applog.Row
+	for i, text := range []string{"tiles", "and paint?"} {
+		a, _, err := k.g.cfg.App.Accept(t.Context(), "me", applog.Send{ClientID: int64(10 + i), Chat: c.ID, Written: k.at, Text: text, Format: "plain"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		k.done(a.ID)
+		if row, err = k.g.cfg.App.Row(t.Context(), "me", a.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := k.o.context(t.Context(), row); got == nil || len(got.Lines) == 0 || got.Talk != "" {
+		t.Errorf("%+v", got)
+	}
+}
+
 // The Front is told of the jobs that the brain still has, and that a topic is a
 // talk it may have heard.
 func TestContextOfAChat(t *testing.T) {

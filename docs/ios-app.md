@@ -1136,7 +1136,10 @@ deleted: see [late answers](#events-of-topics) before taking one in.
 - **Deleting is for good.** It takes all rows that the topic shows, **from the Quick Chat too**, with the files that
   no other row names. Later answers of jobs asked in it come to the Quick Chat. **The assistant's open
   questions in it, permission requests too, are closed as not answered,** also when the Quick Chat showed them: no "yes"
-  counts for them any more, and the job goes on without an answer and may say so in the Quick Chat. A task from it that the brain hasn't got
+  counts for them any more. The job **never takes a closed question's default**: it drops what needed the answer and
+  says so, maybe in the Quick Chat. A question that Telegram or the web chat showed as well stays open there, and a
+  "yes" that was already waiting for the job when the topic was deleted still answers a question that isn't a permission
+  request. A task from it that the brain hasn't got
   yet, because it is away just then, is dropped without a word. While a message in it is `queued` or
   `taken` it is a 409 `chat_busy`. The topic for small things can be deleted too; the next small talk makes a new one.
   A topic's id is never used again. The app should tell the operator that the assistant doesn't forget what was said,
@@ -1634,8 +1637,9 @@ id stays one row, order by id holds in both places, and an app without topics ha
   shows it; when a talk with an open question gets its topic, of the topic too. A stop in between only delays that: the
   next start tells it again, and until then a "yes" in the topic allows nothing.
 - **A deleted topic's questions.** Before it gives a message or a task to the assistant, the dispatcher closes each open question
-  that the app has shown and that has no row left (`brain.Supervisor.Withdraw`). It asks the log each time, so a restart
-  between the delete and that loses nothing.
+  that only the app has shown and that has no row left (`brain.Supervisor.Withdraw`). It asks the log each time, so a
+  restart between the delete and that loses nothing. A Front turn that hands tasks to the brain does the same first
+  (`live.Homes.Unseen`), for a topic deleted while that turn ran.
 - **A group** goes where its first row went: `app_groups` has its chat and talk. When that talk was deleted meanwhile,
   a late row is part of the running talk, under a new id: a talk's id is the first id its rows can have, so a row
   that begins one has to use it up.

@@ -244,7 +244,9 @@ func (o *dispatcher) context(ctx context.Context, row applog.Row) *front.Context
 	if row.Chat != applog.QuickChat {
 		c.Key, c.Topic, c.Title, c.Small = front.InChat("topic", row.Chat), true, told.Title, told.Small
 	}
-	if len(told.Rows) > 0 && !slices.ContainsFunc(told.Rows, func(r applog.Row) bool { return r.Talk != told.Rows[0].Talk }) {
+	// What was written in the topic is of no talk (0), and talkKey would name
+	// the first one.
+	if len(told.Rows) > 0 && told.Rows[0].Talk != 0 && !slices.ContainsFunc(told.Rows, func(r applog.Row) bool { return r.Talk != told.Rows[0].Talk }) {
 		c.Talk = talkKey(told.Rows[0].Talk)
 	}
 	if len(told.Jobs) > 0 {
