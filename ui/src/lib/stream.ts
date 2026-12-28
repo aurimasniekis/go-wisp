@@ -3,6 +3,15 @@
  * connection, but not once the server refuses the stream, as a reverse proxy does with 502 while wisp is down.
  */
 
+/**
+ * Whether wisp's answer to a request like the stream's says that asking again changes nothing: signed out (the API
+ * client goes to sign-in), not allowed any more, or not there for this account. A proxy's 403 or 404, without wisp's
+ * code, can pass.
+ */
+export function refused(response: Response, error?: { code?: string }): boolean {
+  return response.status === 401 || (response.status === 403 && error?.code === 'forbidden') || (response.status === 404 && error?.code === 'not_found')
+}
+
 const RETRY_MS = [2_000, 5_000, 15_000, 30_000]
 
 export interface Stream {

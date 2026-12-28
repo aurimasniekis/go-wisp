@@ -20,6 +20,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 
+	"github.com/aurimasniekis/go-wisp/internal/accounts"
 	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/iosapp"
 )
@@ -614,19 +615,29 @@ func sendAppEvent(sw *sse.Writer, e applog.Event, topics bool) error {
 	return sw.Event(e.Type, string(e.Cursor), out)
 }
 
-// appStreamAllowed repeats the checks of a new request for an open stream:
-// the credential, the permission and the operator, in the account's links and
-// in the setup. The checks read one after another, so an account deleted
-// between two of them can look forbidden: a refusal checks the credential once
-// more, and says unauthenticated when it is gone.
+// appStreamAllowed is streamAllowed for a stream of the app: the operator must
+// also be in the setup.
 func (d *Deps) appStreamAllowed(r *http.Request, operator string) func(context.Context) error {
+	return d.streamAllowed(r, rbac.Permission{Object: "app", Action: "read"}, func(ctx context.Context, acc accounts.Access) error {
+		if !acc.Sees(operator) {
+			return errNotYours("operator", operator)
+		}
+		return d.appOperatorListed(ctx, acc, operator)
+	})
+}
+
+// streamAllowed repeats the checks of a new request for an open stream: the
+// credential, the permission, and with sees what the account may see. The
+// checks read one after another, so an account deleted between two of them can
+// look forbidden: a refusal checks the credential once more, and says
+// unauthenticated when it is gone.
+func (d *Deps) streamAllowed(r *http.Request, perm rbac.Permission, sees func(context.Context, accounts.Access) error) func(context.Context) error {
 	return func(ctx context.Context) error {
 		if d.appStreams.checking != nil {
 			d.appStreams.checking()
 		}
 		ctx, cancel := context.WithTimeout(ctx, appStreamCheckLimit)
 		defer cancel()
-		perm := rbac.Permission{Object: "app", Action: "read"}
 		forbidden := func() error {
 			if d.appStreams.refused != nil {
 				d.appStreams.refused()
@@ -644,18 +655,15 @@ func (d *Deps) appStreamAllowed(r *http.Request, operator string) func(context.C
 		case apperr.CodeForbidden:
 			return forbidden()
 		default:
-			d.Log.Warn("app: stream check", "operator", operator, "err", err)
+			d.Log.Warn("api: stream check", "path", r.URL.Path, "err", err)
 			return err
 		}
 		if d.appStreams.rechecked != nil {
 			d.appStreams.rechecked()
 		}
 		acc, err := d.SignIn.Accounts.AccessOf(ctx, account)
-		if err == nil && !acc.Sees(operator) {
-			return forbidden()
-		}
 		if err == nil {
-			err = d.appOperatorListed(ctx, acc, operator)
+			err = sees(ctx, acc)
 		}
 		if apperr.CodeOf(err) == apperr.CodeNotFound {
 			return forbidden()

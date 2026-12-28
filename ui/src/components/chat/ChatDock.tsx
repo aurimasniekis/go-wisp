@@ -12,7 +12,7 @@ import { pastedFiles, useAttachments } from '@/components/files/useAttachments'
 import { fmtTime } from '@/lib/format'
 import { notifyError } from '@/lib/notify'
 import { unsent } from '@/lib/unsent'
-import { followStream } from '@/lib/stream'
+import { followStream, refused } from '@/lib/stream'
 import { useTabVisible } from '@/lib/useTabVisible'
 import classes from './ChatDock.module.css'
 import { DEFAULT, MIN_H, MIN_W, useDock, type DockState, type Source } from './dock'
@@ -21,7 +21,8 @@ import { useSeen } from './seen'
 type Message = Schemas['WebchatMessage']
 /** A send: the chat, the message, what the box held and the chips it takes, and the key it goes under. */
 type Sending = { operator: string; source: Source; text: string; typed: string; files: string[]; chips: string[]; key: string }
-type Conn = 'connecting' | 'live' | 'down'
+type Conn = 'connecting' | 'live' | 'down' | 'refused'
+const CONN: Record<Conn, string> = { connecting: 'connecting', live: 'connected', down: 'disconnected', refused: 'no access' }
 /** The operator's web chat as it arrives: the stream sends what this server keeps, then each new line. */
 function useChat(operator: string | null, source: Source) {
   const [msgs, setMsgs] = useState<Message[]>([])
@@ -39,12 +40,14 @@ function useChat(operator: string | null, source: Source) {
   useEffect(() => {
     if (!operator || !visible || typeof EventSource === 'undefined') return
     const chat = `${API_PREFIX}/chat/${encodeURIComponent(operator)}`
-    return followStream({
+    // Set when this effect is over: a check that is still out then says nothing about the chat shown now.
+    let left = false
+    const stop = followStream({
       url: () => `${chat}/stream?source=${source}&after=${last.current}`,
       onOpen: () => setConn('live'),
       onError: (closed) => setConn(closed ? 'down' : 'connecting'),
-      // Signed out (the API client goes to sign-in): asking again changes nothing. Anything else may pass, a 403 too: a
-      // proxy with its own login can refuse while wisp is down. A check that never answers is given up after 10 s.
+      // Signed out, or the operator is no longer this account's: asking again changes nothing. A check that never answers
+      // is given up after 10 s.
       mayRetry: () =>
         api
           .GET('/chat/{operator}/messages', {
@@ -52,7 +55,11 @@ function useChat(operator: string | null, source: Source) {
             signal: AbortSignal.timeout(10_000),
           })
           .then(
-            ({ response }) => response.status !== 401,
+            ({ response, error }) => {
+              if (!refused(response, error)) return true
+              if (!left) setConn('refused')
+              return false
+            },
             () => true,
           ),
       listen: (es) =>
@@ -67,6 +74,10 @@ function useChat(operator: string | null, source: Source) {
           setMsgs((all) => [...all, m])
         }),
     })
+    return () => {
+      left = true
+      stop()
+    }
   }, [operator, source, visible])
   return { msgs, conn, arrived }
 }
@@ -221,7 +232,7 @@ export function ChatDock() {
     )
   }
 
-  const status = conn === 'live' ? 'connected' : conn === 'down' ? 'disconnected' : 'connecting'
+  const status = CONN[conn]
   return (
     <Paper shadow="xl" withBorder radius={mobile ? 0 : 'lg'} className={`${classes.window} ${drop.over ? filesClasses.drop : ''}`} component="section" aria-label="Web chat"
       style={mobile ? undefined : { width: state.w, height: state.h }} data-mobile={mobile || undefined} {...drop.props}
@@ -235,7 +246,7 @@ export function ChatDock() {
       )}
       <Group className={classes.header} justify="space-between" wrap="nowrap" gap="xs">
         <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
-          <Indicator position="bottom-end" size={9} offset={4} color={conn === 'live' ? 'location' : conn === 'down' ? 'urgent' : 'gray'} withBorder>
+          <Indicator position="bottom-end" size={9} offset={4} color={conn === 'live' ? 'location' : conn === 'down' || conn === 'refused' ? 'urgent' : 'gray'} withBorder>
             <div className={classes.avatar}><IconMessageCircle size={18} /></div>
           </Indicator>
           <Box style={{ minWidth: 0 }}>

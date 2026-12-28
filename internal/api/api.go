@@ -146,14 +146,14 @@ func routes(d *Deps) (*http.ServeMux, huma.API) {
 	a := humago.NewWithPrefix(mux, Prefix, Config(d.Version))
 	a.UseMiddleware(d.auditWrites)
 	register(a, d)
-	mux.Handle("GET "+Prefix+"/watch", changefeed.Handler(d.DB.Read(), d.Bus))
-	mux.HandleFunc("GET "+Prefix+"/playground/{operator}/events", d.playgroundEvents)
-	mux.HandleFunc("GET "+Prefix+"/chat/{operator}/stream", d.chatStream)
+	mux.HandleFunc("GET "+Prefix+"/watch", d.whileAllowed(changefeed.Handler(d.DB.Read(), d.Bus).ServeHTTP))
+	mux.HandleFunc("GET "+Prefix+"/playground/{operator}/events", d.whileAllowed(d.playgroundEvents))
+	mux.HandleFunc("GET "+Prefix+"/chat/{operator}/stream", d.whileAllowed(d.chatStream))
 	mux.HandleFunc("GET "+Prefix+"/attachments/{operator}/{id}", d.attachment)
 	mux.HandleFunc(appUploadPattern, d.appUpload)
 	mux.HandleFunc(appDownloadPattern, d.appDownload)
 	mux.HandleFunc("GET "+Prefix+"/audio/{id}", d.audio)
-	mux.HandleFunc("GET "+Prefix+"/workers/{id}/recording/stream", d.workerStream)
+	mux.HandleFunc("GET "+Prefix+"/workers/{id}/recording/stream", d.whileAllowed(d.workerStream))
 	mux.HandleFunc("GET "+Prefix+"/workers/{id}/recording/asciicast", d.workerAsciicast)
 	return mux, a
 }

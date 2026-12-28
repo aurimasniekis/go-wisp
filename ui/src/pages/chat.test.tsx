@@ -602,8 +602,19 @@ describe('chat dock when the browser gives up on the stream', () => {
     expect(calls.filter((c) => c.path.startsWith('/chat/me/messages'))).toHaveLength(1)
   })
 
+  it.each([
+    [403, 'forbidden'],
+    [404, 'not_found'],
+  ])('stops and says so when the account has no access any more (%i %s)', async (status, code) => {
+    const { chat, es } = await start({ 'GET /chat/me/messages': () => Response.json({ status, code }, { status, headers: { 'Content-Type': 'application/problem+json' } }) })
+    giveUp(es)
+    await pass(120_000)
+    expect(streams()).toHaveLength(1)
+    expect(within(chat).getByText(/Web chat · no access/)).toBeInTheDocument()
+  })
+
   it('goes on trying after a 403, as a proxy with its own login can answer while wisp is down', async () => {
-    const { calls, es } = await start({ 'GET /chat/me/messages': () => Response.json({ status: 403, code: 'forbidden' }, { status: 403 }) })
+    const { calls, es } = await start({ 'GET /chat/me/messages': () => new Response('Forbidden', { status: 403 }) })
     giveUp(es)
     await pass(2_000)
     expect(streams()).toHaveLength(2)
