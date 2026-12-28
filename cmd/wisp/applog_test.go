@@ -1,19 +1,19 @@
 package main
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/store/storetest"
 	"github.com/aurimasniekis/go-wisp/migrations"
 )
 
 func TestAppLogChecks(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(t.Context(), store.Options{Path: filepath.Join(t.TempDir(), "wisp.db"),
+	db, err := store.Open(t.Context(), store.Options{Path: storetest.Path(t),
 		Migrations: migrations.Main(), Extra: migrations.Go()})
 	if err != nil {
 		t.Fatal(err)

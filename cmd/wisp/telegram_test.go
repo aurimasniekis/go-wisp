@@ -17,6 +17,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/store/storetest"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/internal/voice"
 )
@@ -55,7 +56,7 @@ func TestStartTelegramRetries(t *testing.T) {
 			// No docker and no claude: an assistant that is started fails at
 			// once, and the gateway is what is looked at here.
 			t.Setenv("PATH", t.TempDir())
-			db, err := openDB(t.Context(), t.TempDir()+"/wisp.db")
+			db, err := openDB(t.Context(), storetest.Path(t))
 			if err != nil {
 				t.Fatal(err)
 			}

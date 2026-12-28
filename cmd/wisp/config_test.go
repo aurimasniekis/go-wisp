@@ -2,17 +2,17 @@ package main
 
 import (
 	"bytes"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/store/storetest"
 )
 
 func TestConfigCmd(t *testing.T) {
 	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "wisp.db")
+	path := storetest.Path(t)
 	conn, err := openDB(ctx, path)
 	if err != nil {
 		t.Fatal(err)

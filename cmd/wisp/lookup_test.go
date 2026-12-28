@@ -9,6 +9,7 @@ import (
 	"github.com/aurimasniekis/go-x/keyring"
 
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
+	"github.com/aurimasniekis/go-wisp/internal/store/storetest"
 )
 
 // TestLookup: a reference reads the secrets folder's file, then the
@@ -91,6 +92,7 @@ func TestLookupKEK(t *testing.T) {
 // and the folder still gives no key.
 func TestChatLookupWithoutKEK(t *testing.T) {
 	dir := t.TempDir()
+	storetest.Seed(t, filepath.Join(dir, "wisp.db"))
 	db := filepath.Join(dir, "wisp.db")
 	writeKey(t, filepath.Join(dir, "WISP_KEK"))
 	t.Setenv(EnvSecretsDir, dir)

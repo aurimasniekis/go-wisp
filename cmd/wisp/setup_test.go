@@ -2,20 +2,20 @@ package main
 
 import (
 	"log/slog"
-	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/store/storetest"
 )
 
 // TestCompleteSetup: a start of wisp serve gives a setup from before the iOS
 // app its sources, once.
 func TestCompleteSetup(t *testing.T) {
 	t.Parallel()
-	db, err := openDB(t.Context(), filepath.Join(t.TempDir(), "wisp.db"))
+	db, err := openDB(t.Context(), storetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}

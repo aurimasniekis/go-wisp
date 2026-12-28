@@ -2,7 +2,6 @@ package iosapp
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/store"
+	"github.com/aurimasniekis/go-wisp/internal/store/storetest"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/migrations"
 )
@@ -52,7 +52,7 @@ func track(t *testing.T) *tracked { t.Helper(); return trackAt(t, nil) }
 // trackAt is track with a clock of the log's own.
 func trackAt(t *testing.T, now func() time.Time) *tracked {
 	t.Helper()
-	db, err := store.Open(t.Context(), store.Options{Path: filepath.Join(t.TempDir(), "wisp.db"),
+	db, err := store.Open(t.Context(), store.Options{Path: storetest.Path(t),
 		Migrations: migrations.Main(), Extra: migrations.Go()})
 	if err != nil {
 		t.Fatal(err)
