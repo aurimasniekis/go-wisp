@@ -210,6 +210,24 @@ describe('a password or a code', () => {
   })
 })
 
+describe('a password reset', () => {
+  it('asks whether to revoke the API tokens too, off each time', async () => {
+    const calls = mockApi({ ...accountPage, 'POST /accounts/acc_2/password': {} })
+    await openAccount()
+    const sent = () => calls.filter((c) => c.path === '/accounts/acc_2/password').map((c) => c.body)
+    const box = () => screen.getByRole('checkbox', { name: 'Also revoke API tokens' })
+    expect(box()).not.toBeChecked()
+    type('New password', 'a-new-one-123')
+    fireEvent.click(box())
+    click('Set')
+    await waitFor(() => expect(sent()).toEqual([{ password: 'a-new-one-123', revoke_tokens: true }]))
+    await waitFor(() => expect(box()).not.toBeChecked())
+    type('New password', 'a-new-one-456')
+    click('Set')
+    await waitFor(() => expect(sent()[1]).toEqual({ password: 'a-new-one-456' }))
+  })
+})
+
 describe('two actions that need the password again', () => {
   it('share one question and both go on', async () => {
     let fresh = false

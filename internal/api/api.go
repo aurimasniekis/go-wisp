@@ -113,8 +113,6 @@ type Deps struct {
 	appReads                 recordingReads
 	// accessing runs before the caller's access is read (tests).
 	accessing func()
-	// revoking sees the context an unlink ends the sessions with (tests).
-	revoking func(context.Context)
 }
 
 // Config is the OpenAPI description's configuration.
@@ -139,7 +137,7 @@ func Handler(d *Deps) (http.Handler, huma.API) {
 		d.Log = slog.New(slog.DiscardHandler)
 	}
 	mux, a := routes(d)
-	return d.appUploadProgress(d.Authenticate(d.scoped(d.admitUploads(routeTimes(mux))))), a
+	return d.appUploadProgress(d.Authenticate(d.scoped(d.admitUploads(withAuditDetails(routeTimes(mux)))))), a
 }
 
 // routes is the API without its authentication.

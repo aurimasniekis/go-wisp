@@ -252,7 +252,7 @@ func (c *conversion) carry(ctx context.Context, tx *store.Tx, r *oldRow) error {
 		Target: audit.Target{Kind: "audit", ID: strconv.FormatInt(r.seq, 10)}}
 	if !r.damaged {
 		u.Details = map[string]any{"id": r.id, "action": r.action}
-		if at := sqlitedb.FromMicros(r.at); validTime(at) {
+		if at := time.UnixMicro(r.at).UTC(); validTime(at) {
 			u.Time = at // listed where the event was
 		}
 	}
@@ -302,7 +302,7 @@ func (r *oldRow) event() (e audit.Event, why string) {
 		return e, "the event can't be read"
 	}
 	e = audit.Event{
-		ID: r.id, Time: sqlitedb.FromMicros(r.at), Action: r.action, Outcome: audit.Outcome(r.outcome), Reason: r.reason,
+		ID: r.id, Time: time.UnixMicro(r.at).UTC(), Action: r.action, Outcome: audit.Outcome(r.outcome), Reason: r.reason,
 		Actor:  audit.Actor{Kind: r.actorKind, ID: r.actorID, Name: r.actorName, Via: r.actorVia, Run: r.actorRun, Channel: r.actorChannel},
 		Target: audit.Target{Kind: r.targetKind, ID: r.targetID, Name: r.targetName},
 		Meta:   audit.Meta{RequestID: r.requestID, CorrelationID: r.correlationID, UserAgent: r.userAgent, Via: r.via},

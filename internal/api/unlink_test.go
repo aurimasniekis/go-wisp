@@ -6,9 +6,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/aurimasniekis/go-x/auth/oidc/oidctest"
 
@@ -17,7 +15,7 @@ import (
 )
 
 // An administrator's unlink ends the account's sessions, but the one of an
-// administrator unlinking their own identity, and says so when it cannot.
+// administrator unlinking their own identity. Both happen or neither does.
 func TestAdminUnlink(t *testing.T) {
 	t.Parallel()
 	const password = "correct horse battery"
@@ -126,23 +124,6 @@ func TestAdminUnlink(t *testing.T) {
 			t.Errorf("sessions after the unlink: the current one %d, the other %d", a, b)
 		}
 	})
-	t.Run("the revocation has a time limit of its own", func(t *testing.T) {
-		t.Parallel()
-		var left atomic.Int64
-		_, _, _, admin, unlink := setup(t, func(d *api.Deps) {
-			api.SetRevokeHook(d, func(ctx context.Context) {
-				if deadline, ok := ctx.Deadline(); ok {
-					left.Store(int64(time.Until(deadline)))
-				}
-			})
-		})
-		if st, p := admin.do("DELETE", unlink, nil); st != http.StatusNoContent {
-			t.Fatalf("unlink: %d %v", st, p)
-		}
-		if d := time.Duration(left.Load()); d <= 0 || d > 10*time.Second {
-			t.Errorf("time left for the revocation: %v, want at most 10s", d)
-		}
-	})
 	t.Run("sessions cannot be ended", func(t *testing.T) {
 		t.Parallel()
 		c, _, _, admin, unlink := setup(t)
@@ -152,8 +133,15 @@ func TestAdminUnlink(t *testing.T) {
 		}
 		st, p := admin.do("DELETE", unlink, nil)
 		detail, _ := p["detail"].(string)
-		if st != http.StatusInternalServerError || !strings.Contains(detail, "set a new password") || strings.Contains(detail, "broken") {
+		if st != http.StatusInternalServerError || strings.Contains(detail, "broken") {
 			t.Errorf("unlink: %d %v", st, p)
+		}
+		sam, err := c.sign.Accounts.Get(t.Context(), "sam")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ids, err := c.sign.Accounts.AccountIdentities(t.Context(), sam.ID); err != nil || len(ids) != 1 {
+			t.Errorf("identities: %v %v, want the one still linked", ids, err)
 		}
 	})
 }

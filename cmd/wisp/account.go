@@ -25,11 +25,16 @@ const accountUsage = `wisp account: console accounts (docs/console.md, "Accounts
 Usage:
   wisp account add <username> [--name "…"] [--password-stdin] [--sso-only]
   wisp account list
-  wisp account passwd <username> [--password-stdin]   set a password; the account's sessions end
+  wisp account passwd <username> [--password-stdin] [--revoke-tokens]
+                                                       set a password; the account's sessions end
   wisp account reset-2fa <username>                   turn the second factor off; sessions end
-  wisp account delete <username>
+  wisp account delete <username>                      its sessions end, its API tokens are revoked
   wisp account token <username> --name <name> [--ttl 720h]
                                                        issue an API token (printed once)
+
+passwd leaves the account's API tokens working, which is right for a forgotten
+password. Add --revoke-tokens if someone else may have had access: the iOS app
+then needs a new token.
 
 Flags: --db (as wisp serve). The key-encryption key comes from WISP_KEK_FILE,
 WISP_KEK or the dev.kek wisp serve --dev keeps next to the database.
@@ -49,6 +54,7 @@ func accountCmd(ctx context.Context, args []string, in io.Reader, out io.Writer)
 	name := fs.String("name", "", "display name (add), or the token's name (token)")
 	stdin := fs.Bool("password-stdin", false, "read the password from the first line of stdin instead of prompting")
 	ssoOnly := fs.Bool("sso-only", false, "add: no password; the account signs in through SSO only")
+	revoke := fs.Bool("revoke-tokens", false, "passwd: also revoke the account's API tokens")
 	ttl := fs.Duration("ttl", 0, "token: how long it lasts (default 30 days)")
 	// Flags may come after the username.
 	var pos []string
@@ -118,28 +124,24 @@ func accountCmd(ctx context.Context, args []string, in io.Reader, out io.Writer)
 		if err != nil {
 			return err
 		}
-		if err := s.Accounts.SetPasswordHash(ctx, a.ID, h); err != nil {
+		revoked, err := s.SetPassword(ctx, a.ID, h, "", *revoke)
+		if err != nil {
 			return err
 		}
-		if err := s.RevokeSessions(ctx, a.ID, ""); err != nil {
-			return err
+		rest := "its API tokens still work"
+		if *revoke {
+			rest = fmt.Sprintf("its API tokens were revoked (%d)", revoked)
 		}
-		_, err = fmt.Fprintf(out, "set the password of %s; its sessions ended\n", a.Username)
+		_, err = fmt.Fprintf(out, "set the password of %s; its sessions ended, %s\n", a.Username, rest)
 		return err
 	case "reset-2fa":
-		if err := s.Accounts.DisableTOTP(ctx, a.ID); err != nil {
-			return err
-		}
-		if err := s.RevokeSessions(ctx, a.ID, ""); err != nil {
+		if err := s.ResetSecondFactor(ctx, a.ID, ""); err != nil {
 			return err
 		}
 		_, err = fmt.Fprintf(out, "turned the second factor of %s off; its sessions ended\n", a.Username)
 		return err
 	case "delete":
-		if err := s.Accounts.Delete(ctx, a.ID); err != nil {
-			return err
-		}
-		if err := s.RevokeSessions(ctx, a.ID, ""); err != nil {
+		if err := s.DeleteAccount(ctx, a.ID); err != nil {
 			return err
 		}
 		_, err = fmt.Fprintf(out, "deleted %s\n", a.Username)

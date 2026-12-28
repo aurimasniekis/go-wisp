@@ -75,9 +75,7 @@ type Service struct {
 	backoff  *ratelimit.Backoff
 	recovery []byte
 	api      atomic.Pointer[webapi.API]
-	// checks is Recheck's sign-in API (see checker).
-	checks *webapi.API
-	ssoErr atomic.Pointer[string]
+	ssoErr   atomic.Pointer[string]
 	// oidcOpts are added to the OIDC client's options (tests).
 	oidcOpts []oidc.Option
 }
@@ -109,17 +107,13 @@ func New(ctx context.Context, cfg Config) (*Service, error) {
 		session.WithClock(cfg.Now), session.WithIDFunc(newID)); err != nil {
 		return nil, fmt.Errorf("signin: sessions: %w", err)
 	}
-	store := sqlstore.Tokens[webapi.TokenScope](cfg.DB.DB)
-	if s.tokens, err = token.NewManager[webapi.TokenScope](TokenFormat, store,
+	if s.tokens, err = token.NewManager[webapi.TokenScope](TokenFormat, tokenStore{sqlstore.Tokens[webapi.TokenScope](cfg.DB.DB), cfg.DB},
 		token.WithHasher(cfg.Keyring.Hasher(secrets.PurposeToken)), token.WithClock(cfg.Now), token.WithIDFunc(newID)); err != nil {
 		return nil, fmt.Errorf("signin: tokens: %w", err)
 	}
 	s.backoff = ratelimit.NewBackoff(sqlstore.Backoff(cfg.DB.DB), ratelimit.WithClock(cfg.Now))
 	if s.recovery, err = recoveryKey(ctx, cfg.DB, cfg.Keyring); err != nil {
 		return nil, err
-	}
-	if s.checks, err = s.checker(store, newID); err != nil {
-		return nil, fmt.Errorf("signin: stream checks: %w", err)
 	}
 	if err := s.Reload(ctx); err != nil {
 		return nil, err
@@ -370,26 +364,59 @@ func (s *Service) IssueToken(ctx context.Context, accountID, name string, perms 
 	return raw, nil
 }
 
-// RevokeSessions ends every session of an account but the one with id
-// except (after an administrator reset its password or second factor, or
-// deleted it).
-func (s *Service) RevokeSessions(ctx context.Context, accountID, except string) error {
-	_, err := s.sessions.RevokeUser(ctx, accountID, except, "admin")
-	return err
+// SetPassword replaces an account's password hash (an administrator's reset)
+// and ends its sessions, but the one with id except, in one transaction. With
+// tokens it revokes the account's API tokens in it too, and returns how many;
+// else they stay.
+func (s *Service) SetPassword(ctx context.Context, accountID, hash, except string, tokens bool) (revoked int64, err error) {
+	then := []func(*store.Tx) error{s.endSessions(ctx, accountID, except)}
+	if tokens {
+		then = append(then, s.revokeTokens(ctx, accountID, &revoked))
+	}
+	if err := s.Accounts.SetPasswordHash(ctx, accountID, hash, then...); err != nil {
+		return 0, err
+	}
+	return revoked, nil
 }
 
-// RevokeTokens revokes every API token of an account (when it is deleted).
-func (s *Service) RevokeTokens(ctx context.Context, accountID string) error {
-	recs, err := s.tokens.List(ctx, token.Filter{OwnerID: accountID})
-	if err != nil {
+// ResetSecondFactor turns an account's second factor off and ends its
+// sessions, but the one with id except, in one transaction. Its API tokens
+// stay.
+func (s *Service) ResetSecondFactor(ctx context.Context, accountID, except string) error {
+	return s.Accounts.ResetTOTP(ctx, accountID, s.endSessions(ctx, accountID, except))
+}
+
+// Unlink removes an SSO identity from an account and ends its sessions, as
+// ResetSecondFactor does.
+func (s *Service) Unlink(ctx context.Context, accountID, issuer, subject, except string) error {
+	return s.Accounts.Unlink(ctx, accountID, issuer, subject, s.endSessions(ctx, accountID, except))
+}
+
+// DeleteAccount deletes an account, ends its sessions and revokes its API
+// tokens, in one transaction.
+func (s *Service) DeleteAccount(ctx context.Context, accountID string) error {
+	var revoked int64
+	return s.Accounts.Delete(ctx, accountID, s.endSessions(ctx, accountID, ""), s.revokeTokens(ctx, accountID, &revoked))
+}
+
+func (s *Service) revokeTokens(ctx context.Context, accountID string, revoked *int64) func(*store.Tx) error {
+	return func(tx *store.Tx) (err error) {
+		*revoked, err = s.tokens.RevokeOwnerTx(ctx, tx, accountID)
 		return err
 	}
-	for _, r := range recs {
-		if err := s.tokens.Revoke(ctx, r.ID); err != nil && !errors.Is(err, token.ErrNotFound) {
-			return err
-		}
+}
+
+func (s *Service) endSessions(ctx context.Context, accountID, except string) func(*store.Tx) error {
+	return func(tx *store.Tx) error {
+		_, err := s.sessions.RevokeUserTx(ctx, tx, accountID, except, "admin")
+		return err
 	}
-	return nil
+}
+
+// RevokeTokens revokes every API token of an account.
+func (s *Service) RevokeTokens(ctx context.Context, accountID string) error {
+	_, err := s.tokens.RevokeOwner(ctx, accountID)
+	return err
 }
 
 const recoveryMeta = "auth.recovery_key"

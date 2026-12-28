@@ -85,7 +85,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Set an account's password (its sessions end); needs a recent sign-in with the second factor */
+        /** Set an account's password (its sessions end; its API tokens stay, unless revoke_tokens is set); needs a recent sign-in with the second factor */
         post: operations["set-account-password"];
         delete?: never;
         options?: never;
@@ -3091,6 +3091,8 @@ export interface components {
              */
             readonly $schema?: string;
             password: string;
+            /** @description Also revoke the account's API tokens; left out, they stay */
+            revoke_tokens?: boolean;
         };
         PasswordInBody1: {
             /**

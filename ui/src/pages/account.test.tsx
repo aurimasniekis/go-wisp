@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ADMIN_ME, mockApi, renderAt } from '@/test/render'
+import { ADMIN_ME, mockApi, renderAt, SIGNED_OUT } from '@/test/render'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -41,6 +41,26 @@ describe('account page: two-factor secrets', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('account page: a session that ended', () => {
+  it('goes to sign-in when a change is refused', async () => {
+    let doc = ADMIN_ME
+    mockApi({
+      'GET /auth/me': () => doc,
+      'GET /auth/sessions': [],
+      'GET /auth/identities': { identities: [] },
+      'GET /feedback': { items: [] },
+      'POST /auth/2fa/enroll': () => {
+        doc = SIGNED_OUT
+        return Response.json({ status: 401, code: 'unauthenticated', detail: 'sign in required' }, { status: 401, headers: { 'Content-Type': 'application/problem+json' } })
+      },
+    })
+    const router = renderAt('/account')
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up an authenticator app' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/sign-in'))
+    expect(router.state.location.search).toEqual({ return_to: '/account' })
   })
 })
 

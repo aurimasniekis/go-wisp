@@ -231,18 +231,92 @@ func usernameFrom(c oidc.Claims) string {
 	return "user"
 }
 
+// MayChange runs the check that ctx carries for a change of an account, if it
+// carries one: that the session asking for the change is live and the account
+// is as the request relied on. It goes first in the transaction of the change.
+func MayChange(ctx context.Context, tx *store.Tx, userID string) error {
+	check, ok := webapi.ChangeCheckFrom(ctx)
+	if !ok {
+		return nil
+	}
+	// The zero User for an account that is gone.
+	now, err := scanUser(tx.QueryRowContext(ctx, `SELECT `+userCols+` FROM accounts WHERE id = ?`, userID))
+	if err != nil && !errors.Is(err, webapi.ErrNotFound) {
+		return err
+	}
+	return check(ctx, tx, now)
+}
+
+// change runs fn in a write transaction, once the account may be changed.
+func (s *Store) change(ctx context.Context, name, userID string, fn func(*store.Tx) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.db.Tx(ctx, name, func(tx *store.Tx) error {
+		if err := MayChange(ctx, tx, userID); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
+}
+
+// administer runs an administrator's change in a write transaction, once its
+// caller is found signed in and an admin still. then runs in the same
+// transaction, after the change. The command line has no caller to check.
+func (s *Store) administer(ctx context.Context, name string, fn func(*store.Tx) error, then ...func(*store.Tx) error) error {
+	return s.db.Tx(ctx, name, func(tx *store.Tx) error {
+		if err := callerStands(ctx, tx); err != nil {
+			return err
+		}
+		for _, f := range append([]func(*store.Tx) error{fn}, then...) {
+			if err := f(tx); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func callerStands(ctx context.Context, tx *store.Tx) error {
+	check, ok := webapi.CallerCheckFrom(ctx)
+	if !ok {
+		return nil
+	}
+	err := check(ctx, tx)
+	if errors.Is(err, webapi.ErrSessionEnded) {
+		return apperr.Wrap(apperr.CodeUnauthenticated, err, "sign in required")
+	}
+	if err != nil {
+		return fmt.Errorf("accounts: caller: %w", err)
+	}
+	p, _ := webapi.PrincipalFrom(ctx)
+	var role string
+	err = tx.QueryRowContext(ctx, `SELECT role FROM accounts WHERE id = ?`, p.UserID).Scan(&role)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return apperr.New(apperr.CodeUnauthenticated, "sign in required")
+	case err != nil:
+		return fmt.Errorf("accounts: caller: %w", err)
+	case rbac.Role(role) != RoleAdmin:
+		return apperr.New(apperr.CodeForbidden, "you do not have permission for this")
+	}
+	return nil
+}
+
 // ReplacePasswordHash implements webapi.UserStore.
 func (s *Store) ReplacePasswordHash(ctx context.Context, userID, oldHash, newHash string) (bool, error) {
-	return s.cas(ctx, `UPDATE accounts SET password_hash = ?, updated_at = ? WHERE id = ? AND password_hash = ?`,
-		newHash, s.now().UnixMicro(), userID, oldHash)
+	ok := false
+	err := s.change(ctx, "accounts.password", userID, func(tx *store.Tx) (err error) {
+		ok, err = changed(tx.ExecContext(ctx, `UPDATE accounts SET password_hash = ?, updated_at = ? WHERE id = ? AND password_hash = ?`,
+			newHash, s.now().UnixMicro(), userID, oldHash))
+		return err
+	})
+	return ok && err == nil, err
 }
 
 // BeginTOTP implements webapi.UserStore.
 func (s *Store) BeginTOTP(ctx context.Context, userID string, secret []byte) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return s.db.Tx(ctx, "accounts.begin_totp", func(tx *store.Tx) error {
+	return s.change(ctx, "accounts.begin_totp", userID, func(tx *store.Tx) error {
 		var on bool
 		err := tx.QueryRowContext(ctx, `SELECT totp_enabled FROM accounts WHERE id = ?`, userID).Scan(&on)
 		switch {
@@ -260,11 +334,8 @@ func (s *Store) BeginTOTP(ctx context.Context, userID string, secret []byte) err
 
 // EnableTOTP implements webapi.UserStore.
 func (s *Store) EnableTOTP(ctx context.Context, userID string, secret []byte, step int64, recovery [][]byte) (bool, error) {
-	if err := ctx.Err(); err != nil {
-		return false, err
-	}
 	ok := false
-	err := s.db.Tx(ctx, "accounts.enable_totp", func(tx *store.Tx) error {
+	err := s.change(ctx, "accounts.enable_totp", userID, func(tx *store.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE accounts SET totp_enabled = 1, totp_last_step = ?, updated_at = ?
 			WHERE id = ? AND totp_enabled = 0 AND totp_secret = ?`, step, s.now().UnixMicro(), userID, secret)
 		if err != nil {
@@ -276,7 +347,7 @@ func (s *Store) EnableTOTP(ctx context.Context, userID string, secret []byte, st
 		ok = true
 		return replaceCodes(ctx, tx, userID, recovery)
 	})
-	return ok, err
+	return ok && err == nil, err
 }
 
 func replaceCodes(ctx context.Context, tx *store.Tx, userID string, digests [][]byte) error {
@@ -296,17 +367,21 @@ func replaceCodes(ctx context.Context, tx *store.Tx, userID string, digests [][]
 
 // DisableTOTP implements webapi.UserStore.
 func (s *Store) DisableTOTP(ctx context.Context, userID string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return s.db.Tx(ctx, "accounts.disable_totp", func(tx *store.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET totp_enabled = 0, totp_secret = NULL, totp_last_step = 0, updated_at = ?
-			WHERE id = ?`, s.now().UnixMicro(), userID); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM account_recovery_codes WHERE account_id = ?`, userID)
+	return s.change(ctx, "accounts.disable_totp", userID, func(tx *store.Tx) error {
+		_, err := s.disableTOTP(ctx, tx, userID)
 		return err
 	})
+}
+
+// disableTOTP reports whether there is such an account.
+func (s *Store) disableTOTP(ctx context.Context, tx *store.Tx, id string) (bool, error) {
+	ok, err := changed(tx.ExecContext(ctx, `UPDATE accounts SET totp_enabled = 0, totp_secret = NULL, totp_last_step = 0, updated_at = ?
+		WHERE id = ?`, s.now().UnixMicro(), id))
+	if err != nil {
+		return false, err
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM account_recovery_codes WHERE account_id = ?`, id)
+	return ok, err
 }
 
 // AdvanceTOTPStep implements webapi.UserStore.
@@ -343,10 +418,7 @@ func (s *Store) UseRecoveryCode(ctx context.Context, userID, codeID string, dige
 
 // ReplaceRecoveryCodes implements webapi.UserStore.
 func (s *Store) ReplaceRecoveryCodes(ctx context.Context, userID string, digests [][]byte) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return s.db.Tx(ctx, "accounts.recovery_codes", func(tx *store.Tx) error { return replaceCodes(ctx, tx, userID, digests) })
+	return s.change(ctx, "accounts.recovery_codes", userID, func(tx *store.Tx) error { return replaceCodes(ctx, tx, userID, digests) })
 }
 
 // cas runs one compare-and-swap statement and reports whether it changed a row.
@@ -354,7 +426,11 @@ func (s *Store) cas(ctx context.Context, q string, args ...any) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	res, err := s.db.Write().ExecContext(ctx, q, args...)
+	return changed(s.db.Write().ExecContext(ctx, q, args...))
+}
+
+// changed reports whether a statement changed its one row.
+func changed(res sql.Result, err error) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("accounts: %w", err)
 	}
@@ -492,7 +568,7 @@ func (s *Store) SetAccess(ctx context.Context, id, role string, operators []stri
 	if !ValidRole(role) {
 		return apperr.New(apperr.CodeInvalid, "role %q: admin or operator", role)
 	}
-	return s.db.Tx(ctx, "accounts.access", func(tx *store.Tx) error {
+	return s.administer(ctx, "accounts.access", func(tx *store.Tx) error {
 		var cur string
 		err := tx.QueryRowContext(ctx, `SELECT role FROM accounts WHERE id = ?`, id).Scan(&cur)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -559,7 +635,7 @@ func (s *Store) Create(ctx context.Context, username, displayName, passwordHash 
 	}
 	now := s.now()
 	id := trace.NewID(now)
-	err := s.db.Tx(ctx, "accounts.create", func(tx *store.Tx) error {
+	err := s.administer(ctx, "accounts.create", func(tx *store.Tx) error {
 		var n int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM accounts WHERE username = ?`, u).Scan(&n); err != nil {
 			return err
@@ -579,27 +655,43 @@ func (s *Store) Create(ctx context.Context, username, displayName, passwordHash 
 
 // Rename sets an account's display name.
 func (s *Store) Rename(ctx context.Context, id, displayName string) error {
-	ok, err := s.cas(ctx, `UPDATE accounts SET display_name = ?, updated_at = ? WHERE id = ?`, strings.TrimSpace(displayName), s.now().UnixMicro(), id)
-	if err == nil && !ok {
-		err = apperr.New(apperr.CodeNotFound, "no account %q", id)
+	return s.administer(ctx, "accounts.rename", func(tx *store.Tx) error {
+		return found(id)(changed(tx.ExecContext(ctx, `UPDATE accounts SET display_name = ?, updated_at = ? WHERE id = ?`,
+			strings.TrimSpace(displayName), s.now().UnixMicro(), id)))
+	})
+}
+
+// found turns a change of no row into the error that there is no account id.
+func found(id string) func(bool, error) error {
+	return func(ok bool, err error) error {
+		if err == nil && !ok {
+			err = apperr.New(apperr.CodeNotFound, "no account %q", id)
+		}
+		return err
 	}
-	return err
 }
 
 // SetPasswordHash replaces an account's password hash, whatever it was (an
-// administrator's reset).
-func (s *Store) SetPasswordHash(ctx context.Context, id, hash string) error {
-	ok, err := s.cas(ctx, `UPDATE accounts SET password_hash = ?, updated_at = ? WHERE id = ?`, hash, s.now().UnixMicro(), id)
-	if err == nil && !ok {
-		err = apperr.New(apperr.CodeNotFound, "no account %q", id)
-	}
-	return err
+// administrator's reset). then runs in the same transaction: what ends the
+// account's sessions, see signin.Service.
+func (s *Store) SetPasswordHash(ctx context.Context, id, hash string, then ...func(*store.Tx) error) error {
+	return s.administer(ctx, "accounts.set_password", func(tx *store.Tx) error {
+		return found(id)(changed(tx.ExecContext(ctx, `UPDATE accounts SET password_hash = ?, updated_at = ? WHERE id = ?`, hash, s.now().UnixMicro(), id)))
+	}, then...)
+}
+
+// ResetTOTP turns an account's second factor off (an administrator's reset),
+// with then in the same transaction.
+func (s *Store) ResetTOTP(ctx context.Context, id string, then ...func(*store.Tx) error) error {
+	return s.administer(ctx, "accounts.reset_totp", func(tx *store.Tx) error {
+		return found(id)(s.disableTOTP(ctx, tx, id))
+	}, then...)
 }
 
 // Delete removes an account with its codes and identities. The last account
-// that can sign in is never deleted.
-func (s *Store) Delete(ctx context.Context, id string) error {
-	return s.db.Tx(ctx, "accounts.delete", func(tx *store.Tx) error {
+// that can sign in is never deleted. then runs in the same transaction.
+func (s *Store) Delete(ctx context.Context, id string, then ...func(*store.Tx) error) error {
+	return s.administer(ctx, "accounts.delete", func(tx *store.Tx) error {
 		var n int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM accounts WHERE id <> ?`, id).Scan(&n); err != nil {
 			return err
@@ -621,7 +713,7 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 			return apperr.New(apperr.CodeNotFound, "no account %q", id)
 		}
 		return nil
-	})
+	}, then...)
 }
 
 // Count returns how many accounts there are.
@@ -669,7 +761,7 @@ func (s *Store) Identities(ctx context.Context, userID string) ([]webapi.Identit
 // LinkIdentity links (issuer, subject) to the user: idempotent for the same
 // user, webapi.ErrIdentityLinked when another user holds it.
 func (s *Store) LinkIdentity(ctx context.Context, userID, issuer, subject string) error {
-	return s.db.Tx(ctx, "accounts.link", func(tx *store.Tx) error {
+	return s.change(ctx, "accounts.link", userID, func(tx *store.Tx) error {
 		var n int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM accounts WHERE id = ?`, userID).Scan(&n); err != nil {
 			return err
@@ -698,7 +790,7 @@ func (s *Store) LinkIdentity(ctx context.Context, userID, issuer, subject string
 // SQLite runs one write transaction at a time, so the check and the delete
 // are one step.
 func (s *Store) UnlinkIdentity(ctx context.Context, userID, issuer, subject string) error {
-	return s.db.Tx(ctx, "accounts.unlink-own", func(tx *store.Tx) error {
+	return s.change(ctx, "accounts.unlink-own", userID, func(tx *store.Tx) error {
 		var hasPassword bool
 		var held, others int
 		err := tx.QueryRowContext(ctx, `SELECT password_hash <> '',
@@ -720,9 +812,10 @@ func (s *Store) UnlinkIdentity(ctx context.Context, userID, issuer, subject stri
 }
 
 // Unlink removes an SSO identity from an account, unless it is the account's
-// only way to sign in (an administrator's change).
-func (s *Store) Unlink(ctx context.Context, id, issuer, subject string) error {
-	return s.db.Tx(ctx, "accounts.unlink", func(tx *store.Tx) error {
+// only way to sign in (an administrator's change). then runs in the same
+// transaction.
+func (s *Store) Unlink(ctx context.Context, id, issuer, subject string, then ...func(*store.Tx) error) error {
+	return s.administer(ctx, "accounts.unlink", func(tx *store.Tx) error {
 		var hasPassword bool
 		var others int
 		if err := tx.QueryRowContext(ctx, `SELECT password_hash <> '', (SELECT count(*) FROM account_identities WHERE account_id = ? AND NOT (issuer = ? AND subject = ?))
@@ -743,5 +836,5 @@ func (s *Store) Unlink(ctx context.Context, id, issuer, subject string) error {
 			return apperr.New(apperr.CodeNotFound, "no such identity on this account")
 		}
 		return nil
-	})
+	}, then...)
 }

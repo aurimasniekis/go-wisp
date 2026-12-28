@@ -1,5 +1,5 @@
-import { apiError } from './client'
-import { API_PREFIX, CSRF_HEADER, csrfToken, setSession } from './session'
+import { ApiError, apiError } from './client'
+import { API_PREFIX, CSRF_HEADER, csrfToken, doubtSession, setSession } from './session'
 
 /**
  * The sign-in API (go-x auth/webapi at /api/v1/auth, docs/console.md "Accounts and sign-in"). It is not in the OpenAPI
@@ -68,7 +68,7 @@ export interface IssuedToken extends TokenInfo {
 
 const SAFE = new Set(['GET', 'HEAD'])
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (!SAFE.has(method) && csrfToken()) headers[CSRF_HEADER] = csrfToken()
@@ -76,18 +76,32 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     method,
     headers,
     credentials: 'same-origin',
+    signal,
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   const data: unknown = res.headers.get('content-type')?.includes('json') ? await res.json() : undefined
-  if (!res.ok) throw apiError(data, res.status)
+  if (!res.ok) {
+    const e = apiError(data, res.status)
+    if (e.status === 401 && e.code === 'unauthenticated') doubtSession()
+    throw e
+  }
   const tok = (data as { csrf_token?: string; me?: { csrf_token?: string } } | undefined)
   if (tok?.csrf_token) setSession(tok.csrf_token)
   else if (tok?.me?.csrf_token) setSession(tok.me.csrf_token)
   return data as T
 }
 
+/** Ends the session. A 401 says that it has ended already; after any other failure the browser is still signed in. */
+export async function signOut(): Promise<void> {
+  try {
+    await auth.logout()
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 401)) throw new Error('Signing out failed. Try again.', { cause: e })
+  }
+}
+
 export const auth = {
-  me: () => call<Me>('GET', '/me'),
+  me: (signal?: AbortSignal) => call<Me>('GET', '/me', undefined, signal),
   login: (username: string, password: string) => call<Me>('POST', '/login', { username, password }),
   /** The second step of a sign-in: a TOTP code or a recovery code. */
   secondFactor: (c: { code?: string; recovery_code?: string }) => call<Me>('POST', '/login/2fa', c),

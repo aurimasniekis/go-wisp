@@ -3,7 +3,7 @@ import { IconAlertTriangle, IconKey } from '@tabler/icons-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
-import { auth, ssoStart, SSO_ERRORS, type Me } from '@/api/auth'
+import { auth, signOut, ssoStart, SSO_ERRORS, type Me } from '@/api/auth'
 import { ApiError } from '@/api/client'
 import { useMe } from '@/api/queries'
 import { safeReturnTo } from '@/api/session'
@@ -28,6 +28,7 @@ function failure(e: unknown): string {
     if (e.code === 'invalid_credentials') return 'Wrong user name or password.'
     if (e.code === 'invalid_code') return 'That code is wrong, or was already used.'
     if (e.code === 'rate_limited' || e.status === 429) return 'Too many attempts. Wait a little and try again.'
+    if (e.code === 'unauthenticated') return 'Your sign-in ended before it was finished. Sign in again.'
     if (e.code === 'csrf_failed') return 'The page was out of date. Try again.'
   }
   return e instanceof Error ? e.message : 'Sign-in failed.'
@@ -112,7 +113,7 @@ function SignIn() {
                   <Anchor component="button" type="button" size="xs" onClick={() => { setRecovery(!recovery); setCode('') }}>
                     {recovery ? 'Use the authenticator app' : 'Use a recovery code'}
                   </Anchor>
-                  <Anchor component="button" type="button" size="xs" c="dimmed" onClick={() => void auth.logout().finally(() => void me.refetch())}>
+                  <Anchor component="button" type="button" size="xs" c="dimmed" onClick={() => { setErr(''); void signOut().catch((e: unknown) => setErr(failure(e))).finally(() => void me.refetch()) }}>
                     Start over
                   </Anchor>
                 </Group>

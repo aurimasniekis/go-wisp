@@ -109,7 +109,7 @@ Errors are `application/problem+json`, as in the rest of the API:
 
 | Status | Code | When | The app |
 |---|---|---|---|
-| 401 | `unauthenticated` | The token is missing, wrong, expired or revoked, or its account is gone | Signs out and wipes |
+| 401 | `unauthenticated` | The token is missing, wrong, expired or revoked (an administrator can do that with a password reset), or its account is gone | Signs out and wipes |
 | 403 | `forbidden` | The token is valid but lacks the `app` area | Asks for a new token, keeps its data |
 | 404 | `not_found` | No such operator or chat for this account, or a topic that was deleted | Reads `GET /app` again, see [Operators](#operators). If the operator is still listed, the chat is gone |
 | 404 | `file_unknown` | The server doesn't know this file id. A malformed id and another operator's file get the same | On a send: uploads the file again. On a download: repeats with backoff |
