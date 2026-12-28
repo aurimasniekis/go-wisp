@@ -152,7 +152,7 @@ func (d *Deps) appInfo(ctx context.Context) (AppInfo, error) {
 				info.Features = append(info.Features, featureVoice)
 			}
 		}
-		info.Features = append(info.Features, featureProgress, featureOthers, featureInner)
+		info.Features = append(info.Features, featureProgress, featureOthers, featureInner, featureTopics)
 		if d.Workers != nil {
 			info.Features = append(info.Features, featureWorkers, featureTerminal)
 		}

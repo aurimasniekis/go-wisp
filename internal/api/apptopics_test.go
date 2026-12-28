@@ -238,9 +238,8 @@ func TestAppTopics(t *testing.T) {
 		}
 	}
 
-	// Nothing says yet that topics are there.
 	_, _, app := c.do("GET", "/app", nil)
-	if limits := app["limits"].(map[string]any); slices.Contains(app["features"].([]any), any("topics")) || limits["topics"] != float64(500) ||
+	if limits := app["limits"].(map[string]any); !slices.Contains(app["features"].([]any), any("topics")) || limits["topics"] != float64(500) ||
 		limits["topics_all"] != float64(5000) || limits["title_chars"] != float64(80) {
 		t.Errorf("GET /app: %v", app)
 	}

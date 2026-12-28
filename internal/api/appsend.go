@@ -34,6 +34,7 @@ const (
 	featureProgress = "progress"
 	featureOthers   = "other_channels"
 	featureInner    = "inner"
+	featureTopics   = "topics"
 	featureWorkers  = "workers"
 	featureTerminal = "terminal"
 )
