@@ -105,7 +105,7 @@ const (
 	saidQuery = `SELECT ` + rowColumns + ` FROM app_messages INDEXED BY app_messages_ref
 		WHERE operator = ? AND ref = ? AND ref <> '' AND kind = 'message' AND via <> '' AND sender = 'operator' AND written BETWEEN ? AND ? ORDER BY id`
 	askedQuery = `SELECT ` + rowColumns + ` FROM app_messages INDEXED BY app_messages_ref
-		WHERE operator = ? AND ref = ? AND ref <> '' AND kind = 'message' AND sender = 'operator' ORDER BY id`
+		WHERE operator = ? AND ref = ? AND ref <> '' AND kind = 'message' AND sender = 'operator' AND chat <> 0 ORDER BY id`
 	madeQuery  = `SELECT EXISTS (SELECT 1 FROM app_messages WHERE operator = ? AND ref = ? AND ref <> '' AND kind = 'message' AND via <> '')`
 	firstQuery = `SELECT ` + rowColumns + ` FROM app_messages INDEXED BY app_messages_delivery
 		WHERE operator = ? AND turn = ? AND turn <> '' AND n = ? AND part = 1`

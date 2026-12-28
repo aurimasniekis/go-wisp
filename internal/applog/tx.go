@@ -48,6 +48,9 @@ type Row struct {
 	Rev  int64
 	Kind string // KindMessage when empty
 	Chat int64
+	// Talk is the talk of the Quick Chat it is part of, 0 for none; Topic the
+	// topic it belongs to, which the log sets.
+	Talk, Topic int64
 	// At is when it was said: now when zero. The log makes it no later than
 	// now and no earlier than the newest row's.
 	At       time.Time
@@ -94,7 +97,7 @@ type Group struct {
 type Chat struct {
 	ID    int64
 	Kind  string
-	Title string
+	Topic Topic // of a topic
 	Rev   int64
 	ReadState
 }
@@ -103,7 +106,9 @@ type Chat struct {
 type ReadState struct {
 	ReadUpTo  int64
 	TakenUpTo int64
-	Unread    int // the assistant's messages after ReadUpTo; a group is one
+	// Unread are the assistant's messages after ReadUpTo, and after that of the
+	// other place that shows them; a group is one.
+	Unread int
 }
 
 // Tx is a transaction that changes one operator's log.
@@ -114,7 +119,10 @@ type Tx struct {
 	now      time.Time
 	// before has the read state of each touched chat as it was.
 	before map[int64]ReadState
-	told   bool // it has an event
+	told   bool  // it has an event
+	seq    int64 // the newest one
+	// topics and topicsAll are the log's limits.
+	topics, topicsAll int
 	// held and threads are the inner rows and jobs it changes.
 	held    map[int64]*held
 	threads map[string]*heldThread
@@ -141,7 +149,7 @@ func (l *Log) transact(ctx context.Context, db *store.DB, name, operator string,
 	err = db.Tx(ctx, name, func(tx *store.Tx) error {
 		told = false
 		t := &Tx{ctx: ctx, tx: tx, operator: operator, now: l.now(), before: map[int64]ReadState{},
-			held: map[int64]*held{}, threads: map[string]*heldThread{}}
+			held: map[int64]*held{}, threads: map[string]*heldThread{}, topics: l.topics, topicsAll: l.topicsAll}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO app_operators (operator) VALUES (?) ON CONFLICT DO NOTHING`, operator); err != nil {
 			return err
 		}
@@ -204,19 +212,22 @@ func (t *Tx) put(r *Row) error {
 	if r.Kind == "" {
 		r.Kind = KindMessage
 	}
+	if err := t.place(r); err != nil {
+		return err
+	}
 	typ := eventInner // it changes no read state
 	if r.Kind == KindMessage {
 		typ = eventMessage
-		if err := t.touch(r.Chat); err != nil {
+		if err := t.touchRow(r.Chat, r.Topic); err != nil {
 			return err
 		}
 	}
 	if _, err := t.tx.ExecContext(t.ctx, `INSERT INTO app_messages (operator, `+rowColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.operator, r.ID, r.Chat, r.Kind, r.Rev, r.At.UnixMilli(), r.StoredAt.UnixMilli(), r.From, r.Via, r.ClientID,
 		orNull(r.ReplyTo), r.Text, r.Format, r.Group.Key, r.Group.Index, r.Group.Size, r.File, r.Transcript,
 		r.TranscriptReason, r.State, r.Progress, r.Ref, millis(r.Written), r.Tries, r.Re, r.Turn, r.N, r.Part, r.Heard,
-		r.Job, r.Inner, r.ChangedBy); err != nil {
+		r.Job, r.Inner, r.ChangedBy, r.Talk, r.Topic); err != nil {
 		return err
 	}
 	if err := t.markSent(r.File); err != nil {
@@ -245,7 +256,7 @@ func (t *Tx) Change(id int64, fn func(*Row)) error {
 			r.Ref, millis(r.Written), r.Tries, t.operator, id)
 		return err
 	}
-	if err := t.touch(old.Chat); err != nil {
+	if err := t.touchRow(old.Chat, old.Topic); err != nil {
 		return err
 	}
 	if _, err := t.tx.ExecContext(t.ctx, `UPDATE app_messages SET rev = rev + 1, text = ?, format = ?, file = ?,
@@ -289,12 +300,20 @@ const (
 		WHERE operator = ? AND state IN ('queued', 'taken') AND state = 'queued' AND chat = ? AND sender = 'operator'`
 	takenQuery = `SELECT MAX(id) FROM app_messages INDEXED BY app_messages_taken
 		WHERE operator = ? AND chat = ? AND id > ? AND id < ? AND sender = 'operator'`
+	topicOpenQuery = `SELECT MIN(id) FROM app_messages INDEXED BY app_messages_open
+		WHERE operator = ? AND state IN ('queued', 'taken') AND state = 'queued' AND topic = ? AND sender = 'operator'`
+	topicTakenQuery = `SELECT MAX(id) FROM app_messages INDEXED BY app_messages_topic_taken
+		WHERE operator = ? AND topic = ? AND topic <> 0 AND id > ? AND id < ? AND sender = 'operator'`
 )
 
 // take moves the chat's taken_up_to to the highest of the operator's rows
 // before which, and at which, none is queued. It never moves it back.
 func (t *Tx) take(c *Chat) error {
 	var queued, taken sql.NullInt64
+	openQuery, takenQuery := openQuery, takenQuery
+	if c.ID != QuickChat {
+		openQuery, takenQuery = topicOpenQuery, topicTakenQuery
+	}
 	if err := t.tx.QueryRowContext(t.ctx, openQuery, t.operator, c.ID).Scan(&queued); err != nil {
 		return err
 	}
@@ -317,6 +336,9 @@ func (t *Tx) take(c *Chat) error {
 func (t *Tx) settle() error {
 	for _, id := range slices.Sorted(maps.Keys(t.before)) {
 		c, err := loadChat(t.ctx, t.tx, t.operator, id)
+		if errors.Is(err, ErrNoChat) {
+			continue // deleted by this transaction
+		}
 		if err != nil {
 			return err
 		}
@@ -339,10 +361,11 @@ func (t *Tx) settle() error {
 // rowColumns are the columns scanRow reads, in its order.
 const rowColumns = `id, chat, kind, rev, at, stored_at, sender, via, client_id, reply_to, text, format,
 	group_key, group_index, group_size, file, transcript, transcript_reason, state, progress,
-	ref, written, tries, re, turn, n, part, heard, job, "inner", changed_by`
+	ref, written, tries, re, turn, n, part, heard, job, "inner", changed_by, talk, topic`
 
+// loadRow leaves out a row that was deleted with its topic.
 func loadRow(ctx context.Context, tx *store.Tx, operator string, id int64) (Row, error) {
-	r, err := scanRow(tx.QueryRowContext(ctx, `SELECT `+rowColumns+` FROM app_messages WHERE operator = ? AND id = ?`, operator, id))
+	r, err := scanRow(tx.QueryRowContext(ctx, `SELECT `+rowColumns+` FROM app_messages WHERE operator = ? AND id = ? AND chat <> 0`, operator, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Row{}, ErrNoRow
 	}
@@ -355,7 +378,8 @@ func scanRow(row interface{ Scan(...any) error }) (Row, error) {
 	var replyTo, written sql.NullInt64
 	err := row.Scan(&r.ID, &r.Chat, &r.Kind, &r.Rev, &at, &storedAt, &r.From, &r.Via, &r.ClientID, &replyTo, &r.Text, &r.Format,
 		&r.Group.Key, &r.Group.Index, &r.Group.Size, &r.File, &r.Transcript, &r.TranscriptReason, &r.State, &r.Progress,
-		&r.Ref, &written, &r.Tries, &r.Re, &r.Turn, &r.N, &r.Part, &r.Heard, &r.Job, &r.Inner, &r.ChangedBy)
+		&r.Ref, &written, &r.Tries, &r.Re, &r.Turn, &r.N, &r.Part, &r.Heard, &r.Job, &r.Inner, &r.ChangedBy,
+		&r.Talk, &r.Topic)
 	if err != nil {
 		return Row{}, err
 	}
@@ -366,23 +390,64 @@ func scanRow(row interface{ Scan(...any) error }) (Row, error) {
 	return r, nil
 }
 
-// unreadQuery repeats the condition of app_messages_unread and names it, or
-// SQLite reads every message after the marker.
-const unreadQuery = `SELECT COUNT(*) FILTER (WHERE group_key = '') + COUNT(DISTINCT NULLIF(group_key, ''))
-	FROM app_messages INDEXED BY app_messages_unread WHERE operator = ? AND chat = ? AND id > ? AND kind = 'message' AND sender = 'assistant' AND via = ''`
+// The unread rows of each place, for the chat c. A row that two places show is
+// read once either marker has passed it. The queries repeat the conditions of
+// their indexes and name them, or SQLite reads every message after the marker.
+const (
+	unreadCount = `COUNT(*) FILTER (WHERE m.group_key = '') + COUNT(DISTINCT NULLIF(m.group_key, ''))`
+	unreadWhere = ` AND m.id > c.read_up_to AND m.kind = 'message' AND m.sender = 'assistant' AND m.via = ''`
 
+	quickUnread = `(SELECT ` + unreadCount + ` FROM app_messages m INDEXED BY app_messages_unread
+		WHERE m.operator = c.operator AND m.chat = 1` + unreadWhere + `
+		AND (m.topic = 0 OR m.id > (SELECT o.read_up_to FROM app_chats o WHERE o.operator = m.operator AND o.id = m.topic)))`
+	topicUnread = `(SELECT ` + unreadCount + ` FROM app_messages m INDEXED BY app_messages_topic_unread
+		WHERE m.operator = c.operator AND m.topic = c.id AND m.topic <> 0` + unreadWhere + `
+		AND (m.chat <> 1 OR m.id > (SELECT o.read_up_to FROM app_chats o WHERE o.operator = m.operator AND o.id = 1)))`
+	// writtenUnread are those of a topic that only it shows.
+	writtenUnread = `(SELECT ` + unreadCount + ` FROM app_messages m INDEXED BY app_messages_unread
+		WHERE m.operator = c.operator AND m.chat = c.id` + unreadWhere + `)`
+
+	chatsQuery = `SELECT c.id, c.kind, c.rev, c.read_up_to, c.taken_up_to, c.topic_rev, c.title, c.named_by, c.small, c.created_at,
+		c.archived_at IS NOT NULL, c.deleted_at IS NOT NULL, c.told, CASE c.id WHEN 1 THEN ` + quickUnread + ` ELSE ` + topicUnread + ` END
+		FROM app_chats c WHERE c.operator = ?`
+	chatQuery = chatsQuery + ` AND c.id = ?`
+
+	// unreadTotalQuery counts each row once.
+	unreadTotalQuery = `SELECT COALESCE(SUM(CASE c.id WHEN 1 THEN ` + quickUnread + ` ELSE ` + writtenUnread + ` END), 0)
+		FROM app_chats c WHERE c.operator = ? AND c.deleted_at IS NULL`
+)
+
+func scanChat(row interface{ Scan(...any) error }) (c Chat, err error) {
+	var created int64
+	err = row.Scan(&c.ID, &c.Kind, &c.Rev, &c.ReadUpTo, &c.TakenUpTo, &c.Topic.Rev, &c.Topic.Title, &c.Topic.NamedBy, &c.Topic.Small,
+		&created, &c.Topic.Archived, &c.Topic.Deleted, &c.Topic.told, &c.Unread)
+	if c.Kind == ChatTopic {
+		c.Topic.CreatedAt = fromMillis(created)
+	}
+	return c, err
+}
+
+// loadChat returns a chat; ErrNoChat when it was deleted, or never was.
 func loadChat(ctx context.Context, tx *store.Tx, operator string, id int64) (Chat, error) {
-	c := Chat{ID: id}
-	err := tx.QueryRowContext(ctx, `SELECT kind, title, rev, read_up_to, taken_up_to FROM app_chats WHERE operator = ? AND id = ?`,
-		operator, id).Scan(&c.Kind, &c.Title, &c.Rev, &c.ReadUpTo, &c.TakenUpTo)
+	c, err := loadAnyChat(ctx, tx, operator, id)
+	if err == nil && c.Topic.Deleted {
+		return Chat{}, ErrNoChat
+	}
+	return c, err
+}
+
+// loadAnyChat is loadChat for deleted topics too.
+func loadAnyChat(ctx context.Context, tx *store.Tx, operator string, id int64) (Chat, error) {
+	c, err := scanChat(tx.QueryRowContext(ctx, chatQuery, operator, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Chat{}, ErrNoChat
 	}
-	if err != nil {
-		return Chat{}, err
-	}
-	err = tx.QueryRowContext(ctx, unreadQuery, operator, id, c.ReadUpTo).Scan(&c.Unread)
 	return c, err
+}
+
+func unreadTotal(ctx context.Context, tx *store.Tx, operator string) (n int, err error) {
+	err = tx.QueryRowContext(ctx, unreadTotalQuery, operator).Scan(&n)
+	return n, err
 }
 
 func orNull(id int64) sql.NullInt64 { return sql.NullInt64{Int64: id, Valid: id != 0} }

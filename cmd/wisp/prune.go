@@ -19,7 +19,8 @@ import (
 // keepConversations deletes conversations past the conversations settings'
 // keep, with their items, their workers and the files sent as long ago, and
 // the iOS app's rows of that age with theirs, every hour until ctx ends. The
-// app's unsent files are tidied on the same round, whatever keep says.
+// app's unsent files are tidied on the same round, and what is left of deleted
+// topics is removed, whatever keep says.
 func keepConversations(ctx context.Context, conn *store.DB, workers *worker.Manager, files *attachment.Store, app *appfiles.Files, log *auditlog.Log, l *slog.Logger) {
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
@@ -38,6 +39,10 @@ func pruneOnce(ctx context.Context, conn *store.DB, workers *worker.Manager, fil
 	if app != nil {
 		if err := app.Tidy(ctx); err != nil && ctx.Err() == nil {
 			l.Warn("tidying the app's files failed", "err", err)
+		}
+		// What a stop or an error left of deleted topics.
+		if _, err := app.Purge(ctx); err != nil && ctx.Err() == nil {
+			l.Warn("removing the messages of deleted topics failed", "err", err)
 		}
 	}
 	d, err := setup.FromResources(ctx, conn.Read())

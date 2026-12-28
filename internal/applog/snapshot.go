@@ -17,6 +17,7 @@ import (
 type Snapshot struct {
 	Cursor      Cursor
 	RemovedUpTo int64 // the rows up to this id are gone
+	UnreadTotal int   // of all chats, each row once; with topics
 	Chats       []ChatRows
 }
 
@@ -27,9 +28,20 @@ type ChatRows struct {
 	HasMore bool  // there are older ones
 }
 
-// Snapshot returns the operator's chats, each with its newest rows, at most n
-// (at least 1). The first one marks the log as opened.
+// Snapshot returns the operator's Quick Chat with its newest rows, at most n (at
+// least 1). The first one marks the log as opened.
 func (l *Log) Snapshot(ctx context.Context, operator string, n int) (Snapshot, error) {
+	return l.snapshot(ctx, operator, n, -1)
+}
+
+// TopicSnapshot is Snapshot with all topics, each with at most each rows; an
+// archived one has none.
+func (l *Log) TopicSnapshot(ctx context.Context, operator string, n, each int) (Snapshot, error) {
+	return l.snapshot(ctx, operator, n, max(0, each))
+}
+
+// snapshot leaves the topics out when each is below 0.
+func (l *Log) snapshot(ctx context.Context, operator string, n, each int) (Snapshot, error) {
 	if err := l.opened(ctx, operator); err != nil {
 		return Snapshot{}, fmt.Errorf("applog: %w", err)
 	}
@@ -46,16 +58,30 @@ func (l *Log) Snapshot(ctx context.Context, operator string, n int) (Snapshot, e
 			Scan(&s.RemovedUpTo); err != nil {
 			return err
 		}
-		ids, err := chatIDs(ctx, tx, operator)
-		if err != nil {
-			return err
-		}
-		for _, id := range ids {
-			var c ChatRows
-			if c.Chat, err = loadChat(ctx, tx, operator, id); err != nil {
+		var chats []Chat
+		if each < 0 {
+			c, err := loadChat(ctx, tx, operator, QuickChat)
+			if err != nil {
 				return err
 			}
-			if c.Rows, c.HasMore, err = page(ctx, tx, operator, id, 0, max(1, n), false); err != nil {
+			chats = []Chat{c}
+		} else {
+			if s.UnreadTotal, err = unreadTotal(ctx, tx, operator); err != nil {
+				return err
+			}
+			if chats, err = allChats(ctx, tx, operator); err != nil {
+				return err
+			}
+		}
+		for _, chat := range chats {
+			c, most := ChatRows{Chat: chat}, max(1, n)
+			switch {
+			case chat.Topic.Archived:
+				most = 0
+			case chat.ID != QuickChat:
+				most = each
+			}
+			if c.Rows, c.HasMore, err = page(ctx, tx, operator, chat.ID, 0, most, false); err != nil {
 				return err
 			}
 			s.Chats = append(s.Chats, c)
@@ -139,8 +165,7 @@ func (l *Log) MarkRead(ctx context.Context, operator string, chat, upTo int64) (
 			return err
 		}
 		var last int64
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM app_messages WHERE operator = ? AND chat = ?`,
-			operator, chat).Scan(&last); err != nil {
+		if last, err = newestRow(ctx, tx, operator, chat); err != nil {
 			return err
 		}
 		moves = min(upTo, last) > c.ReadUpTo
@@ -153,40 +178,69 @@ func (l *Log) MarkRead(ctx context.Context, operator string, chat, upTo int64) (
 		return c, nil
 	}
 	err = l.Write(ctx, operator, func(t *Tx) error {
-		if err := t.touch(chat); err != nil {
+		// The other places that show what is read now.
+		if err := t.touchRow(QuickChat, chat); err != nil {
 			return err
 		}
-		_, err := t.tx.ExecContext(t.ctx, `UPDATE app_chats SET read_up_to = MAX(read_up_to, MIN(?, COALESCE(
-				(SELECT MAX(id) FROM app_messages WHERE operator = ? AND chat = ?), 0)))
-			WHERE operator = ? AND id = ?`, upTo, t.operator, chat, t.operator, chat)
+		last, err := newestRow(t.ctx, t.tx, t.operator, chat)
+		if err != nil {
+			return err
+		}
+		to := min(upTo, last)
+		if chat == QuickChat {
+			topics, err := queryIDs(t.ctx, t.tx, readTopicsQuery, t.operator, t.before[chat].ReadUpTo, to)
+			if err != nil {
+				return err
+			}
+			for _, topic := range topics {
+				if err := t.touch(topic); err != nil {
+					return err
+				}
+			}
+		}
+		_, err = t.tx.ExecContext(t.ctx, `UPDATE app_chats SET read_up_to = MAX(read_up_to, ?) WHERE operator = ? AND id = ?`,
+			to, t.operator, chat)
 		return err
 	})
 	if err != nil {
 		return Chat{}, err
 	}
-	err = l.db.ReadTx(ctx, "applog.chat", func(tx *store.Tx) error {
-		c, err = loadChat(ctx, tx, operator, chat)
-		return err
-	})
-	if err != nil {
-		return Chat{}, fmt.Errorf("applog: %w", err)
-	}
-	return c, nil
+	return l.chatNow(ctx, operator, chat)
 }
 
-func chatIDs(ctx context.Context, tx *store.Tx, operator string) ([]int64, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM app_chats WHERE operator = ? ORDER BY id`, operator)
+const (
+	newestRowQuery      = `SELECT COALESCE(MAX(id), 0) FROM app_messages WHERE operator = ? AND chat = ?`
+	newestTopicRowQuery = `SELECT COALESCE(MAX(id), 0) FROM app_messages INDEXED BY app_messages_topic WHERE operator = ? AND topic = ? AND topic <> 0`
+	// readTopicsQuery are the topics of the Quick Chat's unread rows between two
+	// markers.
+	readTopicsQuery = `SELECT DISTINCT topic FROM app_messages INDEXED BY app_messages_unread
+		WHERE operator = ? AND chat = 1 AND id > ? AND id <= ? AND kind = 'message' AND sender = 'assistant' AND via = '' AND topic <> 0`
+)
+
+// newestRow returns the id of a chat's newest row, 0 without one.
+func newestRow(ctx context.Context, tx *store.Tx, operator string, chat int64) (id int64, err error) {
+	query := newestRowQuery
+	if chat != QuickChat {
+		query = newestTopicRowQuery
+	}
+	err = tx.QueryRowContext(ctx, query, operator, chat).Scan(&id)
+	return id, err
+}
+
+// allChats returns the Quick Chat and the topics that aren't deleted, by id.
+func allChats(ctx context.Context, tx *store.Tx, operator string) ([]Chat, error) {
+	rows, err := tx.QueryContext(ctx, chatsQuery+` AND c.deleted_at IS NULL ORDER BY c.id`, operator)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []int64
+	var out []Chat
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		c, err := scanChat(rows)
+		if err != nil {
 			return nil, err
 		}
-		out = append(out, id)
+		out = append(out, c)
 	}
 	return out, rows.Err()
 }
@@ -197,6 +251,11 @@ const (
 	pageQuery = `SELECT ` + rowColumns + ` FROM app_messages INDEXED BY app_messages_talk
 		WHERE operator = ? AND chat = ? AND id < ? AND kind = 'message' ORDER BY id DESC LIMIT ?`
 	allPageQuery = `SELECT ` + rowColumns + ` FROM app_messages WHERE operator = ? AND chat = ? AND id < ? ORDER BY id DESC LIMIT ?`
+
+	topicPageQuery = `SELECT ` + rowColumns + ` FROM app_messages INDEXED BY app_messages_topic_talk
+		WHERE operator = ? AND topic = ? AND topic <> 0 AND id < ? AND kind = 'message' ORDER BY id DESC LIMIT ?`
+	allTopicPageQuery = `SELECT ` + rowColumns + ` FROM app_messages INDEXED BY app_messages_topic
+		WHERE operator = ? AND topic = ? AND topic <> 0 AND id < ? ORDER BY id DESC LIMIT ?`
 )
 
 // page reads the newest n rows of a chat below before (0: no bound), oldest
@@ -206,7 +265,12 @@ func page(ctx context.Context, tx *store.Tx, operator string, chat, before int64
 		before = math.MaxInt64
 	}
 	query := pageQuery
-	if inner {
+	switch {
+	case chat != QuickChat && inner:
+		query = allTopicPageQuery
+	case chat != QuickChat:
+		query = topicPageQuery
+	case inner:
 		query = allPageQuery
 	}
 	rows, err := tx.QueryContext(ctx, query, operator, chat, before, n+1)

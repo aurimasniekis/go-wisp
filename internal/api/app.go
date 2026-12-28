@@ -16,6 +16,7 @@ import (
 
 	"github.com/aurimasniekis/go-wisp/internal/accounts"
 	"github.com/aurimasniekis/go-wisp/internal/appfiles"
+	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
@@ -26,8 +27,8 @@ import (
 
 // The iOS app's routes under /app (docs/ios-app.md). This file holds GET /app,
 // the app's operator scoping and the server's id for the app; applog.go holds
-// the routes that read the log, appstream.go the event stream and appsend.go
-// the one that sends. The rest comes with the parts listed under
+// the routes that read the log, appstream.go the event stream, appsend.go
+// the one that sends and apptopics.go those that change topics. The rest comes with the parts listed under
 // "Building it".
 
 // appContract is the version of the app's contract. It rises only with an
@@ -52,6 +53,9 @@ var appLimits = AppLimits{
 	UnsentDays:   int(appfiles.UnsentFor / (24 * time.Hour)),
 	Streams:      16,
 	Terminals:    4,
+	Topics:       applog.MaxTopics,
+	TopicsAll:    applog.MaxTopicsAll,
+	TitleChars:   applog.TitleChars,
 }
 
 // AppInfo is GET /app: what this server can do for the iOS app, who is asking
@@ -112,6 +116,9 @@ type AppLimits struct {
 	UnsentDays   int   `json:"unsent_days"`
 	Streams      int   `json:"streams"`
 	Terminals    int   `json:"terminals" doc:"Open terminal streams per operator, apart from streams"`
+	Topics       int   `json:"topics" doc:"Topics that aren't archived; one more archives the one left alone for longest"`
+	TopicsAll    int   `json:"topics_all" doc:"With the archived ones"`
+	TitleChars   int   `json:"title_chars" doc:"Unicode code points of a topic's title"`
 }
 
 func registerApp(a huma.API, d *Deps) {

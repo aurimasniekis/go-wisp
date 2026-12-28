@@ -210,6 +210,10 @@ func (l *Log) loadInner(ctx context.Context) error {
 const (
 	innerQuery = `SELECT id FROM app_messages INDEXED BY app_messages_ref
 		WHERE operator = ? AND ref = ? AND ref <> '' AND kind = ? ORDER BY id LIMIT 1`
+	// shownInnerQuery leaves out a row that was deleted with its topic. innerQuery
+	// doesn't: such a row isn't made again.
+	shownInnerQuery = `SELECT 1 FROM app_messages INDEXED BY app_messages_ref
+		WHERE operator = ? AND ref = ? AND ref <> '' AND kind = ? AND chat <> 0`
 	threadQuery = `SELECT via, session, started_at, tools, workers, active_ms, turn_end FROM app_threads WHERE operator = ? AND thread = ?`
 	// sessionsQuery repeats the condition of app_messages_sessions.
 	sessionsQuery = `SELECT ` + rowColumns + ` FROM app_messages INDEXED BY app_messages_sessions
@@ -221,9 +225,10 @@ const (
 		AND json_extract("inner", '$.worker.state') IN ('running', 'waiting') ORDER BY id`
 )
 
-// HasInner says whether an inner row of this kind was made from the item ref.
+// HasInner says whether the log shows an inner row of this kind made from the
+// item ref.
 func (l *Log) HasInner(ctx context.Context, operator, kind, ref string) (yes bool, err error) {
-	if err := l.db.Read().QueryRowContext(ctx, `SELECT EXISTS (`+innerQuery+`)`, operator, ref, kind).Scan(&yes); err != nil {
+	if err := l.db.Read().QueryRowContext(ctx, `SELECT EXISTS (`+shownInnerQuery+`)`, operator, ref, kind).Scan(&yes); err != nil {
 		return false, fmt.Errorf("applog: %w", err)
 	}
 	return yes, nil

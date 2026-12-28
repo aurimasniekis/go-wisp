@@ -223,11 +223,19 @@ func registerAppSend(a huma.API, d *Deps) {
 	o.Responses["200"] = &huma.Response{Description: "A repeat of the client_id: the first answer again", Content: o.Responses["201"].Content}
 }
 
+// jsonObject reads a body that must be an object.
+func jsonObject(raw json.RawMessage) (body map[string]any, err error) {
+	if err := json.Unmarshal(raw, &body); err != nil || body == nil {
+		return nil, fail(apperr.New(apperr.CodeInvalid, "the body must be a JSON object"))
+	}
+	return body, nil
+}
+
 // clientID reads a send's client id, and its body as JSON.
 func clientID(raw json.RawMessage) (int64, map[string]any, error) {
-	var body map[string]any
-	if err := json.Unmarshal(raw, &body); err != nil || body == nil {
-		return 0, nil, fail(apperr.New(apperr.CodeInvalid, "the body must be a JSON object"))
+	body, err := jsonObject(raw)
+	if err != nil {
+		return 0, nil, err
 	}
 	s, _ := body["client_id"].(string)
 	id, ok := applog.ParseClientID(s)
@@ -308,6 +316,8 @@ func (d *Deps) appSendError(operator string, err error) error {
 		return appInvalid("file", "a voice message has no text and is in no group")
 	case errors.Is(err, applog.ErrGroupSize):
 		return appInvalid("group.size", "the group's other rows have another size")
+	case errors.Is(err, applog.ErrGroupChat):
+		return appInvalid("chat", "the group's other rows are in another chat")
 	case errors.Is(err, applog.ErrGroupIndex):
 		return fail(apperr.New(apperr.CodeConflict, "the group's index is taken"))
 	}
@@ -321,5 +331,5 @@ func (d *Deps) appStoreError(operator string, err error) error {
 	if sqlitedb.IsFull(err) {
 		return (&appError{status: http.StatusInsufficientStorage, code: "insufficient_storage", detail: "the server's disk is full"}).huma()
 	}
-	return fail(apperr.New(apperr.CodeUnavailable, "the message couldn't be stored now"))
+	return fail(apperr.New(apperr.CodeUnavailable, "this couldn't be stored now"))
 }

@@ -42,15 +42,20 @@ var wellFormed = regexp.MustCompile(`^(0-0|[1-9][0-9]{0,18}-[0-9a-z]{8})$`)
 func (c Cursor) WellFormed() bool { return wellFormed.MatchString(string(c)) }
 
 // Event is one change. It shows what changed as it is when the event is read,
-// so a later change can already be in it. Exactly one of Message, Read and
-// UpTo is set.
+// so a later change can already be in it. Exactly one of Message, Read, Topic,
+// Gone and UpTo is set.
 type Event struct {
 	Cursor  Cursor
 	Type    string
 	At      time.Time // the clock when it was stored
 	Message *Row      // a row, new or changed
 	Read    *Chat     // a chat with a new read state
+	Topic   *Chat     // a topic, new, changed or deleted
+	Gone    int64     // the row with this id was deleted with its topic
 	UpTo    int64     // the rows up to this id are gone
+
+	// UnreadTotal is with Read and Topic, for who asked for topics.
+	UnreadTotal int
 }
 
 // Page is a part of an operator's events.
@@ -67,8 +72,12 @@ type Page struct {
 // row all are gone.
 func (t *Tx) event(typ string, ref int64) error {
 	t.told = true
-	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO app_events (operator, nonce, at, type, ref) VALUES (?, ?, ?, ?, ?)`,
+	res, err := t.tx.ExecContext(t.ctx, `INSERT INTO app_events (operator, nonce, at, type, ref) VALUES (?, ?, ?, ?, ?)`,
 		t.operator, strings.ToLower(rand.Text()[:8]), t.now.UnixMilli(), typ, ref)
+	if err != nil {
+		return err
+	}
+	t.seq, err = res.LastInsertId()
 	return err
 }
 
@@ -96,26 +105,27 @@ func newest(ctx context.Context, tx *store.Tx, operator string) (Cursor, error) 
 }
 
 // After returns the operator's events after a cursor, at most limit (at least
-// 1) of them, without those of inner rows: Page.Next is past them. The error is
+// 1) of them, without those of inner rows and topics: Page.Next is past them. The error is
 // ErrCursorExpired or ErrCursorUnknown when the cursor can't be resumed.
 func (l *Log) After(ctx context.Context, operator string, c Cursor, limit int) (Page, error) {
-	return l.after(ctx, operator, c, limit, false)
+	return l.AfterFor(ctx, operator, c, limit, Want{})
 }
 
 // AllAfter is After with the events of inner rows. Of several about one inner
 // row it has only the last.
 func (l *Log) AllAfter(ctx context.Context, operator string, c Cursor, limit int) (Page, error) {
-	return l.after(ctx, operator, c, limit, true)
+	return l.AfterFor(ctx, operator, c, limit, Want{Inner: true})
 }
 
-func (l *Log) after(ctx context.Context, operator string, c Cursor, limit int, inner bool) (Page, error) {
+// AfterFor is After with what want asks for.
+func (l *Log) AfterFor(ctx context.Context, operator string, c Cursor, limit int, want Want) (Page, error) {
 	var p Page
 	err := l.db.ReadTx(ctx, "applog.after", func(tx *store.Tx) error {
 		seq, err := resume(ctx, tx, operator, c)
 		if err != nil {
 			return err
 		}
-		p, err = read(ctx, tx, operator, c, seq, max(1, limit), inner)
+		p, err = read(ctx, tx, operator, c, seq, max(1, limit), want)
 		return err
 	})
 	if err != nil {
@@ -164,13 +174,13 @@ const (
 		WHERE operator = ? AND seq > ? AND type <> 'inner' ORDER BY seq LIMIT ?`
 )
 
-func read(ctx context.Context, tx *store.Tx, operator string, from Cursor, seq int64, limit int, inner bool) (Page, error) {
+func read(ctx context.Context, tx *store.Tx, operator string, from Cursor, seq int64, limit int, want Want) (Page, error) {
 	type stored struct {
 		Event
-		ref int64
+		seq, ref int64
 	}
 	query := talkEventsQuery
-	if inner {
+	if want.Inner {
 		query = allEventsQuery
 	}
 	rows, err := tx.QueryContext(ctx, query, operator, seq, limit+1)
@@ -186,7 +196,7 @@ func read(ctx context.Context, tx *store.Tx, operator string, from Cursor, seq i
 		if err := rows.Scan(&seq, &nonce, &at, &e.Type, &e.ref); err != nil {
 			return Page{}, err
 		}
-		e.Cursor, e.At = cursor(seq, nonce), fromMillis(at)
+		e.Cursor, e.At, e.seq = cursor(seq, nonce), fromMillis(at), seq
 		all = append(all, e)
 	}
 	if err := rows.Err(); err != nil {
@@ -202,6 +212,7 @@ func read(ctx context.Context, tx *store.Tx, operator string, from Cursor, seq i
 			last[e.ref] = e.Cursor
 		}
 	}
+	t := topicReader{ctx: ctx, tx: tx, operator: operator, told: map[int64]int64{}, gone: map[int64]bool{}, total: -1, removed: -1}
 	for _, e := range all {
 		p.Next = e.Cursor
 		switch e.Type {
@@ -214,21 +225,70 @@ func read(ctx context.Context, tx *store.Tx, operator string, from Cursor, seq i
 			}
 			r, err := loadRow(ctx, tx, operator, e.ref)
 			if errors.Is(err, ErrNoRow) {
-				continue // a removed event tells of it
+				// A removed event tells of it, unless it went with its topic.
+				if !want.Topics {
+					continue
+				}
+				deleted, err := t.deleted(e.ref)
+				if err != nil {
+					return Page{}, err
+				}
+				if deleted {
+					e.Type, e.Gone = eventGone, e.ref
+					break
+				}
+				continue
 			}
 			if err != nil {
 				return Page{}, err
+			}
+			if !want.Topics && r.Chat != QuickChat {
+				continue
+			}
+			if want.Topics && r.Topic != 0 {
+				// It got the topic later than this. It comes again after the event
+				// that tells of the topic.
+				told, err := t.toldAt(r.Topic)
+				if err != nil {
+					return Page{}, err
+				}
+				if e.seq < told {
+					continue
+				}
 			}
 			if err := withFiles(ctx, tx, operator, &r); err != nil {
 				return Page{}, err
 			}
 			e.Message = &r
 		case eventRead:
+			if !want.Topics && e.ref != QuickChat {
+				continue
+			}
 			c, err := loadChat(ctx, tx, operator, e.ref)
+			if errors.Is(err, ErrNoChat) {
+				continue // a chat event tells that it is deleted
+			}
 			if err != nil {
 				return Page{}, err
 			}
 			e.Read = &c
+			if want.Topics {
+				if e.UnreadTotal, err = t.unread(); err != nil {
+					return Page{}, err
+				}
+			}
+		case eventChat:
+			if !want.Topics {
+				continue
+			}
+			c, err := loadAnyChat(ctx, tx, operator, e.ref)
+			if err != nil {
+				return Page{}, err
+			}
+			e.Topic = &c
+			if e.UnreadTotal, err = t.unread(); err != nil {
+				return Page{}, err
+			}
 		case eventRemoved:
 			e.UpTo = e.ref
 		default:
@@ -236,11 +296,57 @@ func read(ctx context.Context, tx *store.Tx, operator string, from Cursor, seq i
 		}
 		p.Events = append(p.Events, e.Event)
 	}
-	if !inner && !p.More {
+	if !want.Inner && !p.More {
 		// Past the inner rows' events too.
 		p.Next, err = newest(ctx, tx, operator)
 	}
 	return p, err
+}
+
+// topicReader looks up what a page of events needs of topics, each once.
+type topicReader struct {
+	ctx      context.Context
+	tx       *store.Tx
+	operator string
+
+	told    map[int64]int64
+	gone    map[int64]bool
+	total   int   // -1: not read yet
+	removed int64 // the same
+}
+
+// toldAt is the seq of the event that first told of a topic.
+func (t *topicReader) toldAt(topic int64) (int64, error) {
+	seq, ok := t.told[topic]
+	if !ok {
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT told FROM app_chats WHERE operator = ? AND id = ?`, t.operator, topic).Scan(&seq); err != nil {
+			return 0, err
+		}
+		t.told[topic] = seq
+	}
+	return seq, nil
+}
+
+// deleted says, once for each row, whether a missing one went with its topic:
+// retention tells of the others.
+func (t *topicReader) deleted(row int64) (bool, error) {
+	if t.removed < 0 {
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT removed_to FROM app_operators WHERE operator = ?`, t.operator).Scan(&t.removed); err != nil {
+			return false, err
+		}
+	}
+	if row <= t.removed || t.gone[row] {
+		return false, nil
+	}
+	t.gone[row] = true
+	return true, nil
+}
+
+func (t *topicReader) unread() (n int, err error) {
+	if t.total < 0 {
+		t.total, err = unreadTotal(t.ctx, t.tx, t.operator)
+	}
+	return t.total, err
 }
 
 // PruneEvents deletes events that are over 30 days old, beyond an operator's

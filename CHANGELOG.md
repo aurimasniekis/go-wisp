@@ -6,6 +6,17 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+### Upgrading
+
+- The first start changes the database. Make a backup before the update ([docs/deployment.md](docs/deployment.md#backup)):
+  0.4.0 doesn't open the changed database, so only the backup leads back.
+
+### Added
+
+- The iOS app's server side has the ground for topics: a talk in the Quick Chat can become a topic with a title, and topics
+  can be made, renamed, archived and deleted. It isn't switched on yet: nothing begins or ends a talk, and the app sees nothing of it
+  ([docs/ios-app.md](docs/ios-app.md#topics)).
+
 ## [0.4.0] - 2026-12-25
 
 The audit log, sign-in data, the change feed, the keyring and the memory move to new storage formats, your own messages

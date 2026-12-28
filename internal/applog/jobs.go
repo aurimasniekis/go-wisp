@@ -17,12 +17,13 @@ type Job struct {
 	// outside the app too, until the operator's next words for the job; 0 when
 	// there is none.
 	AskedOut int64
+	Talk     int64 // the talk it was asked in; 0: none
 }
 
-const jobQuery = `SELECT source, message, chat, asked_out FROM app_jobs WHERE operator = ? AND thread = ?`
+const jobQuery = `SELECT source, message, chat, asked_out, talk FROM app_jobs WHERE operator = ? AND thread = ?`
 
 func loadJob(row *sql.Row) (j Job, err error) {
-	return j, noRow(row.Scan(&j.Source, &j.Row, &j.Chat, &j.AskedOut))
+	return j, noRow(row.Scan(&j.Source, &j.Row, &j.Chat, &j.AskedOut, &j.Talk))
 }
 
 // Job returns the home of the operator's job; ErrNoRow when it has none.
@@ -41,9 +42,10 @@ func (t *Tx) Job(thread string) (Job, error) {
 
 // SetJob makes j the home of a job.
 func (t *Tx) SetJob(thread string, j Job) error {
-	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO app_jobs (operator, thread, source, message, chat, asked_out) VALUES (?, ?, ?, ?, ?, ?)
+	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO app_jobs (operator, thread, source, message, chat, asked_out, talk) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (operator, thread) DO UPDATE SET source = excluded.source, message = excluded.message,
-			chat = excluded.chat, asked_out = excluded.asked_out`, t.operator, thread, j.Source, j.Row, j.Chat, j.AskedOut)
+			chat = excluded.chat, asked_out = excluded.asked_out, talk = excluded.talk`,
+		t.operator, thread, j.Source, j.Row, j.Chat, j.AskedOut, j.Talk)
 	return err
 }
 
