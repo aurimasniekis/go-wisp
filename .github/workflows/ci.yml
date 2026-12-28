@@ -36,6 +36,8 @@ jobs:
         run: make gen-check
       - name: Test (race)
         run: make race
+      - name: Test (full size, without race)
+        run: make full-size
       - name: Vulnerabilities
         run: make vuln
       # Fails on a module without a licence file, before a release does.
