@@ -26,6 +26,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/store"
 	"github.com/aurimasniekis/go-wisp/internal/store/storetest"
+	"github.com/aurimasniekis/go-wisp/internal/talksort"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/internal/voice"
 	"github.com/aurimasniekis/go-wisp/migrations"
@@ -250,6 +251,8 @@ type options struct {
 	retry time.Duration
 	// talkEvery is the gateway's TalkEvery.
 	talkEvery time.Duration
+	// sorter is the model that sorts and names talks; nil for none.
+	sorter talksort.Ask
 	// slow is SlowFollow, and free the files' look for room on the disk.
 	slow time.Duration
 	free func(dir string) (uint64, error)
@@ -289,7 +292,7 @@ func run(t *testing.T, db *store.DB, m *model, o options) *wisp {
 	w.gw = iosapp.New(iosapp.Config{DB: db, App: app, Files: w.files, Flush: w.items.Flush, Retry: cmp.Or(o.retry, 20*time.Millisecond),
 		Poll: 10 * time.Millisecond, GroupIdle: o.idle, GroupMax: o.most,
 		Voice: o.speech, HearLimit: o.hear, SpeakLimit: o.speak,
-		LaterLimit: o.later, ConversationWait: o.convWait, SlowFollow: o.slow, TalkEvery: o.talkEvery,
+		LaterLimit: o.later, ConversationWait: o.convWait, SlowFollow: o.slow, TalkEvery: o.talkEvery, Sorter: o.sorter,
 		Workers: o.manager, LostWorkers: o.lost})
 	docker := func() error {
 		if o.down != nil && o.down.Load() {

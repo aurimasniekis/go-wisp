@@ -40,6 +40,7 @@ import (
 	"github.com/aurimasniekis/go-wisp/internal/secrets"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
 	"github.com/aurimasniekis/go-wisp/internal/signin"
+	"github.com/aurimasniekis/go-wisp/internal/talksort"
 	"github.com/aurimasniekis/go-wisp/internal/terralink"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 	"github.com/aurimasniekis/go-wisp/internal/webchat"
@@ -196,12 +197,13 @@ func serveCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err := live.Restore(ctx, conn, d.Chats[webchat.Source], log); err != nil {
 		log.Warn("web chat", "err", err)
 	}
-	d.IOSApp = iosapp.New(iosapp.Config{DB: conn, App: appLog, Files: d.AppFiles, Voice: vp.Holder, Workers: appWorkers(d.Workers), Flush: liveItems.Flush, Log: log})
+	d.IOSApp = iosapp.New(iosapp.Config{DB: conn, App: appLog, Files: d.AppFiles, Voice: vp.Holder, Workers: appWorkers(d.Workers), Flush: liveItems.Flush, Log: log,
+		Sorter: talksort.Claude(assistant.HostAuth(lookup, check, false))})
 	tg, lm, stopTelegram := startTelegram(ctx, access, telegramParts{DB: conn, DataDir: dataDir, LibDir: *libDir,
 		Keyring: kr, Voice: vp.Holder, Workers: brainWorkers(d.Workers), Files: d.Attachments, Items: metrics.Items(liveItems), Flush: liveItems.Flush, Unwritten: liveItems.Unwritten, ServiceTools: serviceTools(d.MCP), Bus: bus, Memory: d.Memory, Chats: d.Chats, App: d.IOSApp, Log: log})
 	defer stopTelegram()
 	d.Telegram, d.Live = tg, lm
-	if err := hl.Checker.Add(telegramCheck(tg), assistantsCheck(lm), followCheck(d.IOSApp), innerCheck(d.IOSApp), mcpCheck(d.MCP), ssoCheck(d.SignIn)); err != nil {
+	if err := hl.Checker.Add(telegramCheck(tg), assistantsCheck(lm), followCheck(d.IOSApp), innerCheck(d.IOSApp), sortCheck(d.IOSApp), mcpCheck(d.MCP), ssoCheck(d.SignIn)); err != nil {
 		return err
 	}
 	go keepMCP(ctx, d.MCP, bus, log)

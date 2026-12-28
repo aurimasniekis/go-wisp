@@ -214,7 +214,7 @@ func (t *Tx) SortTalk(id int64, s Sorting) (topic int64, err error) {
 	if err != nil {
 		return 0, err
 	}
-	if _, err := t.tx.ExecContext(t.ctx, `UPDATE app_talks SET state = 'sorted', topic = ?, title = ?, keep = ?, why = ?, model = ?, cost = ?
+	if _, err := t.tx.ExecContext(t.ctx, `UPDATE app_talks SET state = 'sorted', topic = ?, title = ?, keep = ?, why = ?, model = ?, cost = cost + ?
 		WHERE operator = ? AND id = ?`, topic, s.Title, s.Keep, s.Why, s.Model, s.Cost, t.operator, id); err != nil {
 		return 0, err
 	}
@@ -434,7 +434,11 @@ func (l *Log) CreateTopic(ctx context.Context, operator string, clientID int64, 
 			n.namedBy = NamedByServer
 		}
 		if row == 0 {
-			id, err = t.newTopic(n)
+			if id, err = t.newTopic(n); err != nil || title != "" {
+				return err
+			}
+			// The model names it after its first answer.
+			_, err = t.tx.ExecContext(ctx, `UPDATE app_chats SET naming = 0 WHERE operator = ? AND id = ?`, operator, id)
 			return err
 		}
 		talk, small, err := t.smallTalk(row)
@@ -530,7 +534,7 @@ func (l *Log) ChangeTopic(ctx context.Context, operator string, id int64, title 
 		}
 		set, args := "", []any{}
 		if rename {
-			set, args = `title = ?, named_by = ?`, append(args, *title, NamedByOperator)
+			set, args = `title = ?, named_by = ?, naming = NULL`, append(args, *title, NamedByOperator)
 		}
 		if move {
 			if rename {

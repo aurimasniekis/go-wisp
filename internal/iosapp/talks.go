@@ -56,19 +56,20 @@ func (o *dispatcher) watch() {
 	}
 }
 
-// endTalk ends the running talk if it is over, and gives those that have ended
-// their topics.
+// endTalk ends the running talk if it is over, gives those that have ended
+// their topics, and names what wants a name.
 func (o *dispatcher) endTalk(ctx context.Context) error {
-	// What a stop came between.
-	ended, err := o.g.cfg.App.Ended(ctx, o.operator)
-	if err != nil {
+	if err := o.endQuiet(ctx); err != nil {
 		return err
 	}
-	for _, talk := range ended {
-		if err := o.sortTalk(ctx, talk); err != nil {
-			return err
-		}
+	if err := o.sortEnded(ctx); err != nil {
+		return err
 	}
+	return o.nameTopics(ctx)
+}
+
+// endQuiet ends the running talk if it is over.
+func (o *dispatcher) endQuiet(ctx context.Context) error {
 	s, err := o.g.cfg.App.Still(ctx, o.operator)
 	if errors.Is(err, applog.ErrNoRow) {
 		return nil
@@ -93,10 +94,7 @@ func (o *dispatcher) endTalk(ctx context.Context) error {
 	if errors.Is(err, applog.ErrTalkState) {
 		return nil // something was said meanwhile
 	}
-	if err != nil {
-		return err
-	}
-	return o.sortTalk(ctx, s.Talk)
+	return err
 }
 
 // atWork says whether something is still to come for a talk, or whether that
@@ -149,43 +147,6 @@ func (o *dispatcher) atWork(ctx context.Context, talk int64) (bool, error) {
 func busy(s brain.SessionView) bool {
 	return s.State == brain.StateActive || s.State == brain.StateQueued || len(s.Pending) > 0 || !s.RetryAt.IsZero() ||
 		s.Question != nil || len(s.Workers) > 0
-}
-
-// sortTalk gives a talk that has ended a topic of its own, which has its first
-// words as the title.
-func (o *dispatcher) sortTalk(ctx context.Context, talk int64) error {
-	var topic int64
-	var notes []string
-	err := o.g.cfg.App.Write(ctx, o.operator, func(tx *applog.Tx) error {
-		first, err := tx.FirstSaid(talk)
-		if err != nil && !errors.Is(err, applog.ErrNoRow) {
-			return err
-		}
-		if notes, err = tx.TalkNotes(talk); err != nil {
-			return err
-		}
-		topic, err = tx.SortTalk(talk, applog.Sorting{Keep: true, Title: firstWords(first)})
-		return err
-	})
-	if errors.Is(err, applog.ErrTalkState) {
-		return nil
-	}
-	if err != nil || topic == 0 {
-		return err
-	}
-	// The topic shows the talk's questions from now on. After a stop at this point
-	// closeDeliveries finds them.
-	for _, note := range notes {
-		is, open, err := o.g.question(ctx, o.operator, note)
-		if err != nil {
-			o.g.log.Warn("iosapp: look up a note", "operator", o.operator, "err", err)
-			is, open = true, true
-		}
-		if is && open {
-			o.report(shown{note, front.InChat(front.SourceApp, topic), false})
-		}
-	}
-	return nil
 }
 
 // Asks says whether one of the brain's notes is a question that is still open.

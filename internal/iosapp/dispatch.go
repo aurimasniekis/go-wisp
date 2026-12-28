@@ -51,6 +51,9 @@ type dispatcher struct {
 	settled atomic.Bool
 	// sends says that the operator has sent something from the app.
 	sends atomic.Bool
+	// again and againName are when the model is asked next about a talk and a
+	// topic's title; the talk watcher's own.
+	again, againName map[int64]time.Time
 
 	begun chan struct{}
 	p     *progress
@@ -354,6 +357,12 @@ func (o *dispatcher) give(ctx context.Context, rows []applog.Row) (time.Duration
 	msg, err := o.message(ctx, rows)
 	if err != nil {
 		return 0, err
+	}
+	if row.Chat != applog.QuickChat {
+		// A topic made without a title is named by its first words at once.
+		if err := o.g.cfg.App.FirstTitle(ctx, o.operator, row.Chat, firstWords(row)); err != nil {
+			o.g.log.Warn("iosapp: title a topic", "operator", o.operator, "err", err)
+		}
 	}
 	msg.Context = o.context(ctx, row)
 	if o.g.ctx.Err() != nil {

@@ -102,7 +102,48 @@ func topicBody(schemas huma.Registry, schema *huma.Schema, body map[string]any, 
 	return fail(err)
 }
 
+// AppTalk is an ended talk and why it went where it did.
+type AppTalk struct {
+	ID      int64   `json:"id"`
+	EndedAt string  `json:"ended_at"`
+	Sorted  bool    `json:"sorted" doc:"false while the model is still to be asked"`
+	Topic   int64   `json:"topic,omitempty" doc:"Where its messages are"`
+	Title   string  `json:"title,omitempty" doc:"As it was sorted"`
+	Keep    bool    `json:"keep" doc:"A topic of its own; else it went to the small things"`
+	Why     string  `json:"why,omitempty"`
+	Model   string  `json:"model,omitempty" doc:"Absent when no model was asked"`
+	CostUSD float64 `json:"cost_usd"`
+	Tries   int     `json:"tries" doc:"How often the model was asked"`
+}
+
+// AppTalks are the newest ended talks, the last one first.
+type AppTalks struct {
+	Talks []AppTalk `json:"talks"`
+}
+
 func registerAppTopics(a huma.API, d *Deps) {
+	type talksIn struct {
+		AppOperatorPath
+		Limit int `query:"limit" minimum:"1" maximum:"200" default:"50"`
+	}
+	huma.Register(a, op("list-app-talks", http.MethodGet, "/app/{operator}/talks",
+		"How the iOS app's talks were sorted into topics, the last one first", "App"),
+		func(ctx context.Context, in *talksIn) (*body[AppTalks], error) {
+			if d.AppLog == nil {
+				return nil, fail(errNoAppLog)
+			}
+			talks, err := d.AppLog.Talks(ctx, in.Operator, in.Limit)
+			if err != nil {
+				return nil, appLogError(err)
+			}
+			out := AppTalks{Talks: []AppTalk{}}
+			for _, k := range talks {
+				out.Talks = append(out.Talks, AppTalk{ID: k.ID, EndedAt: k.EndedAt.UTC().Format(appTime), Sorted: k.State == applog.TalkSorted,
+					Topic: k.Topic, Title: k.Title, Keep: k.Keep, Why: k.Why, Model: k.Model, CostUSD: k.Cost, Tries: k.Tries})
+			}
+			return &body[AppTalks]{out}, nil
+		})
+
 	const chats, chat = "/app/{operator}/chats", "/app/{operator}/chats/{chat}"
 	type newIn struct {
 		AppOperatorPath

@@ -264,6 +264,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/app/{operator}/talks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How the iOS app's talks were sorted into topics, the last one first */
+        get: operations["list-app-talks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/app/{operator}/tools/{id}": {
         parameters: {
             query?: never;
@@ -1803,6 +1820,41 @@ export interface components {
              * @description Of all chats, each row once; only with topics=true
              */
             unread_total?: number;
+        };
+        AppTalk: {
+            /** Format: double */
+            cost_usd: number;
+            ended_at: string;
+            /** Format: int64 */
+            id: number;
+            /** @description A topic of its own; else it went to the small things */
+            keep: boolean;
+            /** @description Absent when no model was asked */
+            model?: string;
+            /** @description false while the model is still to be asked */
+            sorted: boolean;
+            /** @description As it was sorted */
+            title?: string;
+            /**
+             * Format: int64
+             * @description Where its messages are
+             */
+            topic?: number;
+            /**
+             * Format: int64
+             * @description How often the model was asked
+             */
+            tries: number;
+            why?: string;
+        };
+        AppTalks: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/AppTalks.json
+             */
+            readonly $schema?: string;
+            talks: components["schemas"]["AppTalk"][];
         };
         AppTerminalStart: {
             /**
@@ -4536,6 +4588,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppSnapshot"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "list-app-talks": {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                operator: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppTalks"];
                 };
             };
             /** @description Error */

@@ -472,6 +472,83 @@ func TestDeletedWhileTheFrontAnswers(t *testing.T) {
 	}
 }
 
+// TestSortedOverARestart: a stop during the model's call, and the next start
+// sorts the talk, once.
+func TestSortedOverARestart(t *testing.T) {
+	t.Parallel()
+	db := seeded(t)
+	var calls atomic.Int32
+	hang := func(ctx context.Context, _, _, _ string) (string, float64, error) {
+		calls.Add(1)
+		<-ctx.Done()
+		return "", 0, ctx.Err()
+	}
+	w := run(t, db, &model{say: echo}, options{sorter: hang, talkEvery: 20 * time.Millisecond})
+	if err := w.app.BeginTalks(t.Context(), "me"); err != nil {
+		t.Fatal(err)
+	}
+	first := w.send(t, 1, "hello", 0)
+	w.settled(t)
+	if err := w.app.Write(t.Context(), "me", func(tx *applog.Tx) error {
+		k, err := tx.OpenTalk()
+		if err != nil {
+			return err
+		}
+		return tx.EndTalk(k.ID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the call", func() bool { return calls.Load() == 1 })
+	// A message goes while the model is asked, and begins another talk.
+	w.send(t, 2, "and now?", 0)
+	w.settled(t)
+	w.stop(t)
+	answer := func(context.Context, string, string, string) (string, float64, error) {
+		calls.Add(1)
+		return `{"keep":true,"title":"A greeting"}`, 0, nil
+	}
+	w = run(t, db, &model{say: echo}, options{sorter: answer, talkEvery: 20 * time.Millisecond})
+	waitFor(t, "the topic", func() bool { return w.row(t, first.ID).Topic != 0 })
+	time.Sleep(100 * time.Millisecond) // a few looks more
+	talks, err := w.app.Talks(t.Context(), "me", 10)
+	if err != nil || len(talks) != 1 || talks[0].Title != "A greeting" || talks[0].Tries != 2 || calls.Load() != 2 {
+		t.Errorf("%d calls, %+v, %v", calls.Load(), talks, err)
+	}
+}
+
+// TestTopicWithoutTitle: it has the first words of its first message at once,
+// and the model's title after the answer.
+func TestTopicWithoutTitle(t *testing.T) {
+	t.Parallel()
+	db := seeded(t)
+	release := make(chan struct{})
+	name := func(ctx context.Context, _, _, _ string) (string, float64, error) {
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return `{"keep":true,"title":"Garden shed"}`, 0, nil
+	}
+	w := run(t, db, &model{say: echo}, options{sorter: name, talkEvery: 20 * time.Millisecond})
+	topic := w.topic(t, 101, "")
+	w.sendTo(t, topic, 1, "a shed for the tools", 0)
+	title := func() string {
+		s, err := w.app.TopicSnapshot(t.Context(), "me", 1, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range s.Chats {
+			if c.ID == topic {
+				return c.Topic.Title
+			}
+		}
+		return ""
+	}
+	waitFor(t, "the first words", func() bool { return title() == "a shed for the tools" })
+	close(release)
+	waitFor(t, "the title", func() bool { return title() == "Garden shed" })
+}
+
 // TestUnseen: a question is closed only when no channel but the app has it.
 func TestUnseen(t *testing.T) {
 	t.Parallel()

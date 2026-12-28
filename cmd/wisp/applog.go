@@ -83,6 +83,17 @@ func followCheck(app *iosapp.Gateway) health.Check {
 	}}
 }
 
+// sortCheck says when the model that sorts the app's talks has failed for the
+// last ones.
+func sortCheck(app *iosapp.Gateway) health.Check {
+	return health.Check{Name: "app_log.talks", Func: func(context.Context) error {
+		if err := app.SortProblem(); err != nil {
+			return health.Degrade("unsorted", err)
+		}
+		return nil
+	}}
+}
+
 // innerCheck says when inner rows were left out of the app's log for good.
 func innerCheck(app *iosapp.Gateway) health.Check {
 	return health.Check{Name: "app_log.inner", Func: func(context.Context) error {
