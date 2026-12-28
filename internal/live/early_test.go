@@ -72,7 +72,7 @@ func TestSetupChangeEndsEarlyWait(t *testing.T) {
 
 // TestLateNewsDoesNotWait: past that time news goes to the web chat at once.
 func TestLateNewsDoesNotWait(t *testing.T) {
-	defer live.SetFirstWait(0)()
+	live.SetFirstWait(t, 0)
 	db := startDB(t, "me")
 	telegramSetup(t, db, true, "me")
 	p := &post{}

@@ -330,7 +330,7 @@ func TestCallStartedDuringSetupChange(t *testing.T) {
 // the call outlasts the resume's window.
 func TestCallStartedBehindSlowResume(t *testing.T) {
 	const window = 5 * time.Second
-	defer live.SetResumeWindow(window)()
+	live.SetResumeWindow(t, window)
 	db := startDB(t, "me")
 	written := time.Now()
 	for i, id := range []string{"a", "b"} {

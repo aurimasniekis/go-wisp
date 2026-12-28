@@ -167,7 +167,7 @@ func TestOneGatewayWaitForAResume(t *testing.T) {
 	p := &post{}
 	cutNews(t, db, p, "me", "you")
 	p.connecting.Store(true)
-	defer live.SetGatewayWait(2 * time.Second)()
+	live.SetGatewayWait(t, 2*time.Second)
 	start := time.Now()
 	startNews(t, db, p, quickTellers(), nil)
 	waitFor(t, "the news", func() bool { return len(p.shown()) == 2 })
@@ -179,7 +179,7 @@ func TestOneGatewayWaitForAResume(t *testing.T) {
 // TestInterruptDuringSetupChange: a stop that comes while a setup change waits
 // for a send that hangs starts the limit, so that the change ends.
 func TestInterruptDuringSetupChange(t *testing.T) {
-	defer live.SetTurnWait(500 * time.Millisecond)()
+	live.SetTurnWait(t, 500*time.Millisecond)
 	db := startDB(t, "me")
 	p := &post{stuck: true, sending: make(chan struct{}, 1)}
 	w := startNews(t, db, p, map[string]*teller{"me": newTeller(false)}, nil)
@@ -199,7 +199,7 @@ func TestInterruptDuringSetupChange(t *testing.T) {
 func TestSetupChangeWhileResuming(t *testing.T) {
 	for name, limit := range map[string]time.Duration{"within the gateway wait": time.Minute, "past the gateway wait": 100 * time.Millisecond} {
 		t.Run(name, func(t *testing.T) {
-			defer live.SetGatewayWait(limit)()
+			live.SetGatewayWait(t, limit)
 			setupChangeWhileResuming(t)
 		})
 	}
@@ -252,7 +252,7 @@ func setupChangeWhileResuming(t *testing.T) {
 // TestResumeThatWaited: what was new enough when a resume was asked for is
 // answered though an earlier one made it wait past that.
 func TestResumeThatWaited(t *testing.T) {
-	defer live.SetResumeWindow(2 * time.Second)()
+	live.SetResumeWindow(t, 2*time.Second)
 	db := startDB(t, "me")
 	items := trace.NewDBSink(db, nil)
 	m := live.New(live.Config{DB: db, Items: items, Flush: items.Flush,

@@ -2,44 +2,42 @@ package live
 
 import (
 	"context"
+	"testing"
 	"time"
 )
 
-// SetTurnWait bounds the wait of Drain by d until restore is called.
-func SetTurnWait(d time.Duration) (restore func()) {
+// SetTurnWait bounds the wait of Drain by d until the test ends. Like the other
+// waits set here, set it before the manager starts: clean-ups run last first,
+// so it is restored after the stop that waits for what reads it.
+func SetTurnWait(t testing.TB, d time.Duration) {
 	old := turnWait
 	turnWait = d
-	return func() { turnWait = old }
+	t.Cleanup(func() { turnWait = old })
 }
 
-// SetGatewayWait bounds a resume's wait for gateways by d until restore is
-// called.
-func SetGatewayWait(d time.Duration) (restore func()) {
+// SetGatewayWait bounds a resume's wait for gateways by d until the test ends.
+func SetGatewayWait(t testing.TB, d time.Duration) {
 	old := gatewayWait
 	gatewayWait = d
-	return func() { gatewayWait = old }
+	t.Cleanup(func() { gatewayWait = old })
 }
 
 // SetFirstWait makes d how long after a start news waits for Telegram, until
-// restore is called.
-func SetFirstWait(d time.Duration) (restore func()) {
+// the test ends.
+func SetFirstWait(t testing.TB, d time.Duration) {
 	old := firstWait
 	firstWait = d
-	return func() { firstWait = old }
+	t.Cleanup(func() { firstWait = old })
 }
 
 // Resumed returns once no resume is under way.
-func (m *Manager) Resumed() {
-	m.resuming.Lock()
-	m.resuming.Unlock() //nolint:staticcheck // the wait is the point
-}
+func (m *Manager) Resumed() { m.resumes.Wait() }
 
-// SetResumeWindow makes d how far back a resume looks, until restore is
-// called.
-func SetResumeWindow(d time.Duration) (restore func()) {
+// SetResumeWindow makes d how far back a resume looks, until the test ends.
+func SetResumeWindow(t testing.TB, d time.Duration) {
 	old := resumeWindow
 	resumeWindow = d
-	return func() { resumeWindow = old }
+	t.Cleanup(func() { resumeWindow = old })
 }
 
 // LockResume holds back every resume, as one under way does, until unlock.

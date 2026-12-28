@@ -177,6 +177,9 @@ type Manager struct {
 	gen          context.Context
 	genStop      context.CancelFunc
 	retries      sync.WaitGroup
+	// resumes are the resumes' goroutines; added to under mu and not once
+	// closed.
+	resumes sync.WaitGroup
 
 	// build is held while assistants are started or replaced.
 	build sync.Mutex
@@ -363,11 +366,26 @@ func (m *Manager) Start(ctx context.Context) error {
 	}
 	// A change that came before there was a tracker waits for this.
 	m.rebuildIfChanged(ctx)
-	go func() {
+	if !m.goResume(func() {
 		defer m.resumedOnce.Do(func() { close(m.resumed) })
 		m.resume(ctx, started, before, false)
-	}()
+	}) {
+		m.resumedOnce.Do(func() { close(m.resumed) })
+	}
 	return errors.Join(errs...)
+}
+
+// goResume runs a resume on a goroutine of its own, which Close waits for. It
+// starts none, and says so, once the manager is closed. The caller doesn't
+// hold mu.
+func (m *Manager) goResume(f func()) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return false
+	}
+	m.resumes.Go(f)
+	return true
 }
 
 // FirstResume is closed once what the assistants were answering when they last
@@ -667,7 +685,7 @@ func (m *Manager) restartBrainless() error {
 			swapped = true
 			// What the brain of one that was closed instead (swap) had written and
 			// nobody told.
-			go m.resume(m.ctx, []string{id}, before, true)
+			m.goResume(func() { m.resume(m.ctx, []string{id}, before, true) })
 		}
 	}
 	if swapped && m.cfg.Started != nil {
@@ -1392,7 +1410,7 @@ func (m *Manager) rebuildIfChanged(ctx context.Context) (rebuilt bool) {
 	m.mu.Lock()
 	started := slices.Sorted(maps.Keys(m.runs))
 	m.mu.Unlock()
-	go m.resume(m.ctx, started, before, true)
+	m.goResume(func() { m.resume(m.ctx, started, before, true) })
 	return true
 }
 
@@ -1511,10 +1529,34 @@ func (m *Manager) Close() error {
 		})
 	}
 	wg.Wait()
+	m.waitResumes()
 	if tr := m.tracker.Load(); tr != nil {
 		tr.Close()
 	}
 	return errors.Join(errs...)
+}
+
+// waitResumes waits for the resumes, which the manager's context has ended, for
+// no longer than what is left of Drain's limit.
+func (m *Manager) waitResumes() {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		m.resumes.Wait()
+	}()
+	m.mu.Lock()
+	left := time.Until(m.drainBy)
+	m.mu.Unlock()
+	select {
+	case <-done:
+		return
+	case <-time.After(left):
+	}
+	select {
+	case <-done: // the limit was over before this looked
+	default:
+		m.cfg.Log.Warn("live: closing with a resume still under way")
+	}
 }
 
 // Brain is a live assistant's brain as the console shows it.

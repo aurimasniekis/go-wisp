@@ -158,7 +158,7 @@ func (h hanging) Deliver(context.Context, persona.Operator, front.Delivery, stri
 // assistants, which drain again: it waits for a delivery that hangs once.
 func TestDrainOnce(t *testing.T) {
 	const limit = time.Second
-	defer live.SetTurnWait(limit)()
+	live.SetTurnWait(t, limit)
 	db := startDB(t, "me")
 	h := hanging{called: make(chan struct{}, 1), let: make(chan struct{})}
 	w := runWisp(t, db, reminder{}, nil)

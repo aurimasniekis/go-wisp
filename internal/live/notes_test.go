@@ -328,7 +328,7 @@ func TestDrainCutsNewsTurn(t *testing.T) {
 // TestDrainWaitsForNewsDelivery: news that is being sent is waited for, for
 // no longer than Drain's limit, after which the send is cut.
 func TestDrainWaitsForNewsDelivery(t *testing.T) {
-	defer live.SetTurnWait(500 * time.Millisecond)()
+	live.SetTurnWait(t, 500*time.Millisecond)
 	db := startDB(t, "me")
 	p := &post{stuck: true, sending: make(chan struct{}, 1)}
 	w := startNews(t, db, p, map[string]*teller{"me": newTeller(false)}, nil)
