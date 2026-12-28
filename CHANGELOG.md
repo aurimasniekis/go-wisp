@@ -6,10 +6,12 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
-## [0.5.0] - 2026-12-28
+## [0.5.1] - 2026-12-28
 
 The iOS app gets topics: a talk in the Quick Chat that is worth keeping becomes a chat of its own, with a title, and the
 app can rename, archive and delete it.
+
+0.5.0 was tagged but never released: a test hung in its release build. 0.5.1 is the same with that test fixed.
 
 ### Upgrading
 
@@ -668,8 +670,8 @@ companion is not part of it yet.
 - The conversations list could freeze the browser tab, on opening it or a conversation: tables queued a page
   reset on every recomputed row model, which re-rendered them in a loop. Tables have no pages, so that's off.
 
-[Unreleased]: https://github.com/aurimasniekis/go-wisp/compare/v0.5.0...HEAD
-[0.5.0]: https://github.com/aurimasniekis/go-wisp/compare/v0.4.0...v0.5.0
+[Unreleased]: https://github.com/aurimasniekis/go-wisp/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/aurimasniekis/go-wisp/compare/v0.4.0...v0.5.1
 [0.4.0]: https://github.com/aurimasniekis/go-wisp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/aurimasniekis/go-wisp/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/aurimasniekis/go-wisp/compare/v0.1.1...v0.2.0
