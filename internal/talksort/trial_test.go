@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -13,11 +14,16 @@ import (
 
 	"github.com/aurimasniekis/go-x/claude/headless"
 
+	"github.com/aurimasniekis/go-wisp/internal/applog"
+	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/front/claude"
+	"github.com/aurimasniekis/go-wisp/internal/iosapp"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
+	"github.com/aurimasniekis/go-wisp/internal/store"
 	"github.com/aurimasniekis/go-wisp/internal/talksort"
+	"github.com/aurimasniekis/go-wisp/migrations"
 )
 
 // The trial of topics with real models (docs/ios-app.md, "The trial"): claude
@@ -117,41 +123,116 @@ type trialTurn struct {
 
 var trialStart = time.Date(2030, 3, 4, 9, 0, 0, 0, time.UTC)
 
-func said(lines ...string) []front.ContextLine {
-	out := make([]front.ContextLine, len(lines))
-	for i, l := range lines {
-		out[i] = front.ContextLine{Own: i%2 == 1, At: trialStart.Add(time.Duration(i-len(lines)) * time.Hour), Text: l}
-	}
-	return out
+// trialChats are the topics of the trial, and new the talk that goes on after
+// one about a present. Each has what was said, the operator and the assistant in
+// turns, and the jobs asked there in the order they were asked.
+var trialChats = []struct {
+	name, title string // no title: the Quick Chat
+	said        []string
+	jobs        []brain.SessionView
+}{
+	{name: "present", said: []string{
+		"What should I get my sister for her birthday?",
+		"Perhaps a pottery class: you said she wants to try it.",
+		"Good idea. Her birthday is the 3rd of June.",
+		"Then book it by the end of May."}},
+	{name: "trip", title: "Lisbon in May", said: []string{
+		"Find two hotels near the river in Lisbon.",
+		"Hotel Marisol is 120 a night with breakfast, Casa Delfina is 150 and has a terrace.",
+		"We fly on the 12th of May and stay four nights.",
+		"Noted: the 12th to the 16th."}},
+	{name: "kitchen", title: "Kitchen", said: []string{
+		"Get quotes for new tiles, about 14 square metres.",
+		"On it: I am asking three shops for tile quotes.",
+		"And look for a 60 cm oven under 700.",
+		"On it: I am comparing 60 cm ovens."},
+		jobs: []brain.SessionView{
+			{Thread: "job-tiles", Purpose: "Get quotes for new tiles, about 14 square metres"},
+			{Thread: "job-oven", Purpose: "Look for a 60 cm oven under 700"}}},
+	{name: "bike", title: "Bike repair", said: []string{
+		"The rear brake rubs. What could it be?",
+		"Most likely the caliper is off centre, or the rotor is bent.",
+		"The rotor looks bent near the valve.",
+		"Then true it with a rotor tool, or replace it: a 160 mm rotor costs about 25."}},
+	{name: "new"},
 }
 
-func trialTopic(name string) *front.Context {
-	switch name {
-	case "trip":
-		return &front.Context{Key: "topic/2", Topic: true, Title: "Lisbon in May", Lines: said(
-			"Find two hotels near the river in Lisbon.",
-			"Hotel Marisol is 120 a night with breakfast, Casa Delfina is 150 and has a terrace.",
-			"We fly on the 12th of May and stay four nights.",
-			"Noted: the 12th to the 16th.")}
-	case "kitchen":
-		return &front.Context{Key: "topic/3", Topic: true, Title: "Kitchen", Jobs: []string{"job-tiles", "job-oven"}, Lines: said(
-			"Get quotes for new tiles, about 14 square metres.",
-			"On it: I am asking three shops for tile quotes.",
-			"And look for a 60 cm oven under 700.",
-			"On it: I am comparing 60 cm ovens.")}
-	case "bike":
-		return &front.Context{Key: "topic/4", Topic: true, Title: "Bike repair", Lines: said(
-			"The rear brake rubs. What could it be?",
-			"Most likely the caliper is off centre, or the rotor is bent.",
-			"The rotor looks bent near the valve.",
-			"Then true it with a rotor tool, or replace it: a 160 mm rotor costs about 25.")}
-	default: // a new talk, after one about a present
-		return &front.Context{Key: "talk/40", Before: &front.Context{Key: "talk/30", Lines: said(
-			"What should I get my sister for her birthday?",
-			"Perhaps a pottery class: you said she wants to try it.",
-			"Good idea. Her birthday is the 3rd of June.",
-			"Then book it by the end of May.")}}
+// trialContexts puts what was said into a log of its own, and reads from it what
+// the Front is told of each chat, as the channel does.
+func trialContexts(t *testing.T) map[string]*front.Context {
+	t.Helper()
+	ctx, at := t.Context(), trialStart.Add(-24*time.Hour)
+	path := filepath.Join(t.TempDir(), "wisp.db")
+	db, err := store.Open(ctx, store.Options{Path: path, Migrations: migrations.Main(), Extra: migrations.Go()})
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = db.Close() })
+	log, err := applog.Open(ctx, db, applog.Options{Now: func() time.Time { return at }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(log.BeginTalks(ctx, "me"))
+	var client int64
+	// send stores a message of the operator's, done with.
+	send := func(chat int64, text string) applog.Row {
+		t.Helper()
+		client++
+		at = at.Add(time.Minute)
+		a, _, err := log.Accept(ctx, "me", applog.Send{ClientID: client, Chat: chat, Written: at, Text: text, Format: "plain"})
+		check(err)
+		check(log.Write(ctx, "me", func(tx *applog.Tx) error {
+			return tx.Change(a.ID, func(r *applog.Row) { r.State = applog.StateDone })
+		}))
+		row, err := log.Row(ctx, "me", a.ID)
+		check(err)
+		return row
+	}
+	out := map[string]*front.Context{}
+	for i, chat := range trialChats {
+		id, jobs := int64(applog.QuickChat), chat.jobs
+		if chat.title != "" {
+			c, _, err := log.CreateTopic(ctx, "me", int64(i+1), chat.title, 0, nil)
+			check(err)
+			id = c.ID
+		}
+		var talk int64
+		for n, text := range chat.said {
+			if n%2 == 1 {
+				at = at.Add(time.Minute)
+				check(log.Write(ctx, "me", func(tx *applog.Tx) error {
+					_, err := tx.Insert(applog.Row{Chat: id, Talk: talk, From: applog.FromAssistant, Text: text, Format: "plain", State: applog.StateDone})
+					return err
+				}))
+				continue
+			}
+			row := send(id, text)
+			talk = row.Talk
+			// The n-th message of the operator asked for the n-th job.
+			if j := n / 2; j < len(jobs) {
+				check(log.Write(ctx, "me", func(tx *applog.Tx) error {
+					return tx.SetJob(jobs[j].Thread, applog.Job{Source: front.SourceApp, Row: row.ID, Chat: id, Talk: talk})
+				}))
+			}
+		}
+		if chat.title == "" && talk != 0 {
+			check(log.Write(ctx, "me", func(tx *applog.Tx) error { return tx.EndTalk(talk) }))
+		}
+		if len(chat.said) > 0 && chat.title == "" {
+			continue // it is told of as the talk before the new one
+		}
+		// The message that goes on with the chat.
+		out[chat.name], err = iosapp.FrontContext(ctx, log, "me", send(id, "and?"), func() []brain.SessionView { return jobs })
+		check(err)
+	}
+	return out
 }
 
 var trialTurns = []trialTurn{
@@ -191,6 +272,7 @@ var trialTurns = []trialTurn{
 // are about, and returns what was seen of each. With it, the returns are judged.
 func trialRun(t *testing.T, start front.StartFunc, r *trialReport, told bool) []trialSeen {
 	t.Helper()
+	chats := trialContexts(t)
 	d := setup.Default()
 	d.Operators = []persona.Operator{{ID: "me", Name: "Sam Example", CallAs: "Sam"}}
 	c, p, op, err := d.For("me")
@@ -217,7 +299,7 @@ func trialRun(t *testing.T, start front.StartFunc, r *trialReport, told bool) []
 		}
 		m := front.Msg{ID: fmt.Sprintf("app-%d", i+1), Source: front.SourceApp, Text: turn.text}
 		if told {
-			m.Context = trialTopic(turn.topic)
+			m.Context = chats[turn.topic]
 		}
 		turnSeen = trialSeen{}
 		out, err := f.Handle(t.Context(), front.Input{Msgs: []front.Msg{m}})
@@ -421,4 +503,20 @@ func TestTrialJudges(t *testing.T) {
 			t.Errorf("%d sorted as marked, held %v:\n%s", r.sorted, r.held, r)
 		}
 	})
+}
+
+// The trial tells the models what the channel would: a topic's jobs newest
+// first, and of a new talk the end of the one before.
+func TestTrialContexts(t *testing.T) {
+	chats := trialContexts(t)
+	want := []front.ContextJob{
+		{Thread: "job-oven", Is: "Look for a 60 cm oven under 700"},
+		{Thread: "job-tiles", Is: "Get quotes for new tiles, about 14 square metres"},
+	}
+	if k := chats["kitchen"]; k == nil || !slices.Equal(k.Jobs, want) || len(k.Lines) != 4 || k.Title != "Kitchen" {
+		t.Errorf("kitchen: %+v", k)
+	}
+	if n := chats["new"]; n == nil || len(n.Lines) != 0 || n.Before == nil || len(n.Before.Lines) != 4 {
+		t.Errorf("new: %+v", n)
+	}
 }

@@ -36,7 +36,9 @@ const (
 	beforeChars  = 1500
 	beforeAge    = 24 * time.Hour
 	lineChars    = 300
-	contextWait  = 5 * time.Second
+	// jobChars is how much of a job's task says which job it is, in code points.
+	jobChars    = 60
+	contextWait = 5 * time.Second
 )
 
 // watch ends the operator's talks, until a stop. All it goes by is stored, so a
@@ -162,7 +164,7 @@ func (g *Gateway) Asks(ctx context.Context, operator string, notes []string) (bo
 // firstWords is a title made of a talk's first message: its first words, or what
 // file it is.
 func firstWords(r applog.Row) string {
-	words := strings.Join(strings.FieldsFunc(r.Text, func(c rune) bool { return unicode.IsSpace(c) || unicode.IsControl(c) }), " ")
+	words := oneLine(r.Text)
 	if words != "" {
 		return clip(words, titleWords)
 	}
@@ -180,6 +182,11 @@ func firstWords(r applog.Row) string {
 	return "Talk"
 }
 
+// oneLine is s with its words apart by one space, without control characters.
+func oneLine(s string) string {
+	return strings.Join(strings.FieldsFunc(s, func(c rune) bool { return unicode.IsSpace(c) || unicode.IsControl(c) }), " ")
+}
+
 // clip cuts s to at most most code points, at a word when there is one.
 func clip(s string, most int) string {
 	if utf8.RuneCountInString(s) <= most {
@@ -191,15 +198,30 @@ func clip(s string, most int) string {
 // context is what the Front may have to be told of the chat a message is written
 // in. Without it the message goes all the same.
 func (o *dispatcher) context(ctx context.Context, row applog.Row) *front.Context {
-	if row.Chat == applog.QuickChat && row.Talk == 0 {
-		return nil
-	}
 	ctx, cancel := context.WithTimeout(ctx, contextWait)
 	defer cancel()
-	told, before, err := o.g.cfg.App.Before(ctx, o.operator, row, contextLines, beforeAge, beforeLines)
+	c, err := FrontContext(ctx, o.g.cfg.App, o.operator, row, func() []brain.SessionView {
+		sessions, _ := o.a.Sessions(o.operator)
+		return sessions
+	})
 	if err != nil {
 		o.g.log.Warn("iosapp: read what was said before; the message goes without", "operator", o.operator, "err", err)
 		return nil
+	}
+	return c
+}
+
+// FrontContext reads from the log what the Front may have to be told of the chat
+// the row is written in; nil for a row of no chat or talk. sessions are the
+// brain's jobs, asked for only when some were asked there. It is exported for the
+// trial of topics, which tells the models what the channel would.
+func FrontContext(ctx context.Context, log *applog.Log, operator string, row applog.Row, sessions func() []brain.SessionView) (*front.Context, error) {
+	if row.Chat == applog.QuickChat && row.Talk == 0 {
+		return nil, nil
+	}
+	told, before, err := log.Before(ctx, operator, row, contextLines, beforeAge, beforeLines)
+	if err != nil {
+		return nil, err
 	}
 	c := &front.Context{Key: talkKey(told.Talk), Lines: lines(told.Rows, contextChars)}
 	if row.Chat != applog.QuickChat {
@@ -211,17 +233,18 @@ func (o *dispatcher) context(ctx context.Context, row applog.Row) *front.Context
 		c.Talk = talkKey(told.Rows[0].Talk)
 	}
 	if len(told.Jobs) > 0 {
-		sessions, _ := o.a.Sessions(o.operator)
+		has := sessions()
 		for _, job := range told.Jobs {
-			if len(c.Jobs) < contextJobs && slices.ContainsFunc(sessions, func(s brain.SessionView) bool { return s.Thread == job }) {
-				c.Jobs = append(c.Jobs, job)
+			i := slices.IndexFunc(has, func(s brain.SessionView) bool { return s.Thread == job })
+			if i >= 0 && len(c.Jobs) < contextJobs {
+				c.Jobs = append(c.Jobs, front.ContextJob{Thread: job, Is: clip(oneLine(has[i].Purpose), jobChars)})
 			}
 		}
 	}
 	if before != nil {
 		c.Before = &front.Context{Key: talkKey(before.Talk), Topic: before.Title != "", Title: before.Title, Lines: lines(before.Rows, beforeChars)}
 	}
-	return c
+	return c, nil
 }
 
 func talkKey(talk int64) string { return front.InChat("talk", talk) }

@@ -88,9 +88,10 @@ The app and the server are updated apart from each other. `GET /app` says what t
 | `inner` | `inner=true` on history and the stream, the kinds `task`, `brain_reply`, `session_start`, `session_end` and `tool_call`, and [a call's details](#a-calls-details). See [Inner traffic](#inner-traffic) |
 | `workers` | The kind `worker` |
 | `terminal` | [A worker's terminal](#a-workers-terminal) |
+| `topics` | All of [Topics](#topics) |
 
-**`topics` isn't in the list yet.** It will stand for all of [Topics](#topics) once every part of that is built. A server that
-doesn't list it can already have some of the routes and fields; the app uses none of them until it does.
+A server that doesn't list a name can already have some of its routes and fields; the app uses none of them until it
+does.
 
 The app reads `GET /app` at its start, before it opens a new stream after one that ended, and after a 422 it can't
 explain: the server may have been replaced by an older one. If the feature a refused message needs is no longer listed,
@@ -1083,6 +1084,8 @@ could not be sorted.
 
 A test asks real models, with made-up talks: does the Front answer from the right topic, does the small model sort as
 expected, what do the context lines add to the time to the first words, and what does it cost. It runs only when asked.
+The made-up talks and jobs go into a log of its own, and what the Front is told of them is read from it by the channel's
+own code.
 
 It needs this repository, Go in the version `go.mod` names, and Claude Code on the computer: `claude` on the `PATH`,
 signed in. Nothing else, and no C compiler. It takes some minutes, at most 30 (then `go test` stops it), and asks no
@@ -1093,8 +1096,9 @@ WISP_TOPICS_TRIAL=1 go test ./internal/talksort -run TestTrialTopics -v -count=1
 ```
 
 It ends with a few lines that say `PASS` or `FAIL`: how many returns and talks were right and which were not, the time to
-the first words with and without context, and the cost. They hold no text of any talk, so they can be sent on as they
-are.
+the first words with and without context, and the cost. They hold no text of any talk. **Send on only that block,** which
+begins with `topics trial:`: the lines above it have answers and errors, which can hold paths of the computer or the
+account's name.
 
 Good enough is all of:
 
@@ -1916,7 +1920,7 @@ One session hears every chat, and can be replaced while a talk goes on. So a mes
 its chat (`internal/front/context.go`), in front of the message, which itself names its topic:
 
 ```text
-<topic title="A shed for the garden" jobs="t3" note="A talk the operator keeps apart from the others. Its end, for context only: it has been answered.">
+<topic title="A shed for the garden" jobs="t3: Price the timber for a shed of 2 by 3 metres" note="A talk the operator keeps apart from the others. Its end, for context only: it has been answered.">
 <line by="operator" at="Wed 2 Jan 10:00">How much timber do I need?</line>
 <line by="you" at="Wed 2 Jan 10:02">About 40 metres.</line>
 </topic>
@@ -1925,9 +1929,12 @@ its chat (`internal/front/context.go`), in front of the message, which itself na
 
 | Message | Brings |
 |---|---|
-| In a topic | `<topic>`: its last 12 messages, each cut to 300 code points, 4000 in all, and up to 3 of the latest jobs asked there that the brain still has. Of the small things the note says that they are several talks |
+| In a topic | `<topic>`: its last 12 messages, each cut to 300 code points, 4000 in all, and up to 3 of the latest jobs asked there that the brain still has, in `jobs`. Of the small things the note says that they are several talks |
 | In the running talk | `<talk>`: the same of this talk |
 | The first of a new talk | `<earlier>`: the last 6 messages of the talk before, 1500 code points in all, when that ended less than 24 hours ago |
+
+`jobs` has the newest first, apart by `; `: each job's short id, which a `task` can name, then `: ` and the first 60
+code points of its task on one line, cut at a word, with every `;` as a `,`. A job without a task has its id only.
 
 Each only when this session hasn't had that topic or talk, or 20 other messages came since. A topic that has nothing
 but the talk it was made of counts as had when that talk is. A turn given again to a fresh

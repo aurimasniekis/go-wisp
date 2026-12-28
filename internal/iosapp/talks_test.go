@@ -394,6 +394,45 @@ func TestContextOfATopicWithoutTalks(t *testing.T) {
 	}
 }
 
+// The jobs of a topic are told newest first, each by the start of its task on one
+// line.
+func TestContextSaysWhatJobsAre(t *testing.T) {
+	t.Parallel()
+	k := talk(t)
+	c, _, err := k.g.cfg.App.CreateTopic(t.Context(), "me", 50, "Kitchen", 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row applog.Row
+	for i, job := range []string{"j-tiles", "j-oven", ""} {
+		a, _, err := k.g.cfg.App.Accept(t.Context(), "me", applog.Send{ClientID: int64(10 + i), Chat: c.ID, Written: k.at, Text: "go on", Format: "plain"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		k.done(a.ID)
+		if job != "" {
+			k.write(func(tx *applog.Tx) error {
+				return tx.SetJob(job, applog.Job{Source: front.SourceApp, Row: a.ID, Chat: c.ID})
+			})
+		}
+		if row, err = k.g.cfg.App.Row(t.Context(), "me", a.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	k.a.jobs = []brain.SessionView{
+		{Thread: "j-tiles", Purpose: "Get quotes for <tiles>:\n\tabout 14 square metres, from three shops in the old town"},
+		{Thread: "j-oven", Purpose: "Compare ovens"},
+	}
+	want := []front.ContextJob{
+		{Thread: "j-oven", Is: "Compare ovens"},
+		{Thread: "j-tiles", Is: "Get quotes for <tiles>: about 14 square metres, from three…"},
+	}
+	got := k.o.context(t.Context(), row)
+	if got == nil || !slices.Equal(got.Jobs, want) {
+		t.Errorf("%+v", got)
+	}
+}
+
 // The Front is told of the jobs that the brain still has, and that a topic is a
 // talk it may have heard.
 func TestContextOfAChat(t *testing.T) {
@@ -415,7 +454,7 @@ func TestContextOfAChat(t *testing.T) {
 		return c
 	}
 	next := k.send(2)
-	if c := of(next.ID); !slices.Equal(c.Jobs, []string{"j-1"}) || c.Key != talkKey(k.talk) {
+	if c := of(next.ID); !slices.Equal(c.Jobs, []front.ContextJob{{Thread: "j-1"}}) || c.Key != talkKey(k.talk) {
 		t.Errorf("in the talk: %+v", c)
 	}
 	k.done(next.ID)

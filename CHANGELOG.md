@@ -13,19 +13,26 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
-- The iOS app's server side has the ground for topics: a talk in the Quick Chat can become a topic with a title, and topics
-  can be made, renamed, archived and deleted. It isn't switched on yet: the app sees nothing of it
-  ([docs/ios-app.md](docs/ios-app.md#topics)).
-- Topics can be talked in: what is sent to one is answered there, each chat has its own queue and progress, and a plain
-  "yes" in one never answers a question shown in another. Once an app has asked for topics, a talk in the Quick Chat ends
-  after 30 quiet minutes and becomes a topic. The time is the new setting `topics.quiet`, on the console's Settings page.
-  Still not switched on: no server lists `topics` yet, and without it nothing changes.
-- **Topics in the iOS app are switched on:** `GET /app` lists `topics`. A small model sorts every ended talk: one worth
-  keeping becomes a topic with a title, any other goes into the small things, and a topic made without a title gets one.
-  When the model fails, the talk is a topic with its first words as the title. The new setting `topics.model` picks the
-  model (`haiku`), the Operators page shows why each talk went where it did and what that cost, and Health says when the
-  model keeps failing. It costs a small model call for each talk
-  ([docs/ios-app.md](docs/ios-app.md#sorting-and-naming-a-talk)).
+- **Topics in the iOS app** ([docs/ios-app.md](docs/ios-app.md#topics)). The server now lists `topics` in
+  `GET /app`, for an app that knows them.
+  - A topic is a chat of its own with a title, which can be made, renamed, archived and deleted. What is written in one
+    is answered there, and each chat has its own queue and progress. Deleting a topic also takes its rows out of the
+    Quick Chat.
+  - A talk is one stretch of conversation in the Quick Chat. It ends after 30 quiet minutes, later while something is
+    still at work for it, and at the latest 6 hours after your last message in it (the quiet time, when that is
+    longer). Then it shows as a topic too, and stays in the Quick Chat.
+  - A plain "yes" counts only where the question is shown, so a "yes" in one topic never answers a question of another.
+    A reply to the question counts from every chat.
+  - A small model sorts every ended talk: one worth keeping becomes a topic with a title, any other goes into the topic
+    for small things. It also names a topic you made without a title. When it fails, the talk is a topic with its first
+    words as the title. Sorting costs one small model call for each talk (at most $0.05), and naming a topic another; up
+    to 3 when a call fails. The Operators page shows why each talk went where it did and what that cost, and Health
+    says when the model keeps failing.
+  - Two new settings: `topics.quiet`, the quiet time (30 minutes, from 5 minutes to 24 hours), and `topics.model`, the
+    model that sorts and names (`haiku`).
+  - An app that doesn't know topics goes on with the Quick Chat as before, and no talk begins until one of your apps
+    asks for topics. From then on what is written or answered in a topic doesn't show in such an app, and it isn't told
+    that a topic was deleted, so it may keep the rows of it that it already has.
 
 ## [0.4.0] - 2026-12-25
 
