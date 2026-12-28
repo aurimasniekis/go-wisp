@@ -32,7 +32,7 @@ function UserMenu() {
   const name = me?.user?.name || me?.user?.username || 'Not signed in'
   const leave = async () => {
     try {
-      await signOut()
+      await signOut(me?.user?.id)
     } catch (e) {
       notifyError(e, 'Still signed in')
       return

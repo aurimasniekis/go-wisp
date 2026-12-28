@@ -113,7 +113,7 @@ function SignIn() {
                   <Anchor component="button" type="button" size="xs" onClick={() => { setRecovery(!recovery); setCode('') }}>
                     {recovery ? 'Use the authenticator app' : 'Use a recovery code'}
                   </Anchor>
-                  <Anchor component="button" type="button" size="xs" c="dimmed" onClick={() => { setErr(''); void signOut().catch((e: unknown) => setErr(failure(e))).finally(() => void me.refetch()) }}>
+                  <Anchor component="button" type="button" size="xs" c="dimmed" onClick={() => { setErr(''); void signOut(me.data?.user?.id).catch((e: unknown) => setErr(failure(e))).finally(() => void me.refetch()) }}>
                     Start over
                   </Anchor>
                 </Group>

@@ -84,6 +84,15 @@ describe('a session that ends', () => {
     expect(screen.queryByText(NOTICE)).not.toBeInTheDocument()
   })
 
+  it('opens a closed chat window that has the text', async () => {
+    const { box, end } = await start()
+    fireEvent.change(box, { target: { value: 'a long message' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize the chat' }))
+    expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument()
+    await end()
+    expect(await screen.findByRole('textbox', { name: 'Message' })).toHaveValue('a long message')
+  })
+
   it('holds the page when a request is what finds out', async () => {
     const { box } = await start()
     fireEvent.change(box, { target: { value: 'a long message' } })

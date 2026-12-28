@@ -69,6 +69,21 @@ describe('signing out with a token another tab replaced', () => {
   })
 })
 
+describe('signing out after somebody else signed in in another tab', () => {
+  it('leaves their session alone, and the page', async () => {
+    let me = ADMIN_ME
+    const calls = mockApi({ 'GET /feedback': { items: [] }, 'GET /auth/me': () => me, 'POST /auth/logout': () => problem(403, 'csrf_failed') })
+    const shown = vi.spyOn(notifications, 'show')
+    const router = renderAt('/feedback')
+    fireEvent.click(await screen.findByRole('button', { name: 'Sam, account menu' }))
+    me = { ...ADMIN_ME, user: { id: 'acc_2', username: 'bob', name: 'Bob' }, csrf_token: 'csrf-bob' }
+    fireEvent.click(await screen.findByText('Sign out'))
+    await waitFor(() => expect(router.options.context.queryClient.getQueryData(['me'])).toBeUndefined())
+    expect(calls.filter((c) => c.path === '/auth/logout')).toHaveLength(1)
+    expect(shown).not.toHaveBeenCalled()
+  })
+})
+
 describe('starting a sign-in over', () => {
   it('says when the half-finished sign-in could not be ended', async () => {
     mockApi({ 'GET /auth/me': { ...ADMIN_ME, limited: true, mfa_required: true }, 'POST /auth/logout': () => problem(500, 'internal') })

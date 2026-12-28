@@ -6,6 +6,7 @@ import { IconArrowDown, IconArrowUp, IconPlus, IconTrash } from '@tabler/icons-r
 import { useState } from 'react'
 import { useResources, useSecrets } from '@/api/queries'
 import { blank, fmtDuration, isEmpty, parseDuration, secretName, type FormField } from '@/lib/forms'
+import { useUnsaved } from '@/lib/unsaved'
 
 type Obj = Record<string, unknown>
 const asObj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {})
@@ -163,8 +164,19 @@ function DurationInput({ label, description, value, onChange }: { label?: string
     }} />
 }
 
+/** The value of a JSON text; undefined when it is not JSON. */
+function parseJSON(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
 function JsonField({ label, description, value, onChange }: { label?: string; description?: string; value: unknown; onChange: (v: unknown) => void }) {
   const [text, setText] = useState(() => (value === undefined ? '' : JSON.stringify(value, null, 2)))
+  // Text that is not JSON yet is only here: the document has the last value that was.
+  useUnsaved(text.trim() !== '' && parseJSON(text) === undefined)
   return <JsonInput label={label} description={description} className="mono" autosize minRows={3} formatOnBlur value={text} validationError="Not valid JSON"
     onChange={(t) => {
       setText(t)
