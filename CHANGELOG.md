@@ -13,8 +13,9 @@ app can rename, archive and delete it.
 
 ### Upgrading
 
-- **API tokens with write access to the area `app` (`app:write`) can now also rename, archive and delete topics.**
-  Deleting is for good: the topic's messages leave the Quick Chat too. Revoke the tokens that shouldn't.
+- **API tokens with write access to the area `app` (`app:write`), or for everything your account can do, can now also
+  rename, archive and delete topics.** That includes the tokens you have. Deleting is for good: the topic's messages
+  leave the Quick Chat too. Revoke the tokens that shouldn't.
 - The first start changes the database. Make a backup before the update ([docs/deployment.md](docs/deployment.md#backup)):
   0.4.0 doesn't open the changed database, so only the backup leads back.
 
@@ -24,7 +25,8 @@ app can rename, archive and delete it.
   `GET /app`, for an app that knows them.
   - A topic is a chat of its own with a title, which can be made, renamed, archived and deleted. What is written in one
     is answered there, and each chat has its own queue and progress. Deleting a topic is for good: it also takes its rows
-    out of the Quick Chat, and closes its open questions as not answered.
+    out of the Quick Chat, and closes its open questions as not answered. A talk among the small things can get a topic
+    of its own later, and a new message brings an archived topic back.
   - A talk is one stretch of conversation in the Quick Chat. It ends after 30 quiet minutes, later while something is
     still at work for it, and at the latest 6 hours after your last message in it (the quiet time, when that is
     longer). Then it shows as a topic too, and stays in the Quick Chat.
@@ -32,8 +34,9 @@ app can rename, archive and delete it.
     A reply to the question counts from every chat.
   - A small model sorts every ended talk: one worth keeping becomes a topic with a title, any other goes into the topic
     for small things. It also names a topic you made without a title. When it fails, the talk is a topic with its first
-    words as the title. Each call of the model costs at most $0.05, and a talk is asked up to 3 times when calls fail. The
-    Operators page shows why each talk went where it did and what that cost, and Health says when the model keeps failing.
+    words as the title. The model is asked once about each talk and each topic to name, up to 3 times when calls fail, and
+    each call costs at most $0.05. The Operators page shows why each talk went where it did and what sorting it cost, and
+    Health says when the model keeps failing.
   - Up to 500 topics stay unarchived, and 5000 in all. When there are 500, a new one archives the one left alone for
     longest; at 5000 a new topic is refused, and talks go among the small things.
   - Two new settings: `topics.quiet`, the quiet time (30 minutes, from 5 minutes to 24 hours), and `topics.model`, the
