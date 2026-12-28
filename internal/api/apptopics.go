@@ -136,7 +136,12 @@ func registerAppTopics(a huma.API, d *Deps) {
 		if m.Title != nil {
 			title = *m.Title
 		}
-		c, repeat, err := d.AppLog.CreateTopic(ctx, in.Operator, client, title, m.Row)
+		c, repeat, err := d.AppLog.CreateTopic(ctx, in.Operator, client, title, m.Row, func(ctx context.Context, notes []string) (bool, error) {
+			if d.IOSApp == nil {
+				return false, nil
+			}
+			return d.IOSApp.Asks(ctx, in.Operator, notes)
+		})
 		if errors.Is(err, applog.ErrNotSmall) {
 			return nil, appInvalid("row", "not a row of a talk among the small things")
 		}

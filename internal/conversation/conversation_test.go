@@ -293,3 +293,33 @@ func TestSettings(t *testing.T) {
 		t.Error("zero source idle accepted")
 	}
 }
+
+// TestConversationsOfTopics: the app's topics have conversations of their own,
+// also after a restart.
+func TestConversationsOfTopics(t *testing.T) {
+	t.Parallel()
+	db := open(t)
+	r := newRig(t, db)
+	in := func(r *rig, at time.Duration, span string, chat int64) string {
+		m := msg(span, "ios_client", "hi")
+		if chat > 1 {
+			m.Data = map[string]any{"text": "hi", "chat": chat}
+		}
+		return r.emit(at, m)
+	}
+	quick, seven, eight := in(r, 0, "a", 1), in(r, time.Second, "b", 7), in(r, 2*time.Second, "c", 8)
+	if quick == seven || seven == eight || quick == eight {
+		t.Fatalf("shared: %s, %s, %s", quick, seven, eight)
+	}
+	if again := in(r, 3*time.Second, "d", 7); again != seven {
+		t.Errorf("%s, want %s", again, seven)
+	}
+	r.close()
+	r = newRig(t, db)
+	defer r.close()
+	for chat, want := range map[int64]string{1: quick, 7: seven, 8: eight} {
+		if got := in(r, time.Minute, "e"+want, chat); got != want {
+			t.Errorf("chat %d after a restart: %s, want %s", chat, got, want)
+		}
+	}
+}

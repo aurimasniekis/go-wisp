@@ -246,7 +246,7 @@ func (h *Hub) tell(ctx context.Context, notes []front.Note) {
 func (h *Hub) shown(out front.Output) {
 	var ids []string
 	for _, d := range out.Deliveries {
-		if d.Note && strings.TrimSpace(d.Text) != "" && h.place(d.Target) != front.ChannelApp {
+		if d.Note && strings.TrimSpace(d.Text) != "" && !front.InApp(h.place(d.Target)) {
 			ids = append(ids, d.Re)
 		}
 	}

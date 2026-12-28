@@ -111,3 +111,26 @@ func TestGroupVeryLate(t *testing.T) {
 		t.Errorf("under removed_to: %+v %v", a, err)
 	}
 }
+
+// Rows of a group that come after its first ones were answered and removed are
+// late ones all the same: each is a message of its own.
+func TestGroupLateAfterRemoval(t *testing.T) {
+	t.Parallel()
+	l, _ := newLog(t)
+	for i := range 2 {
+		a, err := l.part(t, int64(i+1), "k", i, 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.mustWrite(t, "me", func(tx *Tx) error { return tx.Change(a.ID, func(r *Row) { r.State = StateDone }) })
+	}
+	l.mustWrite(t, "me", func(tx *Tx) error { return remove(tx, 4) })
+	for i := range 2 {
+		if _, err := l.part(t, int64(i+3), "k", i+2, 4); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if g, err := l.Gather(t.Context(), "me", "k"); err != nil || !g.Begun || len(g.Open) != 2 {
+		t.Errorf("%+v, %v", g, err)
+	}
+}

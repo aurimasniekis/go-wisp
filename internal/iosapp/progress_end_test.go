@@ -23,7 +23,11 @@ type somebody struct {
 	gone    bool
 	timeout time.Duration
 	asked   int // of TurnTimeout
+	jobs    []brain.SessionView
+	away    bool // its brain
 }
+
+func (s *somebody) Sessions(string) ([]brain.SessionView, bool) { return s.jobs, !s.away }
 
 func (s *somebody) TurnTimeout(string) time.Duration { s.asked++; return s.timeout }
 
@@ -43,14 +47,17 @@ type tracked struct {
 	a *somebody
 }
 
-func track(t *testing.T) *tracked {
+func track(t *testing.T) *tracked { t.Helper(); return trackAt(t, nil) }
+
+// trackAt is track with a clock of the log's own.
+func trackAt(t *testing.T, now func() time.Time) *tracked {
 	t.Helper()
 	db, err := store.Open(t.Context(), store.Options{Path: storetest.Path(t),
 		Migrations: migrations.Main(), Extra: migrations.Go()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := applog.Open(t.Context(), db, applog.Options{})
+	app, err := applog.Open(t.Context(), db, applog.Options{Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +114,10 @@ func (k *tracked) now() *Progress {
 		k.t.Fatal(err)
 	}
 	v, _ := k.g.Progress("me")
-	return v.Open
+	if len(v.Open) == 0 {
+		return nil
+	}
+	return &v.Open[0]
 }
 
 func (k *tracked) open(state string) Progress {
@@ -417,8 +427,9 @@ func TestGroupKeepsProgress(t *testing.T) {
 		t.Helper()
 		k.o.p.mu.Lock()
 		defer k.o.p.mu.Unlock()
-		k.o.p.set(look{row: &applog.Row{ID: id, Chat: applog.QuickChat, Ref: ref, Tries: tries, Group: applog.Group{Key: group}}})
-		return k.o.p.open.Progress
+		row := applog.Row{ID: id, Chat: applog.QuickChat, Ref: ref, Tries: tries, Group: applog.Group{Key: group}}
+		k.o.p.set(applog.QuickChat, look{rows: map[int64]openRow{applog.QuickChat: {Row: row}}})
+		return k.o.p.open[applog.QuickChat].Progress
 	}
 	first := set(11, "b", "g1", 0)
 	if p := set(10, "a", "g1", 1); p.ID != first.ID || p.Message != 10 {

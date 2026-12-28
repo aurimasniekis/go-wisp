@@ -253,7 +253,7 @@ func asking(wait float64) *jobBrain {
 		switch {
 		case n == 1:
 			call("ask", map[string]any{"question": "Delete it?", "wait_minutes": wait})
-		case strings.Contains(env, "No answer by"):
+		case strings.Contains(env, "No answer by"), strings.Contains(env, "gets no answer"):
 			tell(call, "Dropped.")
 		default:
 			tell(call, "Deleted.")

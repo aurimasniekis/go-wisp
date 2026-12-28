@@ -138,8 +138,8 @@ type Gathered struct {
 const (
 	groupOpenQuery = `SELECT ` + rowColumns + ` FROM app_messages INDEXED BY app_messages_open
 		WHERE operator = ? AND state IN ('queued', 'taken') AND group_key = ? AND sender = 'operator' ORDER BY id`
-	groupBegunQuery = `SELECT EXISTS (SELECT 1 FROM app_messages
-		WHERE operator = ? AND id BETWEEN ? AND ? AND group_key = ? AND state IN ('taken', 'done', 'failed'))`
+	groupBegunQuery = `SELECT COUNT(*), COUNT(*) FILTER (WHERE state IN ('taken', 'done', 'failed')) FROM app_messages
+		WHERE operator = ? AND id BETWEEN ? AND ? AND group_key = ?`
 )
 
 // Gather returns the group with this key.
@@ -152,11 +152,22 @@ func (l *Log) Gather(ctx context.Context, operator, key string) (g Gathered, err
 			return err
 		}
 		g = Gathered{Complete: bits.OnesCount64(uint64(used)) >= size, First: fromMillis(stored)} //nolint:gosec // bits
-		if err := tx.QueryRowContext(ctx, groupBegunQuery, operator, first, first+int64(size)-1, key).Scan(&g.Begun); err != nil {
+		var there, begun int
+		last := first + int64(size) - 1
+		if err := tx.QueryRowContext(ctx, groupBegunQuery, operator, first, last, key).Scan(&there, &begun); err != nil {
 			return err
 		}
-		g.Open, err = queryRows(ctx, tx, groupOpenQuery, operator, key)
-		return err
+		if g.Open, err = queryRows(ctx, tx, groupOpenQuery, operator, key); err != nil {
+			return err
+		}
+		for _, r := range g.Open {
+			if r.ID < first || r.ID > last { // a late one, with an id of its own
+				there++
+			}
+		}
+		// Those that are missing were finished: nothing removes a row that waits.
+		g.Begun = begun > 0 || there < bits.OnesCount64(uint64(used)) //nolint:gosec // bits
+		return nil
 	})
 	if err != nil {
 		return Gathered{}, fmt.Errorf("applog: %w", err)

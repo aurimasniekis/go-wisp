@@ -146,6 +146,11 @@ func tone(d time.Duration) audio.PCM {
 // sendVoice uploads a tone of the operator and sends it.
 func (w *wisp) sendVoice(t *testing.T, operator string, client int64) applog.Accepted {
 	t.Helper()
+	return w.sendVoiceTo(t, operator, applog.QuickChat, client)
+}
+
+func (w *wisp) sendVoiceTo(t *testing.T, operator string, chat, client int64) applog.Accepted {
+	t.Helper()
 	b, err := oggopus.Encode(tone(time.Second))
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +164,7 @@ func (w *wisp) sendVoice(t *testing.T, operator string, client int64) applog.Acc
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, _, err := w.app.Accept(t.Context(), operator, applog.Send{ClientID: client, Chat: applog.QuickChat, Written: time.Now(), File: f.ID})
+	a, _, err := w.app.Accept(t.Context(), operator, applog.Send{ClientID: client, Chat: chat, Written: time.Now(), File: f.ID})
 	if err != nil {
 		t.Fatal(err)
 	}

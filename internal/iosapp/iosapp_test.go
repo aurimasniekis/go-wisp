@@ -248,6 +248,8 @@ type options struct {
 	convWait time.Duration
 	// retry is the gateway's Retry; 20 ms when zero.
 	retry time.Duration
+	// talkEvery is the gateway's TalkEvery.
+	talkEvery time.Duration
 	// slow is SlowFollow, and free the files' look for room on the disk.
 	slow time.Duration
 	free func(dir string) (uint64, error)
@@ -287,7 +289,7 @@ func run(t *testing.T, db *store.DB, m *model, o options) *wisp {
 	w.gw = iosapp.New(iosapp.Config{DB: db, App: app, Files: w.files, Flush: w.items.Flush, Retry: cmp.Or(o.retry, 20*time.Millisecond),
 		Poll: 10 * time.Millisecond, GroupIdle: o.idle, GroupMax: o.most,
 		Voice: o.speech, HearLimit: o.hear, SpeakLimit: o.speak,
-		LaterLimit: o.later, ConversationWait: o.convWait, SlowFollow: o.slow,
+		LaterLimit: o.later, ConversationWait: o.convWait, SlowFollow: o.slow, TalkEvery: o.talkEvery,
 		Workers: o.manager, LostWorkers: o.lost})
 	docker := func() error {
 		if o.down != nil && o.down.Load() {
@@ -377,8 +379,8 @@ func (w *wisp) told(t *testing.T) []string {
 func (w *wisp) settled(t *testing.T) {
 	t.Helper()
 	waitFor(t, "an end of every message", func() bool {
-		_, _, err := w.app.Open(t.Context(), "me")
-		return errors.Is(err, applog.ErrNoRow)
+		open, err := w.app.Open(t.Context(), "me")
+		return err == nil && len(open) == 0
 	})
 }
 

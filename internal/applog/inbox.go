@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -73,42 +74,62 @@ func (l *Log) Used(ctx context.Context, operator string) (yes bool, err error) {
 	return yes, nil
 }
 
-// openRowQuery repeats the condition of app_messages_open, which SQLite can't
+// openRowsQuery repeats the condition of app_messages_open, which SQLite can't
 // use without it. storedQuery is when the next row was stored whose clock
 // wasn't ahead.
 const (
-	openRowQuery = `SELECT ` + rowColumns + ` FROM app_messages INDEXED BY app_messages_open
-		WHERE operator = ? AND state IN ('queued', 'taken') AND sender = 'operator' AND via = '' ORDER BY id LIMIT 1`
+	openRowsQuery = `SELECT ` + rowColumns + ` FROM app_messages WHERE operator = ?1 AND id IN (
+		SELECT MIN(id) FROM app_messages INDEXED BY app_messages_open
+		WHERE operator = ?1 AND state IN ('queued', 'taken') AND sender = 'operator' AND via = '' GROUP BY chat) ORDER BY id`
 	storedQuery = `SELECT stored_at FROM app_messages WHERE operator = ? AND id > ? AND stored_at <= ? ORDER BY id LIMIT 1`
 )
 
-// Open returns the operator's oldest message from the app that is neither done
-// nor failed, and how long ago it was stored; ErrNoRow when there is none. A
-// row stored while the clock was ahead is as old as the next one that wasn't.
-func (l *Log) Open(ctx context.Context, operator string) (r Row, age time.Duration, err error) {
+// OpenRow is a message that waits, and how long ago it was stored.
+type OpenRow struct {
+	Row
+	Age time.Duration
+}
+
+// Open returns the oldest message from the app of each chat that is neither done
+// nor failed, by id. The ones after it in its chat wait for it.
+func (l *Log) Open(ctx context.Context, operator string) (out []OpenRow, err error) {
 	err = l.db.ReadTx(ctx, "applog.open", func(tx *store.Tx) error {
-		if r, err = scanRow(tx.QueryRowContext(ctx, openRowQuery, operator)); err != nil {
-			return noRow(err)
+		out = nil
+		rows, err := queryRows(ctx, tx, openRowsQuery, operator)
+		if err != nil {
+			return err
 		}
 		now := l.now()
-		since := r.StoredAt
-		if since.After(now) {
-			since = now
-			var ms int64
-			err := tx.QueryRowContext(ctx, storedQuery, operator, r.ID, now.UnixMilli()).Scan(&ms)
-			if err == nil {
-				since = fromMillis(ms)
-			} else if !errors.Is(err, sql.ErrNoRows) {
+		for _, r := range rows {
+			since, err := storedBy(ctx, tx, operator, r.ID, r.StoredAt, now)
+			if err != nil {
 				return err
 			}
+			out = append(out, OpenRow{r, now.Sub(since)})
 		}
-		age = now.Sub(since)
 		return nil
 	})
 	if err != nil {
-		return Row{}, 0, fmt.Errorf("applog: %w", err)
+		return nil, fmt.Errorf("applog: %w", err)
 	}
-	return r, age, nil
+	return out, nil
+}
+
+// storedBy is when a row was stored, as far as the clock can be trusted: one
+// stored while it was ahead is as old as the next one that wasn't.
+func storedBy(ctx context.Context, tx *store.Tx, operator string, id int64, stored, now time.Time) (time.Time, error) {
+	if !stored.After(now) {
+		return stored, nil
+	}
+	var ms int64
+	err := tx.QueryRowContext(ctx, storedQuery, operator, id, now.UnixMilli()).Scan(&ms)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return now, nil
+	case err != nil:
+		return time.Time{}, err
+	}
+	return fromMillis(ms), nil
 }
 
 // Row returns a row; ErrNoRow when the operator has none with that id.
@@ -165,6 +186,49 @@ func (t *Tx) Delivered(turn string, n int, re string) (here, elsewhere bool, err
 	}
 	err = t.tx.QueryRowContext(t.ctx, answeredQuery, t.operator, re, turn).Scan(&elsewhere)
 	return here, elsewhere, err
+}
+
+// Drop notes that the delivery n of a turn gets no rows, so that none are made
+// later either, when what stood in its way is gone.
+func (t *Tx) Drop(turn string, n int) error {
+	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO app_dropped (operator, turn, n, at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+		t.operator, turn, n, t.now.UnixMilli())
+	return err
+}
+
+// Has says whether the operator has the chat, and it isn't deleted.
+func (t *Tx) Has(chat int64) (bool, error) {
+	_, err := loadChat(t.ctx, t.tx, t.operator, chat)
+	if errors.Is(err, ErrNoChat) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+const placesQuery = `SELECT chat, topic FROM app_messages INDEXED BY app_messages_re
+	WHERE operator = ? AND re = ? AND re <> '' AND via = '' AND chat <> 0 GROUP BY chat, topic ORDER BY MIN(id)`
+
+// Places returns the chats that show the answer to re: where it was said first,
+// then its topic. None when it has no rows, or they were deleted.
+func (l *Log) Places(ctx context.Context, operator, re string) ([]int64, error) {
+	rows, err := l.db.Read().QueryContext(ctx, placesQuery, operator, re)
+	if err != nil {
+		return nil, fmt.Errorf("applog: %w", err)
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var chat, topic int64
+		if err := rows.Scan(&chat, &topic); err != nil {
+			return nil, fmt.Errorf("applog: %w", err)
+		}
+		for _, c := range []int64{chat, topic} {
+			if c != 0 && !slices.Contains(out, c) {
+				out = append(out, c)
+			}
+		}
+	}
+	return out, rows.Err()
 }
 
 // Answered says whether the log has an answer to re.

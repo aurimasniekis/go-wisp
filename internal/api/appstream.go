@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
@@ -98,6 +99,7 @@ type AppReady struct {
 // AppProgress is the data of a progress event: the whole state of one.
 type AppProgress struct {
 	Chat    int64  `json:"chat"`
+	Topic   int64  `json:"topic,omitempty" doc:"The topic it is of, when that is known"`
 	ID      string `json:"id"`
 	Message int64  `json:"message,omitempty" doc:"The operator's row that caused it"`
 	Holds   bool   `json:"holds" doc:"Whether the app may keep back the operator's next message"`
@@ -107,18 +109,21 @@ type AppProgress struct {
 }
 
 func appProgress(p iosapp.Progress) AppProgress {
-	return AppProgress{Chat: p.Chat, ID: p.ID, Message: p.Message, Holds: p.Holds, State: p.State,
+	return AppProgress{Chat: p.Chat, Topic: p.Topic, ID: p.ID, Message: p.Message, Holds: p.Holds, State: p.State,
 		Since: p.Since.UTC().Format(appTime), Outcome: p.Outcome}
 }
 
 // appProgressSent is what one stream has said of progress.
 type appProgressSent struct {
-	// last is the open progress as it was last sent, and at when; its ID is ""
-	// when the app has none.
-	last AppProgress
-	at   time.Time
+	// open are the open ones as they were last sent, by chat.
+	open map[int64]sentProgress
 	// over are the ids that have ended for this stream: none is sent again.
 	over map[string]bool
+}
+
+type sentProgress struct {
+	AppProgress
+	at time.Time
 }
 
 // row notes the progress that a row just sent has ended.
@@ -127,38 +132,73 @@ func (s *appProgressSent) row(id string) {
 		return
 	}
 	s.over[id] = true
-	if s.last.ID == id {
-		s.last = AppProgress{}
-	}
+	maps.DeleteFunc(s.open, func(_ int64, p sentProgress) bool { return p.ID == id })
 }
 
-// next are the progress events to send now: the end of the one the app has,
-// when it ended without a row, and the open one, when it changed or is due
-// again.
-func (s *appProgressSent) next(v iosapp.ProgressView, repeat time.Duration) []AppProgress {
-	if v.Ending {
-		return nil // its row is coming
-	}
-	var out []AppProgress
-	open := AppProgress{}
-	if v.Open != nil && !s.over[v.Open.ID] {
-		open = appProgress(*v.Open)
-	}
-	if id := s.last.ID; id != "" && id != open.ID {
-		i := slices.IndexFunc(v.Ended, func(p iosapp.Progress) bool { return p.ID == id })
-		switch {
-		case i < 0: // too long ago to know how
-			e := s.last
-			e.State, e.Holds, e.Outcome = iosapp.ProgressEnded, false, iosapp.OutcomeReplaced
-			out = append(out, e)
-		case v.Ended[i].Outcome != "":
-			out = append(out, appProgress(v.Ended[i]))
+// now are the open ones the app is to have, by chat.
+func (s *appProgressSent) now(v iosapp.ProgressView, topics bool) map[int64]AppProgress {
+	out := map[int64]AppProgress{}
+	for _, p := range v.Open {
+		if !s.over[p.ID] && (topics || p.Chat == applog.QuickChat) {
+			out[p.Chat] = appProgress(p)
 		}
-		s.over[id], s.last = true, AppProgress{}
 	}
-	if open.ID != "" && (open != s.last || time.Since(s.at) >= repeat) {
-		out = append(out, open)
-		s.last, s.at = open, time.Now()
+	return out
+}
+
+// send notes that p is sent now.
+func (s *appProgressSent) send(p AppProgress) AppProgress {
+	s.open[p.Chat] = sentProgress{p, time.Now()}
+	return p
+}
+
+// due is when the next open one is to be sent again; zero for none. While its
+// row is being stored there is nothing to repeat.
+func (s *appProgressSent) due(v iosapp.ProgressView, repeat time.Duration) (at time.Time) {
+	for chat, p := range s.open {
+		if next := p.at.Add(repeat); !slices.Contains(v.Ending, chat) && (at.IsZero() || next.Before(at)) {
+			at = next
+		}
+	}
+	return at
+}
+
+// next are the progress events to send now, chat by chat: the end of the one the
+// app has, when it ended without a row, and the open one, when it changed or is
+// due again.
+func (s *appProgressSent) next(v iosapp.ProgressView, repeat time.Duration, topics bool) []AppProgress {
+	var out []AppProgress
+	open := s.now(v, topics)
+	chats := map[int64]bool{}
+	for chat := range s.open {
+		chats[chat] = true
+	}
+	for chat := range open {
+		chats[chat] = true
+	}
+	for _, chat := range slices.Sorted(maps.Keys(chats)) {
+		if slices.Contains(v.Ending, chat) {
+			continue // its row is coming
+		}
+		last, had := s.open[chat]
+		now, is := open[chat]
+		if had && last.ID != now.ID {
+			i := slices.IndexFunc(v.Ended, func(p iosapp.Progress) bool { return p.ID == last.ID })
+			switch {
+			case i < 0: // too long ago to know how
+				e := last.AppProgress
+				e.State, e.Holds, e.Outcome = iosapp.ProgressEnded, false, iosapp.OutcomeReplaced
+				out = append(out, e)
+			case v.Ended[i].Outcome != "":
+				out = append(out, appProgress(v.Ended[i]))
+			}
+			s.over[last.ID] = true
+			delete(s.open, chat)
+			had = false
+		}
+		if is && (!had || now != last.AppProgress || time.Since(last.at) >= repeat) {
+			out = append(out, s.send(now))
+		}
 	}
 	return out
 }
@@ -257,7 +297,11 @@ func registerAppStream(a huma.API, d *Deps) {
 				return nil, fail(err)
 			}
 		}
-		// With topics=true no talk begins yet (applog.Log.BeginTalks).
+		if in.topics() {
+			if err := d.AppLog.BeginTalks(ctx, in.Operator); err != nil {
+				return nil, fail(err)
+			}
+		}
 		want := applog.Want{Inner: in.wanted(), Topics: in.topics()}
 		progress, progressed := d.appProgressOf(in.Operator) // before the read, as in the stream
 		first, changed, err := d.appRead(ctx, in.Operator, cursor, want)
@@ -440,7 +484,7 @@ func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string
 	reread := time.NewTicker(or(d.appStreams.reread, appStreamReread))
 	defer reread.Stop()
 	read, ready := first, false
-	sent := &appProgressSent{over: map[string]bool{}}
+	sent := &appProgressSent{open: map[int64]sentProgress{}, over: map[string]bool{}}
 	repeat := or(d.appStreams.repeat, appStreamRepeat)
 	// send sends an event that isn't history.
 	send := func(typ string, at applog.Cursor, data any) error {
@@ -483,23 +527,22 @@ func (d *Deps) appStream(r *http.Request, w http.ResponseWriter, operator string
 				if !ready {
 					ready = true
 					open := []AppProgress{}
-					if p := read.progress.Open; p != nil && !sent.over[p.ID] {
-						open = append(open, appProgress(*p))
-						sent.last, sent.at = open[0], time.Now()
+					now := sent.now(read.progress, want.Topics)
+					for _, chat := range slices.Sorted(maps.Keys(now)) {
+						open = append(open, sent.send(now[chat]))
 					}
 					if err := send("ready", at, AppReady{Progress: open}); err != nil {
 						return
 					}
 				} else {
-					for _, p := range sent.next(read.progress, repeat) {
+					for _, p := range sent.next(read.progress, repeat, want.Topics) {
 						if err := send("progress", at, p); err != nil {
 							return
 						}
 					}
 				}
-				// While its row is being stored there is nothing to repeat.
-				if sent.last.ID != "" && !read.progress.Ending {
-					due = time.After(time.Until(sent.at.Add(repeat)))
+				if at := sent.due(read.progress, repeat); !at.IsZero() {
+					due = time.After(time.Until(at))
 				}
 			}
 			select {

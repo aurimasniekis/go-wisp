@@ -210,6 +210,9 @@ func (l *Log) Accept(ctx context.Context, operator string, s Send) (a Accepted, 
 				return err
 			}
 		}
+		if _, err := loadChat(ctx, t.tx, operator, s.Chat); err != nil {
+			return err
+		}
 		var answer, transcript string
 		if s.File != "" {
 			var voice bool

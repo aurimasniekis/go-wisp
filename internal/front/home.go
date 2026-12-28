@@ -3,6 +3,7 @@ package front
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/aurimasniekis/go-wisp/internal/trace"
@@ -14,6 +15,20 @@ const (
 	SourceApp      = "ios_client"
 	SourceAppVoice = "ios_client_voice"
 )
+
+// InChat names one of the app's chats as a source, for Catalog.Place. The Quick
+// Chat, 1, is the source itself, as is 0, for what no chat is known of.
+func InChat(source string, chat int64) string {
+	if chat <= 1 {
+		return source
+	}
+	return source + "/" + strconv.FormatInt(chat, 10)
+}
+
+// InApp says whether a place (Catalog.Place) is in the iOS app.
+func InApp(place string) bool {
+	return place == ChannelApp || strings.HasPrefix(place, ChannelApp+"/")
+}
 
 // app says whether the source id is the iOS app's.
 func (c Catalog) app(id string) bool {

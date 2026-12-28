@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -27,7 +29,7 @@ type dispatcher struct {
 	a        Assistants
 	kick     chan struct{} // a delivery waits to be stored
 	writing  chan struct{} // held by who stores what waits
-	tell     chan struct{} // late or there has a question more
+	tell     chan struct{} // reports has one more
 
 	// The goroutine's own.
 	deliveriesClosed bool // the gaps the last stop left, see close.go
@@ -47,6 +49,8 @@ type dispatcher struct {
 	// unwritten is what a turn answered whose items could not be written, so
 	// that nothing has come of it yet.
 	unwritten *front.Output
+	// settled says that the gaps are closed and no task waits for the brain.
+	settled atomic.Bool
 	// sends says that the operator has sent something from the app.
 	sends atomic.Bool
 
@@ -59,10 +63,9 @@ type dispatcher struct {
 	given, span string
 	// waiting are deliveries that aren't stored yet, in order.
 	waiting []delivery
-	// late are questions that a start stored, whatever the brain was told of them
-	// before, and there are open ones that are in the log: the brain is to be told
-	// of both, as a stop or a setup change may have kept it from it.
-	late, there []string
+	// reports are questions that the brain is to be told are in the app: a stop or
+	// a setup change may have kept it from it.
+	reports []shown
 }
 
 // forever is a wait only a change ends, and now is none.
@@ -75,6 +78,7 @@ func (o *dispatcher) run() {
 	for o.g.ctx.Err() == nil {
 		changed := o.g.cfg.App.Changed(o.operator) // before the look, so that nothing falls in between
 		wait, err := o.step()
+		o.settled.Store(o.deliveriesClosed && o.tasksClosed && len(o.owed) == 0)
 		if err != nil {
 			o.g.log.Warn("iosapp: trying again", "operator", o.operator, "in", o.g.cfg.Retry, "err", err)
 			wait, changed = o.g.cfg.Retry, nil // its own changes would end the wait
@@ -124,35 +128,42 @@ func (o *dispatcher) step() (time.Duration, error) {
 	if err := o.storeWaiting(ctx); err != nil {
 		return 0, err
 	}
-	row, age, err := o.g.cfg.App.Open(ctx, o.operator)
-	open := err == nil
-	if err != nil && !errors.Is(err, applog.ErrNoRow) {
+	heads, err := o.g.cfg.App.Open(ctx, o.operator)
+	if err != nil {
 		return 0, err
 	}
 	o.mu.Lock()
-	late, seen := o.late, o.there
+	reports := o.reports
 	o.mu.Unlock()
-	if !open && len(late)+len(seen) == 0 && (o.tasksClosed && len(o.owed) == 0 || !o.sends.Load()) {
-		return forever, nil
+	if len(heads) == 0 && len(reports) == 0 && (o.tasksClosed && len(o.owed) == 0 || !o.sends.Load()) {
+		return forever, o.withdraw(ctx)
 	}
-	var rows []applog.Row
-	var more time.Duration // how long a group waits for more rows
-	if open {
-		if rows, more, err = o.batch(ctx, row); err != nil {
+	// The oldest message of each chat, oldest first. One that has to wait holds up
+	// only its own chat.
+	next, waits := []applog.Row(nil), forever
+	for _, head := range heads {
+		rows, more, err := o.batch(ctx, head.Row) // more: a group waits for more rows
+		if err != nil {
 			return 0, err
 		}
-	}
-	// A voice message without words has had its turn here: it gets a line.
-	if open && rows[0].Transcript == applog.TranscriptFailed {
-		return now, o.unheard(ctx, rows[0])
-	}
-	if open && age > giveUpAfter {
-		if rows[0].Transcript == applog.TranscriptPending {
+		pending := rows[0].Transcript == applog.TranscriptPending
+		switch {
+		// A voice message without words has had its turn here: it gets a line.
+		case rows[0].Transcript == applog.TranscriptFailed:
+			return now, o.unheard(ctx, rows[0])
+		case head.Age > giveUpAfter && pending:
 			return now, o.change(ctx, rows, func(r *applog.Row) {
 				r.Transcript, r.TranscriptReason = applog.TranscriptFailed, applog.ReasonUnavailable
 			})
+		case head.Age > giveUpAfter:
+			return now, o.expire(ctx, rows)
+		case more > 0: // a new row ends the wait too
+			waits = sooner(waits, more)
+		case pending: // its transcript ends the wait, or giveUpAfter does
+			waits = sooner(waits, giveUpAfter-head.Age+time.Millisecond)
+		case next == nil:
+			next = rows
 		}
-		return now, o.expire(ctx, rows)
 	}
 	there, err := o.assistant(ctx)
 	if err != nil {
@@ -165,22 +176,27 @@ func (o *dispatcher) step() (time.Duration, error) {
 	// go on.
 	away := false
 	// Before any words of the operator that could be taken for the answer.
-	if len(late)+len(seen) > 0 {
-		err := o.a.ShownLate(o.operator, front.SourceApp, late...)
-		if err == nil {
-			err = o.a.Reported(o.operator, front.SourceApp, seen...)
+	for _, s := range reports {
+		tell := o.a.Reported
+		if s.late {
+			tell = o.a.ShownLate
 		}
-		switch {
-		case errors.Is(err, live.ErrNoBrain):
+		if err := tell(o.operator, s.place, s.note); errors.Is(err, live.ErrNoBrain) {
 			away = true
-		case err != nil:
+			break
+		} else if err != nil {
 			return o.unlessCut(err)
-		default:
-			o.mu.Lock() // only those: the writer may have added more
-			o.late, o.there = o.late[len(late):], o.there[len(seen):]
-			o.mu.Unlock()
-			return now, nil
 		}
+		o.mu.Lock() // the writer may have added more
+		o.reports = o.reports[1:]
+		o.mu.Unlock()
+	}
+	if !away && len(reports) > 0 {
+		return now, nil
+	}
+	// And before those: no "yes" of theirs may answer what they deleted.
+	if err := o.withdraw(ctx); err != nil {
+		return o.unlessCut(err)
 	}
 	if !away && (!o.tasksClosed || len(o.owed) > 0) {
 		switch err := o.giveTasks(ctx); {
@@ -192,25 +208,44 @@ func (o *dispatcher) step() (time.Duration, error) {
 			return now, nil
 		}
 	}
-	// wait is d, or less when the brain is looked for again.
-	wait := func(d time.Duration) (time.Duration, error) {
-		if away && (d == forever || d > o.g.cfg.Poll) {
-			d = o.g.cfg.Poll
+	if next != nil {
+		return o.finish(ctx, next)
+	}
+	if away { // the brain is looked for again
+		waits = sooner(waits, o.g.cfg.Poll)
+	}
+	return waits, nil
+}
+
+// withdraw closes the open questions that the app showed and whose rows are gone,
+// deleted with a topic: nobody can see them any more. A stop loses nothing, as
+// each step looks. Without its brain there is nothing to close yet.
+func (o *dispatcher) withdraw(ctx context.Context) error {
+	sessions, _ := o.a.Sessions(o.operator)
+	for _, s := range sessions {
+		if s.Question == nil || !slices.ContainsFunc(slices.Collect(maps.Keys(s.Question.Seen)), front.InApp) { // the app never had it
+			continue
 		}
-		return d, nil
+		chats, err := o.g.cfg.App.Places(ctx, o.operator, s.Question.Note)
+		if err != nil {
+			return err
+		}
+		if len(chats) > 0 {
+			continue
+		}
+		if err := o.a.Withdraw(o.operator, s.Question.Note); err != nil && !errors.Is(err, live.ErrNoBrain) {
+			return err
+		}
 	}
-	if !open {
-		return wait(forever)
+	return nil
+}
+
+// sooner is the shorter of two waits.
+func sooner(a, b time.Duration) time.Duration {
+	if a == forever || b != forever && b < a {
+		return b
 	}
-	if more > 0 {
-		return wait(more) // a new row ends the wait too
-	}
-	// It keeps its place: what was sent after it waits. Its transcript ends
-	// the wait, or giveUpAfter does.
-	if rows[0].Transcript == applog.TranscriptPending {
-		return wait(giveUpAfter - age + time.Millisecond)
-	}
-	return o.finish(ctx, rows)
+	return a
 }
 
 // giveTasks gives the brain what it doesn't have of the last day's tasks, once,
@@ -330,6 +365,7 @@ func (o *dispatcher) give(ctx context.Context, rows []applog.Row) (time.Duration
 	if err != nil {
 		return 0, err
 	}
+	msg.Context = o.context(ctx, row)
 	if o.g.ctx.Err() != nil {
 		return forever, nil //nolint:nilerr // stopping: not a failure
 	}
@@ -474,7 +510,7 @@ func (o *dispatcher) giveLine(ctx context.Context, rows []applog.Row, line strin
 				return fmt.Errorf("fail row %d: %w", r.ID, err)
 			}
 		}
-		_, err := tx.Insert(applog.Row{Chat: row.Chat, From: applog.FromSystem, ReplyTo: row.ID, Text: line, Format: "plain", Progress: ending})
+		_, err := tx.Insert(applog.Row{Chat: row.Chat, Talk: row.Talk, From: applog.FromSystem, ReplyTo: row.ID, Text: line, Format: "plain", Progress: ending})
 		return err
 	})
 	o.p.settle(ending, "", err == nil)

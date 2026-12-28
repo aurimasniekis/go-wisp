@@ -16,6 +16,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/conversation"
 	"github.com/aurimasniekis/go-wisp/internal/front"
@@ -47,6 +48,8 @@ type File struct {
 	Conversations *conversation.Settings `yaml:"conversations"`
 	// Memory sets what the assistant remembers (docs/memory.md).
 	Memory *memory.Settings `yaml:"memory"`
+	// Topics sets when a talk in the iOS app ends (docs/ios-app.md).
+	Topics *applog.TopicSettings `yaml:"topics"`
 	// Voice sets text to speech and speech to text (docs/voice.md).
 	Voice *voice.Settings `yaml:"voice"`
 	// Telegram is the Telegram gateway (docs/gateways.md).
@@ -84,7 +87,9 @@ type Data struct {
 	// Conversations sets when conversations end.
 	Conversations conversation.Settings
 	// Memory sets what the assistant remembers.
-	Memory       memory.Settings
+	Memory memory.Settings
+	// Topics sets when a talk in the iOS app ends.
+	Topics       applog.TopicSettings
 	Voice        voice.Settings
 	Telegram     telegram.Settings
 	SSOProviders []signin.SSOProvider
@@ -158,6 +163,9 @@ func (f File) over(d Data, dir string) (Data, error) {
 	}
 	if f.Memory != nil {
 		d.Memory = *f.Memory
+	}
+	if f.Topics != nil {
+		d.Topics = *f.Topics
 	}
 	if f.Voice != nil {
 		d.Voice = *f.Voice
@@ -238,7 +246,7 @@ var secretRef = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*\}$`)
 // Validate reports every inconsistency in d.
 func (d *Data) Validate() error {
 	errs := []error{d.Catalog.Validate(), d.Brain.Validate(), d.MCP.Validate(), d.MCP.Check("the brain settings (mcp)", d.Brain.MCP),
-		d.Conversations.Validate(), d.Memory.Validate(), d.Voice.Validate(), d.Telegram.Validate(), signin.ValidateSSO(d.SSOProviders, d.SignIn), status.Compile(d.Catalog.Status)}
+		d.Conversations.Validate(), d.Memory.Validate(), d.Topics.Validate(), d.Voice.Validate(), d.Telegram.Validate(), signin.ValidateSSO(d.SSOProviders, d.SignIn), status.Compile(d.Catalog.Status)}
 	for src := range d.Conversations.Sources {
 		if _, ok := d.Catalog.Source(src); !ok {
 			errs = append(errs, fmt.Errorf("setup: conversations: unknown source %q", src))

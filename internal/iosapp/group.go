@@ -67,7 +67,7 @@ func (o *dispatcher) batch(ctx context.Context, row applog.Row) ([]applog.Row, t
 // the text, and a line per file as in the web chat.
 func (o *dispatcher) message(ctx context.Context, rows []applog.Row) (front.Msg, error) {
 	lead := rows[0]
-	m := front.Msg{ID: lead.Ref, Source: front.SourceApp, At: lead.Written, Kept: true}
+	m := front.Msg{ID: lead.Ref, Source: front.SourceApp, Chat: lead.Chat, At: lead.Written, Kept: true}
 	var texts, files []string
 	replyTo := int64(0)
 	voiced := false

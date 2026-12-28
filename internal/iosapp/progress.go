@@ -3,6 +3,7 @@ package iosapp
 import (
 	"context"
 	"errors"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -16,9 +17,8 @@ import (
 )
 
 // Progress (docs/ios-app.md, "Progress"): what the assistant is doing about the
-// oldest unanswered message of the app, or about a job asked there. It is kept
-// in memory, at most one per operator (milestone 1 has one chat), and worked
-// out from the log, what the dispatcher says and the assistants' items. The
+// oldest unanswered message of each of the app's chats, or about a job asked
+// there. It is kept in memory, at most one per chat, and worked out from the log, what the dispatcher says and the assistants' items. The
 // event streams read it; nothing on the assistant's way waits for them.
 
 // The states of a progress, and the outcomes of one that ended without a row.
@@ -53,6 +53,7 @@ const (
 // Progress is one progress as it is now.
 type Progress struct {
 	Chat    int64
+	Topic   int64 // the topic it is of, when that is known
 	ID      string
 	Message int64 // the operator's row that caused it; 0: not known
 	Holds   bool
@@ -63,10 +64,10 @@ type Progress struct {
 
 // ProgressView is an operator's progress for a stream.
 type ProgressView struct {
-	Open *Progress // nil: none
-	// Ending says that a row that ends the open one is being stored: nothing is
-	// to be said about progress until that is over.
-	Ending bool
+	Open []Progress // by chat, at most one of each
+	// Ending are the chats with one that a row ends which is being stored: nothing
+	// is to be said about their progress until that is over.
+	Ending []int64
 	// Ended are the last ones that ended. An outcome of "" says that a row
 	// ended it, which names it.
 	Ended []Progress
@@ -95,7 +96,7 @@ type progress struct {
 	// thinking names the message whose Front turn has begun.
 	there    bool
 	thinking string
-	open     *slot
+	open     map[int64]*slot // by chat
 	ended    []Progress
 	// gen counts what was stored, so that a look made before it isn't gone by.
 	gen    int
@@ -116,9 +117,10 @@ type job struct {
 	changed int
 	// outcome is how its progress ends once nothing is left of it.
 	outcome string
-	// home is where it was asked, once looked up: nil when it was not in the app.
-	looked bool
-	home   *applog.Job
+	// home is where it was asked, as last looked up: nil when it was not in the
+	// app. topic is its topic.
+	home  *applog.Job
+	topic int64
 }
 
 func (j *job) state() string {
@@ -143,7 +145,7 @@ type slot struct {
 }
 
 func newProgress(o *dispatcher) *progress {
-	return &progress{o: o, kick: make(chan struct{}, 1), jobs: map[string]*job{}, change: make(chan struct{})}
+	return &progress{o: o, kick: make(chan struct{}, 1), jobs: map[string]*job{}, open: map[int64]*slot{}, change: make(chan struct{})}
 }
 
 func (p *progress) wake() {
@@ -343,7 +345,7 @@ func (p *progress) rehome(threads []string) {
 	p.mu.Lock()
 	for _, t := range threads {
 		if j := p.jobs[t]; j != nil {
-			j.looked, j.home = false, nil
+			j.home = nil
 		}
 	}
 	p.gen++
@@ -358,22 +360,24 @@ func (p *progress) claim(ref, note string) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.drain()
-	s := p.open
-	if s == nil || s.claimed { // another row is ending it
-		return ""
-	}
-	if s.thread == "" {
-		if ref == "" || s.ref != ref {
-			return ""
+	for _, s := range p.open {
+		if s.claimed { // another row is ending it
+			continue
 		}
-	} else if j := p.jobs[s.thread]; note == "" || j == nil {
-		return ""
-	} else if _, ok := j.notes[note]; !ok {
-		return ""
+		if s.thread == "" {
+			if ref == "" || s.ref != ref {
+				continue
+			}
+		} else if j := p.jobs[s.thread]; note == "" || j == nil {
+			continue
+		} else if _, ok := j.notes[note]; !ok {
+			continue
+		}
+		s.claimed = true
+		p.notify()
+		return s.ID
 	}
-	s.claimed = true
-	p.notify()
-	return s.ID
+	return ""
 }
 
 // settle ends a claim: with stored the row is there, and names the progress id.
@@ -381,11 +385,14 @@ func (p *progress) claim(ref, note string) string {
 func (p *progress) settle(id, note string, stored bool) {
 	p.mu.Lock()
 	p.gen++
-	if p.open != nil && p.open.claimed && p.open.ID == id {
+	for chat, s := range p.open {
+		if !s.claimed || s.ID != id {
+			continue
+		}
 		if stored {
-			p.end("")
+			p.end(chat, "")
 		} else {
-			p.open.claimed = false
+			s.claimed = false
 		}
 		p.notify()
 	}
@@ -421,15 +428,15 @@ func (p *progress) rowless(note string) {
 	p.wake()
 }
 
-// end closes the open progress. p.mu is held.
-func (p *progress) end(outcome string) {
-	e := p.open.Progress
+// end closes a chat's open progress. p.mu is held.
+func (p *progress) end(chat int64, outcome string) {
+	e := p.open[chat].Progress
 	e.State, e.Holds, e.Outcome = ProgressEnded, false, outcome
 	p.ended = append(p.ended, e)
 	if len(p.ended) > endedKept {
 		p.ended = slices.Delete(p.ended, 0, len(p.ended)-endedKept)
 	}
-	p.open = nil
+	delete(p.open, chat)
 }
 
 // notify tells the streams of a change. p.mu is held.
@@ -438,29 +445,42 @@ func (p *progress) notify() {
 	p.change = make(chan struct{})
 }
 
+// noted says whether a note of one of these jobs is on its way to the app.
+func (p *progress) noted(threads []string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.drain()
+	return slices.ContainsFunc(threads, func(t string) bool { return p.jobs[t] != nil && len(p.jobs[t].notes) > 0 })
+}
+
 func (p *progress) view(hold time.Duration) (ProgressView, <-chan struct{}) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	v := ProgressView{Ended: slices.Clone(p.ended)}
-	if s := p.open; s != nil {
+	for _, chat := range slices.Sorted(maps.Keys(p.open)) {
+		s := p.open[chat]
 		if s.claimed {
-			v.Ending = true
-		} else {
-			now := s.Progress
-			now.Holds = s.thread == "" && now.State != ProgressWaiting && time.Since(now.Since) < hold
-			v.Open = &now
+			v.Ending = append(v.Ending, chat)
+			continue
 		}
+		now := s.Progress
+		now.Holds = s.thread == "" && now.State != ProgressWaiting && time.Since(now.Since) < hold
+		v.Open = append(v.Open, now)
 	}
 	return v, p.change
 }
 
 // look is what was read for one reconciling.
 type look struct {
-	row      *applog.Row // the oldest open message of the app
-	answered bool
-	jobs     bool // there is an assistant for the jobs' answers
+	rows map[int64]openRow // by chat: its oldest open message
+	jobs bool              // there is an assistant for the jobs' answers
 	// silent is how long a job of which nothing is heard is shown.
 	silent time.Duration
+}
+
+type openRow struct {
+	applog.Row
+	answered bool
 }
 
 // follow keeps the progress up to date, until a stop.
@@ -493,40 +513,50 @@ func (p *progress) reconcile(ctx context.Context) (bool, error) {
 	p.mu.Lock()
 	p.drain()
 	gen := p.gen
-	var unknown []string
-	for thread, j := range p.jobs {
-		if !j.looked {
-			unknown = append(unknown, thread)
-		}
-	}
+	threads := slices.Collect(maps.Keys(p.jobs))
 	p.mu.Unlock()
 
-	var l look
-	row, _, err := o.g.cfg.App.Open(ctx, o.operator)
-	switch {
-	case errors.Is(err, applog.ErrNoRow):
-	case err != nil:
+	l := look{rows: map[int64]openRow{}}
+	open, err := o.g.cfg.App.Open(ctx, o.operator)
+	if err != nil {
 		return true, err
-	default:
-		l.row = &row
-		if l.answered, err = o.g.cfg.App.Answered(ctx, o.operator, row.Ref); err != nil {
-			return true, err
-		}
 	}
-	homes := map[string]*applog.Job{}
-	for _, thread := range unknown {
-		j, err := o.g.cfg.App.Job(ctx, o.operator, thread)
-		switch {
-		case errors.Is(err, applog.ErrNoRow):
-			homes[thread] = nil
-		case err != nil:
+	for _, r := range open {
+		answered, err := o.g.cfg.App.Answered(ctx, o.operator, r.Ref)
+		if err != nil {
 			return true, err
-		default:
-			homes[thread] = &j
 		}
+		l.rows[r.Chat] = openRow{r.Row, answered}
+	}
+	// Each time: a job's topic can come and go while it works.
+	type place struct {
+		home  *applog.Job
+		topic int64
+	}
+	homes, some := map[string]place{}, false
+	for _, thread := range threads {
+		j, err := o.g.cfg.App.Job(ctx, o.operator, thread)
+		if errors.Is(err, applog.ErrNoRow) {
+			homes[thread] = place{}
+			continue
+		}
+		if err != nil {
+			return true, err
+		}
+		at := place{&j, 0}
+		if j.Chat != applog.QuickChat {
+			at.topic = j.Chat
+		} else if j.Talk != 0 {
+			if at.topic, err = o.g.cfg.App.TopicOf(ctx, o.operator, j.Talk); err != nil {
+				return true, err
+			}
+		}
+		homes[thread] = at
+		_, waits := l.rows[j.Chat]
+		some = some || !waits
 	}
 	p.mu.Lock()
-	some, silent := len(p.jobs) > 0, false
+	silent := false
 	for _, j := range p.jobs {
 		silent = silent || time.Since(j.touched) >= o.g.cfg.JobLimit
 	}
@@ -537,7 +567,7 @@ func (p *progress) reconcile(ctx context.Context) (bool, error) {
 	if silent {
 		l.silent = max(o.g.cfg.JobLimit, 2*o.a.TurnTimeout(o.operator))
 	}
-	if l.row == nil && some && o.a.Has(o.operator) { // it may wait for a setup change
+	if some && o.a.Has(o.operator) { // it may wait for a setup change
 		src, ok := o.a.Source(o.operator, front.SourceApp)
 		l.jobs = ok && src.Channel == front.ChannelApp
 	}
@@ -548,21 +578,37 @@ func (p *progress) reconcile(ctx context.Context) (bool, error) {
 		p.wake()
 		return true, nil
 	}
-	for thread, home := range homes {
+	chats := map[int64]bool{}
+	for thread, at := range homes {
 		if j := p.jobs[thread]; j != nil {
-			j.looked, j.home = true, home
+			j.home, j.topic = at.home, at.topic
+			if at.home != nil {
+				chats[at.home.Chat] = true
+			}
 		}
 	}
 	p.expire(l.silent)
-	if p.open == nil || !p.open.claimed {
-		p.set(l)
+	for chat := range l.rows {
+		chats[chat] = true
+	}
+	for chat := range p.open {
+		chats[chat] = true
+	}
+	for chat := range chats {
+		if s := p.open[chat]; s == nil || !s.claimed {
+			p.set(chat, l)
+		}
+	}
+	shown := map[string]bool{}
+	for _, s := range p.open {
+		shown[s.thread] = true
 	}
 	for thread, j := range p.jobs {
-		if j.state() == "" && (p.open == nil || p.open.thread != thread) {
+		if j.state() == "" && !shown[thread] {
 			delete(p.jobs, thread)
 		}
 	}
-	return p.open != nil || len(p.jobs) > 0, nil
+	return len(p.open) > 0 || len(p.jobs) > 0, nil
 }
 
 // expire drops what nothing else ended. p.mu is held.
@@ -583,20 +629,19 @@ func (p *progress) expire(silent time.Duration) {
 	}
 }
 
-// set makes the open progress what l and the jobs say. p.mu is held, and drain
-// may have run since l was read: that only concerns jobs.
-func (p *progress) set(l look) {
+// set makes a chat's open progress what l and the jobs say. p.mu is held, and
+// drain may have run since l was read: that only concerns jobs.
+func (p *progress) set(chat int64, l look) {
 	var want *slot
-	switch {
-	case l.row != nil:
-		want = p.message(l)
-	case l.jobs:
-		want = p.latest()
+	if row, ok := l.rows[chat]; ok {
+		want = p.message(row)
+	} else if l.jobs {
+		want = p.latest(chat)
 	}
-	old := p.open
+	old := p.open[chat]
 	if old != nil && want != nil && old.same(want) {
-		changed := old.State != want.State || old.Message != want.Message
-		old.State, old.Message, old.ref, old.group, old.untried = want.State, want.Message, want.ref, want.group, want.untried
+		changed := old.State != want.State || old.Message != want.Message || old.Topic != want.Topic
+		old.State, old.Topic, old.Message, old.ref, old.group, old.untried = want.State, want.Topic, want.Message, want.ref, want.group, want.untried
 		if changed {
 			p.notify()
 		}
@@ -606,12 +651,12 @@ func (p *progress) set(l look) {
 		return
 	}
 	if old != nil {
-		p.end(p.why(old, l))
+		p.end(chat, p.why(old, l))
 	}
 	if want != nil {
 		now := time.Now()
 		want.ID, want.Since = "p-"+strings.ToLower(trace.NewID(now)), now
-		p.open = want
+		p.open[chat] = want
 	}
 	p.notify()
 }
@@ -626,19 +671,19 @@ func (s *slot) same(o *slot) bool {
 	return s.ref == o.ref || s.group != "" && s.group == o.group && s.untried
 }
 
-// message is the progress of the oldest open message, if it has one.
-func (p *progress) message(l look) *slot {
-	r := l.row
-	s := &slot{Progress: Progress{Chat: r.Chat, Message: r.ID, State: ProgressWaiting}, ref: r.Ref, group: r.Group.Key, untried: r.Tries == 0}
+// message is the progress of a chat's oldest open message, if it has one.
+func (p *progress) message(r openRow) *slot {
+	s := &slot{Progress: Progress{Chat: r.Chat, Topic: r.Topic, Message: r.ID, State: ProgressWaiting}, ref: r.Ref, group: r.Group.Key, untried: r.Tries == 0}
 	switch {
-	case !p.there || l.answered:
+	case !p.there || r.answered:
 		return nil
 	case r.Transcript == applog.TranscriptFailed:
 		// Its line comes at once. One that was open stays for it to end.
-		if p.open == nil || !p.open.same(s) {
+		old := p.open[r.Chat]
+		if old == nil || !old.same(s) {
 			return nil
 		}
-		s.State = p.open.State
+		s.State = old.State
 	case r.Transcript == applog.TranscriptPending:
 		s.State = ProgressTranscribing
 	case r.Ref == p.thinking:
@@ -647,19 +692,19 @@ func (p *progress) message(l look) *slot {
 	return s
 }
 
-// latest is the progress of the job that changed last.
-func (p *progress) latest() *slot {
+// latest is the progress of the chat's job that changed last.
+func (p *progress) latest(chat int64) *slot {
 	var best *job
 	var thread string
 	for t, j := range p.jobs {
-		if j.home != nil && j.state() != "" && (best == nil || j.changed > best.changed) {
+		if j.home != nil && j.home.Chat == chat && j.state() != "" && (best == nil || j.changed > best.changed) {
 			best, thread = j, t
 		}
 	}
 	if best == nil {
 		return nil
 	}
-	return &slot{Progress: Progress{Chat: best.home.Chat, Message: best.home.Row, State: best.state()}, thread: thread}
+	return &slot{Progress: Progress{Chat: chat, Topic: best.topic, Message: best.home.Row, State: best.state()}, thread: thread}
 }
 
 // why is the outcome of a progress that ends without a row.
@@ -671,8 +716,11 @@ func (p *progress) why(old *slot, l look) string {
 		return OutcomeNoMessage
 	}
 	j := p.jobs[old.thread]
+	_, taken := l.rows[old.Chat]
 	switch {
-	case l.row != nil: // a message of the operator took its place
+	case taken: // a message of the operator took its place
+		return OutcomeReplaced
+	case j != nil && (j.home == nil || j.home.Chat != old.Chat): // it goes on elsewhere
 		return OutcomeReplaced
 	case !l.jobs:
 		return OutcomeFailed
@@ -681,5 +729,5 @@ func (p *progress) why(old *slot, l look) string {
 	case j.state() == "":
 		return j.outcome
 	}
-	return OutcomeReplaced // another job, or it was moved elsewhere
+	return OutcomeReplaced // by another job
 }

@@ -148,7 +148,7 @@ func assign(tx *applog.Tx, t move) error {
 		if err != nil && !errors.Is(err, applog.ErrNoRow) {
 			return err
 		}
-		return tx.SetJob(t.Thread, applog.Job{Source: t.Source, Row: row.ID, Chat: row.Chat, AskedOut: j.AskedOut})
+		return tx.SetJob(t.Thread, applog.Job{Source: t.Source, Row: row.ID, Chat: row.Chat, Talk: row.Talk, AskedOut: j.AskedOut})
 	}
 	from := t.Thread
 	if t.Source == "" {

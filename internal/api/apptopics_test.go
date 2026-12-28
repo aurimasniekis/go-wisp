@@ -14,6 +14,8 @@ import (
 	"github.com/aurimasniekis/go-x/auth/rbac"
 
 	"github.com/aurimasniekis/go-wisp/internal/applog"
+	"github.com/aurimasniekis/go-wisp/internal/front"
+	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
 
 // appBytes is what an app that knows nothing of topics gets: snapshot, history
@@ -222,10 +224,7 @@ func TestAppTopics(t *testing.T) {
 		}
 	}
 
-	// Sends to a topic aren't there yet, and nothing says that topics are.
-	if st, _, body := c.do("POST", "/app/me/messages", map[string]any{"client_id": "9", "chat": moved["id"], "written_at": "2026-12-23T10:00:00Z", "text": "hi"}); st != http.StatusNotFound || body["code"] != "not_found" {
-		t.Errorf("a send to a topic: %d %v", st, body)
-	}
+	// Nothing says yet that topics are there.
 	_, _, app := c.do("GET", "/app", nil)
 	if limits := app["limits"].(map[string]any); slices.Contains(app["features"].([]any), any("topics")) || limits["topics"] != float64(500) ||
 		limits["topics_all"] != float64(5000) || limits["title_chars"] != float64(80) {
@@ -241,14 +240,14 @@ func TestAppTopicsRefuse(t *testing.T) {
 	}
 	topic, rows := appTalk(t, l, 1, "A plan", applog.Sorting{Keep: true, Title: "A plan"})
 	path := fmt.Sprintf("/app/me/chats/%d", topic)
-	busy, _, err := l.CreateTopic(t.Context(), "me", 50, "Busy", 0)
+	busy, _, err := l.CreateTopic(t.Context(), "me", 50, "Busy", 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := l.Accept(t.Context(), "me", applog.Send{ClientID: 51, Chat: busy.ID, Text: "wait", Format: "plain"}); err != nil {
 		t.Fatal(err)
 	}
-	gone, _, err := l.CreateTopic(t.Context(), "me", 52, "Gone", 0)
+	gone, _, err := l.CreateTopic(t.Context(), "me", 52, "Gone", 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,16 +303,16 @@ func TestAppTopicsScope(t *testing.T) {
 	c, l := appLogServer(t)
 	_, phone := operatorAccount(t, c, "remy", "", nil)
 	_, reader := operatorAccount(t, c, "wren", "", []rbac.Permission{{Object: "app", Action: "read"}})
-	theirs, _, err := l.CreateTopic(t.Context(), "other", 1, "Not yours", 0)
+	theirs, _, err := l.CreateTopic(t.Context(), "other", 1, "Not yours", 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mine, _, err := l.CreateTopic(t.Context(), "me", 1, "Mine", 0)
+	mine, _, err := l.CreateTopic(t.Context(), "me", 1, "Mine", 0, nil)
 	if err != nil || mine.ID != theirs.ID {
 		t.Fatalf("%+v, %v", mine, err)
 	}
 	for client := range int64(2) {
-		if _, _, err := l.CreateTopic(t.Context(), "other", 2+client, "Nor this", 0); err != nil {
+		if _, _, err := l.CreateTopic(t.Context(), "other", 2+client, "Nor this", 0, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -358,20 +357,33 @@ func TestAppTopicsScope(t *testing.T) {
 	}
 }
 
-// Nothing ends a talk yet, so asking for topics begins none.
-func TestAppTopicsBeginNoTalk(t *testing.T) {
+// The first request with topics=true begins the talks, on the snapshot or the
+// stream; one without doesn't.
+func TestAppTopicsBeginTalks(t *testing.T) {
 	t.Parallel()
-	c, l := appLogServer(t)
-	_, _, snap := c.do("GET", "/app/me/snapshot?topics=true", nil)
-	cursor, _ := snap["cursor"].(string)
-	c.events("/app/me/events?topics=true&cursor=" + cursor)
-	appSend(t, l, "me", 1, "hello")
-	appWrite(t, l, func(tx *applog.Tx) error {
-		if k, err := tx.OpenTalk(); !errors.Is(err, applog.ErrNoRow) {
-			t.Errorf("a talk %+v, %v", k, err)
-		}
-		return nil
-	})
+	for _, path := range []string{"snapshot", "events"} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			c, l := appLogServer(t)
+			ask := func(topics string) {
+				t.Helper()
+				if path == "snapshot" {
+					c.do("GET", "/app/me/snapshot?topics="+topics, nil)
+					return
+				}
+				s := c.events("/app/me/events?cursor=0-0&topics=" + topics)
+				s.untilReady()
+				s.close()
+			}
+			for i, topics := range []string{"false", "true"} {
+				ask(topics)
+				appSend(t, l, "me", int64(i+1), "hello")
+				if _, err := l.Still(t.Context(), "me"); (err == nil) != (topics == "true") || err != nil && !errors.Is(err, applog.ErrNoRow) {
+					t.Errorf("after topics=%s: %v", topics, err)
+				}
+			}
+		})
+	}
 }
 
 // As many topics as there can be stay a small answer. The time is logged only.
@@ -406,5 +418,101 @@ func TestAppSnapshotSize(t *testing.T) {
 		if st != http.StatusOK || len(body) > 3<<20 {
 			t.Errorf("%s: %d, %d bytes", path, st, len(body))
 		}
+	}
+}
+
+// TestAppSendToTopic: a send to a topic is a row of it alone, whose answer names
+// it; one to a topic that isn't there, or was deleted, is refused and can be sent
+// to the Quick Chat with the same client id.
+func TestAppSendToTopic(t *testing.T) {
+	t.Parallel()
+	c, a := appProgressServer(t)
+	_, _, made := c.do("POST", "/app/me/chats", map[string]any{"client_id": "1", "title": "Kitchen"})
+	topic := made["id"].(float64)
+	send := func(client string, chat any) (int, map[string]any) {
+		t.Helper()
+		st, _, body := c.do("POST", "/app/me/messages", map[string]any{"client_id": client, "chat": chat, "written_at": "2026-12-23T10:00:00Z", "text": "hi"})
+		return st, body
+	}
+	s := c.events("/app/me/events?cursor=0-0&topics=true")
+	s.untilReady()
+	old := c.events("/app/me/events?cursor=0-0")
+	old.untilReady()
+	if st, body := send("2", topic); st != http.StatusCreated || body["chat"] != topic {
+		t.Fatalf("%d %v", st, body)
+	}
+	_, p := s.untilProgress("thinking")
+	if p["chat"] != topic || p["topic"] != topic {
+		t.Errorf("progress %v", p)
+	}
+	// The Quick Chat has its own progress at the same time.
+	if st, body := send("3", 1); st != http.StatusCreated {
+		t.Fatalf("%d %v", st, body)
+	}
+	if _, q := old.untilProgress("waiting"); q["chat"] != float64(1) || q["topic"] != nil {
+		t.Errorf("an app without topics was sent %v", q)
+	}
+	if st, _, body := c.do("DELETE", fmt.Sprintf("/app/me/chats/%v", topic), nil); st != http.StatusConflict || body["code"] != "chat_busy" {
+		t.Errorf("delete with an open message: %d %v", st, body)
+	}
+	a.say <- "Yes."
+	if row := s.untilRow(); row["chat"] != topic || row["topic"] != topic {
+		t.Errorf("answer %v", row)
+	}
+	a.say <- "And here."
+	if row := old.untilRow(); row["chat"] != float64(1) || row["text"] != "And here." {
+		t.Errorf("an app without topics was sent %v", row)
+	}
+	for _, chat := range []any{99, 0} {
+		if st, body := send("4", chat); st != http.StatusNotFound && chat != 0 || st == http.StatusCreated {
+			t.Errorf("to chat %v: %d %v", chat, st, body)
+		}
+	}
+	waitUntil(t, "the end of the message", func() bool {
+		st, _, _ := c.do("DELETE", fmt.Sprintf("/app/me/chats/%v", topic), nil)
+		return st == http.StatusNoContent
+	})
+	if st, body := send("4", topic); st != http.StatusNotFound || body["code"] != "not_found" {
+		t.Errorf("to a deleted topic: %d %v", st, body)
+	}
+	if st, body := send("4", 1); st != http.StatusCreated {
+		t.Errorf("then to the Quick Chat: %d %v", st, body)
+	}
+}
+
+// TestAppMoveOpenQuestion: a talk of the small things with an open question can't
+// be moved; once it is answered it can.
+func TestAppMoveOpenQuestion(t *testing.T) {
+	t.Parallel()
+	c, l := appLogServer(t)
+	if st, _, _ := c.do("GET", "/app/me/snapshot?topics=true", nil); st != http.StatusOK { // begins talks
+		t.Fatal(st)
+	}
+	a, _, err := l.Accept(t.Context(), "other", applog.Send{ClientID: 1, Chat: applog.QuickChat, Text: "hi", Format: "plain"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := l.Row(t.Context(), "other", a.ID); err != nil || r.Talk != 0 {
+		t.Errorf("another operator's talks began: %+v, %v", r, err)
+	}
+	_, rows := appTalk(t, l, 1, "Delete the old ones", applog.Sorting{Title: "Clean-up"})
+	insert := func(typ string, data map[string]any) {
+		t.Helper()
+		now := time.Now()
+		if err := trace.Insert(t.Context(), c.db, trace.Item{ID: trace.NewID(now), TS: now, Trace: "me", Type: typ, Data: data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("brain.note", map[string]any{"ID": "n-1", "Kind": front.NoteAsk, "Expires": time.Now().Add(time.Hour)})
+	if _, err := c.db.Write().ExecContext(t.Context(), "UPDATE app_messages SET re = 'n-1' WHERE operator = 'me' AND id = ?", rows[1]); err != nil {
+		t.Fatal(err)
+	}
+	move := map[string]any{"client_id": "9", "row": rows[0]}
+	if st, _, body := c.do("POST", "/app/me/chats", move); st != http.StatusConflict || body["code"] != "chat_busy" {
+		t.Errorf("with an open question: %d %v", st, body)
+	}
+	insert("brain.ask_end", map[string]any{"note": "n-1", "outcome": "answered"})
+	if st, _, body := c.do("POST", "/app/me/chats", move); st != http.StatusCreated {
+		t.Errorf("once it is answered: %d %v", st, body)
 	}
 }

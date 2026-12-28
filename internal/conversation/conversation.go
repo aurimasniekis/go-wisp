@@ -78,6 +78,7 @@ func (s Settings) idle(source string) time.Duration {
 
 type conv struct {
 	id, trace, origin, source, follows string
+	chat                               int64 // the app's topic it is in; 0 for none
 	started, last                      time.Time
 	live, ended                        bool
 	sum                                Summary
@@ -160,7 +161,7 @@ type Tracker struct {
 
 	mu       sync.Mutex
 	open     map[string]*conv // by id, until ended
-	bySource map[string]*conv // trace + "/" + source: the open operator or call conversation
+	bySource map[string]*conv // by sourceKey: the open operator or call conversation
 	bySpan   map[string]string
 	byThread map[string]*conv
 	spans    []string // bySpan keys in order, to bound the map
@@ -196,7 +197,8 @@ func New(ctx context.Context, cfg Config) (*Tracker, error) {
 }
 
 func (t *Tracker) load(ctx context.Context) error {
-	rows, err := t.cfg.DB.Read().QueryContext(ctx, `SELECT id, operator, origin, source, started_at, last_at, follows, live, summary
+	rows, err := t.cfg.DB.Read().QueryContext(ctx, `SELECT id, operator, origin, source, started_at, last_at, follows, live, summary,
+			COALESCE((SELECT json_extract(i.data, '$.chat') FROM items i WHERE i.conversation = conversations.id AND i.type = 'operator.message' LIMIT 1), 0)
 		FROM conversations WHERE ended_at IS NULL AND playground = ?`, t.cfg.Playground)
 	if err != nil {
 		return fmt.Errorf("conversation: load: %w", err)
@@ -206,14 +208,14 @@ func (t *Tracker) load(ctx context.Context) error {
 		c := &conv{}
 		var started, last int64
 		var sum string
-		if err := rows.Scan(&c.id, &c.trace, &c.origin, &c.source, &started, &last, &c.follows, &c.live, &sum); err != nil {
+		if err := rows.Scan(&c.id, &c.trace, &c.origin, &c.source, &started, &last, &c.follows, &c.live, &sum, &c.chat); err != nil {
 			return fmt.Errorf("conversation: load: %w", err)
 		}
 		_ = json.Unmarshal([]byte(sum), &c.sum) // a bad summary starts again
 		c.started, c.last = time.UnixMicro(started), time.UnixMicro(last)
 		t.open[c.id] = c
 		if c.source != "" && (c.origin == OriginOperator || c.origin == OriginCall) {
-			t.bySource[c.trace+"/"+c.source] = c
+			t.bySource[sourceKey(c.trace, c.source, c.chat)] = c
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -282,12 +284,17 @@ func (t *Tracker) assignOpen(it *trace.Item) *conv {
 // the item says. t.mu is held.
 func (t *Tracker) assign(it *trace.Item) *conv {
 	t.expire(it.TS)
-	key := it.Trace + "/" + it.Source
+	key := sourceKey(it.Trace, it.Source, 0)
 	switch it.Type {
 	case "operator.message":
+		chat, _ := field(it.Data, "chat").(float64)
+		if n, ok := field(it.Data, "chat").(int64); ok {
+			chat = float64(n)
+		}
+		key = sourceKey(it.Trace, it.Source, int64(chat))
 		c := t.bySource[key]
 		if c == nil {
-			c = t.start(it, OriginOperator, it.Source, "")
+			c = t.startIn(it, OriginOperator, it.Source, "", int64(chat))
 		}
 		t.spanOf(it.Span, c)
 		return c
@@ -386,15 +393,25 @@ func (t *Tracker) spanOf(span string, c *conv) {
 	}
 }
 
+// sourceKey names the conversation the operator has on a source, and in one of
+// the app's topics: each has its own.
+func sourceKey(operator, source string, chat int64) string {
+	return fmt.Sprintf("%s/%s/%d", operator, source, chat)
+}
+
 func (t *Tracker) start(it *trace.Item, origin, source, follows string) *conv {
+	return t.startIn(it, origin, source, follows, 0)
+}
+
+func (t *Tracker) startIn(it *trace.Item, origin, source, follows string, chat int64) *conv {
 	at := it.TS
 	if at.IsZero() {
 		at = time.Now()
 	}
-	c := &conv{id: trace.NewID(at), trace: it.Trace, origin: origin, source: source, follows: follows, started: at, last: at}
+	c := &conv{id: trace.NewID(at), trace: it.Trace, origin: origin, source: source, follows: follows, chat: chat, started: at, last: at}
 	t.open[c.id] = c
 	if source != "" {
-		t.bySource[c.trace+"/"+source] = c
+		t.bySource[sourceKey(c.trace, source, chat)] = c
 	}
 	t.push(*c, true)
 	return c
@@ -406,7 +423,7 @@ func (t *Tracker) end(c *conv) {
 	}
 	c.ended = true
 	delete(t.open, c.id)
-	if k := c.trace + "/" + c.source; t.bySource[k] == c {
+	if k := sourceKey(c.trace, c.source, c.chat); t.bySource[k] == c {
 		delete(t.bySource, k)
 	}
 	t.push(*c, false)

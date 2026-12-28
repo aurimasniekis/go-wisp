@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/api"
+	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/iosapp"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
@@ -19,6 +20,8 @@ type answering struct {
 	gw  *iosapp.Gateway
 	say chan string
 }
+
+func (*answering) Sessions(string) ([]brain.SessionView, bool) { return nil, true }
 
 func (a *answering) Ensure() error   { return nil }
 func (a *answering) Has(string) bool { return true }

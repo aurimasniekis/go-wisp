@@ -87,6 +87,8 @@ into the next one. Each turn runs these steps:
      live sources again, and gets a `<recap>` before its first envelope: the last 12 lines of the conversation
      (the operator's messages, brain notes with their threads, and what was delivered), marked as answered.
      The `front.restart` item records why.
+   - **Chats of the iOS app.** A message from there can bring what was said before in its topic or talk, when this
+     session hasn't heard it ([ios-app.md](ios-app.md#what-the-front-is-told)).
    - **Limits.** A hanging process is cut and ended, so it doesn't keep every later message waiting: a turn
      in which claude writes nothing for 90 seconds, a turn that is not done after 6 minutes, and a start that takes
      more than 2 minutes.

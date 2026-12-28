@@ -379,7 +379,8 @@ together. Every item gets a `conversation` id next to its span and thread.
 
 **When it ends:**
 
-- **Text sources:** after a quiet gap. The default is 30 minutes, set per source in `settings/conversations`.
+- **Text sources:** after a quiet gap. The default is 30 minutes, set per source in `settings/conversations`. Each topic of
+  the iOS app has its own conversation.
 - **Calls:** when the call ends.
 
 A conversation has an id (a ULID), the operator, its origin and first source, its start and last activity, its

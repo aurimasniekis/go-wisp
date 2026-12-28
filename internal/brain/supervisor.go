@@ -706,7 +706,7 @@ func (s *Supervisor) emit(ss *session, typ string, data any, caused ...string) s
 // Task takes a task from the Front: a new job (New, with a thread id and an
 // session) or an answer or change for a job's thread.
 func (s *Supervisor) Task(t front.Task) error {
-	w := Wake{Origin: OriginFront, Thread: t.Thread, Text: t.Text, Said: t.Said, At: t.At, ReplyTo: t.ReplyTo, Place: s.place(t.Source), Forwarded: t.Forwarded, ByOther: t.ByOther}
+	w := Wake{Origin: OriginFront, Thread: t.Thread, Text: t.Text, Said: t.Said, At: t.At, ReplyTo: t.ReplyTo, Place: s.place(front.InChat(t.Source, t.Chat)), Forwarded: t.Forwarded, ByOther: t.ByOther}
 	if w.At.After(s.now()) {
 		w.At = time.Time{} // another machine's clock: now
 	}
@@ -891,12 +891,31 @@ func (s *Supervisor) Tick() {
 // expire closes an unanswered question and wakes its session to go with
 // the default or drop what needed the answer. s.mu is held.
 func (s *Supervisor) expire(ss *session, q *Question) {
+	s.closeUnanswered(ss, q, "expired", fmt.Sprintf("No answer by %s to your question %q.", q.Expires.In(s.cfg.Location).Format("15:04"), q.Text), q.Expires)
+}
+
+// Withdraw closes the open questions of these notes without an answer, as when
+// they run out: the operator deleted what showed them.
+func (s *Supervisor) Withdraw(notes ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.batch++
+	for _, th := range s.order {
+		ss := s.sessions[th]
+		if q := ss.question; q != nil && slices.Contains(notes, q.Note) {
+			s.closeUnanswered(ss, q, "dropped", fmt.Sprintf("Your question %q gets no answer: the operator deleted the chat that showed it.", q.Text), s.now())
+		}
+	}
+	s.endBatch()
+}
+
+// closeUnanswered closes a question without an answer and tells its session so with
+// text. s.mu is held.
+func (s *Supervisor) closeUnanswered(ss *session, q *Question, outcome, text string, at time.Time) {
 	ss.question = nil
 	s.unanswered(ss, q)
 	ss.closed, ss.closedAt = q, s.now()
-	s.emit(ss, "brain.ask_end", map[string]any{"outcome": "expired", "question": q.Text, "default": q.Default, "note": q.Note})
-	by := q.Expires.In(s.cfg.Location).Format("15:04")
-	text := fmt.Sprintf("No answer by %s to your question %q.", by, q.Text)
+	s.emit(ss, "brain.ask_end", map[string]any{"outcome": outcome, "question": q.Text, "default": q.Default, "note": q.Note})
 	switch {
 	case len(q.Permissions) > 0:
 		text += fmt.Sprintf(" Deny what it asked for (decide_permission: %s), and tell the operator what was not done.", strings.Join(q.Permissions, ", "))
@@ -909,7 +928,7 @@ func (s *Supervisor) expire(ss *session, q *Question) {
 	for i := range aside {
 		aside[i].taken, aside[i].past = true, true // heard already: not to count as an answer now
 	}
-	s.enqueue(ss, Wake{Origin: OriginSchedule, Text: text, Ref: q.Note, At: q.Expires, expired: aside,
+	s.enqueue(ss, Wake{Origin: OriginSchedule, Text: text, Ref: q.Note, At: at, expired: aside,
 		Data: map[string]any{"question": q.Text, "default": q.Default, "expired": true}}, "question expired")
 }
 

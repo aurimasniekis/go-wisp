@@ -52,8 +52,9 @@ const droppedFor = 7 * 24 * time.Hour
 var (
 	// ErrTooManyTopics says that the operator has MaxTopicsAll of them.
 	ErrTooManyTopics = errors.New("applog: too many topics")
-	// ErrChatBusy says that a message in the topic isn't finished.
-	ErrChatBusy = errors.New("applog: a message in the topic isn't finished")
+	// ErrChatBusy says that a message in the topic isn't finished, or a question
+	// in the talk isn't answered.
+	ErrChatBusy = errors.New("applog: a message or a question in it is open")
 	// ErrNotTopic says that the chat is the Quick Chat.
 	ErrNotTopic = errors.New("applog: not a topic")
 	// ErrNotSmall says that a row is in no talk among the small things.
@@ -108,11 +109,7 @@ type Sorting struct {
 }
 
 // BeginTalks has the operator's messages from now on be parts of talks, unless
-// they are already.
-//
-// Nothing calls it yet. The snapshot and the stream are to call it at the first
-// request with topics=true, once something ends talks: before that, one talk
-// would take in every message and never be sorted.
+// they are already: somebody asked for topics.
 func (l *Log) BeginTalks(ctx context.Context, operator string) error {
 	var from int64
 	err := l.db.Read().QueryRowContext(ctx, `SELECT talks_from FROM app_operators WHERE operator = ?`, operator).Scan(&from)
@@ -411,7 +408,12 @@ func (t *Tx) touchRow(chat, topic int64) error {
 // repeat makes nothing and returns the topic as it is. With a row, it takes
 // over the talk of that row, which is among the small things; without a title
 // it then gets the one the talk was sorted with.
-func (l *Log) CreateTopic(ctx context.Context, operator string, clientID int64, title string, row int64) (c Chat, repeat bool, err error) {
+//
+// asks says whether one of the notes, which the talk has answers to, is an open
+// question: it was shown among the small things, and can't be moved from there
+// (ErrChatBusy). It runs in the transaction, so it must not write.
+func (l *Log) CreateTopic(ctx context.Context, operator string, clientID int64, title string, row int64,
+	asks func(ctx context.Context, notes []string) (bool, error)) (c Chat, repeat bool, err error) {
 	var id int64
 	err = l.write(ctx, l.accept, "applog.topic", operator, func(t *Tx) error {
 		repeat = false
@@ -438,6 +440,17 @@ func (l *Log) CreateTopic(ctx context.Context, operator string, clientID int64, 
 		talk, small, err := t.smallTalk(row)
 		if err != nil {
 			return err
+		}
+		notes, err := t.TalkNotes(talk)
+		if err != nil {
+			return err
+		}
+		if len(notes) > 0 {
+			if open, err := asks(ctx, notes); err != nil {
+				return err
+			} else if open {
+				return ErrChatBusy
+			}
 		}
 		if title == "" {
 			if err := t.tx.QueryRowContext(ctx, `SELECT title FROM app_talks WHERE operator = ? AND id = ?`, operator, talk).Scan(&n.title); err != nil {
@@ -548,10 +561,11 @@ func (l *Log) ChangeTopic(ctx context.Context, operator string, id int64, title 
 const busyQuery = `SELECT EXISTS (SELECT 1 FROM app_messages INDEXED BY app_messages_open
 	WHERE operator = ? AND state IN ('queued', 'taken') AND topic = ?)`
 
-// dropQuery notes the deliveries of a topic's rows. It names the index, or
-// SQLite walks all of the operator's deliveries.
-const dropQuery = `INSERT INTO app_dropped (operator, turn, n, at) SELECT DISTINCT operator, turn, n, ? FROM app_messages INDEXED BY app_messages_topic
-	WHERE operator = ? AND topic = ? AND topic <> 0 AND turn <> '' ON CONFLICT DO NOTHING`
+// dropQuery notes the deliveries and the inner rows (droppedInner) of a topic. It
+// names the index, or SQLite walks all of the operator's deliveries.
+const dropQuery = `INSERT INTO app_dropped (operator, turn, n, at)
+	SELECT DISTINCT operator, CASE kind WHEN 'message' THEN turn ELSE kind || ':' || ref END, n, ? FROM app_messages INDEXED BY app_messages_topic
+	WHERE operator = ? AND topic = ? AND topic <> 0 AND (turn <> '' OR kind <> 'message' AND ref <> '') ON CONFLICT DO NOTHING`
 
 // DeleteTopic deletes a topic for good, and its rows from both of their places
 // at once. Purge then removes them. Deleting it again changes nothing.
