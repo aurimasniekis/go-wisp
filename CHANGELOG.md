@@ -14,8 +14,12 @@ generated from Conventional Commits by the release workflow.
 ### Added
 
 - The iOS app's server side has the ground for topics: a talk in the Quick Chat can become a topic with a title, and topics
-  can be made, renamed, archived and deleted. It isn't switched on yet: nothing begins or ends a talk, and the app sees nothing of it
+  can be made, renamed, archived and deleted. It isn't switched on yet: the app sees nothing of it
   ([docs/ios-app.md](docs/ios-app.md#topics)).
+- Topics can be talked in: what is sent to one is answered there, each chat has its own queue and progress, and a plain
+  "yes" in one never answers a question shown in another. Once an app has asked for topics, a talk in the Quick Chat ends
+  after 30 quiet minutes and becomes a topic. The time is the new setting `topics.quiet`, on the console's Settings page.
+  Still not switched on: no server lists `topics` yet, and without it nothing changes.
 
 ## [0.4.0] - 2026-12-25
 

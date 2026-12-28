@@ -221,6 +221,6 @@ func (o *dispatcher) giveTask(ctx context.Context, a answer) error {
 	if err != nil {
 		return err
 	}
-	t.Said, t.At, t.ReplyTo, t.Source = m.Text, m.At, m.ReplyTo, m.Source
+	t.Said, t.At, t.ReplyTo, t.Source, t.Chat = m.Text, m.At, m.ReplyTo, m.Source, m.Chat
 	return o.a.GiveTask(ctx, o.operator, t)
 }

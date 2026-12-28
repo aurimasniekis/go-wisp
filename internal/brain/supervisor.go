@@ -706,7 +706,7 @@ func (s *Supervisor) emit(ss *session, typ string, data any, caused ...string) s
 // Task takes a task from the Front: a new job (New, with a thread id and an
 // session) or an answer or change for a job's thread.
 func (s *Supervisor) Task(t front.Task) error {
-	w := Wake{Origin: OriginFront, Thread: t.Thread, Text: t.Text, Said: t.Said, At: t.At, ReplyTo: t.ReplyTo, Place: s.place(t.Source), Forwarded: t.Forwarded, ByOther: t.ByOther}
+	w := Wake{Origin: OriginFront, Thread: t.Thread, Text: t.Text, Said: t.Said, At: t.At, ReplyTo: t.ReplyTo, Place: s.place(front.InChat(t.Source, t.Chat)), Forwarded: t.Forwarded, ByOther: t.ByOther}
 	if w.At.After(s.now()) {
 		w.At = time.Time{} // another machine's clock: now
 	}

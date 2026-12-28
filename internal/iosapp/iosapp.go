@@ -13,6 +13,7 @@ import (
 
 	"github.com/aurimasniekis/go-wisp/internal/appfiles"
 	"github.com/aurimasniekis/go-wisp/internal/applog"
+	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/persona"
 	"github.com/aurimasniekis/go-wisp/internal/setup"
@@ -46,6 +47,8 @@ type Assistants interface {
 	// Reported that they are there, if it doesn't know it yet.
 	ShownLate(operator, source string, notes ...string) error
 	Reported(operator, source string, notes ...string) error
+	// Sessions are the brain's jobs; false while there is no brain to ask.
+	Sessions(operator string) ([]brain.SessionView, bool)
 	Emit(it trace.Item)
 }
 
@@ -90,6 +93,9 @@ type Config struct {
 	// of which nothing is heard is shown (longer with a long turn_timeout); 5
 	// minutes, 30 minutes and 2 hours when zero (tests set them).
 	HoldLimit, NoteLimit, JobLimit time.Duration
+	// TalkEvery is how often a running talk is looked at; a minute when zero
+	// (tests set it).
+	TalkEvery time.Duration
 	// Flush waits until the items emitted so far are written to DB.
 	Flush func()
 	Log   *slog.Logger
@@ -164,6 +170,9 @@ func New(cfg Config) *Gateway {
 	}
 	if cfg.NoteLimit == 0 {
 		cfg.NoteLimit = noteLimit
+	}
+	if cfg.TalkEvery == 0 {
+		cfg.TalkEvery = talkEvery
 	}
 	if cfg.JobLimit == 0 {
 		cfg.JobLimit = jobLimit
@@ -253,6 +262,7 @@ func (g *Gateway) run(o *dispatcher) {
 	g.done.Go(o.listen)
 	g.done.Go(o.write)
 	g.done.Go(o.p.follow)
+	g.done.Go(o.watch)
 }
 
 // Close stops the dispatchers and waits for them. The assistants are stopped

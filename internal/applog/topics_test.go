@@ -283,7 +283,7 @@ func (l *Log) sorted(t *testing.T, talk int64, keep bool) (topic int64) {
 
 func (l *Log) mustTopic(t *testing.T, client int64, title string) Chat {
 	t.Helper()
-	c, repeat, err := l.CreateTopic(t.Context(), "alice", client, title, 0)
+	c, repeat, err := l.CreateTopic(t.Context(), "alice", client, title, 0, nil)
 	if err != nil || repeat {
 		t.Fatalf("repeat %v, %v", repeat, err)
 	}
@@ -517,17 +517,17 @@ func TestSmallThings(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The second talk gets its own topic, and stays read.
-	if _, _, err := l.CreateTopic(t.Context(), "alice", 5, "", 99); !errors.Is(err, ErrNotSmall) {
+	if _, _, err := l.CreateTopic(t.Context(), "alice", 5, "", 99, nil); !errors.Is(err, ErrNotSmall) {
 		t.Errorf("no such row: %v", err)
 	}
-	own, repeat, err := l.CreateTopic(t.Context(), "alice", 5, "", second)
+	own, repeat, err := l.CreateTopic(t.Context(), "alice", 5, "", second, nil)
 	if err != nil || repeat || own.Topic.Title != fmt.Sprintf("Talk %d", second) || own.Topic.NamedBy != NamedByServer || own.Unread != 0 {
 		t.Errorf("own topic %+v, %v, %v", own, repeat, err)
 	}
-	if again, repeat, err := l.CreateTopic(t.Context(), "alice", 5, "", second); err != nil || !repeat || again != own {
+	if again, repeat, err := l.CreateTopic(t.Context(), "alice", 5, "", second, nil); err != nil || !repeat || again != own {
 		t.Errorf("repeat %+v, %v, %v", again, repeat, err)
 	}
-	if _, _, err := l.CreateTopic(t.Context(), "alice", 6, "", second); !errors.Is(err, ErrNotSmall) {
+	if _, _, err := l.CreateTopic(t.Context(), "alice", 6, "", second, nil); !errors.Is(err, ErrNotSmall) {
 		t.Errorf("the talk has its own topic already: %v", err)
 	}
 	// What comes later goes along, and counts.
@@ -586,7 +586,7 @@ func TestTopicLimits(t *testing.T) {
 		t.Errorf("archived %v, want %d", got, three)
 	}
 	l.mustTopic(t, 4, "four")
-	if _, _, err := l.CreateTopic(t.Context(), "alice", 5, "five", 0); !errors.Is(err, ErrTooManyTopics) {
+	if _, _, err := l.CreateTopic(t.Context(), "alice", 5, "five", 0, nil); !errors.Is(err, ErrTooManyTopics) {
 		t.Errorf("one too many: %v", err)
 	}
 	// A talk still has a place.
@@ -1322,10 +1322,11 @@ func topicsAtRandom(t *testing.T, r *rand.Rand) {
 			return true
 		}},
 		{"finish", func() bool {
-			row, _, err := l.Open(ctx, "alice")
-			if !ok(err, ErrNoRow) {
+			open, err := l.Open(ctx, "alice")
+			if ok(err); len(open) == 0 {
 				return false
 			}
+			row := open[r.Intn(len(open))]
 			l.mustWrite(t, "alice", func(tx *Tx) error { return tx.Change(row.ID, func(r *Row) { r.State = StateDone }) })
 			return true
 		}},
@@ -1353,7 +1354,7 @@ func topicsAtRandom(t *testing.T, r *rand.Rand) {
 				return false
 			}
 			client++
-			a, _, err := l.CreateTopic(ctx, "alice", client, "", talks[r.Intn(len(talks))])
+			a, _, err := l.CreateTopic(ctx, "alice", client, "", talks[r.Intn(len(talks))], nil)
 			if !ok(err, ErrNotSmall, ErrTooManyTopics) {
 				return false
 			}
@@ -1362,7 +1363,7 @@ func topicsAtRandom(t *testing.T, r *rand.Rand) {
 		}},
 		{"new", func() bool {
 			client++
-			a, _, err := l.CreateTopic(ctx, "alice", client, "by hand", 0)
+			a, _, err := l.CreateTopic(ctx, "alice", client, "by hand", 0, nil)
 			if !ok(err, ErrTooManyTopics) {
 				return false
 			}

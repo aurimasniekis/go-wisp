@@ -1084,6 +1084,7 @@ func (m *Manager) send(ctx context.Context, r *run, out front.Output) {
 // than it chose, or in writing instead of on a call: it can't know, and would
 // say that it is where it sent it. Like seen it waits for no turn.
 func (m *Manager) elsewhere(r *run, d front.Delivery, source string) {
+	source, _, _ = strings.Cut(source, "/") // any chat of the app
 	meant, ok := r.a.Catalog.Source(d.Target)
 	got, known := r.a.Catalog.Source(source)
 	if !ok || known && got.Channel == meant.Channel && got.Live == meant.Live {

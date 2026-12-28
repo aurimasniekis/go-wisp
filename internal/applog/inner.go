@@ -269,10 +269,27 @@ func (l *Log) OpenWorkers(ctx context.Context, operator, before string) (rows []
 }
 
 // InnerByRef returns the id of the inner row of this kind that was made from the
-// item ref; ErrNoRow when there is none.
+// item ref; ErrNoRow when there is none. One that was deleted with its topic
+// counts, so that it isn't made again: its id is of no row once it is purged.
 func (t *Tx) InnerByRef(kind, ref string) (id int64, err error) {
-	return id, noRow(t.tx.QueryRowContext(t.ctx, innerQuery, t.operator, ref, kind).Scan(&id))
+	err = noRow(t.tx.QueryRowContext(t.ctx, innerQuery, t.operator, ref, kind).Scan(&id))
+	if !errors.Is(err, ErrNoRow) {
+		return id, err
+	}
+	var dropped bool
+	if err := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS (SELECT 1 FROM app_dropped WHERE operator = ? AND turn = ? AND n = 0)`,
+		t.operator, droppedInner(kind, ref)).Scan(&dropped); err != nil {
+		return 0, err
+	}
+	if dropped {
+		return 0, nil
+	}
+	return 0, ErrNoRow
 }
+
+// droppedInner names an inner row in app_dropped, where deliveries have their
+// turn. dropQuery writes it too.
+func droppedInner(kind, ref string) string { return kind + ":" + ref }
 
 // SkipInner has the items up to the id at give no inner rows any more.
 func (t *Tx) SkipInner(at string) error {

@@ -280,9 +280,6 @@ func checkSend(schemas huma.Registry, schema *huma.Schema, client int64, body ma
 	case m.Group != nil && m.Group.Index >= m.Group.Size:
 		return applog.Send{}, appInvalid("group.index", "below size")
 	}
-	if m.Chat != applog.QuickChat {
-		return applog.Send{}, appLogError(applog.ErrNoChat)
-	}
 	// The earlier of the two: a time ahead of the clock counts as now.
 	if now := time.Now(); m.WrittenAt.After(now) {
 		m.WrittenAt = now
@@ -300,6 +297,8 @@ func checkSend(schemas huma.Registry, schema *huma.Schema, client int64, body ma
 // appSendError is the answer to a send that stored nothing.
 func (d *Deps) appSendError(operator string, err error) error {
 	switch {
+	case errors.Is(err, applog.ErrNoChat):
+		return appLogError(err)
 	case errors.Is(err, applog.ErrNoFile):
 		return d.appFileError(appfiles.ErrUnknown).huma()
 	case errors.Is(err, applog.ErrFileGone), errors.Is(err, appfiles.ErrGone):

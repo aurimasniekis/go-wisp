@@ -92,6 +92,20 @@ func (m *Manager) Reported(operator, source string, notes ...string) error {
 	return m.tellBrain(operator, func(b *brain.Supervisor) { b.Reported(source, notes...) })
 }
 
+// Sessions returns the jobs of the operator's brain; false when there is no
+// assistant, or it runs without its brain.
+func (m *Manager) Sessions(operator string) ([]brain.SessionView, bool) {
+	r, err := m.get(operator)
+	if err != nil {
+		return nil, false
+	}
+	b := r.a.Brain()
+	if b == nil {
+		return nil, noBrain(r) == nil
+	}
+	return b.Sessions(), true
+}
+
 func (m *Manager) tellBrain(operator string, tell func(*brain.Supervisor)) error {
 	r, err := m.get(operator)
 	if err != nil {

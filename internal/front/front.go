@@ -71,8 +71,10 @@ var (
 // Msg is something the operator said.
 type Msg struct {
 	// ID is the gateway's id; deliveries name it in Re.
-	ID      string
-	Source  string
+	ID     string
+	Source string
+	// Chat is the iOS app's chat it was written in; 0 elsewhere.
+	Chat    int64
 	Text    string
 	At      time.Time // now when zero
 	STTConf float64   // speech-to-text confidence, for voice
@@ -81,6 +83,9 @@ type Msg struct {
 	// or nothing is known of it, any other text. Empty: not a reply. A reply
 	// answers no question but the one it replies to.
 	ReplyTo string
+	// Context is what the app's chat was about before it; nil when there is
+	// nothing to tell.
+	Context *Context
 	// Quoted is the text of what ReplyTo names when that is no note: the Front
 	// is shown how it began.
 	Quoted string
@@ -195,7 +200,8 @@ type Delivery struct {
 	Stored func(context.Context) error
 	// Seen, when set, is for the gateway to call once the text has arrived where
 	// the operator can see or hear it, with the source it arrived on: not when it
-	// is only queued, and never when it failed. It doesn't block.
+	// is only queued, and never when it failed. In the iOS app that is a chat
+	// (InChat), and it is called for each that shows the text. It doesn't block.
 	Seen func(source string)
 	// Lost, when set, is for the gateway to call when a text it took is not sent
 	// after all, as Telegram can say later. It doesn't block either.
@@ -239,6 +245,8 @@ type Task struct {
 	// Source is where they said it; empty for a task that answers a note, which
 	// is of the job Job.
 	Source, Job string
+	// Chat is that message's Msg.Chat.
+	Chat int64
 }
 
 // Output is what a turn produced. Delivering and running tasks belong to
@@ -337,6 +345,9 @@ type Front struct {
 	recap   bool
 	// memRev is the memory revision the session last saw.
 	memRev string
+	// told are the chats of the app whose Context the session has, by their keys,
+	// with the number of the last message from each.
+	told map[string]int
 	// held are the items of the answer being applied (hold).
 	held []trace.Item
 }
@@ -496,6 +507,7 @@ func (f *Front) turn(ctx, mctx context.Context, in Input) (Output, error) {
 	t := &turn{span: f.newID(), msgs: map[string]Msg{}, notes: map[string]Note{}, cause: map[string]string{}, filed: map[string]bool{},
 		homes: f.homes(ctx, in.Notes)}
 	env := envelope{fields: f.fieldOrder()}
+	context := ""
 	now := f.cfg.Now()
 	for _, m := range in.Msgs {
 		if m.At.IsZero() {
@@ -511,7 +523,8 @@ func (f *Front) turn(ctx, mctx context.Context, in Input) (Output, error) {
 		if src, _ := f.cfg.Catalog.Source(m.Source); src.Live && !f.live[m.Source] {
 			f.setLive(m.Source, true, t.span) // a message from a call means the call is on
 		}
-		env.msgs = append(env.msgs, envMsg{id: id, source: m.Source, text: m.Text, at: m.At, sttConf: m.STTConf, reply: f.replyTo(ctx, m), forwarded: m.Forwarded})
+		context += f.context(m)
+		env.msgs = append(env.msgs, envMsg{id: id, source: m.Source, topic: topicOf(m), text: m.Text, at: m.At, sttConf: m.STTConf, reply: f.replyTo(ctx, m), forwarded: m.Forwarded})
 	}
 	for _, n := range in.Notes {
 		if n.At.IsZero() {
@@ -545,7 +558,7 @@ func (f *Front) turn(ctx, mctx context.Context, in Input) (Output, error) {
 	env.live, env.started = f.pendingLive, f.receipts
 	f.pendingLive, f.receipts = nil, nil
 	env.diverted = f.takeDiverted()
-	text := f.memory(ctx) + recap + env.render()
+	text := f.memory(ctx) + recap + context + env.render()
 	var causes []string
 	for _, id := range t.order {
 		causes = append(causes, t.cause[id])
@@ -568,7 +581,11 @@ func (f *Front) turn(ctx, mctx context.Context, in Input) (Output, error) {
 			env.status, f.shown = f.status, maps.Clone(f.status)
 		}
 		env.live, f.pendingLive = f.pendingLive, nil
-		text = f.memory(ctx) + f.takeRecap() + env.render()
+		context = "" // this session has none of it
+		for _, m := range in.Msgs {
+			context += f.context(m)
+		}
+		text = f.memory(ctx) + f.takeRecap() + context + env.render()
 		f.emit(trace.Item{Span: t.span, Actor: trace.Actor{Kind: trace.ActorRuntime}, Type: "front.turn",
 			Data: map[string]any{"envelope": text, "retry": true}})
 		ans, err = f.ask(ctx, mctx, text)
@@ -674,6 +691,9 @@ func messageData(m Msg, short string, at time.Time) map[string]any {
 	d := map[string]any{"id": m.ID, "text": m.Text, "stt_conf": m.STTConf, "at": at}
 	if short != "" {
 		d["short"] = short
+	}
+	if m.Chat > 1 {
+		d["chat"] = m.Chat // the conversations of the app's topics are kept apart by it
 	}
 	if m.ReplyTo != "" {
 		d["reply_to"] = m.ReplyTo
@@ -813,7 +833,7 @@ func (f *Front) ensureSession(ctx context.Context) error {
 			said[l.source] = l.said
 		}
 	}
-	f.shown, f.pendingLive, f.memRev = nil, nil, ""
+	f.shown, f.pendingLive, f.memRev, f.told = nil, nil, "", map[string]int{}
 	for _, src := range slices.Sorted(maps.Keys(f.live)) {
 		if f.live[src] {
 			f.pendingLive = append(f.pendingLive, liveLine{source: src, active: true, said: said[src]})
@@ -1220,7 +1240,7 @@ func (f *Front) apply(t *turn, blocks []Block, b Block, out *Output) {
 	case KindTask:
 		task := Task{Re: ext, Text: b.Text, Job: note.Thread}
 		if isMsg {
-			task.Said, task.At, task.ReplyTo, task.Source = msg.Text, msg.At, msg.ReplyTo, msg.Source
+			task.Said, task.At, task.ReplyTo, task.Source, task.Chat = msg.Text, msg.At, msg.ReplyTo, msg.Source, msg.Chat
 			task.Forwarded, task.ByOther = msg.Forwarded, msg.ByOther
 			data["source"] = msg.Source // where the task was said
 		}

@@ -758,7 +758,8 @@ The brain's sessions stay headless; only workers are interactive.
       **The cost:** they can't answer a question asked on Telegram with a plain "yes" in the web chat or in a call any more,
       also when no other question was ever open. One that arrived nowhere, or whose arrival was lost in a stop, takes only
       a reply until it runs out. A reply to the question counts wherever it was sent. The sources of a channel are one place, and every call is
-      another (`front.Catalog.Place`). In a call the times are compared exactly, as both are wisp's own.
+      another (`front.Catalog.Place`). In the iOS app the Quick Chat is a place and so is each topic: a question counts as shown in
+      every one that shows it ([ios-app.md](ios-app.md#what-ends-where)). In a call the times are compared exactly, as both are wisp's own.
     - After a question was closed without an answer, the operator's next words may be the late answer to it. That is one
       that was given up, dropped with its session, or, when it was not about a request, closed by words written before
       they were asked or by a task without words of theirs. So the first words written after they were asked it allow

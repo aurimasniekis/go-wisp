@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -183,13 +184,16 @@ const PlaceCall = "call"
 
 // Place is where the operator reads and writes on the source: what arrived in
 // one place can't be seen in another. The sources of a channel share one, but
-// for a call.
+// for a call, and each topic of the iOS app is one of its own (InChat).
 func (c Catalog) Place(source string) string {
-	switch s, ok := c.Source(source); {
+	id, chat, in := strings.Cut(source, "/")
+	switch s, ok := c.Source(id); {
 	case !ok:
 		return source
 	case s.Live:
 		return PlaceCall
+	case in:
+		return s.Channel + "/" + chat
 	default:
 		return s.Channel
 	}

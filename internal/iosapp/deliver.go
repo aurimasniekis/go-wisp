@@ -48,10 +48,14 @@ func (o *dispatcher) deliver(ctx context.Context, d delivery) {
 	if !behind && !o.speakable(d) {
 		sctx, cancel := context.WithTimeout(ctx, front.StoreWait)
 		_, err := o.store(sctx, d, false)
+		var places []string
+		if err == nil && d.words() {
+			places, err = o.places(sctx, d)
+		}
 		cancel()
 		if err == nil {
-			if d.words() {
-				d.Arrived(front.SourceApp)
+			for _, p := range places {
+				d.Arrived(p)
 			}
 			return
 		}
@@ -64,6 +68,20 @@ func (o *dispatcher) deliver(ctx context.Context, d delivery) {
 	case o.kick <- struct{}{}:
 	default:
 	}
+}
+
+// places are the app's chats that show what d answers, as sources
+// (front.InChat): a question can be answered in plain words in those alone.
+func (o *dispatcher) places(ctx context.Context, d delivery) ([]string, error) {
+	if !d.Note {
+		return []string{front.SourceApp}, nil
+	}
+	chats, err := o.g.cfg.App.Places(ctx, o.operator, d.Re)
+	out := make([]string, len(chats))
+	for i, c := range chats {
+		out[i] = front.InChat(front.SourceApp, c)
+	}
+	return out, err
 }
 
 // write stores the deliveries that wait, as they come, and again after Retry
@@ -118,30 +136,50 @@ func (o *dispatcher) storeLate(ctx context.Context, d delivery) error {
 	if err != nil || !d.Note || !d.words() {
 		return err
 	}
-	d.Arrived(front.SourceApp)
+	places, err := o.places(ctx, d)
+	if err != nil || len(places) == 0 {
+		return err
+	}
+	for _, p := range places {
+		d.Arrived(p)
+	}
 	// One that can't be looked up may be a question.
 	is, open, err := o.g.question(ctx, o.operator, d.Re)
 	if err != nil {
 		o.g.log.Warn("iosapp: look up a note", "operator", o.operator, "err", err)
 		is, open = true, true
 	}
-	o.mu.Lock()
 	switch {
 	case is && stored && d.Seen == nil:
-		o.late = append(o.late, d.Re)
-	case is && open:
-		o.there = append(o.there, d.Re)
-	default:
-		is = false
+		o.report(shown{d.Re, places[0], true})
+		places = places[1:]
+	case !is || !open:
+		return nil
 	}
-	o.mu.Unlock()
-	if is {
-		select {
-		case o.tell <- struct{}{}: // the writer may have stored it
-		default:
+	if open {
+		for _, p := range places {
+			o.report(shown{d.Re, p, false})
 		}
 	}
 	return nil
+}
+
+// shown is a question of the brain's that a chat of the app shows. late says that
+// it does only since now, whatever the brain was told before.
+type shown struct {
+	note, place string
+	late        bool
+}
+
+// report has the dispatcher tell the brain. The writer may call it too.
+func (o *dispatcher) report(s shown) {
+	o.mu.Lock()
+	o.reports = append(o.reports, s)
+	o.mu.Unlock()
+	select {
+	case o.tell <- struct{}{}:
+	default:
+	}
 }
 
 // question says whether the brain's note asks something, or says that a question
@@ -236,25 +274,31 @@ func (o *dispatcher) store(ctx context.Context, d delivery, speak bool) (stored 
 			return err
 		}
 		if dropped = elsewhere; dropped {
-			return nil
+			return tx.Drop(d.turn, d.N)
 		}
 		// News of a job without a home goes to the Quick Chat and answers no row.
-		chat, reply := int64(applog.QuickChat), int64(0)
+		chat, talk, reply := int64(applog.QuickChat), int64(0), int64(0)
 		var home applog.Job
 		if d.Job != "" {
 			if home, err = tx.Job(d.Job); err == nil {
-				chat, reply = home.Chat, home.Row
+				chat, talk, reply = home.Chat, home.Talk, home.Row
 			}
 		} else if asked, aerr := tx.ByRef(d.Re); aerr == nil {
-			chat, reply = asked.Chat, asked.ID
+			chat, talk, reply = asked.Chat, asked.Talk, asked.ID
 		} else {
 			err = aerr
 		}
 		if err != nil && !errors.Is(err, applog.ErrNoRow) {
 			return err
 		}
+		// A deleted topic must not hold up what comes after this.
+		if has, err := tx.Has(chat); err != nil {
+			return err
+		} else if !has {
+			chat = applog.QuickChat
+		}
 		for i := range rows {
-			rows[i].Chat, rows[i].ReplyTo = chat, reply
+			rows[i].Chat, rows[i].Talk, rows[i].ReplyTo = chat, talk, reply
 		}
 		// A file's record and its row come together.
 		for _, f := range files {

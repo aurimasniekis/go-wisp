@@ -182,7 +182,7 @@ func (s *Supervisor) hear(ss *session, w Wake) string {
 		// they can't be told apart, so the words written after it was asked
 		// still answer a plain one. Shown stays zero until it is passed on. Not
 		// from the iOS app: its gateway tells of every question the app has.
-		if shown.IsZero() && q == ss.stored && len(q.Permissions) == 0 && w.Place != front.ChannelApp {
+		if shown.IsZero() && q == ss.stored && len(q.Permissions) == 0 && !front.InApp(w.Place) {
 			shown = q.Asked
 		}
 		// What they reply to has arrived, whatever was reported of the question

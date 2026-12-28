@@ -46,7 +46,11 @@ const maxDiverted = 5
 func (f *Front) Elsewhere(text, meant, source string) {
 	f.divertedMu.Lock()
 	defer f.divertedMu.Unlock()
-	f.diverted = append(f.diverted, divertedLine{text: excerpt(text), meant: meant, source: source})
+	d := divertedLine{text: excerpt(text), meant: meant, source: source}
+	if n := len(f.diverted); n > 0 && f.diverted[n-1] == d {
+		return // it is shown in two chats of the app
+	}
+	f.diverted = append(f.diverted, d)
 	f.diverted = f.diverted[max(0, len(f.diverted)-maxDiverted):]
 }
 
@@ -60,6 +64,7 @@ func (f *Front) takeDiverted() []divertedLine {
 
 type envMsg struct {
 	id, source, text string
+	topic            string // the title of the app's topic it was written in
 	at               time.Time
 	sttConf          float64
 	reply            *envReply // nil when not a reply
@@ -141,8 +146,12 @@ func (e envelope) render() string {
 		if m.forwarded {
 			conf += ` forwarded="yes"`
 		}
-		lines = append(lines, line{m.at, len(lines), fmt.Sprintf("<msg id=%q source=%q at=%q%s%s>%s</msg>",
-			attr(m.id), attr(m.source), m.at.Format(time.TimeOnly), conf, m.reply.attrs(), body(m.text))})
+		topic := ""
+		if m.topic != "" {
+			topic = fmt.Sprintf(" topic=%q", attr(m.topic))
+		}
+		lines = append(lines, line{m.at, len(lines), fmt.Sprintf("<msg id=%q source=%q%s at=%q%s%s>%s</msg>",
+			attr(m.id), attr(m.source), topic, m.at.Format(time.TimeOnly), conf, m.reply.attrs(), body(m.text))})
 	}
 	for _, n := range e.notes {
 		thread := ""

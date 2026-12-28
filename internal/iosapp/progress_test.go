@@ -19,11 +19,11 @@ import (
 // progress waits for an open progress in state.
 func (w *wisp) progress(t *testing.T, state string) (p iosapp.Progress) {
 	t.Helper()
-	var last *iosapp.Progress
+	var last []iosapp.Progress
 	for end := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		v, _ := w.gw.Progress("me")
-		if v.Open != nil && v.Open.State == state {
-			return *v.Open
+		if len(v.Open) > 0 && v.Open[0].State == state {
+			return v.Open[0]
 		}
 		last = v.Open
 		if time.Now().After(end) {
@@ -53,7 +53,7 @@ func (w *wisp) quiet(t *testing.T) {
 	t.Helper()
 	waitFor(t, "no progress", func() bool {
 		v, _ := w.gw.Progress("me")
-		return v.Open == nil && !v.Ending
+		return len(v.Open)+len(v.Ending) == 0
 	})
 }
 

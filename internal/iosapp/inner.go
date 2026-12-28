@@ -174,6 +174,7 @@ type task struct {
 	Text   string `json:"text"`
 	New    bool   `json:"new"`
 	Source string `json:"source"` // the message's; empty about a note
+	Job    string `json:"job"`    // the note's, when it has a home
 }
 
 // task returns what the item asks the brain, when it does.
@@ -268,7 +269,7 @@ func innerRow(tx *applog.Tx, th *applog.Thread, it entry, kind, from string) (ap
 	if err != nil && !errors.Is(err, applog.ErrNoRow) {
 		return applog.Row{}, err
 	}
-	r := applog.Row{Kind: kind, Chat: home.Chat, From: from, Via: th.Via, At: it.ts, Ref: it.id, Job: it.thread}
+	r := applog.Row{Kind: kind, Chat: home.Chat, Talk: home.Talk, From: from, Via: th.Via, At: it.ts, Ref: it.id, Job: it.thread}
 	if r.Chat == 0 {
 		r.Chat = applog.QuickChat
 	}
@@ -318,6 +319,14 @@ func (f *follower) asked(it entry, t task, channel string) func(*applog.Tx) (boo
 			return err
 		}
 		r.ReplyTo = asked.ID
+		// The job may not have its home yet: that follows this item.
+		if asked.ID != 0 && asked.Via == "" {
+			r.Chat, r.Talk = asked.Chat, asked.Talk
+		} else if home, err := tx.Job(cmp.Or(t.Job, it.thread)); err == nil {
+			r.Chat, r.Talk = home.Chat, home.Talk
+		} else if !errors.Is(err, applog.ErrNoRow) {
+			return err
+		}
 		in := applog.Inner{Task: &applog.InnerTask{New: t.New}}
 		say(&r, &in, t.Text, maxText)
 		_, err = tx.InsertInner(r, in)

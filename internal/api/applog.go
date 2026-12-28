@@ -60,7 +60,7 @@ func appLogError(err error) error {
 	case errors.Is(err, applog.ErrTooManyTopics):
 		return appProblem(http.StatusConflict, "too_many_topics", "there are too many topics: delete some")
 	case errors.Is(err, applog.ErrChatBusy):
-		return appProblem(http.StatusConflict, "chat_busy", "a message in the topic isn't finished")
+		return appProblem(http.StatusConflict, "chat_busy", "a message in the topic isn't finished, or a question in the talk isn't answered")
 	case errors.Is(err, applog.ErrNotTopic):
 		return appProblem(http.StatusConflict, "not_a_topic", "the Quick Chat can't be changed")
 	}
@@ -117,7 +117,9 @@ func registerAppLog(a huma.API, d *Deps) {
 			var s applog.Snapshot
 			var err error
 			if in.topics() {
-				// No talk begins yet (applog.Log.BeginTalks).
+				if err := d.AppLog.BeginTalks(ctx, in.Operator); err != nil {
+					return nil, fail(err)
+				}
 				s, err = d.AppLog.TopicSnapshot(ctx, in.Operator, in.Messages, in.TopicMessages)
 			} else {
 				s, err = d.AppLog.Snapshot(ctx, in.Operator, in.Messages)

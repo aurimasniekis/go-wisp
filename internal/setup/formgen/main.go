@@ -23,6 +23,7 @@ import (
 
 	"github.com/aurimasniekis/go-x/claude/settings"
 
+	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/brain"
 	"github.com/aurimasniekis/go-wisp/internal/conversation"
 	"github.com/aurimasniekis/go-wisp/internal/front"
@@ -145,6 +146,7 @@ var forms = map[string]any{
 	"settings/" + setup.SettingsTelegram: telegram.Settings{},
 	"settings/" + setup.SettingsSignIn:   signin.Settings{},
 	"settings/" + setup.SettingsMemory:   memory.Settings{},
+	"settings/" + setup.SettingsTopics:   applog.TopicSettings{},
 }
 
 var durationType = reflect.TypeFor[time.Duration]()

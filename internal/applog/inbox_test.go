@@ -18,14 +18,14 @@ func TestOpen(t *testing.T) {
 	l, clk := newLog(t)
 	open := func() (Row, time.Duration) {
 		t.Helper()
-		r, age, err := l.Open(t.Context(), "me")
-		if err != nil {
-			t.Fatal(err)
+		open, err := l.Open(t.Context(), "me")
+		if err != nil || len(open) != 1 {
+			t.Fatalf("%+v, %v", open, err)
 		}
-		return r, age
+		return open[0].Row, open[0].Age
 	}
-	if _, _, err := l.Open(t.Context(), "me"); !errors.Is(err, ErrNoRow) {
-		t.Fatalf("empty: %v", err)
+	if open, err := l.Open(t.Context(), "me"); err != nil || len(open) != 0 {
+		t.Fatalf("empty: %+v, %v", open, err)
 	}
 	clk.add(48 * time.Hour) // the clock is ahead
 	ahead := l.mustSend(t, "me", 1)
@@ -72,7 +72,14 @@ func TestInboxUsesIndexes(t *testing.T) {
 		query, index string
 		args         []any
 	}{
-		{openRowQuery, "app_messages_open", []any{"me"}},
+		{openRowsQuery, "app_messages_open", []any{"me"}},
+		{placesQuery, "app_messages_re", []any{"me", "n-1"}},
+		{talkWaitsQuery, "app_messages_open", []any{"me", 7}},
+		{stillQuery, "app_messages_of_talk", []any{1, "me", 7}},
+		{firstSaidQuery, "app_messages_of_talk", []any{"me", 7}},
+		{talkNotesQuery, "app_messages_of_talk", []any{"me", 7}},
+		{talkSaidQuery, "app_messages_of_talk", []any{"me", 7, 9, 12}},
+		{topicSaidQuery, "app_messages_topic_talk", []any{"me", 2, 9, 12}},
 		{refQuery, "app_messages_ref", []any{"me", "app-1"}},
 		{deliveredQuery, "app_messages_delivery", []any{"me", "t-1", 1}},
 		{answeredQuery, "app_messages_re", []any{"me", "app-1", ""}},

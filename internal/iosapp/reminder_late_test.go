@@ -46,12 +46,12 @@ func TestReminderStoredLate(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			var seen []string
+			want := []shown{{"n-2", front.SourceApp, true}}
 			if tc.open {
-				seen = []string{"n-2"}
+				want = append(want, shown{"n-2", front.SourceApp, false})
 			}
-			if !slices.Equal(k.o.late, []string{"n-2"}) || !slices.Equal(k.o.there, seen) {
-				t.Errorf("shown late %v, seen %v", k.o.late, k.o.there)
+			if !slices.Equal(k.o.reports, want) {
+				t.Errorf("reports %v, want %v", k.o.reports, want)
 			}
 		})
 	}
