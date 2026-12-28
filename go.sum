@@ -1,7 +1,7 @@
 github.com/antithesishq/antithesis-sdk-go v0.9.0-default-no-op h1:TfLnk/It42eZEgaWL/e+xBKBAhX9ru4mRn2+0Xeukmc=
 github.com/antithesishq/antithesis-sdk-go v0.9.0-default-no-op/go.mod h1:FQyySiasQQM8735Ddel3MRojmy4dA1IqCeyJ5jmPMbI=
-github.com/aurimasniekis/go-pulse v0.2.2 h1:n6z53j37rItlCNnm2XpTpVqxhxQBsOcI6LrEEJjYXCs=
-github.com/aurimasniekis/go-pulse v0.2.2/go.mod h1:E3Jgp+pjiW2NMOZHtc853mQQIEzpB+E9eurlMSaD8Zs=
+github.com/aurimasniekis/go-pulse v0.2.4 h1:6lAROuU513IcAhvKhqh+n8a1HqwdHIkIl0xYUo6sDM4=
+github.com/aurimasniekis/go-pulse v0.2.4/go.mod h1:E3Jgp+pjiW2NMOZHtc853mQQIEzpB+E9eurlMSaD8Zs=
 github.com/aurimasniekis/go-x/apperr v0.3.0 h1:4TxMR4J+m9sTyP6jW7nLDD3BwHkovv+NDP03WvUlbZg=
 github.com/aurimasniekis/go-x/apperr v0.3.0/go.mod h1:sCJNYjzZwRQ9MhwDK3oJ8qkn+dE+dsFcGIMZPR78MMQ=
 github.com/aurimasniekis/go-x/audio v0.1.0 h1:jQiy+NRZL2WleN5/eMgo8iQ9DKb8Xaa2YALRnnoz3o4=
