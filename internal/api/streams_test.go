@@ -17,6 +17,15 @@ import (
 
 const consolePassword = "correct horse battery"
 
+// revokeTokens revokes every API token of an account, as a password reset that
+// asks for it does.
+func revokeTokens(t *testing.T, c *client, account string) {
+	t.Helper()
+	if _, err := c.sign.SetPassword(t.Context(), account, "$argon2id$x", "", true); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // passwordAccount adds an account that signs in with consolePassword.
 func passwordAccount(t *testing.T, c *client, name, role string, operators ...string) string {
 	t.Helper()
@@ -194,9 +203,7 @@ func TestConsoleStreamsEndWithTheAccess(t *testing.T) {
 		for _, s := range open {
 			s.staysOpen(50 * time.Millisecond)
 		}
-		if err := c.sign.RevokeTokens(t.Context(), account); err != nil {
-			t.Fatal(err)
-		}
+		revokeTokens(t, c, account)
 		for i, s := range open {
 			s.closes()
 			if st := phone.events(paths[i]).res.StatusCode; st != http.StatusUnauthorized {

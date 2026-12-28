@@ -1,3 +1,5 @@
+import { isHeld, onHeld } from './unsaved'
+
 /**
  * An EventSource that is opened again when the browser gives up on it. The browser reconnects by itself after a dropped
  * connection, but not once the server refuses the stream, as a reverse proxy does with 502 while wisp is down.
@@ -34,6 +36,8 @@ export function followStream({ url, listen, onOpen, onError, mayRetry }: Stream)
   let stopped = false
 
   const connect = () => {
+    // A held page (lib/unsaved) is signed out.
+    if (isHeld()) return onError(true)
     es = new EventSource(url())
     es.onopen = () => {
       failures = 0
@@ -53,11 +57,17 @@ export function followStream({ url, listen, onOpen, onError, mayRetry }: Stream)
     // It can be stopped while the question is out.
     if (may && !stopped) connect()
   }
-  connect()
-
-  return () => {
+  const stop = () => {
     stopped = true
+    unheld()
     clearTimeout(timer)
     es?.close()
   }
+  const unheld = onHeld(() => {
+    onError(true)
+    stop()
+  })
+  connect()
+
+  return stop
 }

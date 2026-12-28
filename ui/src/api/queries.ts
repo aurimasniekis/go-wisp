@@ -1,7 +1,8 @@
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { mergeLive, pollAfter } from '@/lib/liveConversation'
-import { auth } from './auth'
+import { holdPage, isHeld } from '@/lib/unsaved'
+import { auth, type Me } from './auth'
 import { api, unwrap, type ConversationDetail, type Schemas } from './client'
 import { keys } from './keys'
 import { setSession } from './session'
@@ -10,9 +11,12 @@ import { setSession } from './session'
 export function useMe() {
   return useQuery({
     queryKey: ['me'],
-    queryFn: async () => {
+    queryFn: async ({ client }) => {
       const me = await auth.me()
       setSession(me.csrf_token)
+      // A held page keeps the session document it had: who was signed in decides what is on it.
+      const before = client.getQueryData<Me>(['me'])
+      if ((!me.authenticated || me.limited) && before?.authenticated && !before.limited && holdPage()) return before
       return me
     },
     retry: false,
@@ -102,7 +106,7 @@ export function useLiveConversation(id: string, open: boolean) {
     let stopped = false
     const tick = async () => {
       const cur = qc.getQueryData<ConversationDetail>(key)
-      if (busy || !cur || document.visibilityState === 'hidden') return
+      if (busy || !cur || isHeld() || document.visibilityState === 'hidden') return
       busy = true
       try {
         const after = pollAfter(cur.items)

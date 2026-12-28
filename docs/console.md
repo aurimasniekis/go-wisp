@@ -73,9 +73,14 @@ wisp account list | passwd <username> [--revoke-tokens] | reset-2fa <username> |
 **In the console:**
 
 - **Sign out** ends the session. When that fails, the page says so and the browser stays signed in; the audit log has a
-  failed `logout`.
+  failed `logout`. When another account has signed in in the same browser meanwhile, its session is left alone and the
+  page goes to sign-in.
 - Pages need a session. Without one (or with the second factor still to enter) the browser goes to `/sign-in`
   and comes back to where it was (`return_to`, same-origin paths only).
+- A session that ends while the page has text that is not saved or sent (a prompt, a configuration or settings
+  document, a memory note, a message, a comment) leaves the page as it is, with a notice and a sign-in button, and
+  nothing more is loaded. Copy the text, then sign in again. Nothing typed is stored in the browser. The chat window
+  opens if the text is in it, and a new API token, recovery codes or an authenticator key are no longer shown.
 - `/sign-in`: user name and password, then the authenticator code or a recovery code; one button per SSO
   provider; a failed SSO sign-in comes back with `sso_error`: `failed`, `denied`, `unavailable`,
   `rate_limited`, `not_allowed` (no account may sign in with the identity) or `linked_elsewhere`.
@@ -99,8 +104,9 @@ wisp account list | passwd <username> [--revoke-tokens] | reset-2fa <username> |
 - **Open streams** (live updates, chat, playground, a worker's terminal, and the iOS app's) repeat the checks of a new
   request every 5 seconds, without counting as use of the session or token. They end within that time after sign-out,
   revocation, expiry, deletion of the account, or the loss of the permission or the operator. The page then goes to
-  sign-in, or stops and shows that the stream has ended. A step-up or a password change gives the browser a new session:
-  its streams end too, and connect again by themselves. A message that was sent is worked on whatever becomes of the stream.
+  sign-in (or stays with the notice above), or stops and shows that the stream has ended. A step-up or a password
+  change gives the browser a new session: its streams end too, and connect again by themselves. A message that was sent
+  is worked on whatever becomes of the stream.
 - Step-up: a sensitive action answered with `reauth_required` or `mfa_required` opens a dialog for the password
   (and the code, when the account has a second factor), calls `POST /auth/reauth` and tries the action again.
   Actions that need the second factor ask only accounts that have one.

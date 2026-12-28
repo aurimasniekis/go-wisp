@@ -14,6 +14,7 @@ import { prettyJSON } from '@/lib/highlight'
 import { describe } from '@/lib/items'
 import { notifyOk } from '@/lib/notify'
 import type { PgAction, PgEvent, PgInfo } from '@/lib/playground'
+import { useUnsaved } from '@/lib/unsaved'
 
 /** A value typed as text: JSON when it is JSON (true, 12, "x", {…}), else the text itself. */
 const typed = (s: string): unknown => {
@@ -36,6 +37,7 @@ export function StatusControls({ info, busy, setBusy, dispatch }: { info: PgInfo
   const computedHere = parsed.doc && Object.keys(parsed.doc).find((k) => info.computed_fields.includes(k))
   const error = parsed.error ?? (bad ? `${bad[0]}: values are strings` : computedHere ? `${computedHere} is computed; it cannot be set here` : undefined)
   const dirty = !error && JSON.stringify(parsed.doc) !== JSON.stringify(info.status)
+  useUnsaved(dirty || !!error)
   const qc = useQueryClient()
   const apply = useMutation({
     mutationFn: async (clean: Record<string, string>) => {
@@ -112,6 +114,8 @@ export function WorldControls({ info }: { info: PgInfo }) {
     mutationFn: async (body: { subject: string; data: typeof parsed.doc }) => check(await api.POST('/playground/{operator}/event', { params: { path: { operator: op } }, body })),
     onSuccess: done('Event sent'),
   })
+  // The data stays in the box after it is sent.
+  useUnsaved(!parsed.doc || JSON.stringify(parsed.doc) !== JSON.stringify(event.isSuccess ? event.variables.data : {}))
   const state = useMutation({
     mutationFn: async (body: { name: string; value: ReturnType<typeof typed> }) => check(await api.POST('/playground/{operator}/state', { params: { path: { operator: op } }, body })),
     onSuccess: done('State changed'),
@@ -165,6 +169,7 @@ export function BrainControls({ info }: { info: PgInfo }) {
   })
   const [thread, setThread] = useState<string | null>(null)
   const [wake, setWake] = useState('')
+  useUnsaved(!!wake.trim())
   const done = (what: string) => () => {
     notifyOk(what)
     void qc.invalidateQueries({ queryKey: ['playground', op, 'sessions'] })

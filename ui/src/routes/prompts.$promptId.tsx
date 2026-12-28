@@ -16,6 +16,7 @@ import { PromptDiff } from '@/components/PromptDiff'
 import { SaveLock } from '@/components/SaveLock'
 import { fmtAgo, fmtDateTime } from '@/lib/format'
 import { notifyOk } from '@/lib/notify'
+import { useUnsaved } from '@/lib/unsaved'
 
 export const Route = createFileRoute('/prompts/$promptId')({ component: PromptPage })
 
@@ -54,6 +55,7 @@ function DraftCard({ prompt }: { prompt: Prompt }) {
   const [notes, setNotes] = useState(draft?.notes ?? '')
   const [confirm, setConfirm] = useState<'publish' | 'discard' | null>(null)
   const dirty = !!base && (body !== base.body || notes !== (base.notes ?? ''))
+  useUnsaved(dirty)
   const stale = !!base && !!draft && draft.revision !== base.revision
   const invalidate = () => qc.invalidateQueries({ queryKey: keys.prompt(prompt.id) }).then(() => qc.invalidateQueries({ queryKey: keys.prompts }))
   const id = prompt.id

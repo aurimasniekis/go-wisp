@@ -17,6 +17,7 @@ import { useTabVisible } from '@/lib/useTabVisible'
 import classes from './ChatDock.module.css'
 import { DEFAULT, MIN_H, MIN_W, useDock, type DockState, type Source } from './dock'
 import { useSeen } from './seen'
+import { useHeld, useUnsaved } from '@/lib/unsaved'
 
 type Message = Schemas['WebchatMessage']
 /** A send: the chat, the message, what the box held and the chips it takes, and the key it goes under. */
@@ -157,6 +158,13 @@ export function ChatDock() {
 
   const [text, setText] = useState('')
   const end = useRef<HTMLDivElement>(null)
+  useUnsaved(!!text.trim())
+  // A held page asks to copy the text: a closed window must not hide it.
+  const held = useHeld()
+  useEffect(() => {
+    if (held && text.trim() && !state.open) setState({ ...state, open: true })
+    // Once, when the page is held: it can be closed again.
+  }, [held]) // eslint-disable-line react-hooks/exhaustive-deps
   const input = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     if (state.open) end.current?.scrollIntoView?.({ block: 'nearest' })

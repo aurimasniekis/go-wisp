@@ -154,11 +154,13 @@ func TestRecheckRefuses(t *testing.T) {
 		{"session's account deleted", false, deleted, apperr.CodeUnauthenticated},
 		{"session's permission gone", false, access, apperr.CodeForbidden},
 		{"token revoked", true, func(t *testing.T, s *Service, id string, _ *ssoBrowser) {
-			if err := s.RevokeTokens(t.Context(), id); err != nil {
+			if _, err := s.SetPassword(t.Context(), id, "$argon2id$x", "", true); err != nil {
 				t.Fatal(err)
 			}
 		}, apperr.CodeUnauthenticated},
 		{"token expired", true, exec(`UPDATE auth_api_tokens SET expires_at = 1 WHERE owner_id = ?`), apperr.CodeUnauthenticated},
+		{"token used from outside its addresses", true, exec(`UPDATE auth_api_tokens SET cidrs = '198.51.100.0/24' WHERE owner_id = ?`), apperr.CodeUnauthenticated},
+		{"token's scope narrowed", true, exec(`UPDATE auth_api_tokens SET scope = '{"permissions":[{"object":"other","action":"read"}]}' WHERE owner_id = ?`), apperr.CodeForbidden},
 		{"token's account deleted", true, deleted, apperr.CodeUnauthenticated},
 		{"token's permission gone", true, access, apperr.CodeForbidden},
 	} {

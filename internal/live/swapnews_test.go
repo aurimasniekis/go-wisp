@@ -112,7 +112,7 @@ func TestNoteOfADroppedReplacement(t *testing.T) {
 // The wait for Telegram is over in time for an operator whose assistant is there,
 // also while another one's first start hangs.
 func TestEarlyWaitBesideASlowStart(t *testing.T) {
-	defer live.SetFirstWait(0)()
+	live.SetFirstWait(t, 0)
 	db := startDB(t, "kim", "me")
 	telegramSetup(t, db, true, "kim", "me")
 	p := &post{}

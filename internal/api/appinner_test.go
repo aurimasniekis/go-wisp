@@ -144,8 +144,6 @@ func TestAppInner(t *testing.T) {
 		}
 	}
 
-	if err := c.sign.RevokeTokens(t.Context(), account); err != nil {
-		t.Fatal(err)
-	}
+	revokeTokens(t, c, account)
 	s.end("unauthenticated")
 }

@@ -9,6 +9,7 @@ import { SaveLock } from '@/components/SaveLock'
 import { notifyLost, notifyOk } from '@/lib/notify'
 import { withStepUp } from '@/lib/stepUp'
 import { useGone } from '@/lib/useGone'
+import { useHeld } from '@/lib/unsaved'
 import { QrCode } from './QrCode'
 import { RecoveryCodes } from './RecoveryCodes'
 
@@ -25,6 +26,8 @@ export function TwoFactorCard() {
   const [confirmOff, setConfirmOff] = useState(false)
   const refresh = () => qc.invalidateQueries({ queryKey: ['me'] })
   const gone = useGone()
+  // A held page is signed out: a key and codes shown once are not left on it.
+  const held = useHeld()
   // Recovery codes are shown only here: without the card, say what to do.
   const showCodes = (c: string[], lost: string) => (gone.current ? notifyLost(lost) : setCodes(c))
 
@@ -62,14 +65,14 @@ export function TwoFactorCard() {
         <Badge color={on ? 'location' : 'gray'} variant="light">{on ? 'on' : 'off'}</Badge>
       </Group>
       <Stack gap="sm">
-        {codes && <RecoveryCodes codes={codes} onDone={() => setCodes(null)} />}
+        {codes && !held && <RecoveryCodes codes={codes} onDone={() => setCodes(null)} />}
         {!on && !enrollment && (
           <>
             <Text size="sm" c="dimmed">Sign in with a code from an authenticator app as well as your password.</Text>
             <Button w="fit-content" loading={enroll.isPending} onClick={() => enroll.mutate()}>Set up an authenticator app</Button>
           </>
         )}
-        {enrollment && (
+        {enrollment && !held && (
           <form
             onSubmit={(e) => {
               e.preventDefault()

@@ -13,6 +13,7 @@ import { DocForm } from './DocForm'
 import { JsonEditor, parseDoc } from './JsonEditor'
 import { ProblemAlert } from './ProblemAlert'
 import { SaveLock } from './SaveLock'
+import { useUnsaved } from '@/lib/unsaved'
 
 /**
  * Edits one configuration resource, as a form (when the kind has one) or as JSON; both change the same document. The revision it was opened at goes out as If-Match, so a change someone
@@ -43,6 +44,7 @@ export function DocEditor({ kind, base, latest, template, noun, onSaved, onDelet
   const isNew = !opened
   const parsed = parseDoc(text)
   const dirty = isNew ? touched || id !== '' : text !== pretty(opened.doc)
+  useUnsaved(dirty)
   const stale = !!opened && !!latest && latest.revision !== opened.revision
 
   const reload = () => {

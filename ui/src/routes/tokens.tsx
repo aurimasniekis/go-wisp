@@ -14,6 +14,7 @@ import { fmtAgo, fmtDateTime } from '@/lib/format'
 import { notifyLost, notifyOk } from '@/lib/notify'
 import { withStepUp } from '@/lib/stepUp'
 import { useGone } from '@/lib/useGone'
+import { useHeld } from '@/lib/unsaved'
 
 export const Route = createFileRoute('/tokens')({ component: Tokens })
 
@@ -72,6 +73,8 @@ function Tokens() {
   const [issued, setIssued] = useState<IssuedToken | null>(null)
   const [revoking, setRevoking] = useState<TokenInfo | null>(null)
   const gone = useGone()
+  // A held page is signed out: a value shown once is not left on it.
+  const held = useHeld()
   const revoke = useMutation({
     mutationFn: (t: TokenInfo) => auth.revokeToken(t.id),
     onSuccess: (_, t) => {
@@ -105,7 +108,7 @@ function Tokens() {
     <>
       <PageHeader title="API tokens" description="Your tokens for scripts, the API and Terraform. Each acts as you, within its scope." hub="access"
         actions={<Button leftSection={<IconPlus size={14} />} onClick={() => setCreating(true)}>New token</Button>} />
-      {issued && <IssuedAlert token={issued} onDone={() => setIssued(null)} />}
+      {issued && !held && <IssuedAlert token={issued} onDone={() => setIssued(null)} />}
       <ErrorAlert error={q.error} />
       <ProblemAlert error={revoke.error} />
       <DataTable view="tokens" data={q.data ?? []} columns={columns} caption="API tokens" getRowId={(t) => t.id} defaultSort={[{ id: 'name', desc: false }]}

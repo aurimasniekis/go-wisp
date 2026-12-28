@@ -40,6 +40,50 @@ describe('signing out', () => {
   })
 })
 
+describe('signing out with a token another tab replaced', () => {
+  it.each([
+    ['succeeds with the new one', 1, false],
+    ['says so when that fails too', 9, true],
+  ])('%s', async (_, refusals, fails) => {
+    let token = 'csrf-1'
+    let left = refusals
+    const calls = mockApi({
+      'GET /feedback': { items: [] },
+      'GET /auth/me': () => ({ ...ADMIN_ME, csrf_token: token }),
+      'POST /auth/logout': () => (left-- > 0 ? problem(403, 'csrf_failed') : new Response(null, { status: 204 })),
+    })
+    const shown = vi.spyOn(notifications, 'show')
+    const router = renderAt('/feedback')
+    fireEvent.click(await screen.findByRole('button', { name: 'Sam, account menu' }))
+    token = 'csrf-2'
+    fireEvent.click(await screen.findByText('Sign out'))
+    const logouts = () => calls.filter((c) => c.path === '/auth/logout')
+    await waitFor(() => expect(logouts()).toHaveLength(2))
+    await act(async () => {})
+    expect(logouts().map((c) => c.headers.get('X-CSRF-Token'))).toEqual(['csrf-1', 'csrf-2'])
+    if (fails) await waitFor(() => expect(shown).toHaveBeenCalledWith(expect.objectContaining({ message: 'Signing out failed. Try again.' })))
+    else {
+      await waitFor(() => expect(router.options.context.queryClient.getQueryData(['me'])).toBeUndefined())
+      expect(shown).not.toHaveBeenCalled()
+    }
+  })
+})
+
+describe('signing out after somebody else signed in in another tab', () => {
+  it('leaves their session alone, and the page', async () => {
+    let me = ADMIN_ME
+    const calls = mockApi({ 'GET /feedback': { items: [] }, 'GET /auth/me': () => me, 'POST /auth/logout': () => problem(403, 'csrf_failed') })
+    const shown = vi.spyOn(notifications, 'show')
+    const router = renderAt('/feedback')
+    fireEvent.click(await screen.findByRole('button', { name: 'Sam, account menu' }))
+    me = { ...ADMIN_ME, user: { id: 'acc_2', username: 'bob', name: 'Bob' }, csrf_token: 'csrf-bob' }
+    fireEvent.click(await screen.findByText('Sign out'))
+    await waitFor(() => expect(router.options.context.queryClient.getQueryData(['me'])).toBeUndefined())
+    expect(calls.filter((c) => c.path === '/auth/logout')).toHaveLength(1)
+    expect(shown).not.toHaveBeenCalled()
+  })
+})
+
 describe('starting a sign-in over', () => {
   it('says when the half-finished sign-in could not be ended', async () => {
     mockApi({ 'GET /auth/me': { ...ADMIN_ME, limited: true, mfa_required: true }, 'POST /auth/logout': () => problem(500, 'internal') })

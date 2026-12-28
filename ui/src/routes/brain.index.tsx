@@ -14,6 +14,7 @@ import { SaveLock } from '@/components/SaveLock'
 import { toolName } from '@/lib/items'
 import { fmtAgo, fmtCost, fmtDateTime, fmtMs, shortId } from '@/lib/format'
 import { notifyOk } from '@/lib/notify'
+import { useUnsaved } from '@/lib/unsaved'
 
 export const Route = createFileRoute('/brain/')({ component: Brain })
 
@@ -372,6 +373,7 @@ function Wake({ brain }: { brain: Schemas['LiveBrain'] }) {
   const qc = useQueryClient()
   const [thread, setThread] = useState<string | null>(null)
   const [text, setText] = useState('')
+  useUnsaved(!!text.trim())
   const wake = useMutation({
     mutationFn: async (body: { operator: string; thread?: string; text: string }) => check(await api.POST('/brain/wake', { body })),
     onSuccess: () => {

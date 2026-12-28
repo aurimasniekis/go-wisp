@@ -6,6 +6,22 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+### Added
+
+- When an administrator resets a password, they can also revoke the account's API tokens.
+
+### Changed
+
+- Sign-in, sessions and API tokens use the current go-x releases. Resetting a password or second factor, unlinking an
+  identity or deleting an account ends the account's sessions in the same step; `wisp account delete` also revokes its
+  API tokens.
+- The console's live updates, chat, playground and worker terminal end within seconds after sign-out, or when the
+  account loses access.
+- The console says when signing out failed.
+- When your session ends while the page has text that is not saved or sent, the page stays with a notice, so you can
+  copy the text before you sign in again.
+- Worker terminals in the console draw lines, blocks and arrows in JetBrains Mono, like the rest of the text.
+
 ## [0.5.1] - 2026-12-28
 
 The iOS app gets topics: a talk in the Quick Chat that is worth keeping becomes a chat of its own, with a title, and the

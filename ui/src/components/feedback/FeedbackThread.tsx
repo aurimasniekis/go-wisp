@@ -8,6 +8,7 @@ import { SaveLock } from '@/components/SaveLock'
 import { needsNote, nextStates, STATE_COLOR, STATE_LABEL } from '@/lib/feedback'
 import { fmtAgo, fmtDateTime } from '@/lib/format'
 import { notifyOk } from '@/lib/notify'
+import { useUnsaved } from '@/lib/unsaved'
 
 function Rating({ r }: { r?: string }) {
   if (r === 'good') return <Badge color="location" leftSection={<IconThumbUp size={12} />}>good</Badge>
@@ -36,6 +37,7 @@ export function FeedbackThread({ thread, context }: { thread: Thread; context?: 
   const [reply, setReply] = useState('')
   const [moving, setMoving] = useState<FeedbackState | null>(null)
   const [note, setNote] = useState('')
+  useUnsaved((replying && !!reply.trim()) || (moving !== null && note !== (thread.resolution ?? '')))
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['feedback'] })
     void qc.invalidateQueries({ queryKey: ['conversation', thread.conversation] })

@@ -7,6 +7,7 @@ import { ProblemAlert } from '@/components/ProblemAlert'
 import { SaveLock } from '@/components/SaveLock'
 import { DEFAULT_LABELS } from '@/lib/feedback'
 import { notifyOk } from '@/lib/notify'
+import { useUnsaved } from '@/lib/unsaved'
 
 /** Leave feedback on a conversation or one of its items: a rating, labels and a comment (any one is enough). */
 export function FeedbackForm(props: Props) {
@@ -27,6 +28,7 @@ function Form({ conversation, item, labels = DEFAULT_LABELS, onDone, autoFocus }
   const [rating, setRating] = useState<'' | 'good' | 'bad'>('')
   const [tags, setTags] = useState<string[]>([])
   const [body, setBody] = useState('')
+  useUnsaved(!!body.trim())
   const add = useMutation({
     mutationFn: async (feedback: Schemas['FeedbackNew']) => unwrap(await api.POST('/feedback', { body: feedback })),
     onSuccess: () => {
