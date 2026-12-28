@@ -3,7 +3,7 @@ module github.com/aurimasniekis/go-wisp
 go 1.27.5
 
 require (
-	github.com/aurimasniekis/go-pulse v0.2.2
+	github.com/aurimasniekis/go-pulse v0.2.4
 	github.com/aurimasniekis/go-x/apperr v0.3.0
 	github.com/aurimasniekis/go-x/audio v0.1.0
 	github.com/aurimasniekis/go-x/audit v0.3.1
