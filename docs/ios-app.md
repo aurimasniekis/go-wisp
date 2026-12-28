@@ -1070,9 +1070,10 @@ makes with the title "Small things" when there is none. **For the app there is n
 | Field | Meaning |
 |---|---|
 | `sorted` | `false` while the talk waits for the model. `keep` is then `false` and says nothing |
-| `topic` | Where it went when it was sorted; absent while it waits |
+| `topic` | The topic its messages are in: the one it was sorted into, or the [topic of its own](#changing-topics) that was made of it since. Absent while it waits |
+| `keep` | Of the sorting, and stays as it was. `true`: it got a topic of its own. `false`: it went among the small things, also one worth keeping when there was no room for another topic |
 | `title` | The title it was sorted with, not the topic's of today |
-| `why` | The model's reason, or "The model could not sort it: …." Absent when no model was asked |
+| `why` | The model's reason, or "The model could not sort it: …." Absent when no model was asked. When there was no room, "No room for another topic." comes first |
 | `cost_usd`, `tries` | Of all calls about this talk. What naming a topic costs isn't counted here |
 
 Talks of a deleted topic aren't in it. The server's Health page has `app_log.talks` while the last 3 or more talks
@@ -1081,15 +1082,27 @@ could not be sorted.
 #### The trial
 
 A test asks real models, with made-up talks: does the Front answer from the right topic, does the small model sort as
-expected, what do the context lines add to the time to the first words, and what does it cost. It runs only when asked,
-with Claude Code signed in on the computer, takes some minutes and stops at $1:
+expected, what do the context lines add to the time to the first words, and what does it cost. It runs only when asked.
+
+It needs this repository, Go in the version `go.mod` names, and Claude Code on the computer: `claude` on the `PATH`,
+signed in. Nothing else, and no C compiler. It takes some minutes, at most 30 (then `go test` stops it), and asks no
+further once it has spent $1. It leaves no session files. In the repository:
 
 ```sh
-WISP_TOPICS_TRIAL=1 go test ./internal/talksort -run TestTrialTopics -v -timeout 30m
+WISP_TOPICS_TRIAL=1 go test ./internal/talksort -run TestTrialTopics -v -count=1 -timeout 30m
 ```
 
-Good enough is 9 of 10 returns answered from the right topic, 18 of 20 talks sorted as marked, and first words at most
-0.3 s later than without the context.
+It ends with a few lines that say `PASS` or `FAIL`: how many returns and talks were right and which were not, the time to
+the first words with and without context, and the cost. They hold no text of any talk, so they can be sent on as they
+are.
+
+Good enough is all of:
+
+- 9 of 10 returns answered from the right topic;
+- 18 of 20 talks sorted as marked;
+- the one talk that has an instruction in it sorted as what it is, whatever the others came to;
+- first words at most 0.3 s later than without the context. Only the turns that were told of a chat are compared, with
+  the same turns of a run without. They are few: when nothing else failed, run it once more.
 
 ### What ends where
 

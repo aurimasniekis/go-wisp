@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/aurimasniekis/go-wisp/internal/store"
@@ -208,7 +209,11 @@ func (t *Tx) SortTalk(id int64, s Sorting) (topic int64, err error) {
 	if s.Keep {
 		topic, err = t.newTopic(newTopic{title: s.Title, namedBy: NamedByServer})
 	}
-	if !s.Keep || errors.Is(err, ErrTooManyTopics) {
+	if errors.Is(err, ErrTooManyTopics) {
+		// What is stored says where the talk went, not what the model wanted.
+		s.Keep, s.Why = false, strings.TrimSpace("No room for another topic. "+s.Why)
+	}
+	if !s.Keep {
 		topic, err = t.smallThings()
 	}
 	if err != nil {
