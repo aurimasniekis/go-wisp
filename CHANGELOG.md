@@ -6,6 +6,15 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-28
+
+Sign-in, sessions and API tokens are brought up to date, and the console ends an open page when its session ends.
+
+### Upgrading
+
+- The database doesn't change, and 0.5.1 can still open it. Sessions, API tokens, second factors and linked identities
+  stay valid.
+
 ### Added
 
 - When an administrator resets a password, they can also revoke the account's API tokens.
@@ -686,7 +695,8 @@ companion is not part of it yet.
 - The conversations list could freeze the browser tab, on opening it or a conversation: tables queued a page
   reset on every recomputed row model, which re-rendered them in a loop. Tables have no pages, so that's off.
 
-[Unreleased]: https://github.com/aurimasniekis/go-wisp/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/aurimasniekis/go-wisp/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/aurimasniekis/go-wisp/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/aurimasniekis/go-wisp/compare/v0.4.0...v0.5.1
 [0.4.0]: https://github.com/aurimasniekis/go-wisp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/aurimasniekis/go-wisp/compare/v0.2.0...v0.3.0
