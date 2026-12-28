@@ -19,8 +19,12 @@ describe('signing out', () => {
     return { shown, cached: () => router.options.context.queryClient.getQueryData(['me']) }
   }
 
-  it('says when it failed, and stays signed in', async () => {
-    const { shown, cached } = await signOut(() => problem(500, 'internal'))
+  it.each([
+    ['the server failed', () => problem(500, 'internal_error')],
+    ['it took too long', () => problem(504, 'deadline_exceeded')],
+    ['the connection was lost', () => { throw new TypeError('Failed to fetch') }],
+  ])('says when it failed, and stays signed in: %s', async (_, answer) => {
+    const { shown, cached } = await signOut(answer)
     await waitFor(() => expect(shown).toHaveBeenCalledWith(expect.objectContaining({ message: 'Signing out failed. Try again.' })))
     expect(cached()).toEqual(ADMIN_ME)
     expect(screen.getByRole('button', { name: 'Sam, account menu' })).toBeInTheDocument()

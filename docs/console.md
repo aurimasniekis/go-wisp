@@ -72,6 +72,8 @@ wisp account list | passwd <username> [--revoke-tokens] | reset-2fa <username> |
 
 **In the console:**
 
+- **Sign out** ends the session. When that fails, the page says so and the browser stays signed in; the audit log has a
+  failed `logout`.
 - Pages need a session. Without one (or with the second factor still to enter) the browser goes to `/sign-in`
   and comes back to where it was (`return_to`, same-origin paths only).
 - `/sign-in`: user name and password, then the authenticator code or a recovery code; one button per SSO
