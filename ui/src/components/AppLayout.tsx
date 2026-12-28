@@ -4,9 +4,10 @@ import { IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLogout,
 import { Link, useRouterState } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { auth } from '@/api/auth'
+import { signOut } from '@/api/auth'
 import { useFeedback, useMe } from '@/api/queries'
 import { onPath, visibleHubs, visibleNav } from '@/lib/nav'
+import { notifyError } from '@/lib/notify'
 import { useWatch, type LiveState } from '@/lib/watch'
 import { ChatDock } from './chat/ChatDock'
 import { Logo } from './Logo'
@@ -29,13 +30,15 @@ function UserMenu() {
   const me = useMe().data
   const qc = useQueryClient()
   const name = me?.user?.name || me?.user?.username || 'Not signed in'
-  const signOut = async () => {
+  const leave = async () => {
     try {
-      await auth.logout()
-    } finally {
-      qc.clear()
-      window.location.assign('/sign-in')
+      await signOut()
+    } catch (e) {
+      notifyError(e, 'Still signed in')
+      return
     }
+    qc.clear()
+    window.location.assign('/sign-in')
   }
   return (
     <Menu position="bottom-end" width={200}>
@@ -52,7 +55,7 @@ function UserMenu() {
         {me?.user ? (
           <>
             <Menu.Item component={Link} to="/account" leftSection={<IconSettings size={14} />}>Account</Menu.Item>
-            <Menu.Item leftSection={<IconLogout size={14} />} onClick={() => void signOut()}>Sign out</Menu.Item>
+            <Menu.Item leftSection={<IconLogout size={14} />} onClick={() => void leave()}>Sign out</Menu.Item>
           </>
         ) : (
           <Menu.Item component={Link} to="/sign-in" leftSection={<IconUserCircle size={14} />}>Sign in</Menu.Item>
