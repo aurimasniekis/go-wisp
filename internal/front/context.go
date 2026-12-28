@@ -12,7 +12,10 @@ import (
 type Context struct {
 	// Key names the topic or the talk: a session gets each once, and again after
 	// contextAge messages of others.
-	Key   string
+	Key string
+	// Talk is the key of the talk that all of Lines are from: a session that was
+	// told of that, or heard it, has them.
+	Talk  string
 	Topic bool // a topic, with its Title
 	Title string
 	Small bool // the topic for small things: many short talks
@@ -44,10 +47,9 @@ func (f *Front) context(m Msg) string {
 		return ok && f.nMsg-n <= contextAge
 	}
 	out := ""
-	if !had(c.Key) {
+	if !had(c.Key) && !had(c.Talk) {
 		if out = f.renderContext(c); out == "" && c.Before != nil && !had(c.Before.Key) {
-			out = f.renderEarlier(c.Before)
-			f.told[c.Before.Key] = f.nMsg
+			out = f.renderEarlier(c.Before) // only its end: its topic is told of in full
 		}
 	}
 	f.told[c.Key] = f.nMsg

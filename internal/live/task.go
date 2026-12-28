@@ -92,6 +92,12 @@ func (m *Manager) Reported(operator, source string, notes ...string) error {
 	return m.tellBrain(operator, func(b *brain.Supervisor) { b.Reported(source, notes...) })
 }
 
+// Withdraw closes the open questions of these notes in the operator's brain
+// without an answer (brain.Supervisor.Withdraw). The error is as ShownLate's.
+func (m *Manager) Withdraw(operator string, notes ...string) error {
+	return m.tellBrain(operator, func(b *brain.Supervisor) { b.Withdraw(notes...) })
+}
+
 // Sessions returns the jobs of the operator's brain; false when there is no
 // assistant, or it runs without its brain.
 func (m *Manager) Sessions(operator string) ([]brain.SessionView, bool) {

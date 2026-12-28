@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -134,7 +136,7 @@ func (o *dispatcher) step() (time.Duration, error) {
 	reports := o.reports
 	o.mu.Unlock()
 	if len(heads) == 0 && len(reports) == 0 && (o.tasksClosed && len(o.owed) == 0 || !o.sends.Load()) {
-		return forever, nil
+		return forever, o.withdraw(ctx)
 	}
 	// The oldest message of each chat, oldest first. One that has to wait holds up
 	// only its own chat.
@@ -192,6 +194,10 @@ func (o *dispatcher) step() (time.Duration, error) {
 	if !away && len(reports) > 0 {
 		return now, nil
 	}
+	// And before those: no "yes" of theirs may answer what they deleted.
+	if err := o.withdraw(ctx); err != nil {
+		return o.unlessCut(err)
+	}
 	if !away && (!o.tasksClosed || len(o.owed) > 0) {
 		switch err := o.giveTasks(ctx); {
 		case errors.Is(err, live.ErrNoBrain):
@@ -209,6 +215,29 @@ func (o *dispatcher) step() (time.Duration, error) {
 		waits = sooner(waits, o.g.cfg.Poll)
 	}
 	return waits, nil
+}
+
+// withdraw closes the open questions that the app showed and whose rows are gone,
+// deleted with a topic: nobody can see them any more. A stop loses nothing, as
+// each step looks. Without its brain there is nothing to close yet.
+func (o *dispatcher) withdraw(ctx context.Context) error {
+	sessions, _ := o.a.Sessions(o.operator)
+	for _, s := range sessions {
+		if s.Question == nil || !slices.ContainsFunc(slices.Collect(maps.Keys(s.Question.Seen)), front.InApp) { // the app never had it
+			continue
+		}
+		chats, err := o.g.cfg.App.Places(ctx, o.operator, s.Question.Note)
+		if err != nil {
+			return err
+		}
+		if len(chats) > 0 {
+			continue
+		}
+		if err := o.a.Withdraw(o.operator, s.Question.Note); err != nil && !errors.Is(err, live.ErrNoBrain) {
+			return err
+		}
+	}
+	return nil
 }
 
 // sooner is the shorter of two waits.

@@ -314,3 +314,103 @@ func TestProgressOfEachChat(t *testing.T) {
 		t.Errorf("the other: %+v", v)
 	}
 }
+
+// News of a long job doesn't keep a talk going for ever: six hours after the
+// operator's last message it ends, but not while one of theirs waits.
+func TestNewsHoldsNoTalkForever(t *testing.T) {
+	t.Parallel()
+	for _, waits := range []bool{false, true} {
+		k := talk(t)
+		k.a.jobs[0].Workers = []string{"w-1"}
+		if waits {
+			k.send(2)
+		}
+		var open time.Duration
+		for open < 10*time.Hour && !k.after(29*time.Minute) {
+			open += 29 * time.Minute
+			k.write(func(tx *applog.Tx) error {
+				_, err := tx.Insert(applog.Row{Chat: applog.QuickChat, Talk: k.talk, From: applog.FromAssistant, Text: "Half done.", Format: "plain"})
+				return err
+			})
+		}
+		if ends := open < 10*time.Hour; ends == waits || ends && (open < applog.Hold-29*time.Minute || open > applog.Hold) {
+			t.Errorf("a message waits %v: open for %v", waits, open)
+		}
+	}
+}
+
+// A job that goes on in another chat, or outside the app, has not failed where it
+// was, also while a message is answered in the app.
+func TestProgressOfAMovedJob(t *testing.T) {
+	t.Parallel()
+	for _, out := range []bool{false, true} {
+		k := talk(t)
+		c, _, err := k.g.cfg.App.CreateTopic(t.Context(), "me", 50, "Kitchen", 0, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		home := applog.Job{Source: front.SourceApp, Row: 1, Chat: c.ID}
+		k.write(func(tx *applog.Tx) error { return tx.SetJob("j-2", home) })
+		k.emit(wakeOf("j-2", "w-2"), turnOf("j-2", "w-2"))
+		p := k.open(ProgressWorking)
+		if p.Chat != c.ID {
+			t.Fatalf("%+v", p)
+		}
+		k.send(2)
+		home.Chat = applog.QuickChat
+		if out {
+			home = applog.Job{Source: "telegram_chat"}
+		}
+		k.write(func(tx *applog.Tx) error { return tx.SetJob("j-2", home) })
+		k.over(p.ID, OutcomeReplaced)
+	}
+}
+
+// The Front is told of the jobs that the brain still has, and that a topic is a
+// talk it may have heard.
+func TestContextOfAChat(t *testing.T) {
+	t.Parallel()
+	k := talk(t)
+	k.write(func(tx *applog.Tx) error {
+		return tx.SetJob("j-old", applog.Job{Source: front.SourceApp, Row: 1, Chat: applog.QuickChat, Talk: k.talk})
+	})
+	of := func(id int64) *front.Context {
+		t.Helper()
+		r, err := k.g.cfg.App.Row(t.Context(), "me", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := k.o.context(t.Context(), r)
+		if c == nil || len(c.Lines) == 0 {
+			t.Fatalf("%+v", c)
+		}
+		return c
+	}
+	next := k.send(2)
+	if c := of(next.ID); !slices.Equal(c.Jobs, []string{"j-1"}) || c.Key != talkKey(k.talk) {
+		t.Errorf("in the talk: %+v", c)
+	}
+	k.done(next.ID)
+	if !k.after(31 * time.Minute) {
+		t.Fatal("not ended")
+	}
+	r, err := k.g.cfg.App.Row(t.Context(), "me", next.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(client int64) int64 {
+		t.Helper()
+		a, _, err := k.g.cfg.App.Accept(t.Context(), "me", applog.Send{ClientID: client, Chat: r.Topic, Written: k.at, Text: "and then?", Format: "plain"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		k.done(a.ID)
+		return a.ID
+	}
+	if c := of(send(3)); c.Talk != talkKey(k.talk) || !c.Topic {
+		t.Errorf("going on in the topic: %+v", c)
+	}
+	if c := of(send(4)); c.Talk != "" {
+		t.Errorf("what was written in the topic isn't the talk's: %+v", c)
+	}
+}

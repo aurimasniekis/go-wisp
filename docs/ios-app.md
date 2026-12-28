@@ -1011,7 +1011,8 @@ with a higher `rev`. History takes no parameter: a topic's page is asked for by 
 ### When a talk ends
 
 A talk begins with the operator's first message in the Quick Chat while no talk runs. In it are their messages there,
-the answers, and what the jobs asked in it say. **It ends by itself, whether or not an app is open,** when both hold:
+the answers, and what the jobs asked in it say. **It ends by itself, whether or not an app is open,** when both hold,
+or at the latest after 6 hours (below):
 
 1. **It is quiet:** its newest message, of either side, was stored longer ago than the setup says (`topics.quiet`: 30
    minutes, or from 5 minutes to 24 hours). The server looks once a minute.
@@ -1023,8 +1024,9 @@ the answers, and what the jobs asked in it say. **It ends by itself, whether or 
 | An answer that isn't stored yet | A late answer for an older talk |
 | A job asked in it that has a turn running, waiting or to be tried again, an answer on its way, an open question or a live worker | Telegram, the web chat, routines, and what is written in topics |
 
-- **Work keeps it going for at most 6 hours** after the operator's last message in it. Then it ends all the same, and what
-  comes later is a late answer. A message that is `queued` or `taken` always keeps it going.
+- **Without a word of the operator's a talk goes on for at most 6 hours** after their last message in it, or for
+  `topics.quiet` when that is longer. Then it ends whatever is at work and however much the assistant wrote meanwhile, and
+  what comes later is a late answer. Only a message that is `queued` or `taken` still keeps it going.
 - **A message at the very moment of the end** is in exactly one talk: the old one, which then goes on, or a new one.
 - **There is no event for the end.** The app hears of it when the talk gets its topic, normally at once. A restart
   loses nothing: quiet time counts through it, and a talk that ended without getting its topic gets it then.
@@ -1132,7 +1134,9 @@ deleted: see [late answers](#events-of-topics) before taking one in.
   alone for longest: no message, not made and not brought back. That comes as an event too. With `topics_all` topics a
   `POST` is a 409 `too_many_topics`, and talks go among the small things.
 - **Deleting is for good.** It takes all rows that the topic shows, **from the Quick Chat too**, with the files that
-  no other row names. Later answers of jobs asked in it come to the Quick Chat. A task from it that the brain hasn't got
+  no other row names. Later answers of jobs asked in it come to the Quick Chat. **The assistant's open
+  questions in it, permission requests too, are closed as not answered,** also when the Quick Chat showed them: no "yes"
+  counts for them any more, and the job goes on without an answer and may say so in the Quick Chat. A task from it that the brain hasn't got
   yet, because it is away just then, is dropped without a word. While a message in it is `queued` or
   `taken` it is a 409 `chat_busy`. The topic for small things can be deleted too; the next small talk makes a new one.
   A topic's id is never used again. The app should tell the operator that the assistant doesn't forget what was said,
@@ -1629,6 +1633,9 @@ id stays one row, order by id holds in both places, and an app without topics ha
   theirs; topic 7 is `ios/7` (`front.InChat`). When a question's row is stored, the brain is told of each chat that
   shows it; when a talk with an open question gets its topic, of the topic too. A stop in between only delays that: the
   next start tells it again, and until then a "yes" in the topic allows nothing.
+- **A deleted topic's questions.** Before it gives a message or a task to the assistant, the dispatcher closes each open question
+  that the app has shown and that has no row left (`brain.Supervisor.Withdraw`). It asks the log each time, so a restart
+  between the delete and that loses nothing.
 - **A group** goes where its first row went: `app_groups` has its chat and talk. When that talk was deleted meanwhile,
   a late row is part of the running talk, under a new id: a talk's id is the first id its rows can have, so a row
   that begins one has to use it up.
@@ -1844,7 +1851,8 @@ its chat (`internal/front/context.go`), in front of the message, which itself na
 | In the running talk | `<talk>`: the same of this talk |
 | The first of a new talk | `<earlier>`: the last 6 messages of the talk before, 1500 code points in all, when that ended less than 24 hours ago |
 
-Each only when this session hasn't had that topic or talk, or 20 other messages came since. A turn given again to a fresh
+Each only when this session hasn't had that topic or talk, or 20 other messages came since. A topic that has nothing
+but the talk it was made of counts as had when that talk is. A turn given again to a fresh
 session is rendered again. It is read from the log each time and stored nowhere; when that takes over 5 seconds, the
 message goes without. All of it is escaped like a message's text, and only `<msg>` answers a question.
 
@@ -2592,8 +2600,8 @@ audio are generated.
   on or wisp starts again.
 - A phone that shows the chat only and was away for over 30 days, or while more than 400,000 events of all kinds came,
   starts with a new snapshot.
-- Topics: a question whose topic was deleted can't be seen any more, and stays open until it runs out; a plain "yes" in the
-  Quick Chat still answers it when it was shown there. A talk's end comes up to a minute late. While the Front knows all chats,
+- Topics: after a deleted topic's question was closed, the assistant can ask once more which question a "yes" is meant
+  for, for up to an hour, as after one that ran out. A talk's end comes up to a minute late. While the Front knows all chats,
   what it says in one can draw on another.
 - Topics: an app that doesn't ask for them keeps its copies of rows that were deleted with a topic until it signs out. A talk whose rows are below the read marker
   of the small things when it is sorted there counts as read, also when nobody had read it. A restored backup can give a topic's id

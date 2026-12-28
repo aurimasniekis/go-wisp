@@ -1,7 +1,9 @@
 package iosapp_test
 
 import (
+	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/brain"
+	"github.com/aurimasniekis/go-wisp/internal/front"
 )
 
 // topic makes a topic by hand.
@@ -293,5 +296,166 @@ func TestTalkEndsByItself(t *testing.T) {
 	w.settled(t)
 	if env := m.sent(); strings.Count(env, `<topic title="Find two hotels" `) != 1 || strings.Count(env, ` topic="Find two hotels" `) != 2 {
 		t.Errorf("the Front was sent\n%s", env)
+	}
+}
+
+// TestLateYesFromATopic: a question is shown in the Quick Chat, stored as before
+// there were topics. A "yes" in a topic reaches the brain only after a restart: it
+// is still one from the topic, and answers nothing. One in the Quick Chat does.
+func TestLateYesFromATopic(t *testing.T) {
+	t.Parallel()
+	db := seeded(t)
+	path := filepath.Join(t.TempDir(), "killed.db")
+	var armed atomic.Bool
+	w := run(t, db, passing(), options{brain: asking(30), at: func(step string) {
+		if step == "answer written" && armed.Swap(false) {
+			if err := db.Snapshot(context.Background(), path); err != nil {
+				t.Error(err)
+			}
+		}
+	}})
+	w.send(t, 1, "new clean-up", 0)
+	waitFor(t, "the question", func() bool {
+		return slices.ContainsFunc(w.sessions(), func(s brain.SessionView) bool { return s.Question != nil && len(s.Question.Seen) > 0 })
+	})
+	s := w.sessions()[0]
+	if _, ok := s.Question.Seen["ios"]; !ok || len(s.Question.Seen) != 1 {
+		t.Fatalf("seen in %v", s.Question.Seen)
+	}
+	topic := w.topic(t, 101, "Kitchen")
+	time.Sleep(second)
+	w.items.Flush()
+	armed.Store(true)
+	w.sendTo(t, topic, 2, "yes", 0)
+	w.settled(t)
+	w.stop(t)
+
+	b := asking(30)
+	b.n = map[string]int{s.Thread: 1}
+	w = run(t, openDB(t, path), passing(), options{brain: b})
+	reminded(t, "Delete it?", w.toldIn(t, topic))
+	if w.open() != "Delete it?" {
+		t.Fatal("a yes in the topic answered it")
+	}
+	time.Sleep(second)
+	w.send(t, 3, "yes", 0)
+	waitFor(t, "the answer", func() bool { return slices.Contains(w.told(t), "Deleted.") })
+}
+
+// TestDeletedTopicClosesItsQuestion: nobody can see the question of a deleted
+// topic any more, so no "yes" answers it, wherever it was shown.
+func TestDeletedTopicClosesItsQuestion(t *testing.T) {
+	t.Parallel()
+	const withdrawn = `type = 'brain.ask_end' AND json_extract(data, '$.outcome') = 'dropped'`
+	for _, sorted := range []bool{false, true} {
+		name := "of a topic"
+		if sorted {
+			name = "of the Quick Chat too"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db := seeded(t)
+			f := &workers{}
+			w := run(t, db, passing(), options{brain: allows(f), workers: f, talkEvery: 20 * time.Millisecond})
+			topic := int64(applog.QuickChat)
+			if sorted {
+				if err := w.app.BeginTalks(t.Context(), "me"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				topic = w.topic(t, 101, "Kitchen")
+			}
+			first := w.sendTo(t, topic, 1, "new deploy", 0)
+			waitFor(t, "a start", func() bool { return slices.Contains(w.toldIn(t, topic)(), "Started.") })
+			w.asked(t, f, "p1", w.toldIn(t, topic))
+			if sorted {
+				if err := w.app.Write(t.Context(), "me", func(tx *applog.Tx) error {
+					k, err := tx.OpenTalk()
+					if err != nil {
+						return err
+					}
+					return tx.EndTalk(k.ID)
+				}); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(t, "the brain to know", func() bool {
+					topic = w.row(t, first.ID).Topic
+					return slices.ContainsFunc(w.sessions(), func(s brain.SessionView) bool { return s.Question != nil && len(s.Question.Seen) == 2 })
+				})
+			}
+			time.Sleep(second)
+			if err := w.app.DeleteTopic(t.Context(), "me", topic); err != nil {
+				t.Fatal(err)
+			}
+			w.send(t, 2, "yes", 0)
+			waitFor(t, "the end of the question", func() bool { return count(t, db, withdrawn) == 1 })
+			undecided(t, f)
+		})
+	}
+	t.Run("after a restart", func(t *testing.T) {
+		t.Parallel()
+		db := seeded(t)
+		w := run(t, db, passing(), options{brain: asking(30)})
+		topic := w.topic(t, 101, "Kitchen")
+		w.sendTo(t, topic, 1, "new clean-up", 0)
+		waitFor(t, "the question", func() bool { return slices.Contains(w.toldIn(t, topic)(), "Delete it?") })
+		waitFor(t, "the brain to know", func() bool { return len(w.sessions()[0].Question.Seen) == 1 })
+		thread := w.sessions()[0].Thread
+		w.stop(t)
+		w = run(t, db, passing(), options{held: true}) // stopped before the brain hears of it
+		if err := w.app.DeleteTopic(t.Context(), "me", topic); err != nil {
+			t.Fatal(err)
+		}
+		w.stop(t)
+		b := asking(30)
+		b.n = map[string]int{thread: 1}
+		w = run(t, db, passing(), options{brain: b})
+		w.send(t, 2, "yes", 0)
+		waitFor(t, "word of it", func() bool { return slices.Contains(w.told(t), "Dropped.") })
+		if n := count(t, db, answered); n != 0 {
+			t.Errorf("%d questions answered", n)
+		}
+	})
+}
+
+// TestTaskRowOfATopic: the row of a task is where it was asked, also while the job
+// has no home yet.
+func TestTaskRowOfATopic(t *testing.T) {
+	t.Parallel()
+	db := seeded(t)
+	innerLog(t, db, time.Now().Add(-time.Minute))
+	w := run(t, db, &model{}, options{held: true})
+	topic := w.topic(t, 101, "Kitchen")
+	asked := w.sendTo(t, topic, 1, "roses", 0)
+	ref := w.rowsIn(t, topic)[0].Ref
+	w.stop(t)
+	insert(t, db, tasked(time.Now(), front.SourceApp, ref, "Find out.", true))
+	w = run(t, db, &model{say: echo}, options{})
+	waitFor(t, "the task", func() bool {
+		rows, _, err := w.app.AllHistory(t.Context(), "me", topic, 0, 200)
+		return err == nil && slices.ContainsFunc(rows, func(r applog.Row) bool { return r.Kind == applog.KindTask && r.ReplyTo == asked.ID })
+	})
+}
+
+// TestLineInItsTalk: the line that says that a message wasn't answered is part of
+// the message's talk.
+func TestLineInItsTalk(t *testing.T) {
+	t.Parallel()
+	db := seeded(t)
+	w := run(t, db, &model{say: echo}, options{held: true})
+	if err := w.app.BeginTalks(t.Context(), "me"); err != nil {
+		t.Fatal(err)
+	}
+	sent := w.send(t, 1, "hello", 0)
+	if err := w.app.Write(t.Context(), "me", func(tx *applog.Tx) error {
+		return tx.Change(sent.ID, func(r *applog.Row) { r.Tries = 3 })
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w.stop(t)
+	w = run(t, db, &model{say: echo}, options{})
+	w.settled(t)
+	if rows := w.rows(t); len(rows) != 2 || rows[0].Talk == 0 || rows[1].Talk != rows[0].Talk {
+		t.Errorf("%+v", rows)
 	}
 }

@@ -47,6 +47,8 @@ type Assistants interface {
 	// Reported that they are there, if it doesn't know it yet.
 	ShownLate(operator, source string, notes ...string) error
 	Reported(operator, source string, notes ...string) error
+	// Withdraw closes the open questions of these notes without an answer.
+	Withdraw(operator string, notes ...string) error
 	// Sessions are the brain's jobs; false while there is no brain to ask.
 	Sessions(operator string) ([]brain.SessionView, bool)
 	Emit(it trace.Item)

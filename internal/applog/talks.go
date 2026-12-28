@@ -46,6 +46,17 @@ type Still struct {
 	Waits      bool // a message of it is queued or taken
 }
 
+// Hold is how long after the operator's last message in it a talk can go on at
+// most.
+const Hold = 6 * time.Hour
+
+// Over says whether the time of a talk is up that is over once it is quiet for
+// that long: it is, or the operator has said nothing for Hold, whatever the
+// assistant said since.
+func (s Still) Over(quiet time.Duration) bool {
+	return !s.Waits && (s.Quiet >= quiet || s.Own >= max(Hold, quiet))
+}
+
 // stillQuery is of the talk's messages when the newest was stored, and the last
 // one that was stored while the clock was ahead; then the same of the
 // operator's.
@@ -62,8 +73,8 @@ func still(ctx context.Context, tx *store.Tx, operator string, now time.Time) (s
 	if err := tx.QueryRowContext(ctx, openTalkQuery, operator).Scan(&s.Talk); err != nil {
 		return Still{}, noRow(err)
 	}
-	var any, ahead, own, ownAhead sql.NullInt64
-	if err := tx.QueryRowContext(ctx, stillQuery, now.UnixMilli(), operator, s.Talk).Scan(&any, &ahead, &own, &ownAhead); err != nil {
+	var newest, ahead, own, ownAhead sql.NullInt64
+	if err := tx.QueryRowContext(ctx, stillQuery, now.UnixMilli(), operator, s.Talk).Scan(&newest, &ahead, &own, &ownAhead); err != nil {
 		return Still{}, err
 	}
 	since := func(stored, ahead sql.NullInt64) (time.Duration, error) {
@@ -80,7 +91,7 @@ func still(ctx context.Context, tx *store.Tx, operator string, now time.Time) (s
 		}
 		return quiet, nil
 	}
-	if s.Quiet, err = since(any, ahead); err != nil {
+	if s.Quiet, err = since(newest, ahead); err != nil {
 		return Still{}, err
 	}
 	if s.Own, err = since(own, ownAhead); err != nil {
@@ -102,8 +113,8 @@ func (l *Log) Still(ctx context.Context, operator string) (s Still, err error) {
 	return s, nil
 }
 
-// EndQuiet ends the running talk if it is still the one with this id, was quiet
-// for that long and has no message that waits; else ErrTalkState. A message that
+// EndQuiet ends the running talk if it is still the one with this id and is over
+// by Still.Over; else ErrTalkState. A message that
 // comes at the same moment is stored before that, and keeps it going, or after
 // it, and begins another talk.
 func (l *Log) EndQuiet(ctx context.Context, operator string, talk int64, quiet time.Duration) error {
@@ -112,7 +123,7 @@ func (l *Log) EndQuiet(ctx context.Context, operator string, talk int64, quiet t
 		if err != nil {
 			return err
 		}
-		if s.Talk != talk || s.Waits || s.Quiet < quiet {
+		if s.Talk != talk || !s.Over(quiet) {
 			return ErrTalkState
 		}
 		return t.EndTalk(talk)

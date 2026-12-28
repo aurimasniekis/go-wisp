@@ -538,7 +538,6 @@ func (p *progress) reconcile(ctx context.Context) (bool, error) {
 		j, err := o.g.cfg.App.Job(ctx, o.operator, thread)
 		if errors.Is(err, applog.ErrNoRow) {
 			homes[thread] = place{}
-			some = some || len(l.rows) == 0 // it may have moved out of the app
 			continue
 		}
 		if err != nil {
@@ -721,6 +720,8 @@ func (p *progress) why(old *slot, l look) string {
 	switch {
 	case taken: // a message of the operator took its place
 		return OutcomeReplaced
+	case j != nil && (j.home == nil || j.home.Chat != old.Chat): // it goes on elsewhere
+		return OutcomeReplaced
 	case !l.jobs:
 		return OutcomeFailed
 	case j == nil:
@@ -728,5 +729,5 @@ func (p *progress) why(old *slot, l look) string {
 	case j.state() == "":
 		return j.outcome
 	}
-	return OutcomeReplaced // another job, or it was moved elsewhere
+	return OutcomeReplaced // by another job
 }

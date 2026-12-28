@@ -92,4 +92,10 @@ func TestContextOfTalks(t *testing.T) {
 	if env := send(&front.Context{Key: "talk/12", Before: &front.Context{Key: "talk/9", Lines: lines}}); strings.Contains(env, "<earlier") {
 		t.Errorf("the session heard the talk before:\n%s", env)
 	}
+	if env := send(&front.Context{Key: "topic/7", Talk: "talk/12", Topic: true, Lines: lines}); strings.Contains(env, "<topic") {
+		t.Errorf("the session heard the topic's talk:\n%s", env)
+	}
+	if env := send(&front.Context{Key: "topic/8", Talk: "talk/3", Topic: true, Lines: lines}); !strings.Contains(env, "<topic") {
+		t.Errorf("a talk it never heard:\n%s", env)
+	}
 }

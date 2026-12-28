@@ -23,9 +23,6 @@ import (
 const (
 	// talkEvery is how often a running talk is looked at.
 	talkEvery = time.Minute
-	// talkHold is how long after the operator's last message in it work can keep a
-	// talk from ending.
-	talkHold = 6 * time.Hour
 	// titleWords is the longest title made of a talk's first words, in code points.
 	titleWords = 40
 
@@ -76,7 +73,7 @@ func (o *dispatcher) endTalk(ctx context.Context) error {
 	if errors.Is(err, applog.ErrNoRow) {
 		return nil
 	}
-	if err != nil || s.Waits || s.Quiet < applog.MinQuiet {
+	if err != nil || !s.Over(applog.MinQuiet) {
 		return err
 	}
 	d, err := setup.FromResources(ctx, o.g.cfg.DB.Read()) // each time: it may have changed
@@ -84,10 +81,10 @@ func (o *dispatcher) endTalk(ctx context.Context) error {
 		return err
 	}
 	quiet := cmp.Or(d.Topics.Quiet, applog.DefaultQuiet)
-	if s.Quiet < quiet {
+	if !s.Over(quiet) {
 		return nil
 	}
-	if s.Own < talkHold {
+	if s.Own < applog.Hold {
 		if works, err := o.atWork(ctx, s.Talk); err != nil || works {
 			return err
 		}
@@ -246,6 +243,9 @@ func (o *dispatcher) context(ctx context.Context, row applog.Row) *front.Context
 	c := &front.Context{Key: talkKey(told.Talk), Lines: lines(told.Rows, contextChars)}
 	if row.Chat != applog.QuickChat {
 		c.Key, c.Topic, c.Title, c.Small = front.InChat("topic", row.Chat), true, told.Title, told.Small
+	}
+	if len(told.Rows) > 0 && !slices.ContainsFunc(told.Rows, func(r applog.Row) bool { return r.Talk != told.Rows[0].Talk }) {
+		c.Talk = talkKey(told.Rows[0].Talk)
 	}
 	if len(told.Jobs) > 0 {
 		sessions, _ := o.a.Sessions(o.operator)
