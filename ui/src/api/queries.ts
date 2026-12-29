@@ -1,18 +1,30 @@
-import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { mergeLive, pollAfter } from '@/lib/liveConversation'
+import { RETRY_MS } from '@/lib/stream'
 import { holdPage, isHeld } from '@/lib/unsaved'
 import { auth, type Me } from './auth'
 import { api, unwrap, type ConversationDetail, type Schemas } from './client'
 import { keys } from './keys'
 import { setSession } from './session'
 
-/** The session document: who is signed in (authenticated false when nobody is), and the CSRF token. */
+/** How often in a row reading the session document has failed. */
+const meFailures = new WeakMap<QueryClient, number>()
+
+/**
+ * The session document: who is signed in (authenticated false when nobody is), and the CSRF token. Once it has been
+ * read, a failed re-read keeps it and is tried again with growing pauses.
+ */
 export function useMe() {
+  const qc = useQueryClient()
   return useQuery({
     queryKey: ['me'],
     queryFn: async ({ client }) => {
-      const me = await auth.me()
+      const me = await auth.me().catch((e: unknown) => {
+        meFailures.set(client, (meFailures.get(client) ?? 0) + 1)
+        throw e
+      })
+      meFailures.delete(client)
       setSession(me.csrf_token)
       // A held page keeps the session document it had: who was signed in decides what is on it.
       const before = client.getQueryData<Me>(['me'])
@@ -21,6 +33,7 @@ export function useMe() {
     },
     retry: false,
     staleTime: 5 * 60_000,
+    refetchInterval: ({ state }) => (state.status === 'error' && state.data ? RETRY_MS[Math.min((meFailures.get(qc) ?? 1) - 1, RETRY_MS.length - 1)] : false),
   })
 }
 

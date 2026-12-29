@@ -14,7 +14,8 @@ export function refused(response: Response, error?: { code?: string }): boolean 
   return response.status === 401 || (response.status === 403 && error?.code === 'forbidden') || (response.status === 404 && error?.code === 'not_found')
 }
 
-const RETRY_MS = [2_000, 5_000, 15_000, 30_000]
+/** The pauses between attempts, the last one from then on. */
+export const RETRY_MS = [2_000, 5_000, 15_000, 30_000]
 
 export interface Stream {
   /** Asked for again at every attempt, so that it can say where to resume. */
