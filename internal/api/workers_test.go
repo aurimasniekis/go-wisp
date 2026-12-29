@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -57,13 +58,15 @@ func stored(t *testing.T, m *worker.Manager, id, text string) {
 	t.Fatalf("the recording never held %q", text)
 }
 
-// opened waits until the recorder is attached: its open record is stored.
+// opened waits until the recorder is attached: the first paint is stored. The
+// open record comes before the attach, and output in between is not recorded.
 func opened(t *testing.T, m *worker.Manager, id string) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		m.Flush(id)
-		if res, err := recording.Read(os.DirFS(m.RecordingDir(id)), 0); err == nil && len(res.Records) > 0 {
+		res, err := recording.Read(os.DirFS(m.RecordingDir(id)), 0)
+		if err == nil && slices.ContainsFunc(res.Records, func(r recording.Record) bool { return r.Kind == recording.KindOutput }) {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
