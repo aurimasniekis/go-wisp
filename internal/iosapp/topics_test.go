@@ -392,30 +392,61 @@ func TestDeletedTopicClosesItsQuestion(t *testing.T) {
 			undecided(t, f)
 		})
 	}
-	t.Run("after a restart", func(t *testing.T) {
-		t.Parallel()
-		db := seeded(t)
-		w := run(t, db, passing(), options{brain: asking(30)})
-		topic := w.topic(t, 101, "Kitchen")
-		w.sendTo(t, topic, 1, "new clean-up", 0)
-		waitFor(t, "the question", func() bool { return slices.Contains(w.toldIn(t, topic)(), "Delete it?") })
-		waitFor(t, "the brain to know", func() bool { return len(w.sessions()[0].Question.Seen) == 1 })
-		thread := w.sessions()[0].Thread
-		w.stop(t)
-		w = run(t, db, passing(), options{held: true}) // stopped before the brain hears of it
-		if err := w.app.DeleteTopic(t.Context(), "me", topic); err != nil {
-			t.Fatal(err)
+	// The start closes the question, and its job says so. The "yes" can reach the
+	// Front before that word or after it.
+	for _, first := range []bool{true, false} {
+		name := "after a restart, the job's word first"
+		if first {
+			name = "after a restart, the yes first"
 		}
-		w.stop(t)
-		b := asking(30)
-		b.n = map[string]int{thread: 1}
-		w = run(t, db, passing(), options{brain: b})
-		w.send(t, 2, "yes", 0)
-		waitFor(t, "word of it", func() bool { return slices.Contains(w.told(t), "Dropped.") })
-		if n := count(t, db, answered); n != 0 {
-			t.Errorf("%d questions answered", n)
-		}
-	})
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db := seeded(t)
+			w := run(t, db, passing(), options{brain: asking(30)})
+			topic := w.topic(t, 101, "Kitchen")
+			w.sendTo(t, topic, 1, "new clean-up", 0)
+			waitFor(t, "the question", func() bool { return slices.Contains(w.toldIn(t, topic)(), "Delete it?") })
+			waitFor(t, "the brain to know", func() bool { return len(w.sessions()[0].Question.Seen) == 1 })
+			thread := w.sessions()[0].Thread
+			w.stop(t)
+			w = run(t, db, passing(), options{held: true}) // stopped before the brain hears of it
+			if err := w.app.DeleteTopic(t.Context(), "me", topic); err != nil {
+				t.Fatal(err)
+			}
+			w.stop(t)
+			b := asking(30)
+			b.n = map[string]int{thread: 1}
+			goOn := make(chan struct{})
+			job := b.fn
+			b.fn = func(n int, env string, call callTool) {
+				select {
+				case <-goOn:
+				case <-t.Context().Done():
+				}
+				job(n, env, call)
+			}
+			w = run(t, db, passing(), options{brain: b})
+			dropped := func() bool { return slices.Contains(w.told(t), "Dropped.") }
+			if first {
+				w.send(t, 2, "yes", 0)
+				w.settled(t)
+				close(goOn)
+				waitFor(t, "word of it", dropped)
+			} else {
+				close(goOn)
+				waitFor(t, "word of it", dropped)
+				w.send(t, 2, "yes", 0)
+				waitFor(t, "a turn for the yes", func() bool { return b.turns.Load() == 2 })
+				w.settled(t)
+			}
+			if n := count(t, db, withdrawn); n != 1 {
+				t.Errorf("%d questions closed", n)
+			}
+			if n := count(t, db, answered); n != 0 {
+				t.Errorf("%d questions answered", n)
+			}
+		})
+	}
 }
 
 // TestDeletedWhileTheFrontAnswers: the dispatcher waits for the Front's turn, so

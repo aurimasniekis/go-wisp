@@ -90,22 +90,25 @@ var fullNote = regexp.MustCompile(`<note id="(n\d+)"[^>]*>([^<]*)</note>`)
 
 // passing is a Front model that hands each message to the brain, a new job for
 // "new …" and the first job otherwise, and passes notes on to Telegram's chat,
-// which is where its operator is told news.
+// which is where its operator is told news. Its session has to have heard of the
+// first job: a new one, as after a restart, does only from a note or a chat's jobs.
 func passing() *model {
-	return &model{
-		say: func(id, text string) string {
-			thread := ` thread="t1"`
-			if strings.HasPrefix(text, "new ") {
-				thread = ""
-			}
-			return fmt.Sprintf(`<none re=%[1]q why="handed over"/><task re=%[1]q%[2]s>%[3]s</task>`, id, thread, text)
-		},
-		noteText: func(id, text string) string {
-			// The Front may not copy a long note.
-			text, _, _ = strings.Cut(strings.TrimPrefix(text, "This question is "), "\n")
-			return fmt.Sprintf(`<send to="telegram_chat" re=%q>%s</send>`, id, text)
-		},
+	m := &model{}
+	m.say = func(id, text string) string {
+		thread := ` thread="t1"`
+		if strings.HasPrefix(text, "new ") {
+			thread = ""
+		} else if env := m.sent(); !strings.Contains(env, `thread="t1"`) && !strings.Contains(env, ` jobs="t1`) {
+			return fmt.Sprintf(`<none re=%q why="no job to hand it to"/>`, id)
+		}
+		return fmt.Sprintf(`<none re=%[1]q why="handed over"/><task re=%[1]q%[2]s>%[3]s</task>`, id, thread, text)
 	}
+	m.noteText = func(id, text string) string {
+		// The Front may not copy a long note.
+		text, _, _ = strings.Cut(strings.TrimPrefix(text, "This question is "), "\n")
+		return fmt.Sprintf(`<send to="telegram_chat" re=%q>%s</send>`, id, text)
+	}
+	return m
 }
 
 // on is the operator saying something on another channel.
