@@ -1,7 +1,7 @@
 import { notifications } from '@mantine/notifications'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ADMIN_ME, mockApi, renderAt } from '@/test/render'
+import { ADMIN_ME, mockApi, renderAt, SIGNED_OUT } from '@/test/render'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -82,6 +82,55 @@ describe('signing out after somebody else signed in in another tab', () => {
     expect(calls.filter((c) => c.path === '/auth/logout')).toHaveLength(1)
     expect(shown).not.toHaveBeenCalled()
   })
+})
+
+describe('signing out with a replaced token, when reading the new one', () => {
+  async function signOut(second: () => unknown, logout: (n: number) => Response) {
+    let me = () => ADMIN_ME as unknown
+    let n = 0
+    const calls = mockApi({ 'GET /feedback': { items: [] }, 'GET /auth/me': () => me(), 'POST /auth/logout': () => logout(n++) })
+    const shown = vi.spyOn(notifications, 'show')
+    const router = renderAt('/feedback')
+    fireEvent.click(await screen.findByRole('button', { name: 'Sam, account menu' }))
+    me = second
+    fireEvent.click(await screen.findByText('Sign out'))
+    return { shown, logouts: () => calls.filter((c) => c.path === '/auth/logout'), cached: () => router.options.context.queryClient.getQueryData(['me']) }
+  }
+
+  it('fails: says so, and stays signed in', async () => {
+    const { shown, logouts, cached } = await signOut(() => problem(500, 'internal'), () => problem(403, 'csrf_failed'))
+    await waitFor(() => expect(shown).toHaveBeenCalledWith(expect.objectContaining({ message: 'Signing out failed. Try again.' })))
+    expect(logouts()).toHaveLength(1)
+    expect(cached()).toEqual(ADMIN_ME)
+  })
+
+  it('says signed out: leaves the page', async () => {
+    const { shown, logouts, cached } = await signOut(() => SIGNED_OUT, (n) => (n === 0 ? problem(403, 'csrf_failed') : problem(401, 'unauthenticated')))
+    await waitFor(() => expect(logouts()).toHaveLength(2))
+    await waitFor(() => expect(cached()).not.toEqual(ADMIN_ME))
+    expect(shown).not.toHaveBeenCalled()
+  })
+})
+
+describe('a 401 from /auth/me', () => {
+  it('does not make the page ask again without end', async () => {
+    let status = 200
+    let asked = 0
+    mockApi({
+      'GET /feedback': { items: [] },
+      'GET /auth/me': () => {
+        // Capped: an endless loop of requests runs the test out of memory.
+        if (++asked > 10) return new Promise(() => {})
+        return status === 200 ? ADMIN_ME : problem(401, 'unauthenticated')
+      },
+    })
+    const router = renderAt('/feedback')
+    await screen.findByRole('button', { name: 'Sam, account menu' })
+    status = 401
+    await act(async () => void router.options.context.queryClient.refetchQueries({ queryKey: ['me'] }))
+    await act(() => new Promise((r) => setTimeout(r, 100)))
+    expect(asked).toBe(2)
+  }, 10_000)
 })
 
 describe('starting a sign-in over', () => {

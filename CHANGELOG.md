@@ -10,6 +10,7 @@ generated from Conventional Commits by the release workflow.
 
 - A Telegram voice note was now and then kept but shown in the iOS app without its audio. A transcript or spoken answer
   that was ready just as its time ran out is no longer thrown away either.
+- The console no longer asks for its session again and again if that request is answered with 401.
 
 ## [0.5.2] - 2026-12-28
 
