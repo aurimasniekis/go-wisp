@@ -6,18 +6,11 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
-### Fixed
-
-- A Telegram voice note was now and then kept but shown in the iOS app without its audio. A transcript or spoken answer
-  that was ready just as its time ran out is no longer thrown away either.
-- The console no longer asks for its session again and again if that request is answered with 401.
-- A lost connection or a server error while the console checks your session no longer replaces the page, and what you
-  typed on it, with an error. The page stays and the check is tried again.
-- When the chat opens by itself on a signed-out page, it no longer takes the focus from the field you are typing in.
-
-## [0.5.2] - 2026-12-28
+## [0.5.3] - 2026-12-29
 
 Sign-in, sessions and API tokens are brought up to date, and the console ends an open page when its session ends.
+
+0.5.2 was tagged but never released: two tests failed in its release build. 0.5.3 is the same with the fixes below.
 
 ### Upgrading
 
@@ -39,6 +32,15 @@ Sign-in, sessions and API tokens are brought up to date, and the console ends an
 - When your session ends while the page has text that is not saved or sent, the page stays with a notice, so you can
   copy the text before you sign in again.
 - Worker terminals in the console draw lines, blocks and arrows in JetBrains Mono, like the rest of the text.
+
+### Fixed
+
+- A Telegram voice note was now and then kept but shown in the iOS app without its audio. A transcript or spoken answer
+  that was ready just as its time ran out is no longer thrown away either.
+- The console no longer asks for its session again and again if that request is answered with 401.
+- A lost connection or a server error while the console checks your session no longer replaces the page, and what you
+  typed on it, with an error. The page stays and the check is tried again.
+- When the chat opens by itself on a signed-out page, it no longer takes the focus from the field you are typing in.
 
 ## [0.5.1] - 2026-12-28
 
@@ -704,8 +706,8 @@ companion is not part of it yet.
 - The conversations list could freeze the browser tab, on opening it or a conversation: tables queued a page
   reset on every recomputed row model, which re-rendered them in a loop. Tables have no pages, so that's off.
 
-[Unreleased]: https://github.com/aurimasniekis/go-wisp/compare/v0.5.2...HEAD
-[0.5.2]: https://github.com/aurimasniekis/go-wisp/compare/v0.5.1...v0.5.2
+[Unreleased]: https://github.com/aurimasniekis/go-wisp/compare/v0.5.3...HEAD
+[0.5.3]: https://github.com/aurimasniekis/go-wisp/compare/v0.5.1...v0.5.3
 [0.5.1]: https://github.com/aurimasniekis/go-wisp/compare/v0.4.0...v0.5.1
 [0.4.0]: https://github.com/aurimasniekis/go-wisp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/aurimasniekis/go-wisp/compare/v0.2.0...v0.3.0
