@@ -6,6 +6,15 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+### Fixed
+
+- A Telegram voice note was now and then kept but shown in the iOS app without its audio. A transcript or spoken answer
+  that was ready just as its time ran out is no longer thrown away either.
+- The console no longer asks for its session again and again if that request is answered with 401.
+- A lost connection or a server error while the console checks your session no longer replaces the page, and what you
+  typed on it, with an error. The page stays and the check is tried again.
+- When the chat opens by itself on a signed-out page, it no longer takes the focus from the field you are typing in.
+
 ## [0.5.2] - 2026-12-28
 
 Sign-in, sessions and API tokens are brought up to date, and the console ends an open page when its session ends.

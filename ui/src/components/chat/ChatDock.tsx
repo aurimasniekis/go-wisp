@@ -170,7 +170,8 @@ export function ChatDock() {
     if (state.open) end.current?.scrollIntoView?.({ block: 'nearest' })
   }, [msgs.length, state.open])
   useEffect(() => {
-    if (state.open) input.current?.focus()
+    // It can open by itself (a held page): somebody typing in another field keeps the focus.
+    if (state.open && !document.activeElement?.matches('input, textarea, [contenteditable="true"]')) input.current?.focus()
   }, [state.open])
   const files = useAttachments(operator, state.source)
   const drop = useDrop(files.add, !!operator)

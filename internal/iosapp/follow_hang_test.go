@@ -1,14 +1,20 @@
 package iosapp_test
 
 import (
+	"context"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/aurimasniekis/go-x/oggopus"
+
 	"github.com/aurimasniekis/go-wisp/internal/applog"
 	"github.com/aurimasniekis/go-wisp/internal/front"
 	"github.com/aurimasniekis/go-wisp/internal/iosapp"
+	tgram "github.com/aurimasniekis/go-wisp/internal/telegram"
 	"github.com/aurimasniekis/go-wisp/internal/trace"
 )
 
@@ -99,6 +105,33 @@ func TestVoiceNoteOnAHangingDisk(t *testing.T) {
 	case <-entered:
 	default:
 		t.Error("the disk was not asked")
+	}
+}
+
+// TestVoiceNoteKeptAsTheTimeEnds: a note that is kept when its caller looks is
+// kept, also when the time for it has ended meanwhile.
+func TestVoiceNoteKeptAsTheTimeEnds(t *testing.T) {
+	t.Parallel()
+	w := run(t, seeded(t), &model{}, options{})
+	w.opened(t)
+	ogg, err := oggopus.Encode(tone(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Select picks at random between two ready cases: many tries.
+	for i := range 30 {
+		ctx, cancel := context.WithCancel(t.Context())
+		iosapp.HookKeepWait(w.gw, func(ready func() bool) {
+			for !ready() {
+				time.Sleep(time.Millisecond)
+			}
+			cancel()
+		})
+		f := w.gw.KeepVoice(ctx, "me", tgram.VoiceNote{OGG: ogg, Seconds: 1, Message: fmt.Sprint("tg-", i),
+			Waveform: base64.StdEncoding.EncodeToString(make([]byte, 63))})
+		if f == nil {
+			t.Fatalf("try %d: a kept note was reported as not kept", i)
+		}
 	}
 }
 

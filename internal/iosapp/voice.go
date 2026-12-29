@@ -210,11 +210,9 @@ func (o *dispatcher) hear(ctx context.Context, row applog.Row) (heard, error) {
 		h, err := svc.Hear(hctx, target, pcm)
 		done <- result{h, err}
 	}()
-	var r result
-	select {
-	case r = <-done:
-	case <-hctx.Done():
-		r.err = hctx.Err()
+	r, err := await(hctx, done)
+	if err != nil {
+		r.err = err
 	}
 	switch {
 	case r.err != nil:
@@ -327,10 +325,8 @@ func (o *dispatcher) speak(d delivery) (*spoken, error) {
 	} else {
 		done <- nil
 	}
-	var made *spoken
-	select {
-	case made = <-done:
-	case <-ctx.Done():
+	made, err := await(ctx, done)
+	if err != nil {
 		o.g.log.Warn("iosapp: an answer took too long to speak; it goes as text", "operator", o.operator)
 	}
 	if err := o.g.ctx.Err(); err != nil {

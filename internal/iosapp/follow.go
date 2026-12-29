@@ -841,6 +841,23 @@ func (g *Gateway) fileOf(ctx context.Context, operator string, f front.File) (*a
 	return &rec, nil
 }
 
+// await takes what comes on ch, or gives ctx's error. What is there already
+// wins over a ctx that has ended: select alone would pick one at random.
+func await[T any](ctx context.Context, ch <-chan T) (T, error) {
+	select {
+	case v := <-ch:
+		return v, nil
+	case <-ctx.Done():
+	}
+	select {
+	case v := <-ch:
+		return v, nil
+	default:
+		var zero T
+		return zero, ctx.Err()
+	}
+}
+
 // KeepVoice keeps a voice note of Telegram, sent or got, for the operator's log,
 // and says how its item names it: nil when nobody would see it, or it can't be
 // kept, and then the message goes on without. It takes at most keepVoiceLimit.
@@ -849,21 +866,22 @@ func (g *Gateway) KeepVoice(ctx context.Context, operator string, v telegram.Voi
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, g.keepVoiceLimit)
+	defer cancel()
 	type result struct {
 		file *front.File
 		err  error
 	}
 	kept := make(chan result, 1)
 	go func() {
-		defer cancel()
 		file, err := g.keepVoice(ctx, operator, v)
 		kept <- result{file, err}
 	}()
-	var r result
-	select {
-	case r = <-kept:
-	case <-ctx.Done():
-		r.err = ctx.Err()
+	if g.onKeepWait != nil {
+		g.onKeepWait(func() bool { return len(kept) > 0 })
+	}
+	r, err := await(ctx, kept)
+	if err != nil {
+		r.err = err
 	}
 	if r.err != nil {
 		g.log.Warn("iosapp: a voice note isn't kept for the app", "operator", operator, "err", r.err)

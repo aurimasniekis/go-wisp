@@ -126,6 +126,9 @@ type Gateway struct {
 	// decoding lets so few voice messages be decoded at once.
 	decoding chan struct{}
 	onDecode func() // runs while a voice message is decoded (tests)
+	// onKeepWait runs before KeepVoice waits for the file, ready telling
+	// whether it is there (tests).
+	onKeepWait func(ready func() bool)
 	// keepVoiceLimit is how long keeping a voice note may hold up its message.
 	keepVoiceLimit time.Duration
 

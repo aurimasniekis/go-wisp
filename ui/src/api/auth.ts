@@ -82,7 +82,8 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
   const data: unknown = res.headers.get('content-type')?.includes('json') ? await res.json() : undefined
   if (!res.ok) {
     const e = apiError(data, res.status)
-    if (e.status === 401 && e.code === 'unauthenticated') doubtSession()
+    // Not for the session document itself: reading it again would ask without end.
+    if (e.status === 401 && e.code === 'unauthenticated' && path !== '/me') doubtSession()
     throw e
   }
   const tok = (data as { csrf_token?: string; me?: { csrf_token?: string } } | undefined)

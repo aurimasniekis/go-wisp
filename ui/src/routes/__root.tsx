@@ -44,7 +44,8 @@ function Gate() {
       </Center>
     )
   }
-  if (me.isError) {
+  // Only a first read that fails has no page to show: a later one keeps what was read, and what is on the page.
+  if (me.isError && !me.data) {
     return (
       <Center mih="100vh" p="md">
         <Stack maw={420}>
@@ -58,6 +59,7 @@ function Gate() {
   return (
     <AppLayout>
       {held && <SignedOutNotice />}
+      {me.isError && !held && <ErrorAlert error={me.error} title="Checking your session failed; trying again" />}
       <Outlet />
     </AppLayout>
   )

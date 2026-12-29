@@ -2,7 +2,7 @@ import { notifications } from '@mantine/notifications'
 import { onlineManager } from '@tanstack/react-query'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { FakeEventSource, mockApi, renderAt, type Call } from '@/test/render'
+import { ADMIN_ME, FakeEventSource, mockApi, renderAt, type Call } from '@/test/render'
 
 // Nothing goes out later without the person: an action confirmed offline fails at once, the form keeps what it holds,
 // and coming back online sends nothing.
@@ -135,6 +135,61 @@ it('says why a feedback state did not change', async () => {
   expect(state).not.toHaveAttribute('data-loading')
   await goOnline()
   expect(sent(calls)).toEqual([])
+})
+
+describe('a re-read of the session that fails', () => {
+  afterEach(() => vi.useRealTimers())
+
+  const failure = (status: number) => () => Response.json({ status, title: 'Server trouble' }, { status, headers: { 'Content-Type': 'application/problem+json' } })
+  const HINT = 'Checking your session failed; trying again'
+
+  it.each([
+    ['the connection is lost', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['the server fails', failure(500)],
+    ['a proxy has no server', () => new Response('Bad Gateway', { status: 502 })],
+  ])('leaves the page and its text, and is tried again: %s', async (_, broken) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    localStorage.setItem('wisp.chat', JSON.stringify({ open: true, w: 380, h: 560, source: 'web_chat' }))
+    let down = false
+    let asked = 0
+    mockApi({
+      'GET /feedback': { items: [] },
+      'GET /config/operator': { items: [{ id: 'ann', revision: 1, position: 0, doc: {}, updated_at: '2026-01-01T00:00:00Z' }] },
+      'GET /auth/me': () => {
+        asked++
+        return down ? broken() : ADMIN_ME
+      },
+    })
+    const router = renderAt('/feedback')
+    const box = await screen.findByRole('textbox', { name: 'Message' })
+    fireEvent.change(box, { target: { value: 'a long message' } })
+
+    down = true
+    await act(async () => void router.options.context.queryClient.refetchQueries({ queryKey: ['me'] }))
+    expect(await screen.findByText(HINT)).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Message' })).toBe(box)
+    expect(box).toHaveValue('a long message')
+
+    // With growing pauses: 2 s, 5 s, 15 s, then every 30 s.
+    const before = asked
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(asked - before).toBeGreaterThanOrEqual(3)
+    expect(asked - before).toBeLessThanOrEqual(5)
+
+    down = false
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    await waitFor(() => expect(screen.queryByText(HINT)).not.toBeInTheDocument())
+    expect(box).toHaveValue('a long message')
+    const after = asked
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(asked).toBe(after)
+  })
+
+  it('shows the error instead of a page only when the first read fails', async () => {
+    mockApi({ 'GET /auth/me': failure(500) })
+    renderAt('/feedback')
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument()
+  })
 })
 
 it('does not try again by itself when the server cannot be reached', async () => {
