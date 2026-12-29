@@ -117,7 +117,7 @@ All five use **Make**. There is no Taskfile, `just`, mage or mise.
 |---|---|---|---|---|---|---|
 | Workflows | `ci.yaml`, `release.yaml`, `pages.yaml` | same | `ci.yml`, `release.yml`, `pages.yaml` | same as OR | `ci`, `codeql`, `dependency-review`, `docs`, `release`, `scorecard`, `security` | `ci.yml`, `companion.yml`, `ui.yml`, `release.yml` |
 | CI triggers | push `main`, PRs, nightly cron | same | push `main`, PRs | same | PRs, push `main`, dispatch | push `main`, PRs |
-| Jobs | go, race, coverage, fuzz, web, site, security, … | go, web, e2e, openssh, nightly interop, security | go, web, e2e, docker | same | plan, structure, meta-lint, docs, module matrix | go, hygiene; companion; ui |
+| Jobs | go, race, coverage, fuzz, web, site, security, … | go, web, e2e, openssh, nightly interop, security | go, web, e2e, docker | same | plan, structure, meta-lint, docs, module matrix | go, test, hygiene; companion; ui |
 | Action pinning | full SHA + `# vX.Y.Z` | same | same | same | same | same |
 | Top-level permissions | `contents: read` | same | same | same | `{}` then per job | `contents: read` |
 | Concurrency | `ci-<ref>-<event>`, cancel | same | none | none | per PR, cancel on PRs | none ([open question 2](#open-questions)) |

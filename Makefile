@@ -54,9 +54,10 @@ test-go:
 race:
 	$(GO) test -race -count=1 ./...
 
-# The tests that run smaller under the race detector, at their full size.
+# As the release workflow runs them: other timing than under the race detector, and
+# the tests that run smaller there at their full size.
 full-size:
-	$(GO) test -count=1 -run '^(TestTopicsAtRandom|TestAppSnapshotSize)$$' ./internal/applog ./internal/api
+	$(GO) test -count=1 ./...
 
 vet:
 	$(GO) vet ./...
