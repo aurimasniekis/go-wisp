@@ -46,6 +46,7 @@ To sign off commits you already made on a branch: `git rebase --signoff main`.
 | `make lint` | golangci-lint and actionlint. |
 | `make test` | Go tests, then companion and UI tests when those projects exist. |
 | `make race` | Go tests with the race detector, as CI runs them. |
+| `make full-size` | Go tests without it, as CI and the release workflow run them. |
 | `make build` | A static `bin/wisp`. |
 | `make gen` | Regenerate committed generated files (nothing yet). `make gen-check` fails when they drift. |
 | `make leak-check` | Fail if a tracked file names anything on the private deny-list. |
